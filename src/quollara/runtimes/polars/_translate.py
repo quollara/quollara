@@ -54,6 +54,18 @@ def _(node: ir.IsNull) -> pl.Expr:
     return to_polars(node.operand).is_null()
 
 
+def to_predicate(node: ir.Expr) -> pl.Expr:
+    """Translates a type-checked condition into a Polars boolean expression.
+
+    Args:
+        node: A condition that passed ``typecheck.check_predicate``.
+
+    Returns:
+        A Boolean expression, true where the condition holds.
+    """
+    return _boolean(node)
+
+
 def _boolean(node: ir.Expr) -> pl.Expr:
     # The core type rules only let boolean or untyped (null) operands reach a
     # boolean position, so this cast never turns a number into a boolean. It

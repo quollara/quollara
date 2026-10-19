@@ -15,3 +15,11 @@ def same(actual: Any, expected: Any) -> bool:
             return math.isnan(actual) and math.isnan(expected)
         return math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-9)
     return bool(actual == expected) and type(actual) is type(expected)
+
+
+def same_rows(actual: list[dict[str, Any]], expected: list[dict[str, Any]]) -> bool:
+    """Row-by-row equality using :func:`same` for every value."""
+    return len(actual) == len(expected) and all(
+        a.keys() == e.keys() and all(same(a[k], e[k]) for k in a)
+        for a, e in zip(actual, expected, strict=True)
+    )

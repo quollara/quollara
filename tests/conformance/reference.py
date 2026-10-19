@@ -122,6 +122,17 @@ def _key(operands: tuple[ir.Expr, ...], rows: list[Row], index: int) -> Any:
     return tuple(_NAN if _is_nan(value) else value for value in values)
 
 
+def failing_positions(
+    condition: ir.Expr, rows: list[Row], limit: int | None
+) -> list[int]:
+    """Positions of the rows where ``condition`` is true, first ``limit`` only.
+
+    A null condition does not make a row fail.
+    """
+    positions = [i for i in range(len(rows)) if evaluate(condition, rows, i) is True]
+    return positions if limit is None else positions[:limit]
+
+
 def _order(value: Any) -> tuple[int, Any]:
     """Sort key for the total order: NaN after every other number."""
     if isinstance(value, float) and math.isnan(value):

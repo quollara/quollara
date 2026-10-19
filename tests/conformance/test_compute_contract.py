@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+import polars as pl
 import pyarrow as pa
 import pytest
 
@@ -141,3 +142,63 @@ def test_other_read_failures_surface_as_source_errors(runtime: Runtime) -> None:
         runtime.compute(FailingDataset(error), Plan(metrics={"rows": ROWS}))
 
     assert excinfo.value.__cause__ is error
+
+
+def test_failing_rows_are_captured_once_with_the_source_schema(
+    runtime: Runtime,
+) -> None:
+    plan = Plan(
+        metrics={"rows": ROWS},
+        failing_rows={
+            "licence": ir.col("Licence No.").is_null(),
+            "ward": ir.col("Ward").ge(25),
+            "ill_typed": ir.col("Ward"),
+        },
+    )
+
+    result = runtime.compute(LICENCES, plan)
+
+    failing = result.failing_rows
+    assert failing is not None
+    assert failing.rows.to_pylist() == [
+        {"Licence No.": None, "Ward": 25, "Active": None}
+    ]
+    assert {k: v.to_pylist() for k, v in failing.indices.items()} == {
+        "licence": [0],
+        "ward": [0],
+    }
+    assert result.errors == {
+        "ill_typed": "failing_rows expects a boolean, but col('Ward') is int64"
+    }
+    assert result.values == {"rows": 3}
+
+
+def test_failing_rows_keep_polars_sourced_types(runtime: Runtime) -> None:
+    frame = pl.DataFrame({"tags": [["a"], None], "s": ["a", None]})
+    dataset = InMemory(frame)
+    source_schema = dataset.read().schema
+    plan = Plan(metrics={}, failing_rows={"null_s": ir.col("s").is_null()})
+
+    failing = runtime.compute(dataset, plan).failing_rows
+
+    assert failing is not None
+    assert failing.rows.schema == source_schema
+    assert failing.rows.to_pylist() == [{"tags": None, "s": None}]
+
+
+def test_failing_rows_limit_zero_captures_nothing(runtime: Runtime) -> None:
+    plan = Plan(
+        metrics={},
+        failing_rows={"licence": ir.col("Licence No.").is_null()},
+        failing_rows_limit=0,
+    )
+
+    failing = runtime.compute(LICENCES, plan).failing_rows
+
+    assert failing is not None
+    assert failing.rows.num_rows == 0
+    assert failing.indices["licence"].to_pylist() == []
+
+
+def test_no_failing_rows_requested_means_none_captured(runtime: Runtime) -> None:
+    assert runtime.compute(LICENCES, Plan(metrics={"rows": ROWS})).failing_rows is None
