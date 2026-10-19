@@ -34,10 +34,8 @@ def test_milestone_a_walking_skeleton() -> None:
     result = qa.run(suite)
 
     assert result.status is qa.Status.FAILED
-    assert [check.status for check in result.checks] == [
-        qa.Status.FAILED,
-        qa.Status.PASSED,
-    ]
+    assert result.check("not_null:Licence No.").status is qa.Status.FAILED
+    assert result.check("not_null:Ward").status is qa.Status.PASSED
     with pytest.raises(qa.ChecksFailedError) as excinfo:
         result.raise_for_failures()
     assert str(excinfo.value) == (

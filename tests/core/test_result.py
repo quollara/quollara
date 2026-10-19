@@ -1,4 +1,5 @@
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -194,3 +195,24 @@ def test_error_is_set_exactly_when_status_is_error(
             status=status,
             error=error,
         )
+
+
+@dataclass(frozen=True)
+class RuleLike:
+    check_id: str
+
+
+def test_check_is_found_by_id_or_by_anything_with_a_check_id() -> None:
+    result = run_result(check(Status.PASSED, "licence_present"), check(Status.FAILED))
+
+    assert result.check("not_null:a").status is Status.FAILED
+    assert result.check(RuleLike("licence_present")).status is Status.PASSED
+
+
+def test_unknown_check_raises_key_error_listing_the_ids() -> None:
+    result = run_result(check(Status.PASSED, "licence_present"), check(Status.FAILED))
+
+    with pytest.raises(KeyError, match="no check 'phone' in this run") as excinfo:
+        result.check("phone")
+
+    assert "checks: 'licence_present', 'not_null:a'" in str(excinfo.value)

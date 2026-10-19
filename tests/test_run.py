@@ -114,7 +114,9 @@ def run_checks(
 
 
 def test_passing_check() -> None:
-    (check,) = run_checks(NotNull("Ward", mostly=0.75)).checks
+    rule = NotNull("Ward", mostly=0.75)
+
+    check = run_checks(rule).check(rule)
 
     assert check.status is Status.PASSED
     assert check.check_id == "not_null:Ward"
@@ -128,7 +130,7 @@ def test_passing_check() -> None:
 
 
 def test_failing_check() -> None:
-    (check,) = run_checks(NotNull("Licence No.")).checks
+    check = run_checks(NotNull("Licence No.")).check("not_null:Licence No.")
 
     assert check.status is Status.FAILED
     assert (check.observed, check.expected, check.failing_count) == (0.75, 1.0, 1)
@@ -137,7 +139,7 @@ def test_failing_check() -> None:
 def test_violated_warning_is_warned_and_the_run_still_passes() -> None:
     result = run_checks(NotNull("Licence No.", severity=Severity.WARN))
 
-    assert result.checks[0].status is Status.WARNED
+    assert result.check("not_null:Licence No.").status is Status.WARNED
     assert result.passed
 
 
@@ -145,7 +147,7 @@ def test_missing_column_is_an_error_for_that_check_only() -> None:
     result = run_checks(NotNull("Phone"), NotNull("Ward", mostly=0.5))
 
     assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
-    assert result.checks[0].error == "column 'Phone' not found"
+    assert result.check("not_null:Phone").error == "column 'Phone' not found"
 
 
 @pytest.mark.parametrize(
@@ -161,7 +163,7 @@ def test_misbehaving_rule_is_an_error_for_that_check_only(
     result = run_checks(rule, NotNull("Ward", mostly=0.5))
 
     assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
-    assert result.checks[0].error == error
+    assert result.check(rule).error == error
 
 
 def test_unreadable_dataset_makes_every_check_an_error() -> None:
@@ -181,8 +183,8 @@ def test_unreadable_dataset_makes_every_check_an_error() -> None:
 def test_runtime_failure_makes_every_check_an_error() -> None:
     result = run_checks(NotNull("Ward"), runtime=FailingRuntime())
 
-    assert result.checks[0].status is Status.ERROR
-    assert result.checks[0].error == "out of memory"
+    assert result.check("not_null:Ward").status is Status.ERROR
+    assert result.check("not_null:Ward").error == "out of memory"
     assert result.runtime == "failing"
 
 

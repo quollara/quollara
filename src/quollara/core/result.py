@@ -10,12 +10,21 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Any, assert_never
+from typing import Any, Protocol, assert_never
 
 from quollara.core.errors import ChecksFailedError
 
 type Scalar = bool | int | float | str | None
 """A JSON-compatible value reported as observed or expected by a check."""
+
+
+class HasCheckId(Protocol):
+    """Anything that identifies a check, such as the rule that defines it."""
+
+    @property
+    def check_id(self) -> str:
+        """The check's ID within its suite."""
+        ...
 
 
 class Severity(StrEnum):
@@ -200,6 +209,32 @@ class RunResult:
         for check in self.checks:
             counts[check.status] += 1
         return counts
+
+    def check(self, check: str | HasCheckId) -> CheckResult:
+        """Returns the result of one check.
+
+        Example::
+
+            result.check("not_null:Licence No.").status
+            result.check(phone_rule).observed
+
+        Args:
+            check: A check ID, such as ``"not_null:Licence No."`` or the
+                ``name=`` given to the check, or the rule object itself.
+
+        Returns:
+            The check's result.
+
+        Raises:
+            KeyError: If no check in this run has that ID. The message lists
+                the IDs that exist.
+        """
+        check_id = check if isinstance(check, str) else check.check_id
+        for result in self.checks:
+            if result.check_id == check_id:
+                return result
+        available = ", ".join(repr(result.check_id) for result in self.checks)
+        raise KeyError(f"no check {check_id!r} in this run; checks: {available}")
 
     def raise_for_failures(self) -> None:
         """Raises if any check failed or errored. Warnings do not raise.
