@@ -1,0 +1,150 @@
+import dataclasses
+import inspect
+
+import pyarrow as pa
+import pytest
+
+from quollara.core import ir, typecheck
+from quollara.core.errors import IRTypeError
+from quollara.core.typecheck import TypeFamily
+
+FIELDS: list[tuple[str, pa.DataType]] = [
+    ("Licence No.", pa.string()),
+    ("Ward", pa.int64()),
+    ("Active", pa.bool_()),
+    ("Cancel Date", pa.date32()),
+    ("Untyped", pa.null()),
+]
+SCHEMA = pa.schema(FIELDS)
+ward, active, untyped = ir.col("Ward"), ir.col("Active"), ir.col("Untyped")
+CONCRETE_NODES = [
+    node
+    for _, node in inspect.getmembers(ir, inspect.isclass)
+    if issubclass(node, ir.Node)
+    and dataclasses.is_dataclass(node)
+    and node not in (ir.Node, ir.Expr, ir.Agg)
+]
+
+
+@pytest.mark.parametrize(
+    ("arrow_type", "family"),
+    [
+        (pa.bool_(), TypeFamily.BOOLEAN),
+        (pa.int8(), TypeFamily.INTEGER),
+        (pa.uint64(), TypeFamily.INTEGER),
+        (pa.float32(), TypeFamily.FLOATING),
+        (pa.decimal128(5, 2), TypeFamily.DECIMAL),
+        (pa.string(), TypeFamily.STRING),
+        (pa.large_string(), TypeFamily.STRING),
+        (pa.string_view(), TypeFamily.STRING),
+        (pa.dictionary(pa.int32(), pa.string()), TypeFamily.STRING),
+        (pa.binary(), TypeFamily.BINARY),
+        (pa.binary_view(), TypeFamily.BINARY),
+        (pa.date32(), TypeFamily.DATE),
+        (pa.timestamp("us", tz="America/Toronto"), TypeFamily.TIMESTAMP),
+        (pa.time64("us"), TypeFamily.TIME),
+        (pa.duration("s"), TypeFamily.DURATION),
+        (pa.list_(pa.int64()), TypeFamily.NESTED),
+        (pa.struct([("a", pa.int64())]), TypeFamily.NESTED),
+        (pa.null(), TypeFamily.NULL),
+        (pa.month_day_nano_interval(), TypeFamily.OTHER),
+    ],
+    ids=str,
+)
+def test_family_of_arrow_types(arrow_type: pa.DataType, family: TypeFamily) -> None:
+    assert typecheck.family_of(arrow_type) is family
+
+
+@pytest.mark.parametrize(
+    ("node", "family"),
+    [
+        (ward, TypeFamily.INTEGER),
+        (ir.col("Cancel Date"), TypeFamily.DATE),
+        (ward.is_null(), TypeFamily.BOOLEAN),
+        (ward.is_not_null() & ~active, TypeFamily.BOOLEAN),
+        (ir.row_count(), TypeFamily.INTEGER),
+        (ir.count(ir.col("Licence No.")), TypeFamily.INTEGER),
+        (ir.count_where(active | ward.is_null()), TypeFamily.INTEGER),
+    ],
+    ids=str,
+)
+def test_well_typed_nodes_return_their_family(
+    node: ir.Node, family: TypeFamily
+) -> None:
+    assert typecheck.check(node, SCHEMA) is family
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        ir.count_where(untyped),
+        ir.count_where(~untyped),
+        ir.count_where(untyped & active),
+        ir.count_where(~(active.is_null() | untyped)),
+    ],
+    ids=str,
+)
+def test_untyped_columns_are_accepted_where_booleans_are_required(
+    node: ir.Node,
+) -> None:
+    assert typecheck.check(node, SCHEMA) is TypeFamily.INTEGER
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        (
+            ir.count_where(ir.col("Cancel Date").is_null() & ward),
+            "& expects a boolean, but col('Ward') is int64",
+        ),
+        (ir.count_where(~ward), "~ expects a boolean, but col('Ward') is int64"),
+        (
+            ir.count_where(ward),
+            "count_where expects a boolean, but col('Ward') is int64",
+        ),
+        (
+            ir.count_where(active | ir.col("Licence No.")),
+            "| expects a boolean, but col('Licence No.') is string",
+        ),
+        (ir.count(ir.col("Phone")), "column 'Phone' not found"),
+        (
+            ir.count_where(ir.col("Phone").is_null() & ir.col("Fax").is_null()),
+            "columns 'Phone', 'Fax' not found",
+        ),
+    ],
+    ids=str,
+)
+def test_ill_typed_nodes_raise_with_the_users_expression(
+    node: ir.Node, message: str
+) -> None:
+    with pytest.raises(IRTypeError) as excinfo:
+        typecheck.check(node, SCHEMA)
+
+    assert str(excinfo.value) == message
+
+
+def test_duplicate_column_names_are_ambiguous() -> None:
+    schema = pa.schema([("Licence No.", pa.string()), ("Licence No.", pa.string())])
+
+    with pytest.raises(IRTypeError) as excinfo:
+        typecheck.check(ir.count(ir.col("Licence No.")), schema)
+
+    assert str(excinfo.value) == (
+        "column 'Licence No.' is ambiguous: the dataset has 2 columns with that name"
+    )
+
+
+def test_node_without_a_type_rule_raises() -> None:
+    @dataclasses.dataclass(frozen=True, slots=True)
+    class Unknown(ir.Expr):
+        pass
+
+    with pytest.raises(IRTypeError, match="IR node 'Unknown' has no type rule"):
+        typecheck.check(ir.count_where(Unknown()), SCHEMA)
+
+
+@pytest.mark.parametrize("node_type", CONCRETE_NODES, ids=lambda n: n.__name__)
+def test_every_node_defined_in_the_ir_has_a_type_rule(
+    node_type: type[ir.Node],
+) -> None:
+    assert typecheck.has_rule(node_type)
