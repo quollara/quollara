@@ -41,7 +41,13 @@ def licences_in_batches() -> Dataset:
 
 def empty() -> Dataset:
     return InMemory(
-        pa.table({"a": pa.array([], pa.int64()), "flag": pa.array([], pa.bool_())})
+        pa.table(
+            {
+                "a": pa.array([], pa.int64()),
+                "flag": pa.array([], pa.bool_()),
+                "untyped": pa.nulls(0),
+            }
+        )
     )
 
 
@@ -92,6 +98,28 @@ CASES = [
         id="count_where_string_view",
     ),
     pytest.param(empty, ir.count_where(ir.col("flag")), 0, id="count_where_empty"),
+    pytest.param(
+        licences, ir.count_where(ir.col("Untyped")), 0, id="untyped_predicate"
+    ),
+    pytest.param(licences, ir.count_where(~ir.col("Untyped")), 0, id="not_untyped"),
+    pytest.param(
+        licences,
+        ir.count_where(ir.col("Untyped") | ir.col("Licence No.").is_null()),
+        2,
+        id="untyped_or_true",
+    ),
+    pytest.param(
+        licences,
+        ir.count_where(ir.col("Untyped") & ir.col("Licence No.").is_null()),
+        0,
+        id="untyped_and_true",
+    ),
+    pytest.param(
+        empty,
+        ir.count(~(ir.col("flag").is_null() & ir.col("untyped"))),
+        0,
+        id="empty_not_of_untyped_and",
+    ),
     pytest.param(truth_table, ir.count_where(p), 3, id="boolean_column"),
     pytest.param(truth_table, ir.count_where(p & q), 1, id="and"),
     pytest.param(truth_table, ir.count_where(p | q), 5, id="or"),

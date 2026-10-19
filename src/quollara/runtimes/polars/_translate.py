@@ -2,7 +2,7 @@
 
 Each supported node type registers one translation. Whether the runtime
 supports a node type is derived from these registrations, so the two cannot
-drift apart.
+drift apart. Translation assumes the metric has passed the core type rules.
 """
 
 from __future__ import annotations
@@ -52,19 +52,26 @@ def _(node: ir.IsNull) -> pl.Expr:
     return to_polars(node.operand).is_null()
 
 
+def _boolean(node: ir.Expr) -> pl.Expr:
+    # The core type rules only let boolean or untyped (null) operands reach a
+    # boolean position, so this cast never turns a number into a boolean. It
+    # turns untyped nulls into boolean nulls, which Polars' ~, & and | accept.
+    return to_polars(node).cast(pl.Boolean)
+
+
 @to_polars.register
 def _(node: ir.Not) -> pl.Expr:
-    return ~to_polars(node.operand)
+    return ~_boolean(node.operand)
 
 
 @to_polars.register
 def _(node: ir.And) -> pl.Expr:
-    return to_polars(node.left) & to_polars(node.right)
+    return _boolean(node.left) & _boolean(node.right)
 
 
 @to_polars.register
 def _(node: ir.Or) -> pl.Expr:
-    return to_polars(node.left) | to_polars(node.right)
+    return _boolean(node.left) | _boolean(node.right)
 
 
 @to_polars.register
@@ -80,4 +87,4 @@ def _(node: ir.Count) -> pl.Expr:
 @to_polars.register
 def _(node: ir.CountWhere) -> pl.Expr:
     # Summing booleans counts true values; nulls are skipped, as the IR requires.
-    return to_polars(node.predicate).sum()
+    return _boolean(node.predicate).sum()

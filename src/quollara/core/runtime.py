@@ -78,9 +78,12 @@ class Runtime(Protocol):
     def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan, ideally in a single pass.
 
-        A metric that cannot be computed, for example because its column is
-        missing, is reported in ``ComputeResult.errors`` and does not affect
-        the other metrics.
+        Every metric must first be type-checked against the dataset's Arrow
+        schema with :func:`quollara.core.typecheck.check`. A metric that fails,
+        or that cannot be computed for another reason, is reported in
+        ``ComputeResult.errors`` and does not affect the other metrics. Type
+        errors are reported with the checker's message, so they are identical
+        on every runtime.
 
         Args:
             dataset: The dataset to read.

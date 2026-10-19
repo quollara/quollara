@@ -2,28 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import cast
 
 import polars as pl
+import pyarrow as pa
 
-from quollara.core import ir
+from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset
-from quollara.core.errors import ExecutionError, QuollaraError, SourceError
+from quollara.core.errors import ExecutionError, IRTypeError, QuollaraError, SourceError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.runtimes.polars._translate import can_translate, to_polars
-
-_BOOLEAN_DTYPES = (pl.Boolean, pl.Null)  # an all-null column is a valid predicate
-
-
-class _InvalidMetricError(Exception):
-    """A metric cannot be computed against this dataset."""
 
 
 class PolarsRuntime:
     """Computes metrics in memory with Polars.
 
-    Reads the whole dataset into a Polars DataFrame, validates every metric
-    against its schema, and computes all valid metrics in a single pass.
+    Type-checks every metric against the dataset's schema before any data is
+    loaded, reads the whole dataset into Polars, and computes all valid
+    metrics in a single pass.
     """
 
     @property
@@ -45,10 +42,11 @@ class PolarsRuntime:
     def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan in a single pass.
 
-        Each metric is validated first: its nodes must be supported, its
-        columns must exist, and boolean operands must be boolean. A metric
-        that fails validation is reported in ``ComputeResult.errors`` and the
-        others are still computed.
+        Before any data is loaded, each metric is type-checked against the
+        dataset's Arrow schema with :func:`quollara.core.typecheck.check` and
+        checked for nodes this runtime cannot translate. A metric that fails
+        is reported in ``ComputeResult.errors``, and the others are still
+        computed.
 
         Args:
             dataset: The dataset to read.
@@ -60,17 +58,27 @@ class PolarsRuntime:
         Raises:
             SourceError: If the dataset cannot be read.
             ExecutionError: If Polars cannot load the data or compute the
-                validated metrics.
+                checked metrics.
         """
-        frame = _load(dataset)
-        columns = frame.collect_schema().names()
+        reader = _reading(dataset, dataset.read)
+        metrics, errors = _checked(plan, reader.schema)
+        frame = _load(dataset, _reading(dataset, reader.read_all))
+
         exprs: dict[str, pl.Expr] = {}
-        errors: dict[str, str] = {}
-        for key, metric in plan.metrics.items():
+        for key, metric in metrics.items():
+            expr = to_polars(metric)
             try:
-                exprs[key] = _validated(metric, frame, columns)
-            except _InvalidMetricError as exc:
-                errors[key] = str(exc)
+                frame.select(expr.alias("_")).collect_schema()
+            except pl.exceptions.PolarsError as exc:
+                # The metric passed the core type rules, so this is a bug in
+                # the rules or the translation, not in the user's rule.
+                first_line = str(exc).splitlines()[0]
+                errors[key] = (
+                    "internal error: polars rejected a type-checked metric: "
+                    f"{first_line}"
+                )
+            else:
+                exprs[key] = expr
 
         # Results are read back by position: the row count first, then the
         # metrics in plan order. The aliases only make output names unique,
@@ -86,13 +94,36 @@ class PolarsRuntime:
         return ComputeResult(row_count=row_count, values=values, errors=errors)
 
 
-def _load(dataset: Dataset) -> pl.LazyFrame:
+def _reading[T](dataset: Dataset, read: Callable[[], T]) -> T:
     try:
-        table = dataset.read().read_all()
+        return read()
     except QuollaraError:
         raise
     except Exception as exc:
         raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
+
+
+def _checked(plan: Plan, schema: pa.Schema) -> tuple[dict[str, ir.Agg], dict[str, str]]:
+    metrics: dict[str, ir.Agg] = {}
+    errors: dict[str, str] = {}
+    for key, metric in plan.metrics.items():
+        try:
+            typecheck.check(metric, schema)
+        except IRTypeError as exc:
+            errors[key] = str(exc)
+            continue
+        unsupported = next(
+            (n for n in ir.walk(metric) if not can_translate(type(n))), None
+        )
+        if unsupported is not None:
+            name = type(unsupported).__name__
+            errors[key] = f"polars runtime does not support IR node {name!r}"
+            continue
+        metrics[key] = metric
+    return metrics, errors
+
+
+def _load(dataset: Dataset, table: pa.Table) -> pl.LazyFrame:
     try:
         # Keep the record batches as separate chunks; merging them would copy
         # the whole dataset, which matters for paginated and file sources.
@@ -103,49 +134,3 @@ def _load(dataset: Dataset) -> pl.LazyFrame:
         raise ExecutionError(
             f"polars could not load dataset {dataset.name!r}: {exc}"
         ) from exc
-
-
-def _validated(metric: ir.Agg, frame: pl.LazyFrame, columns: list[str]) -> pl.Expr:
-    nodes = list(ir.walk(metric))
-    unsupported = [n for n in nodes if not can_translate(type(n))]
-    if unsupported:
-        name = type(unsupported[0]).__name__
-        raise _InvalidMetricError(f"polars runtime does not support IR node {name!r}")
-
-    missing = [c for c in ir.referenced_columns(metric) if c not in columns]
-    if missing:
-        names = ", ".join(repr(c) for c in missing)
-        noun = "column" if len(missing) == 1 else "columns"
-        raise _InvalidMetricError(f"{noun} {names} not found")
-
-    # Polars applies ~, & and | bitwise to integers instead of failing, so
-    # boolean operands are checked before anything is computed. Innermost
-    # nodes go first, so the message points at the operand that is wrong.
-    for node in reversed(nodes):
-        for operand in _boolean_operands(node):
-            dtype = _dtype(frame, to_polars(operand))
-            if dtype not in _BOOLEAN_DTYPES:
-                raise _InvalidMetricError(f"expected a boolean expression, got {dtype}")
-
-    expr = to_polars(metric)
-    _dtype(frame, expr)  # surfaces any other error before computing
-    return expr
-
-
-def _boolean_operands(node: ir.Node) -> tuple[ir.Expr, ...]:
-    match node:
-        case ir.Not(operand):
-            return (operand,)
-        case ir.And(left, right) | ir.Or(left, right):
-            return (left, right)
-        case ir.CountWhere(predicate):
-            return (predicate,)
-        case _:
-            return ()
-
-
-def _dtype(frame: pl.LazyFrame, expr: pl.Expr) -> pl.DataType:
-    try:
-        return frame.select(expr.alias("_")).collect_schema()["_"]
-    except pl.exceptions.PolarsError as exc:
-        raise _InvalidMetricError(str(exc).splitlines()[0]) from exc

@@ -53,21 +53,35 @@ def test_row_count_is_reported_for_an_empty_plan(runtime: Runtime) -> None:
     ("bad_metric", "message"),
     [
         pytest.param(
-            ir.count(ir.col("Licence Number")), "'Licence Number'", id="missing_column"
+            ir.count(ir.col("Licence Number")),
+            "column 'Licence Number' not found",
+            id="missing_column",
         ),
         pytest.param(
             ir.count_where(ir.col("Ward").is_null() & ir.col("Phone").is_null()),
-            "'Phone'",
+            "column 'Phone' not found",
             id="missing_column_nested",
         ),
-        pytest.param(ir.count_where(ir.col("Ward")), "boolean", id="integer_predicate"),
-        pytest.param(ir.count_where(~ir.col("Ward")), "boolean", id="not_on_integer"),
+        pytest.param(
+            ir.count_where(ir.col("Ward")),
+            "count_where expects a boolean, but col('Ward') is int64",
+            id="integer_predicate",
+        ),
+        pytest.param(
+            ir.count_where(~ir.col("Ward")),
+            "~ expects a boolean, but col('Ward') is int64",
+            id="not_on_integer",
+        ),
         pytest.param(
             ir.count_where(ir.col("Active") & ir.col("Ward")),
-            "boolean",
+            "& expects a boolean, but col('Ward') is int64",
             id="and_with_integer",
         ),
-        pytest.param(ir.count_where(Unknown()), "Unknown", id="unsupported_node"),
+        pytest.param(
+            ir.count_where(Unknown()),
+            "IR node 'Unknown' has no type rule",
+            id="node_without_type_rule",
+        ),
     ],
 )
 def test_invalid_metric_is_an_error_and_others_still_compute(
@@ -78,8 +92,7 @@ def test_invalid_metric_is_an_error_and_others_still_compute(
     result = runtime.compute(LICENCES, plan)
 
     assert result.values == {"rows": 3}
-    assert set(result.errors) == {"bad"}
-    assert message in result.errors["bad"]
+    assert result.errors == {"bad": message}
 
 
 def test_every_plan_key_is_either_a_value_or_an_error(runtime: Runtime) -> None:
