@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import polars as pl
 
 from quollara.core import ir
@@ -94,7 +96,11 @@ def _load(dataset: Dataset) -> pl.LazyFrame:
     except Exception as exc:
         raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
     try:
-        return pl.DataFrame(table).lazy()
+        # Keep the record batches as separate chunks; merging them would copy
+        # the whole dataset, which matters for paginated and file sources.
+        # from_arrow returns a DataFrame for a table; its type also allows Series.
+        frame = cast(pl.DataFrame, pl.from_arrow(table, rechunk=False))
+        return frame.lazy()
     except pl.exceptions.PolarsError as exc:
         raise ExecutionError(
             f"polars could not load dataset {dataset.name!r}: {exc}"
