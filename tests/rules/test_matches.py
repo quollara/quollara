@@ -1,0 +1,85 @@
+import math
+
+import pytest
+
+from quollara.core import ir
+from quollara.core.rule import Outcome
+from quollara.rules import Matches
+
+PHONE = r"^[0-9]{10}$"
+
+
+def test_metrics_count_values_and_mismatches() -> None:
+    assert Matches("Business Phone", PHONE).metrics() == {
+        "values": ir.count(ir.col("Business Phone")),
+        "invalid": ir.count_where(~ir.col("Business Phone").matches(PHONE)),
+    }
+
+
+def test_failing_rows_are_the_mismatches() -> None:
+    assert Matches("p", PHONE).failing_rows() == ~ir.col("p").matches(PHONE)
+
+
+@pytest.mark.parametrize(
+    ("values", "invalid", "mostly", "passed", "share"),
+    [
+        pytest.param(100, 0, 1.0, True, 1.0, id="all_match"),
+        pytest.param(100, 1, 1.0, False, 0.99, id="one_mismatch"),
+        pytest.param(50, 1, 0.98, True, 0.98, id="exactly_at_mostly"),
+        pytest.param(50, 2, 0.98, False, 0.96, id="one_too_many"),
+    ],
+)
+def test_passes_when_the_matching_share_reaches_mostly(
+    values: int, invalid: int, mostly: float, passed: bool, share: float
+) -> None:
+    outcome = Matches("p", PHONE, mostly=mostly).evaluate(
+        {"values": values, "invalid": invalid}
+    )
+
+    assert outcome == Outcome(
+        passed=passed,
+        observed=share,
+        expected=mostly,
+        failing_count=invalid,
+        message=f"{invalid} of {values} values do not match",
+    )
+
+
+def test_no_non_null_values_passes_vacuously() -> None:
+    outcome = Matches("p", PHONE).evaluate({"values": 0, "invalid": 0})
+
+    assert outcome == Outcome.vacuous_pass("no non-null values to check")
+
+
+@pytest.mark.parametrize(
+    ("rule", "description"),
+    [
+        (Matches("p", "^A"), "p matches '^A'"),
+        (
+            Matches("p", "^A", mostly=0.98),
+            "p matches '^A' in at least 98% of non-null values",
+        ),
+    ],
+)
+def test_describe_states_the_rule(rule: Matches, description: str) -> None:
+    assert rule.describe() == description
+
+
+@pytest.mark.parametrize(
+    ("pattern", "mostly", "message"),
+    [
+        ("(?=A)", 1.0, "which regex engines interpret differently"),
+        ("(", 1.0, "is not valid"),
+        ("^A", 1.5, "mostly must be between 0 and 1"),
+        ("^A", math.nan, "mostly must be between 0 and 1"),
+    ],
+)
+def test_invalid_rules_fail_when_created(
+    pattern: str, mostly: float, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        Matches("p", pattern, mostly=mostly)
+
+
+def test_check_id() -> None:
+    assert Matches("Business Phone", PHONE).check_id == "matches:Business Phone"

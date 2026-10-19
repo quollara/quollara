@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
+from quollara.rules._validity import check_mostly
 
 
 @dataclass(frozen=True)
@@ -35,8 +36,7 @@ class NotNull(Rule):
         Raises:
             ValueError: If ``mostly`` is not between 0 and 1.
         """
-        if not 0 <= self.mostly <= 1:
-            raise ValueError(f"mostly must be between 0 and 1, got {self.mostly}")
+        check_mostly(self.mostly)
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         """Counts all rows, and the rows where the column is null."""
