@@ -4,7 +4,10 @@ Cases are data: a new IR node adds rows to CASES, not new tests.
 """
 
 import itertools
+import math
 from collections.abc import Callable
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pyarrow as pa
@@ -21,6 +24,7 @@ LICENCES = pa.table(
         "Ward": [5, 25, None, None],
         "Untyped": [None, None, None, None],
         "Typed": pa.array([None, None, None, None], type=pa.string()),
+        "Score": [1.5, math.nan, None, 3.0],
     }
 )
 
@@ -48,6 +52,21 @@ def empty() -> Dataset:
                 "untyped": pa.nulls(0),
             }
         )
+    )
+
+
+def categories() -> Dataset:
+    """Dictionary-encoded strings, which Polars loads as Categorical."""
+    values = pa.array(["A", "B", None, "A"]).dictionary_encode()
+    return InMemory(pa.table({"c": values}))
+
+
+def issued() -> Dataset:
+    """Midnight in Toronto on 2026-01-01 is 05:00 UTC."""
+    toronto = ZoneInfo("America/Toronto")
+    stamps = [datetime(2026, 1, 1, tzinfo=toronto), None]
+    return InMemory(
+        pa.table({"t": pa.array(stamps, pa.timestamp("us", tz="America/Toronto"))})
     )
 
 
@@ -119,6 +138,46 @@ CASES = [
         ir.count(~(ir.col("flag").is_null() & ir.col("untyped"))),
         0,
         id="empty_not_of_untyped_and",
+    ),
+    pytest.param(licences, ir.count_where(ir.col("Ward").ge(10)), 1, id="ge"),
+    pytest.param(
+        licences, ir.count_where(ir.col("Ward").eq(5.0)), 1, id="int_eq_float"
+    ),
+    pytest.param(
+        licences,
+        ir.count_where(ir.col("Licence No.").is_in(["B02-4741962", "X"])),
+        1,
+        id="is_in",
+    ),
+    pytest.param(
+        licences, ir.count_where(ir.col("Ward").is_in([])), 0, id="is_in_empty"
+    ),
+    pytest.param(
+        licences, ir.count_where(ir.col("Ward").between(1, 10)), 1, id="between"
+    ),
+    pytest.param(
+        licences, ir.count_where(ir.col("Score").gt(2)), 2, id="nan_is_largest"
+    ),
+    pytest.param(
+        licences,
+        ir.count_where(ir.col("Score").eq(ir.col("Score"))),
+        3,
+        id="nan_equals_nan",
+    ),
+    pytest.param(
+        licences, ir.count_where(ir.col("Untyped").eq("x")), 0, id="untyped_compare"
+    ),
+    pytest.param(
+        categories, ir.count_where(ir.col("c").is_in(["A"])), 2, id="categorical_is_in"
+    ),
+    pytest.param(
+        categories, ir.count_where(ir.col("c").lt("B")), 2, id="categorical_order"
+    ),
+    pytest.param(
+        issued,
+        ir.count_where(ir.col("t").eq(datetime(2026, 1, 1, 5, tzinfo=UTC))),
+        1,
+        id="same_instant_other_zone",
     ),
     pytest.param(truth_table, ir.count_where(p), 3, id="boolean_column"),
     pytest.param(truth_table, ir.count_where(p & q), 1, id="and"),

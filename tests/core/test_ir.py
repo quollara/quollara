@@ -1,5 +1,8 @@
 import dataclasses
+import datetime
+import decimal
 import itertools
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -147,6 +150,9 @@ def test_row_count_references_no_columns() -> None:
 a, b, c = ir.col("a"), ir.col("b"), ir.col("c")
 BUILDERS = {
     "col": ir.col,
+    "lit": ir.lit,
+    "datetime": datetime,
+    "Decimal": decimal.Decimal,
     "row_count": ir.row_count,
     "count": ir.count,
     "count_where": ir.count_where,
@@ -168,6 +174,27 @@ BUILDERS = {
         ((~a).is_null(), "(~col('a')).is_null()"),
         ((~a).is_not_null(), "(~col('a')).is_not_null()"),
         ((a | b).is_null(), "(col('a') | col('b')).is_null()"),
+        (a.eq(1), "col('a').eq(1)"),
+        (a.ne(1.5), "col('a').ne(1.5)"),
+        (a.lt("x"), "col('a').lt('x')"),
+        (a.le(True), "col('a').le(True)"),
+        (a.gt(decimal.Decimal("1.50")), "col('a').gt(Decimal('1.50'))"),
+        (
+            a.ge(datetime.date(2026, 10, 19)),
+            "col('a').ge(datetime.date(2026, 10, 19))",
+        ),
+        (
+            a.eq(datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)),
+            "col('a').eq(datetime.datetime(2026, 1, 1, 0, 0, "
+            "tzinfo=datetime.timezone.utc))",
+        ),
+        (a.lt(float("inf")), "col('a').lt(float('inf'))"),
+        (a.eq(b), "col('a').eq(col('b'))"),
+        (ir.lit(5).eq(a), "lit(5).eq(col('a'))"),
+        ((~a).eq(True), "(~col('a')).eq(True)"),
+        (a.is_in(["A", "B"]), "col('a').is_in(['A', 'B'])"),
+        (a.is_in([]), "col('a').is_in([])"),
+        (a.between(1, 25), "col('a').between(1, 25)"),
         (ir.row_count(), "row_count()"),
         (ir.count(a), "count(col('a'))"),
         (
@@ -186,3 +213,63 @@ def test_str_renders_builder_code_that_rebuilds_the_node(
 
 def test_repr_keeps_the_dataclass_form() -> None:
     assert repr(a.is_null()) == "IsNull(operand=Col(name='a'))"
+
+
+@pytest.mark.parametrize("op", list(ir.CompareOp))
+def test_comparison_methods_build_compare_nodes(op: ir.CompareOp) -> None:
+    built = getattr(ir.col("Ward"), op.value)(5)
+
+    assert built == ir.Compare(op, ir.col("Ward"), ir.Lit(5))
+
+
+def test_comparing_with_an_aggregation_raises_type_error() -> None:
+    with pytest.raises(TypeError, match="cannot compare a row expression"):
+        ir.col("Ward").eq(ir.row_count())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("value", "error", "message"),
+    [
+        (None, ValueError, "use is_null"),
+        (math.nan, ValueError, "cannot be NaN"),
+        (decimal.Decimal("NaN"), ValueError, "must be finite"),
+        (decimal.Decimal("Infinity"), ValueError, "must be finite"),
+        ([1, 2], TypeError, "unsupported literal type list"),
+        (object(), TypeError, "unsupported literal type object"),
+    ],
+)
+def test_invalid_literals_are_rejected(
+    value: object, error: type[Exception], message: str
+) -> None:
+    with pytest.raises(error, match=message):
+        ir.lit(value)  # type: ignore[arg-type]
+
+
+def test_literals_of_different_types_are_never_equal() -> None:
+    literals: list[ir.Lit] = [ir.lit(1), ir.lit(True), ir.lit(1.0), ir.lit("1")]
+
+    for left, right in itertools.combinations(literals, 2):
+        assert left != right
+    assert ir.lit(1) == ir.lit(1)
+    assert hash(ir.lit(1)) == hash(ir.lit(1))
+    assert len({ir.lit(1), ir.lit(True)}) == 2
+
+
+def test_is_in_rejects_a_single_string_and_null_values() -> None:
+    with pytest.raises(TypeError, match="not a string"):
+        ir.col("Category").is_in("AB")
+    with pytest.raises(ValueError, match="use is_null"):
+        ir.col("Category").is_in(["A", None])  # type: ignore[list-item]
+
+
+def test_between_rejects_reversed_bounds() -> None:
+    with pytest.raises(
+        ValueError, match="between bounds are reversed: 25 is greater than 1"
+    ):
+        ir.col("Ward").between(25, 1)
+
+
+def test_between_leaves_incomparable_bounds_to_the_type_rules() -> None:
+    assert ir.col("Ward").between(1, "z") == ir.Between(
+        ir.col("Ward"), ir.Lit(1), ir.Lit("z")
+    )

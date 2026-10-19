@@ -1,5 +1,11 @@
 """Properties every runtime must satisfy on generated tables and metrics."""
 
+import datetime
+import decimal
+import math
+import zoneinfo
+from typing import Any
+
 import pyarrow as pa
 import pytest
 from hypothesis import given
@@ -15,10 +21,23 @@ from .strategies import aggregations, ill_typed_aggregations, tables
 
 BUILDERS = {
     "col": ir.col,
+    "lit": ir.lit,
     "row_count": ir.row_count,
     "count": ir.count,
     "count_where": ir.count_where,
+    "datetime": datetime,
+    "zoneinfo": zoneinfo,
+    "Decimal": decimal.Decimal,
 }
+
+
+def same(actual: Any, expected: Any) -> bool:
+    """Equality that treats NaN as equal to NaN and floats as approximate."""
+    if isinstance(actual, float) and isinstance(expected, float):
+        if math.isnan(actual) or math.isnan(expected):
+            return math.isnan(actual) and math.isnan(expected)
+        return math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-9)
+    return bool(actual == expected) and type(actual) is type(expected)
 
 
 @given(table=tables(), metrics=st.lists(aggregations, min_size=1, max_size=4))
@@ -31,7 +50,10 @@ def test_runtime_matches_the_reference(
     result = runtime.compute(InMemory(table), plan)
 
     assert result.errors == {}
-    assert result.values == {key: aggregate(m, rows) for key, m in plan.metrics.items()}
+    expected = {key: aggregate(m, rows) for key, m in plan.metrics.items()}
+    assert result.values.keys() == expected.keys()
+    for key, value in expected.items():
+        assert same(result.values[key], value), (str(plan.metrics[key]), value)
     assert result.row_count == len(rows)
 
 

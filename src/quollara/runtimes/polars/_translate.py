@@ -7,6 +7,8 @@ drift apart. Translation assumes the metric has passed the core type rules.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import singledispatch
 
 import polars as pl
@@ -72,6 +74,49 @@ def _(node: ir.And) -> pl.Expr:
 @to_polars.register
 def _(node: ir.Or) -> pl.Expr:
     return _boolean(node.left) | _boolean(node.right)
+
+
+@to_polars.register
+def _(node: ir.Lit) -> pl.Expr:
+    value = node.value
+    if isinstance(value, datetime) and value.utcoffset() is not None:
+        # Columns with a time zone are converted to UTC when loaded.
+        value = value.astimezone(UTC)
+    return pl.lit(value)
+
+
+# Polars' comparisons return null for null operands and order NaN as the
+# largest number, as the IR specifies.
+_COMPARISONS: dict[ir.CompareOp, Callable[[pl.Expr, pl.Expr], pl.Expr]] = {
+    ir.CompareOp.EQ: pl.Expr.eq,
+    ir.CompareOp.NE: pl.Expr.ne,
+    ir.CompareOp.LT: pl.Expr.lt,
+    ir.CompareOp.LE: pl.Expr.le,
+    ir.CompareOp.GT: pl.Expr.gt,
+    ir.CompareOp.GE: pl.Expr.ge,
+}
+
+
+@to_polars.register
+def _(node: ir.Compare) -> pl.Expr:
+    return _COMPARISONS[node.op](to_polars(node.left), to_polars(node.right))
+
+
+@to_polars.register
+def _(node: ir.IsIn) -> pl.Expr:
+    operand = to_polars(node.operand)
+    if not node.values:
+        return pl.when(operand.is_null()).then(None).otherwise(pl.lit(False))
+    # An OR of equality comparisons rather than Polars' is_in, which requires
+    # the values to match the column's type exactly (an integer column
+    # checked against [1.0, 3] fails). any_horizontal uses Kleene logic.
+    return pl.any_horizontal([operand.eq(to_polars(value)) for value in node.values])
+
+
+@to_polars.register
+def _(node: ir.Between) -> pl.Expr:
+    low, high = to_polars(node.low), to_polars(node.high)
+    return to_polars(node.operand).is_between(low, high, closed="both")
 
 
 @to_polars.register

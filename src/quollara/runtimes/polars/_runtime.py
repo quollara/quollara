@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import cast
 
 import polars as pl
+import polars.selectors as cs
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
@@ -129,7 +130,12 @@ def _load(dataset: Dataset, table: pa.Table) -> pl.LazyFrame:
         # the whole dataset, which matters for paginated and file sources.
         # from_arrow returns a DataFrame for a table; its type also allows Series.
         frame = cast(pl.DataFrame, pl.from_arrow(table, rechunk=False))
-        return frame.lazy()
+        # Polars refuses to compare timestamps in different time zones, even
+        # though they are instants. Converting every zoned column to UTC, and
+        # zoned literals likewise, keeps comparisons and results correct.
+        return frame.lazy().with_columns(
+            cs.datetime(time_zone="*").dt.convert_time_zone("UTC")
+        )
     except pl.exceptions.PolarsError as exc:
         raise ExecutionError(
             f"polars could not load dataset {dataset.name!r}: {exc}"

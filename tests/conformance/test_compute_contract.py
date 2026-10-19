@@ -78,6 +78,11 @@ def test_row_count_is_reported_for_an_empty_plan(runtime: Runtime) -> None:
             id="and_with_integer",
         ),
         pytest.param(
+            ir.count_where(ir.col("Ward").ge("1")),
+            "ge cannot compare col('Ward') (int64) with '1' (string)",
+            id="incomparable",
+        ),
+        pytest.param(
             ir.count_where(Unknown()),
             "IR node 'Unknown' has no type rule",
             id="node_without_type_rule",

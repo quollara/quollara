@@ -21,14 +21,27 @@ and SQL engines share:
 - ``false & null`` is false, and ``true | null`` is true.
 - :class:`CountWhere` counts only rows where the predicate is true; a null
   predicate is not counted.
+
+Numbers are compared in a total order: NaN equals NaN and is greater than
+every other number, as in Polars comparisons, Postgres, Spark, and DuckDB.
 """
 
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from enum import StrEnum
 from typing import NoReturn
+
+type LiteralValue = (
+    bool | int | float | Decimal | str | date | datetime | time | timedelta
+)
+"""Python values that can appear as literals in expressions."""
+
+_LITERAL_TYPES = (bool, int, float, Decimal, str, date, time, timedelta)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +90,54 @@ class Expr(Node):
     def is_not_null(self) -> Not:
         """Returns an expression that is true where this expression is not null."""
         return Not(IsNull(self))
+
+    def eq(self, other: Expr | LiteralValue) -> Compare:
+        """Returns an expression that is true where this equals ``other``."""
+        return Compare(CompareOp.EQ, self, _as_expr(other))
+
+    def ne(self, other: Expr | LiteralValue) -> Compare:
+        """Returns an expression that is true where this differs from ``other``."""
+        return Compare(CompareOp.NE, self, _as_expr(other))
+
+    def lt(self, other: Expr | LiteralValue) -> Compare:
+        """Returns an expression that is true where this is less than ``other``."""
+        return Compare(CompareOp.LT, self, _as_expr(other))
+
+    def le(self, other: Expr | LiteralValue) -> Compare:
+        """Returns an expression that is true where this is at most ``other``."""
+        return Compare(CompareOp.LE, self, _as_expr(other))
+
+    def gt(self, other: Expr | LiteralValue) -> Compare:
+        """Returns an expression that is true where this is greater than ``other``."""
+        return Compare(CompareOp.GT, self, _as_expr(other))
+
+    def ge(self, other: Expr | LiteralValue) -> Compare:
+        """Returns an expression that is true where this is at least ``other``."""
+        return Compare(CompareOp.GE, self, _as_expr(other))
+
+    def is_in(self, values: Iterable[LiteralValue]) -> IsIn:
+        """Returns an expression that is true where this equals one of ``values``.
+
+        Args:
+            values: The allowed values. They cannot be None; use
+                :meth:`is_null` to test for nulls.
+
+        Raises:
+            TypeError: If ``values`` is a single string rather than a
+                collection, or contains an unsupported type.
+            ValueError: If ``values`` contains None or NaN.
+        """
+        if isinstance(values, str | bytes):
+            raise TypeError("is_in expects a collection of values, not a string")
+        return IsIn(self, tuple(Lit(value) for value in values))
+
+    def between(self, low: LiteralValue, high: LiteralValue) -> Between:
+        """Returns an expression that is true where ``low <= self <= high``.
+
+        Raises:
+            ValueError: If ``low`` is greater than ``high``.
+        """
+        return Between(self, Lit(low), Lit(high))
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +231,141 @@ class Or(Expr):
         return f"{_operand(self.left)} | {_operand(self.right)}"
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class Lit(Expr):
+    """A literal value.
+
+    Two literals are equal only if their values have the same type, so
+    ``lit(1)`` and ``lit(True)`` stay distinct even though ``1 == True`` in
+    Python.
+
+    Attributes:
+        value: A bool, int, float, Decimal, str, date, datetime, time, or
+            timedelta. None and NaN are not allowed.
+    """
+
+    value: LiteralValue
+
+    def __post_init__(self) -> None:
+        """Validates the value.
+
+        Raises:
+            TypeError: If the value's type is not supported.
+            ValueError: If the value is None, NaN, or a non-finite Decimal.
+        """
+        value = self.value
+        if value is None:
+            raise ValueError(
+                "a literal cannot be None; use is_null() to test for nulls"
+            )
+        if not isinstance(value, _LITERAL_TYPES):
+            raise TypeError(f"unsupported literal type {type(value).__name__}")
+        if isinstance(value, float) and value != value:
+            raise ValueError("a literal cannot be NaN")
+        if isinstance(value, Decimal) and not value.is_finite():
+            raise ValueError("a Decimal literal must be finite")
+
+    def __eq__(self, other: object) -> bool:
+        """Compares by value and by the value's type."""
+        if not isinstance(other, Lit):
+            return NotImplemented
+        return type(self.value) is type(other.value) and self.value == other.value
+
+    def __hash__(self) -> int:
+        """Hashes consistently with :meth:`__eq__`."""
+        return hash((type(self.value), self.value))
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"lit({_literal(self.value)})"
+
+
+class CompareOp(StrEnum):
+    """A comparison operator, named after its builder method."""
+
+    EQ = "eq"
+    NE = "ne"
+    LT = "lt"
+    LE = "le"
+    GT = "gt"
+    GE = "ge"
+
+
+@dataclass(frozen=True, slots=True)
+class Compare(Expr):
+    """Compares two expressions; null if either operand is null.
+
+    Attributes:
+        op: The comparison operator.
+        left: The left operand.
+        right: The right operand.
+    """
+
+    op: CompareOp
+    left: Expr
+    right: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.left)}.{self.op}({_argument(self.right)})"
+
+
+@dataclass(frozen=True, slots=True)
+class IsIn(Expr):
+    """True where the operand equals one of the values; null where it is null.
+
+    Attributes:
+        operand: The expression to test.
+        values: The allowed values. May be empty.
+    """
+
+    operand: Expr
+    values: tuple[Lit, ...]
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        values = ", ".join(_argument(value) for value in self.values)
+        return f"{_receiver(self.operand)}.is_in([{values}])"
+
+
+@dataclass(frozen=True, slots=True)
+class Between(Expr):
+    """True where ``low <= operand <= high``; null where the operand is null.
+
+    Attributes:
+        operand: The expression to test.
+        low: The inclusive lower bound.
+        high: The inclusive upper bound.
+    """
+
+    operand: Expr
+    low: Lit
+    high: Lit
+
+    def __post_init__(self) -> None:
+        """Rejects reversed bounds.
+
+        Bounds that Python cannot compare are left to the type rules.
+
+        Raises:
+            ValueError: If ``low`` is greater than ``high``.
+        """
+        try:
+            reversed_bounds = self.low.value > self.high.value  # type: ignore[operator]
+        except TypeError:
+            return
+        if reversed_bounds:
+            low, high = _argument(self.low), _argument(self.high)
+            raise ValueError(
+                f"between bounds are reversed: {low} is greater than {high}"
+            )
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        low, high = _argument(self.low), _argument(self.high)
+        return f"{_receiver(self.operand)}.between({low}, {high})"
+
+
 @dataclass(frozen=True, slots=True)
 class Agg(Node):
     """Base class of aggregations, which reduce a dataset to one value."""
@@ -224,6 +420,35 @@ def _operand(node: Node) -> str:
 def _receiver(node: Node) -> str:
     """Renders a node that a method is called on, parenthesizing operators."""
     return f"({node})" if isinstance(node, (And, Or, Not)) else str(node)
+
+
+def _argument(node: Node) -> str:
+    """Renders a method argument; literals appear as plain Python values."""
+    return _literal(node.value) if isinstance(node, Lit) else str(node)
+
+
+def _literal(value: LiteralValue) -> str:
+    if isinstance(value, float) and value in (float("inf"), float("-inf")):
+        return f"float({str(value)!r})"
+    return repr(value)
+
+
+def _as_expr(value: Expr | LiteralValue) -> Expr:
+    if isinstance(value, Expr):
+        return value
+    if isinstance(value, Node):
+        raise TypeError(f"cannot compare a row expression with {value}")
+    return Lit(value)
+
+
+def lit(value: LiteralValue) -> Lit:
+    """Returns a literal. Builder methods wrap plain values automatically.
+
+    Raises:
+        TypeError: If the value's type is not supported.
+        ValueError: If the value is None, NaN, or a non-finite Decimal.
+    """
+    return Lit(value)
 
 
 def col(name: str) -> Col:

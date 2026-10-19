@@ -14,7 +14,9 @@ missing values of the required type.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from functools import singledispatch
 
@@ -75,7 +77,18 @@ _FAMILIES: list[tuple[Callable[[pa.DataType], bool], TypeFamily]] = [
     (pa.types.is_nested, TypeFamily.NESTED),
 ]
 
-_BOOLEAN_OR_NULL = (TypeFamily.BOOLEAN, TypeFamily.NULL)
+_NUMERIC = frozenset({TypeFamily.INTEGER, TypeFamily.FLOATING, TypeFamily.DECIMAL})
+# Families whose values compare only with values of the same family.
+_SELF_COMPARABLE = frozenset(
+    {
+        TypeFamily.BOOLEAN,
+        TypeFamily.STRING,
+        TypeFamily.DATE,
+        TypeFamily.TIMESTAMP,
+        TypeFamily.TIME,
+        TypeFamily.DURATION,
+    }
+)
 
 
 def family_of(arrow_type: pa.DataType) -> TypeFamily:
@@ -95,6 +108,30 @@ def family_of(arrow_type: pa.DataType) -> TypeFamily:
         (family for matches, family in _FAMILIES if matches(arrow_type)),
         TypeFamily.OTHER,
     )
+
+
+def literal_family(value: ir.LiteralValue) -> TypeFamily:
+    """Returns the family of a literal's Python value."""
+    match value:
+        case bool():
+            return TypeFamily.BOOLEAN
+        case int():
+            return TypeFamily.INTEGER
+        case float():
+            return TypeFamily.FLOATING
+        case Decimal():
+            return TypeFamily.DECIMAL
+        case str():
+            return TypeFamily.STRING
+        case datetime():
+            return TypeFamily.TIMESTAMP
+        case date():
+            return TypeFamily.DATE
+        case time():
+            return TypeFamily.TIME
+        case timedelta():
+            return TypeFamily.DURATION
+    raise TypeError(f"unsupported literal type {type(value).__name__}")
 
 
 def check(node: ir.Node, schema: pa.Schema) -> TypeFamily:
@@ -141,6 +178,11 @@ def _(node: ir.Col, schema: pa.Schema) -> TypeFamily:
 
 
 @_infer.register
+def _(node: ir.Lit, schema: pa.Schema) -> TypeFamily:
+    return literal_family(node.value)
+
+
+@_infer.register
 def _(node: ir.IsNull, schema: pa.Schema) -> TypeFamily:
     _infer(node.operand, schema)
     return TypeFamily.BOOLEAN
@@ -167,6 +209,27 @@ def _(node: ir.Or, schema: pa.Schema) -> TypeFamily:
 
 
 @_infer.register
+def _(node: ir.Compare, schema: pa.Schema) -> TypeFamily:
+    _expect_comparable(node.left, node.right, str(node.op), schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.IsIn, schema: pa.Schema) -> TypeFamily:
+    _infer(node.operand, schema)
+    for value in node.values:
+        _expect_comparable(node.operand, value, "is_in", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.Between, schema: pa.Schema) -> TypeFamily:
+    _expect_comparable(node.operand, node.low, "between", schema)
+    _expect_comparable(node.operand, node.high, "between", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
 def _(node: ir.RowCount, schema: pa.Schema) -> TypeFamily:
     return TypeFamily.INTEGER
 
@@ -184,10 +247,65 @@ def _(node: ir.CountWhere, schema: pa.Schema) -> TypeFamily:
 
 
 def _expect_boolean(operand: ir.Expr, operator: str, schema: pa.Schema) -> None:
+    _expect(operand, {TypeFamily.BOOLEAN}, "a boolean", operator, schema)
+
+
+def _expect(
+    operand: ir.Expr,
+    families: Collection[TypeFamily],
+    expected: str,
+    operator: str,
+    schema: pa.Schema,
+) -> TypeFamily:
+    """Checks an operand's family; untyped (null) operands always pass."""
     family = _infer(operand, schema)
-    if family in _BOOLEAN_OR_NULL:
+    if family in families or family is TypeFamily.NULL:
+        return family
+    actual = _type_of(operand, family, schema)
+    raise IRTypeError(f"{operator} expects {expected}, but {operand} is {actual}")
+
+
+def _expect_comparable(
+    left: ir.Expr, right: ir.Expr, operator: str, schema: pa.Schema
+) -> None:
+    a, b = _infer(left, schema), _infer(right, schema)
+    if TypeFamily.NULL in (a, b) or (a in _NUMERIC and b in _NUMERIC):
         return
+    described = (
+        f"{_shown(left)} ({_type_of(left, a, schema)}) with "
+        f"{_shown(right)} ({_type_of(right, b, schema)})"
+    )
+    if a is not b or a not in _SELF_COMPARABLE:
+        raise IRTypeError(f"{operator} cannot compare {described}")
+    if a is TypeFamily.TIMESTAMP and _has_time_zone(left, schema) != _has_time_zone(
+        right, schema
+    ):
+        raise IRTypeError(
+            f"{operator} cannot compare {described}: only one of them has a time zone"
+        )
+
+
+def _shown(operand: ir.Expr) -> str:
+    """Renders an operand as the user wrote it; literals as plain values."""
+    return repr(operand.value) if isinstance(operand, ir.Lit) else str(operand)
+
+
+def _type_of(operand: ir.Expr, family: TypeFamily, schema: pa.Schema) -> str:
+    """Names an operand's type: a column's Arrow type, otherwise its family."""
     if isinstance(operand, ir.Col):
-        actual = schema.field(operand.name).type
-        raise IRTypeError(f"{operator} expects a boolean, but {operand} is {actual}")
-    raise IRTypeError(f"{operator} expects a boolean, but {operand} is {family}")
+        return str(schema.field(operand.name).type)
+    if family is TypeFamily.TIMESTAMP and isinstance(operand, ir.Lit):
+        aware = _has_time_zone(operand, schema)
+        return (
+            "timestamp with a time zone" if aware else "timestamp without a time zone"
+        )
+    return str(family)
+
+
+def _has_time_zone(operand: ir.Expr, schema: pa.Schema) -> bool | None:
+    """Whether a timestamp operand has a time zone; None if unknown."""
+    if isinstance(operand, ir.Col):
+        return schema.field(operand.name).type.tz is not None
+    if isinstance(operand, ir.Lit) and isinstance(operand.value, datetime):
+        return operand.value.utcoffset() is not None
+    return None

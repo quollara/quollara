@@ -1,6 +1,13 @@
-"""Hypothesis strategies for generated tables and IR metrics."""
+"""Hypothesis strategies for generated tables and IR metrics.
 
+Values are drawn from small pools so that equal values, duplicates, and
+nulls are common, which is where engines tend to disagree.
+"""
+
+import math
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 from hypothesis import strategies as st
@@ -8,22 +15,55 @@ from hypothesis import strategies as st
 from quollara.core import ir
 
 DICTIONARY = pa.dictionary(pa.int32(), pa.string())
+TORONTO = ZoneInfo("America/Toronto")
+
+_finite_floats = st.sampled_from([0.0, -0.0, 1.0, 1.5]) | st.floats(-1e6, 1e6)
+_decimals = st.decimals(min_value=-5, max_value=5, places=2)
+_strings = st.sampled_from(["A", "B", "é"]) | st.text(max_size=2)
+_dates = st.dates(min_value=date(2020, 1, 1), max_value=date(2020, 1, 5))
+_times = st.sampled_from([time(0), time(12), time(23, 59)]) | st.times()
+_durations = st.sampled_from([timedelta(0), timedelta(days=1), timedelta(hours=-5)])
+_naive_datetimes = st.datetimes(
+    min_value=datetime(2020, 1, 1), max_value=datetime(2020, 1, 3)
+)
+_aware_datetimes = st.datetimes(
+    min_value=datetime(2020, 1, 1),
+    max_value=datetime(2020, 1, 3),
+    timezones=st.sampled_from([TORONTO, UTC]),
+    allow_imaginary=False,
+)
 
 # One column per type family, with every string encoding and an untyped column.
-COLUMNS: dict[str, tuple[pa.DataType, st.SearchStrategy[object]]] = {
+COLUMNS: dict[str, tuple[pa.DataType, st.SearchStrategy[Any]]] = {
     "bool": (pa.bool_(), st.booleans()),
     "int": (pa.int64(), st.integers(-3, 3)),
-    "float": (pa.float64(), st.floats(allow_infinity=False)),  # NaN is a value
-    "str": (pa.string(), st.text(max_size=2)),
-    "large_str": (pa.large_string(), st.text(max_size=2)),
-    "str_view": (pa.string_view(), st.text(max_size=2)),
+    "float": (pa.float64(), _finite_floats | st.just(math.nan)),  # NaN is a value
+    "decimal": (pa.decimal128(5, 2), _decimals),
+    "str": (pa.string(), _strings),
+    "large_str": (pa.large_string(), _strings),
+    "str_view": (pa.string_view(), _strings),
     "dict_str": (DICTIONARY, st.sampled_from(["A", "B"])),
-    "date": (pa.date32(), st.dates()),
+    "date": (pa.date32(), _dates),
+    "time": (pa.time64("us"), _times),
+    "duration": (pa.duration("us"), _durations),
+    "ts_tz": (pa.timestamp("us", tz="America/Toronto"), _aware_datetimes),
+    "ts": (pa.timestamp("us"), _naive_datetimes),
     "untyped": (pa.null(), st.nothing()),
 }
 BOOLEAN_COLUMNS = ["bool", "untyped"]
-NON_BOOLEAN_COLUMNS = [
-    name for name in COLUMNS if name not in BOOLEAN_COLUMNS and name != "untyped"
+NON_BOOLEAN_COLUMNS = [name for name in COLUMNS if name not in BOOLEAN_COLUMNS]
+
+# Groups of columns whose values compare with each other, with literals that
+# compare with them. Untyped columns compare with every group.
+GROUPS: list[tuple[list[str], st.SearchStrategy[Any]]] = [
+    (["int", "float", "decimal"], st.integers(-3, 3) | _finite_floats | _decimals),
+    (["str", "large_str", "str_view", "dict_str"], _strings),
+    (["bool"], st.booleans()),
+    (["date"], _dates),
+    (["time"], _times),
+    (["duration"], _durations),
+    (["ts_tz"], _aware_datetimes),
+    (["ts"], _naive_datetimes),
 ]
 
 
@@ -45,9 +85,32 @@ def tables(draw: st.DrawFn) -> pa.Table:
     )
 
 
+@st.composite
+def comparisons(draw: st.DrawFn) -> ir.Expr:
+    """A comparison between comparable columns, or a column and a literal."""
+    columns, literals = draw(st.sampled_from(GROUPS))
+    candidates = [*columns, "untyped"]
+    left = ir.col(draw(st.sampled_from(candidates)))
+    right = draw(st.sampled_from(candidates).map(ir.col) | literals.map(ir.lit))
+    return ir.Compare(draw(st.sampled_from(list(ir.CompareOp))), left, right)
+
+
+@st.composite
+def memberships(draw: st.DrawFn) -> ir.Expr:
+    """An is_in over a literal set, or a between over literal bounds."""
+    columns, literals = draw(st.sampled_from(GROUPS))
+    operand = ir.col(draw(st.sampled_from([*columns, "untyped"])))
+    if draw(st.booleans()):
+        return operand.is_in(draw(st.lists(literals, max_size=3)))
+    low, high = sorted(draw(st.lists(literals, min_size=2, max_size=2)))
+    return operand.between(low, high)
+
+
 _leaves = st.one_of(
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.col(name).is_null()),
     st.sampled_from(BOOLEAN_COLUMNS).map(ir.col),
+    comparisons(),
+    memberships(),
 )
 predicates: st.SearchStrategy[ir.Expr] = st.recursive(
     _leaves,
@@ -71,9 +134,21 @@ aggregations: st.SearchStrategy[ir.Agg] = st.one_of(
 
 
 @st.composite
+def incomparable(draw: st.DrawFn) -> ir.Expr:
+    """A comparison between two groups whose values do not compare."""
+    first, second = draw(
+        st.lists(st.sampled_from(GROUPS), min_size=2, max_size=2, unique_by=id)
+    )
+    left = ir.col(draw(st.sampled_from(first[0])))
+    right = draw(st.sampled_from(second[0]).map(ir.col) | second[1].map(ir.lit))
+    return ir.Compare(draw(st.sampled_from(list(ir.CompareOp))), left, right)
+
+
+@st.composite
 def ill_typed_aggregations(draw: st.DrawFn) -> ir.Agg:
-    """Aggregations with a non-boolean column in a boolean position."""
-    bad = ir.col(draw(st.sampled_from(NON_BOOLEAN_COLUMNS)))
+    """Aggregations containing one ill-typed expression."""
+    column = ir.col(draw(st.sampled_from(NON_BOOLEAN_COLUMNS)))
+    bad = draw(st.sampled_from([column, ~column]) | incomparable())
     other = draw(predicates)
-    predicate = draw(st.sampled_from([bad, ~bad, bad & other, other | bad]))
+    predicate = draw(st.sampled_from([bad, bad & other, other | bad]))
     return ir.count_where(predicate)

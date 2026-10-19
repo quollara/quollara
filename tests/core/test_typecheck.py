@@ -1,4 +1,6 @@
 import dataclasses
+import datetime
+import decimal
 import inspect
 
 import pyarrow as pa
@@ -14,6 +16,10 @@ FIELDS: list[tuple[str, pa.DataType]] = [
     ("Active", pa.bool_()),
     ("Cancel Date", pa.date32()),
     ("Untyped", pa.null()),
+    ("Score", pa.float64()),
+    ("Fee", pa.decimal128(7, 2)),
+    ("Issued", pa.timestamp("us", tz="America/Toronto")),
+    ("Created", pa.timestamp("us")),
 ]
 SCHEMA = pa.schema(FIELDS)
 ward, active, untyped = ir.col("Ward"), ir.col("Active"), ir.col("Untyped")
@@ -148,3 +154,90 @@ def test_every_node_defined_in_the_ir_has_a_type_rule(
     node_type: type[ir.Node],
 ) -> None:
     assert typecheck.has_rule(node_type)
+
+
+UTC_NOON = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+NAIVE_NOON = datetime.datetime(2026, 1, 1, 12)
+
+
+@pytest.mark.parametrize(
+    ("value", "family"),
+    [
+        (True, TypeFamily.BOOLEAN),
+        (1, TypeFamily.INTEGER),
+        (1.5, TypeFamily.FLOATING),
+        (decimal.Decimal("1.50"), TypeFamily.DECIMAL),
+        ("A", TypeFamily.STRING),
+        (datetime.date(2026, 1, 1), TypeFamily.DATE),
+        (NAIVE_NOON, TypeFamily.TIMESTAMP),
+        (datetime.time(12), TypeFamily.TIME),
+        (datetime.timedelta(days=1), TypeFamily.DURATION),
+    ],
+    ids=repr,
+)
+def test_literal_families(value: object, family: TypeFamily) -> None:
+    assert typecheck.literal_family(value) is family  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        ward.ge(1),
+        ward.ge(1.5),
+        ward.eq(ir.col("Score")),
+        ir.col("Fee").lt(10),
+        ir.col("Score").gt(decimal.Decimal("2.5")),
+        ir.col("Licence No.").lt("B"),
+        active.eq(False),
+        ir.col("Cancel Date").ge(datetime.date(2026, 1, 1)),
+        ir.col("Issued").gt(UTC_NOON),
+        ir.col("Created").gt(NAIVE_NOON),
+        untyped.eq("anything"),
+        ward.is_in([1, 2.5, decimal.Decimal("3")]),
+        ward.is_in([]),
+        ir.col("Licence No.").between("A", "C"),
+    ],
+    ids=str,
+)
+def test_comparable_operands_are_accepted(node: ir.Expr) -> None:
+    assert typecheck.check(node, SCHEMA) is TypeFamily.BOOLEAN
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        (ward.ge("1"), "ge cannot compare col('Ward') (int64) with '1' (string)"),
+        (ward.eq(True), "eq cannot compare col('Ward') (int64) with True (boolean)"),
+        (
+            ward.eq(ir.col("Licence No.")),
+            "eq cannot compare col('Ward') (int64) with col('Licence No.') (string)",
+        ),
+        (
+            ir.col("Licence No.").is_in(["A", 5]),
+            "is_in cannot compare col('Licence No.') (string) with 5 (integer)",
+        ),
+        (
+            ward.between("a", "z"),
+            "between cannot compare col('Ward') (int64) with 'a' (string)",
+        ),
+        (
+            ir.col("Issued").gt(NAIVE_NOON),
+            "gt cannot compare col('Issued') (timestamp[us, tz=America/Toronto]) with "
+            "datetime.datetime(2026, 1, 1, 12, 0) (timestamp without a time zone): "
+            "only one of them has a time zone",
+        ),
+        (
+            ir.col("Cancel Date").eq(NAIVE_NOON),
+            "eq cannot compare col('Cancel Date') (date32[day]) with "
+            "datetime.datetime(2026, 1, 1, 12, 0) (timestamp without a time zone)",
+        ),
+    ],
+    ids=str,
+)
+def test_incomparable_operands_raise_with_both_types(
+    node: ir.Expr, message: str
+) -> None:
+    with pytest.raises(IRTypeError) as excinfo:
+        typecheck.check(node, SCHEMA)
+
+    assert str(excinfo.value) == message
