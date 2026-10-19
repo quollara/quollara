@@ -15,7 +15,6 @@ def test_public_names() -> None:
         "SuiteDefinitionError",
         "__version__",
         "export",
-        "patterns",
         "rules",
         "run",
         "sources",

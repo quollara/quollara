@@ -6,6 +6,14 @@ from datetime import date
 import quollara as qa
 from quollara.core.rule import Rule
 
+# Patterns are user policy, defined here as a user would define them.
+PHONE = (
+    r"^(\+?1[ .-]?)?(\([2-9][0-9]{2}\)|[2-9][0-9]{2})[ .-]?[2-9][0-9]{2}[ .-]?[0-9]{4}$"
+)
+POSTAL_CODE = (
+    r"^[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z] ?[0-9][ABCEGHJ-NPRSTV-Z][0-9]$"
+)
+
 LICENCES = qa.sources.InMemory(
     {
         "Licence No.": [
@@ -131,8 +139,8 @@ def test_row_count() -> None:
 
 
 def test_matches_the_real_toronto_shapes() -> None:
-    phone = qa.rules.Matches("Business Phone", qa.patterns.NANP_PHONE)
-    postal = qa.rules.Matches("Licence Address Line 3", qa.patterns.CA_POSTAL_CODE)
+    phone = qa.rules.Matches("Business Phone", PHONE)
+    postal = qa.rules.Matches("Licence Address Line 3", POSTAL_CODE)
 
     result, failures = run(phone, postal)
 

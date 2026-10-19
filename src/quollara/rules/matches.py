@@ -13,11 +13,16 @@ from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
 
 @dataclass(frozen=True)
 class Matches(Rule):
-    """A string column's values match a regular expression; nulls are ignored.
+    r"""A string column's values match a regular expression; nulls are ignored.
+
+    What counts as valid is yours to define, so Quollara ships no patterns.
+    Prefer ``[0-9]`` to ``\d`` for digits: ``\d`` also matches non-ASCII
+    digits, such as Arabic-Indic ones.
 
     Example::
 
-        qa.rules.Matches("Business Phone", qa.patterns.NANP_PHONE, mostly=0.98)
+        PHONE = r"^[2-9][0-9]{2}-?[0-9]{3}-?[0-9]{4}$"
+        qa.rules.Matches("Business Phone", PHONE, mostly=0.98)
 
     Attributes:
         column: The string column to check.
