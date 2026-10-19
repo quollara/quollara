@@ -137,6 +137,18 @@ def _(node: ir.StrLen) -> pl.Expr:
 
 
 @to_polars.register
+def _(node: ir.IsDuplicated) -> pl.Expr:
+    keys = [
+        to_polars(operand).alias(f"k{i}") for i, operand in enumerate(node.operands)
+    ]
+    # Polars counts two nulls as duplicates of each other; the IR says a row
+    # with a null key is never a duplicate, so those rows become null.
+    any_null = pl.any_horizontal([key.is_null() for key in keys])
+    duplicated = pl.struct(keys).is_duplicated()
+    return pl.when(any_null).then(pl.lit(None, dtype=pl.Boolean)).otherwise(duplicated)
+
+
+@to_polars.register
 def _(node: ir.RowCount) -> pl.Expr:
     return pl.len()
 
@@ -150,3 +162,28 @@ def _(node: ir.Count) -> pl.Expr:
 def _(node: ir.CountWhere) -> pl.Expr:
     # Summing booleans counts true values; nulls are skipped, as the IR requires.
     return _boolean(node.predicate).sum()
+
+
+@to_polars.register
+def _(node: ir.NUnique) -> pl.Expr:
+    # Polars' n_unique counts null as a value; the IR counts non-null values.
+    return to_polars(node.operand).drop_nulls().n_unique()
+
+
+@to_polars.register
+def _(node: ir.Minimum) -> pl.Expr:
+    # Polars' min skips NaN unless every value is NaN, which matches the total
+    # order: NaN is the largest number.
+    return to_polars(node.operand).min()
+
+
+@to_polars.register
+def _(node: ir.Maximum) -> pl.Expr:
+    # Polars' max skips NaN; under the total order NaN is the largest number,
+    # so nan_max, which returns NaN when one is present, is used instead.
+    return to_polars(node.operand).nan_max()
+
+
+@to_polars.register
+def _(node: ir.Mean) -> pl.Expr:
+    return to_polars(node.operand).mean()

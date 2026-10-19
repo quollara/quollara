@@ -131,12 +131,24 @@ def string_predicates(draw: st.DrawFn) -> ir.Expr:
     return ir.Compare(op, column.str_len(), ir.lit(draw(st.integers(0, 3))))
 
 
+NUMERIC_COLUMNS = ["int", "float", "decimal"]
+NON_NUMERIC_COLUMNS = [c for c in COLUMNS if c not in [*NUMERIC_COLUMNS, "untyped"]]
+
+
+@st.composite
+def duplicates(draw: st.DrawFn) -> ir.Expr:
+    """Duplicate detection over one or two columns of any family."""
+    names = draw(st.lists(st.sampled_from(list(COLUMNS)), min_size=1, max_size=2))
+    return ir.is_duplicated(*(ir.col(name) for name in names))
+
+
 _leaves = st.one_of(
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.col(name).is_null()),
     st.sampled_from(BOOLEAN_COLUMNS).map(ir.col),
     comparisons(),
     memberships(),
     string_predicates(),
+    duplicates(),
 )
 predicates: st.SearchStrategy[ir.Expr] = st.recursive(
     _leaves,
@@ -155,6 +167,12 @@ aggregations: st.SearchStrategy[ir.Agg] = st.one_of(
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.count(ir.col(name))),
     predicates.map(ir.count),
     predicates.map(ir.count_where),
+    st.sampled_from(list(COLUMNS)).map(lambda name: ir.n_unique(ir.col(name))),
+    st.sampled_from(list(COLUMNS)).map(lambda name: ir.minimum(ir.col(name))),
+    st.sampled_from(list(COLUMNS)).map(lambda name: ir.maximum(ir.col(name))),
+    st.sampled_from([*NUMERIC_COLUMNS, "untyped"]).map(
+        lambda name: ir.mean(ir.col(name))
+    ),
 )
 """Well-typed aggregations over the generated columns."""
 
@@ -179,4 +197,5 @@ def ill_typed_aggregations(draw: st.DrawFn) -> ir.Agg:
     bad = draw(st.sampled_from([column, ~column, *string_misuse]) | incomparable())
     other = draw(predicates)
     predicate = draw(st.sampled_from([bad, bad & other, other | bad]))
-    return ir.count_where(predicate)
+    mean_of_non_number = ir.mean(ir.col(draw(st.sampled_from(NON_NUMERIC_COLUMNS))))
+    return draw(st.sampled_from([ir.count_where(predicate), mean_of_non_number]))

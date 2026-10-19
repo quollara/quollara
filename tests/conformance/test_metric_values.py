@@ -18,6 +18,8 @@ from quollara.core.dataset import Dataset
 from quollara.core.runtime import Plan, Runtime
 from quollara.sources import InMemory
 
+from .values import same
+
 LICENCES = pa.table(
     {
         "Licence No.": ["B02-4741962", None, "B02-4807677", None],
@@ -59,6 +61,12 @@ def categories() -> Dataset:
     """Dictionary-encoded strings, which Polars loads as Categorical."""
     values = pa.array(["A", "B", None, "A"]).dictionary_encode()
     return InMemory(pa.table({"c": values}))
+
+
+def keys() -> Dataset:
+    return InMemory(
+        {"k": ["A", "A", None, None, "B"], "n": [1.0, math.nan, None, 3.0, math.nan]}
+    )
 
 
 def postal_codes() -> Dataset:
@@ -213,6 +221,19 @@ CASES = [
         0,
         id="untyped_matches",
     ),
+    pytest.param(
+        keys, ir.count_where(ir.is_duplicated(ir.col("k"))), 2, id="null_keys_not_dups"
+    ),
+    pytest.param(
+        keys, ir.count_where(ir.is_duplicated(ir.col("n"))), 2, id="nan_keys_are_dups"
+    ),
+    pytest.param(
+        keys,
+        ir.count_where(ir.is_duplicated(ir.col("k"), ir.col("n"))),
+        0,
+        id="composite_key",
+    ),
+    pytest.param(keys, ir.n_unique(ir.col("k")), 2, id="n_unique_skips_null"),
     pytest.param(truth_table, ir.count_where(p), 3, id="boolean_column"),
     pytest.param(truth_table, ir.count_where(p & q), 1, id="and"),
     pytest.param(truth_table, ir.count_where(p | q), 5, id="or"),
@@ -252,3 +273,28 @@ def test_many_metrics_in_one_plan_match_their_individual_values(
 
     assert result.values == {"and": 1, "or": 5, "not": 3, "rows": 9, "non_null_q": 6}
     assert result.row_count == 9
+
+
+VALUE_CASES = [
+    pytest.param(keys, ir.maximum(ir.col("n")), math.nan, id="max_with_nan"),
+    pytest.param(keys, ir.minimum(ir.col("n")), 1.0, id="min_with_nan"),
+    pytest.param(keys, ir.minimum(ir.col("k")), "A", id="min_of_strings"),
+    pytest.param(licences, ir.mean(ir.col("Ward")), 15.0, id="mean_of_integers"),
+    pytest.param(licences, ir.mean(ir.col("Untyped")), None, id="mean_of_untyped"),
+    pytest.param(licences, ir.maximum(ir.col("Untyped")), None, id="max_of_untyped"),
+    pytest.param(empty, ir.maximum(ir.col("a")), None, id="max_of_empty"),
+    pytest.param(categories, ir.minimum(ir.col("c")), "A", id="min_of_categorical"),
+]
+
+
+@pytest.mark.parametrize(("dataset", "metric", "expected"), VALUE_CASES)
+def test_aggregation_value(
+    runtime: Runtime,
+    dataset: Callable[[], Dataset],
+    metric: ir.Agg,
+    expected: object,
+) -> None:
+    result = runtime.compute(dataset(), Plan(metrics={"m": metric}))
+
+    assert result.errors == {}
+    assert same(result.values["m"], expected)

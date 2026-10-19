@@ -89,6 +89,7 @@ _SELF_COMPARABLE = frozenset(
         TypeFamily.DURATION,
     }
 )
+_ORDERABLE = _NUMERIC | _SELF_COMPARABLE
 
 
 def family_of(arrow_type: pa.DataType) -> TypeFamily:
@@ -242,6 +243,13 @@ def _(node: ir.StrLen, schema: pa.Schema) -> TypeFamily:
 
 
 @_infer.register
+def _(node: ir.IsDuplicated, schema: pa.Schema) -> TypeFamily:
+    for operand in node.operands:
+        _expect(operand, _ORDERABLE, "comparable values", "is_duplicated", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
 def _(node: ir.RowCount, schema: pa.Schema) -> TypeFamily:
     return TypeFamily.INTEGER
 
@@ -256,6 +264,28 @@ def _(node: ir.Count, schema: pa.Schema) -> TypeFamily:
 def _(node: ir.CountWhere, schema: pa.Schema) -> TypeFamily:
     _expect_boolean(node.predicate, "count_where", schema)
     return TypeFamily.INTEGER
+
+
+@_infer.register
+def _(node: ir.NUnique, schema: pa.Schema) -> TypeFamily:
+    _expect(node.operand, _ORDERABLE, "comparable values", "n_unique", schema)
+    return TypeFamily.INTEGER
+
+
+@_infer.register
+def _(node: ir.Minimum, schema: pa.Schema) -> TypeFamily:
+    return _expect(node.operand, _ORDERABLE, "an orderable value", "minimum", schema)
+
+
+@_infer.register
+def _(node: ir.Maximum, schema: pa.Schema) -> TypeFamily:
+    return _expect(node.operand, _ORDERABLE, "an orderable value", "maximum", schema)
+
+
+@_infer.register
+def _(node: ir.Mean, schema: pa.Schema) -> TypeFamily:
+    _expect(node.operand, _NUMERIC, "a number", "mean", schema)
+    return TypeFamily.FLOATING
 
 
 def _expect_boolean(operand: ir.Expr, operator: str, schema: pa.Schema) -> None:

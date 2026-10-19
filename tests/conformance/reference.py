@@ -67,6 +67,12 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
         case ir.StrLen(operand):
             value = evaluate(operand, rows, index)
             return None if value is None else len(value)
+        case ir.IsDuplicated(operands):
+            key = _key(operands, rows, index)
+            if key is None:
+                return None
+            matches = (_key(operands, rows, other) == key for other in range(len(rows)))
+            return sum(matches) > 1
     raise NotImplementedError(f"no reference semantics for {type(node).__name__}")
 
 
@@ -80,7 +86,40 @@ def aggregate(node: ir.Agg, rows: list[Row]) -> Any:
             return sum(evaluate(operand, rows, i) is not None for i in indexes)
         case ir.CountWhere(predicate):
             return sum(evaluate(predicate, rows, i) is True for i in indexes)
+        case ir.NUnique(operand):
+            values = _non_null(operand, rows)
+            return len({_NAN if _is_nan(v) else v for v in values})
+        case ir.Minimum(operand):
+            return min(_non_null(operand, rows), key=_order, default=None)
+        case ir.Maximum(operand):
+            return max(_non_null(operand, rows), key=_order, default=None)
+        case ir.Mean(operand):
+            values = _non_null(operand, rows)
+            if not values:
+                return None
+            if any(_is_nan(v) for v in values):
+                return math.nan
+            return math.fsum(float(v) for v in values) / len(values)
     raise NotImplementedError(f"no reference semantics for {type(node).__name__}")
+
+
+_NAN = object()  # every NaN is the same value under the total order
+
+
+def _is_nan(value: Any) -> bool:
+    return isinstance(value, float) and math.isnan(value)
+
+
+def _non_null(operand: ir.Expr, rows: list[Row]) -> list[Any]:
+    values = (evaluate(operand, rows, i) for i in range(len(rows)))
+    return [value for value in values if value is not None]
+
+
+def _key(operands: tuple[ir.Expr, ...], rows: list[Row], index: int) -> Any:
+    values = tuple(evaluate(operand, rows, index) for operand in operands)
+    if any(value is None for value in values):
+        return None
+    return tuple(_NAN if _is_nan(value) else value for value in values)
 
 
 def _order(value: Any) -> tuple[int, Any]:

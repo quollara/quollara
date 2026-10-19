@@ -12,7 +12,8 @@ import pytest
 
 from quollara.core import ir
 
-from .reference import evaluate
+from .reference import aggregate, evaluate
+from .values import same
 
 x = ir.col("x")
 
@@ -37,3 +38,29 @@ x = ir.col("x")
 )
 def test_specification_examples(expr: ir.Expr, value: Any, expected: Any) -> None:
     assert evaluate(expr, [{"x": value}], 0) == expected
+
+
+@pytest.mark.parametrize(
+    ("agg", "values", "expected"),
+    [
+        pytest.param(ir.maximum(x), [1.0, math.nan, 3.0], math.nan, id="max_nan_wins"),
+        pytest.param(ir.minimum(x), [1.0, math.nan, 3.0], 1.0, id="min_skips_nan"),
+        pytest.param(ir.minimum(x), [math.nan], math.nan, id="min_of_only_nan"),
+        pytest.param(ir.maximum(x), [None, None], None, id="max_of_nulls"),
+        pytest.param(ir.n_unique(x), ["A", "A", None], 1, id="n_unique_skips_null"),
+        pytest.param(ir.n_unique(x), [math.nan, math.nan], 1, id="n_unique_one_nan"),
+        pytest.param(ir.mean(x), [1, 2], 1.5, id="mean_of_integers"),
+        pytest.param(ir.mean(x), [None], None, id="mean_of_nulls"),
+    ],
+)
+def test_aggregation_examples(agg: ir.Agg, values: list[Any], expected: Any) -> None:
+    assert same(aggregate(agg, [{"x": value} for value in values]), expected)
+
+
+def test_null_keys_are_never_duplicates() -> None:
+    rows = [{"x": v} for v in ["A", "A", None, None, "B", math.nan, math.nan]]
+    duplicated = ir.is_duplicated(x)
+
+    results = [evaluate(duplicated, rows, i) for i in range(len(rows))]
+
+    assert results == [True, True, None, None, False, True, True]

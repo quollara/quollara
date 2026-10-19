@@ -151,6 +151,11 @@ a, b, c = ir.col("a"), ir.col("b"), ir.col("c")
 BUILDERS = {
     "col": ir.col,
     "lit": ir.lit,
+    "is_duplicated": ir.is_duplicated,
+    "n_unique": ir.n_unique,
+    "minimum": ir.minimum,
+    "maximum": ir.maximum,
+    "mean": ir.mean,
     "datetime": datetime,
     "Decimal": decimal.Decimal,
     "row_count": ir.row_count,
@@ -196,6 +201,12 @@ BUILDERS = {
         (a.is_in([]), "col('a').is_in([])"),
         (a.between(1, 25), "col('a').between(1, 25)"),
         (a.matches("^M5V"), "col('a').matches('^M5V')"),
+        (ir.is_duplicated(a), "is_duplicated(col('a'))"),
+        (ir.is_duplicated(a, b), "is_duplicated(col('a'), col('b'))"),
+        (ir.n_unique(a), "n_unique(col('a'))"),
+        (ir.minimum(a), "minimum(col('a'))"),
+        (ir.maximum(a), "maximum(col('a'))"),
+        (ir.mean(a), "mean(col('a'))"),
         (a.str_len().ge(3), "col('a').str_len().ge(3)"),
         ((a & b).matches("x"), "(col('a') & col('b')).matches('x')"),
         (ir.row_count(), "row_count()"),
@@ -330,3 +341,8 @@ def test_invalid_pattern_is_rejected() -> None:
 )
 def test_portable_patterns_are_accepted(pattern: str) -> None:
     assert ir.col("p").matches(pattern).pattern == pattern
+
+
+def test_is_duplicated_needs_an_operand() -> None:
+    with pytest.raises(ValueError, match="at least one expression"):
+        ir.is_duplicated()

@@ -20,6 +20,7 @@ FIELDS: list[tuple[str, pa.DataType]] = [
     ("Fee", pa.decimal128(7, 2)),
     ("Issued", pa.timestamp("us", tz="America/Toronto")),
     ("Created", pa.timestamp("us")),
+    ("Tags", pa.list_(pa.string())),
 ]
 SCHEMA = pa.schema(FIELDS)
 ward, active, untyped = ir.col("Ward"), ir.col("Active"), ir.col("Untyped")
@@ -267,6 +268,56 @@ def test_string_functions_accept_strings(node: ir.Expr, family: TypeFamily) -> N
     ids=str,
 )
 def test_string_functions_reject_other_types(node: ir.Expr, message: str) -> None:
+    with pytest.raises(IRTypeError) as excinfo:
+        typecheck.check(node, SCHEMA)
+
+    assert str(excinfo.value) == message
+
+
+@pytest.mark.parametrize(
+    ("node", "family"),
+    [
+        (ir.is_duplicated(ir.col("Licence No."), ward), TypeFamily.BOOLEAN),
+        (ir.n_unique(ir.col("Licence No.")), TypeFamily.INTEGER),
+        (ir.minimum(ward), TypeFamily.INTEGER),
+        (ir.minimum(ir.col("Cancel Date")), TypeFamily.DATE),
+        (ir.maximum(ir.col("Issued")), TypeFamily.TIMESTAMP),
+        (ir.maximum(untyped), TypeFamily.NULL),
+        (ir.mean(ward), TypeFamily.FLOATING),
+        (ir.mean(ir.col("Fee")), TypeFamily.FLOATING),
+        (ir.mean(untyped), TypeFamily.FLOATING),
+    ],
+    ids=str,
+)
+def test_aggregation_families(node: ir.Node, family: TypeFamily) -> None:
+    assert typecheck.check(node, SCHEMA) is family
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        (
+            ir.mean(ir.col("Licence No.")),
+            "mean expects a number, but col('Licence No.') is string",
+        ),
+        (ir.mean(active), "mean expects a number, but col('Active') is bool"),
+        (
+            ir.minimum(ir.col("Tags")),
+            "minimum expects an orderable value, but col('Tags') is list<item: string>",
+        ),
+        (
+            ir.n_unique(ir.col("Tags")),
+            "n_unique expects comparable values, but col('Tags') is list<item: string>",
+        ),
+        (
+            ir.is_duplicated(ward, ir.col("Tags")),
+            "is_duplicated expects comparable values, "
+            "but col('Tags') is list<item: string>",
+        ),
+    ],
+    ids=str,
+)
+def test_aggregation_type_errors(node: ir.Node, message: str) -> None:
     with pytest.raises(IRTypeError) as excinfo:
         typecheck.check(node, SCHEMA)
 

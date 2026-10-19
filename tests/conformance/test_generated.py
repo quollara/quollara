@@ -2,9 +2,7 @@
 
 import datetime
 import decimal
-import math
 import zoneinfo
-from typing import Any
 
 import pyarrow as pa
 import pytest
@@ -18,6 +16,7 @@ from quollara.sources import InMemory
 
 from .reference import aggregate
 from .strategies import aggregations, ill_typed_aggregations, tables
+from .values import same
 
 BUILDERS = {
     "col": ir.col,
@@ -25,19 +24,15 @@ BUILDERS = {
     "row_count": ir.row_count,
     "count": ir.count,
     "count_where": ir.count_where,
+    "is_duplicated": ir.is_duplicated,
+    "n_unique": ir.n_unique,
+    "minimum": ir.minimum,
+    "maximum": ir.maximum,
+    "mean": ir.mean,
     "datetime": datetime,
     "zoneinfo": zoneinfo,
     "Decimal": decimal.Decimal,
 }
-
-
-def same(actual: Any, expected: Any) -> bool:
-    """Equality that treats NaN as equal to NaN and floats as approximate."""
-    if isinstance(actual, float) and isinstance(expected, float):
-        if math.isnan(actual) or math.isnan(expected):
-            return math.isnan(actual) and math.isnan(expected)
-        return math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-9)
-    return bool(actual == expected) and type(actual) is type(expected)
 
 
 @given(table=tables(), metrics=st.lists(aggregations, min_size=1, max_size=4))
@@ -72,7 +67,7 @@ def test_runtime_reports_the_type_checkers_message(
 
 @given(table=tables(), metric=aggregations)
 def test_generated_metrics_are_well_typed(table: pa.Table, metric: ir.Agg) -> None:
-    assert typecheck.check(metric, table.schema) is typecheck.TypeFamily.INTEGER
+    assert isinstance(typecheck.check(metric, table.schema), typecheck.TypeFamily)
 
 
 @given(metric=aggregations)

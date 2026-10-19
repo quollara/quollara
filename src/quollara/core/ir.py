@@ -431,6 +431,35 @@ class StrLen(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class IsDuplicated(Expr):
+    """True where the row's key appears in more than one row.
+
+    The key is the combination of the operands' values. A row with a null in
+    any key operand is never a duplicate, so the result is null there:
+    missing values are for ``is_null`` checks, not uniqueness checks. NaN
+    equals NaN, following the total order.
+
+    Attributes:
+        operands: The expressions that form the key; at least one.
+    """
+
+    operands: tuple[Expr, ...]
+
+    def __post_init__(self) -> None:
+        """Requires at least one operand.
+
+        Raises:
+            ValueError: If there are no operands.
+        """
+        if not self.operands:
+            raise ValueError("is_duplicated needs at least one expression")
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"is_duplicated({', '.join(str(o) for o in self.operands)})"
+
+
+@dataclass(frozen=True, slots=True)
 class Agg(Node):
     """Base class of aggregations, which reduce a dataset to one value."""
 
@@ -474,6 +503,68 @@ class CountWhere(Agg):
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
         return f"count_where({self.predicate})"
+
+
+@dataclass(frozen=True, slots=True)
+class NUnique(Agg):
+    """The number of distinct non-null values; NaN counts as one value.
+
+    Attributes:
+        operand: The expression whose distinct values are counted.
+    """
+
+    operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"n_unique({self.operand})"
+
+
+@dataclass(frozen=True, slots=True)
+class Minimum(Agg):
+    """The smallest non-null value; null if there is none.
+
+    Attributes:
+        operand: An orderable expression.
+    """
+
+    operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"minimum({self.operand})"
+
+
+@dataclass(frozen=True, slots=True)
+class Maximum(Agg):
+    """The largest non-null value; NaN if any value is NaN.
+
+    Attributes:
+        operand: An orderable expression.
+    """
+
+    operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"maximum({self.operand})"
+
+
+@dataclass(frozen=True, slots=True)
+class Mean(Agg):
+    """The mean of the non-null values, as a float; null if there are none.
+
+    Floating-point means are approximate; NaN if any value is NaN.
+
+    Attributes:
+        operand: A numeric expression.
+    """
+
+    operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"mean({self.operand})"
 
 
 def _operand(node: Node) -> str:
@@ -622,6 +713,38 @@ def count_where(predicate: Expr) -> CountWhere:
         predicate: A boolean expression. Rows where it is null are not counted.
     """
     return CountWhere(predicate)
+
+
+def is_duplicated(*operands: Expr) -> IsDuplicated:
+    """Returns an expression that is true where the operands' key repeats.
+
+    Args:
+        *operands: The expressions that form the key.
+
+    Raises:
+        ValueError: If no operands are given.
+    """
+    return IsDuplicated(operands)
+
+
+def n_unique(operand: Expr) -> NUnique:
+    """Returns an aggregation counting distinct non-null values."""
+    return NUnique(operand)
+
+
+def minimum(operand: Expr) -> Minimum:
+    """Returns an aggregation of the smallest non-null value."""
+    return Minimum(operand)
+
+
+def maximum(operand: Expr) -> Maximum:
+    """Returns an aggregation of the largest non-null value."""
+    return Maximum(operand)
+
+
+def mean(operand: Expr) -> Mean:
+    """Returns an aggregation of the mean of the non-null values."""
+    return Mean(operand)
 
 
 def walk(node: Node) -> Iterator[Node]:
