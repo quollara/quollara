@@ -11,9 +11,9 @@ def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
     """Returns the rows of ``table`` at ``indices``, with its exact schema.
 
     pyarrow's own ``take`` has no kernel for view types (``string_view`` and
-    ``binary_view``), which Polars produces, even inside lists and structs.
-    Columns containing them are converted to the equivalent non-view type,
-    taken, and converted back; other columns are taken directly.
+    ``binary_view``), which some Arrow producers emit, even inside lists and
+    structs. Columns containing them are converted to the equivalent non-view
+    type, taken, and converted back; other columns are taken directly.
 
     Args:
         table: The table to take rows from.

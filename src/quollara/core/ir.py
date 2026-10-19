@@ -14,8 +14,7 @@ There are two kinds of node:
 - :class:`Expr` nodes are row expressions, evaluated once per row.
 - :class:`Agg` nodes are aggregations, which reduce a dataset to one value.
 
-Null semantics follow SQL three-valued (Kleene) logic, which Polars, Spark,
-and SQL engines share:
+Null semantics follow SQL three-valued (Kleene) logic:
 
 - An operation on a null input yields null.
 - ``false & null`` is false, and ``true | null`` is true.
@@ -23,7 +22,7 @@ and SQL engines share:
   predicate is not counted.
 
 Numbers are compared in a total order: NaN equals NaN and is greater than
-every other number, as in Polars comparisons, Postgres, Spark, and DuckDB.
+every other number.
 
 Regular expressions match anywhere in a string unless anchored; ``^`` and
 ``$`` anchor to the start and end of the whole string, and ``.`` does not
@@ -588,8 +587,8 @@ def _literal(value: LiteralValue) -> str:
     return repr(value)
 
 
-# Constructs that regex engines (Rust and RE2, Python, Java) interpret
-# differently, or that only some of them support.
+# Constructs that regex engines interpret differently, or that only some of
+# them support.
 _NON_PORTABLE_GROUPS = (
     ("(?=", "lookahead (?=...)"),
     ("(?!", "negative lookahead (?!...)"),

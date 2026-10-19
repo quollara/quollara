@@ -13,9 +13,8 @@ from quollara.core.errors import SourceError
 class ArrowStreamExportable(Protocol):
     """An object that exports the Arrow C stream interface.
 
-    Polars and pandas DataFrames, DuckDB relations, and pyarrow tables and
-    readers all implement it, so they can be converted without Quollara
-    importing their libraries.
+    Any object implementing ``__arrow_c_stream__`` can be converted to Arrow
+    without Quollara knowing, or importing, the library that produced it.
     """
 
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
@@ -35,9 +34,8 @@ class InMemory:
     The dataset keeps a reference to your object and converts it to Arrow
     each time it is read. A run therefore checks the object as it is when the
     run happens, just as other sources read their data at run time.
-    Conversion shares memory with the object wherever its layout allows, for
-    example for Polars DataFrames and for pandas numeric and string columns,
-    so the dataset holds no copy of your data.
+    Conversion shares memory with the object wherever its layout already
+    matches Arrow's, so the dataset holds no copy of your data.
 
     Some inputs are converted once, when the dataset is created:
 
@@ -54,19 +52,18 @@ class InMemory:
 
     Example::
 
-        import polars as pl
-        import quollara as qa
-
-        orders = qa.sources.InMemory(pl.read_csv("orders.csv"), name="orders")
+        orders = qa.sources.InMemory(df, name="orders")  # exports Arrow
+        orders = qa.sources.InMemory({"order_id": [1, 2, None]}, name="orders")
     """
 
     def __init__(self, data: TabularData, *, name: str = "in_memory") -> None:
         """Creates a handle to ``data``.
 
         Args:
-            data: A pyarrow ``Table`` or ``RecordBatchReader``; a Polars,
-                pandas, or other DataFrame exporting ``__arrow_c_stream__``; or
-                a mapping of column names to column values.
+            data: A pyarrow ``Table`` or ``RecordBatchReader``; any object
+                exporting the Arrow C stream interface
+                (``__arrow_c_stream__``), such as a DataFrame; or a mapping of
+                column names to column values.
             name: Dataset name, used in results and reports.
 
         Raises:
@@ -92,7 +89,7 @@ class InMemory:
 
         Raises:
             SourceError: If the object's current contents cannot be converted
-                to Arrow, for example a pandas column mixing numbers and text.
+                to Arrow, for example a column mixing numbers and text.
         """
         data = self._data
         if isinstance(data, pa.Table):

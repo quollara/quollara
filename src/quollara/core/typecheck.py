@@ -2,8 +2,8 @@
 
 Every runtime type-checks metrics with :func:`check` before computing them, so
 a metric either means exactly what the IR specifies or fails with the same
-message on every runtime. Engines differ in what they do with ill-typed input:
-Polars, for example, applies ``~`` bitwise to integers instead of failing.
+message on every runtime. Engines differ in what they do with ill-typed input;
+some, for example, apply ``~`` bitwise to integers instead of failing.
 
 Rules talk about families of Arrow types rather than exact types, so that
 ``string``, ``large_string`` and ``string_view`` behave alike. A column of
