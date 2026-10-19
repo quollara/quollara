@@ -19,7 +19,7 @@ TORONTO = ZoneInfo("America/Toronto")
 
 _finite_floats = st.sampled_from([0.0, -0.0, 1.0, 1.5]) | st.floats(-1e6, 1e6)
 _decimals = st.decimals(min_value=-5, max_value=5, places=2)
-_strings = st.sampled_from(["A", "B", "é"]) | st.text(max_size=2)
+_strings = st.sampled_from(["A", "B", "é", "A\n"]) | st.text(max_size=2)
 _dates = st.dates(min_value=date(2020, 1, 1), max_value=date(2020, 1, 5))
 _times = st.sampled_from([time(0), time(12), time(23, 59)]) | st.times()
 _durations = st.sampled_from([timedelta(0), timedelta(days=1), timedelta(hours=-5)])
@@ -51,6 +51,21 @@ COLUMNS: dict[str, tuple[pa.DataType, st.SearchStrategy[Any]]] = {
     "untyped": (pa.null(), st.nothing()),
 }
 BOOLEAN_COLUMNS = ["bool", "untyped"]
+STRING_COLUMNS = ["str", "large_str", "str_view", "dict_str"]
+NON_STRING_COLUMNS = [c for c in COLUMNS if c not in [*STRING_COLUMNS, "untyped"]]
+PATTERNS = [
+    "^A",
+    "A$",
+    "^$",
+    "B",
+    "(?i)a",
+    r"\d",
+    "^.{2}$",
+    "[AB]",
+    "^(A|B)$",
+    "é",
+    r"^\w+$",
+]
 NON_BOOLEAN_COLUMNS = [name for name in COLUMNS if name not in BOOLEAN_COLUMNS]
 
 # Groups of columns whose values compare with each other, with literals that
@@ -106,11 +121,22 @@ def memberships(draw: st.DrawFn) -> ir.Expr:
     return operand.between(low, high)
 
 
+@st.composite
+def string_predicates(draw: st.DrawFn) -> ir.Expr:
+    """A regex match, or a comparison of a string's length."""
+    column = ir.col(draw(st.sampled_from([*STRING_COLUMNS, "untyped"])))
+    if draw(st.booleans()):
+        return column.matches(draw(st.sampled_from(PATTERNS)))
+    op = draw(st.sampled_from(list(ir.CompareOp)))
+    return ir.Compare(op, column.str_len(), ir.lit(draw(st.integers(0, 3))))
+
+
 _leaves = st.one_of(
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.col(name).is_null()),
     st.sampled_from(BOOLEAN_COLUMNS).map(ir.col),
     comparisons(),
     memberships(),
+    string_predicates(),
 )
 predicates: st.SearchStrategy[ir.Expr] = st.recursive(
     _leaves,
@@ -148,7 +174,9 @@ def incomparable(draw: st.DrawFn) -> ir.Expr:
 def ill_typed_aggregations(draw: st.DrawFn) -> ir.Agg:
     """Aggregations containing one ill-typed expression."""
     column = ir.col(draw(st.sampled_from(NON_BOOLEAN_COLUMNS)))
-    bad = draw(st.sampled_from([column, ~column]) | incomparable())
+    not_string = ir.col(draw(st.sampled_from(NON_STRING_COLUMNS)))
+    string_misuse = [not_string.matches("A"), not_string.str_len().gt(1)]
+    bad = draw(st.sampled_from([column, ~column, *string_misuse]) | incomparable())
     other = draw(predicates)
     predicate = draw(st.sampled_from([bad, bad & other, other | bad]))
     return ir.count_where(predicate)

@@ -61,6 +61,10 @@ def categories() -> Dataset:
     return InMemory(pa.table({"c": values}))
 
 
+def postal_codes() -> Dataset:
+    return InMemory({"p": ["M5V 2T6", "M5V 2T6\n", None, "m5v 2t6", "é"]})
+
+
 def issued() -> Dataset:
     """Midnight in Toronto on 2026-01-01 is 05:00 UTC."""
     toronto = ZoneInfo("America/Toronto")
@@ -178,6 +182,36 @@ CASES = [
         ir.count_where(ir.col("t").eq(datetime(2026, 1, 1, 5, tzinfo=UTC))),
         1,
         id="same_instant_other_zone",
+    ),
+    pytest.param(
+        postal_codes,
+        ir.count_where(ir.col("p").matches("^M5V 2T6$")),
+        1,
+        id="dollar_excludes_trailing_newline",
+    ),
+    pytest.param(
+        postal_codes,
+        ir.count_where(ir.col("p").matches("(?i)^m5v")),
+        3,
+        id="case_insensitive",
+    ),
+    pytest.param(
+        postal_codes,
+        ir.count_where(ir.col("p").str_len().eq(1)),
+        1,
+        id="length_in_code_points",
+    ),
+    pytest.param(
+        categories,
+        ir.count_where(ir.col("c").matches("^A$")),
+        2,
+        id="categorical_matches",
+    ),
+    pytest.param(
+        licences,
+        ir.count_where(ir.col("Untyped").matches("A")),
+        0,
+        id="untyped_matches",
     ),
     pytest.param(truth_table, ir.count_where(p), 3, id="boolean_column"),
     pytest.param(truth_table, ir.count_where(p & q), 1, id="and"),

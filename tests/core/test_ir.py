@@ -195,6 +195,9 @@ BUILDERS = {
         (a.is_in(["A", "B"]), "col('a').is_in(['A', 'B'])"),
         (a.is_in([]), "col('a').is_in([])"),
         (a.between(1, 25), "col('a').between(1, 25)"),
+        (a.matches("^M5V"), "col('a').matches('^M5V')"),
+        (a.str_len().ge(3), "col('a').str_len().ge(3)"),
+        ((a & b).matches("x"), "(col('a') & col('b')).matches('x')"),
         (ir.row_count(), "row_count()"),
         (ir.count(a), "count(col('a'))"),
         (
@@ -273,3 +276,57 @@ def test_between_leaves_incomparable_bounds_to_the_type_rules() -> None:
     assert ir.col("Ward").between(1, "z") == ir.Between(
         ir.col("Ward"), ir.Lit(1), ir.Lit("z")
     )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "construct"),
+    [
+        ("(?=M)", "lookahead"),
+        ("(?!M)", "negative lookahead"),
+        ("(?<=M)", "lookbehind"),
+        ("(?<!M)", "negative lookbehind"),
+        (r"(\w)\1", r"a backreference \1"),
+        ("(?P<x>a)(?P=x)", "a named backreference"),
+        (r"^A\Z", r"\Z (use $ for the end of the string)"),
+        (r"^A\z", r"\z (use $ for the end of the string)"),
+        ("[[:digit:]]", "a POSIX character class"),
+        ("[:digit:]", "a POSIX character class"),
+        ("(?>a)", "an atomic group"),
+        ("a++", "a possessive quantifier"),
+        ("(a)?(?(1)b)", "a conditional group"),
+        ("(?a)x", "the inline flag 'a'"),
+    ],
+)
+def test_non_portable_patterns_are_rejected(pattern: str, construct: str) -> None:
+    with pytest.raises(
+        ValueError, match="which regex engines interpret differently"
+    ) as excinfo:
+        ir.col("p").matches(pattern)
+
+    assert construct in str(excinfo.value)
+
+
+def test_invalid_pattern_is_rejected() -> None:
+    with pytest.raises(ValueError, match=r"pattern '\(' is not valid"):
+        ir.col("p").matches("(")
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"^M\d[A-Z] \d[A-Z]\d$",
+        "(?i)abc",
+        "(?-i:abc)",
+        "[$]",
+        r"\$",
+        r"\(?=",
+        "a{2,3}",
+        "a+?",
+        "(?:ab)+",
+        "(?P<name>a)",
+        r"[\]]",
+        "[]a]",
+    ],
+)
+def test_portable_patterns_are_accepted(pattern: str) -> None:
+    assert ir.col("p").matches(pattern).pattern == pattern

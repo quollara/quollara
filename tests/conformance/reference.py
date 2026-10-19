@@ -8,6 +8,7 @@ other number.
 """
 
 import math
+import re
 from typing import Any
 
 from quollara.core import ir
@@ -58,6 +59,14 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
                 _compare(ir.CompareOp.LE, low.value, value)
                 and _compare(ir.CompareOp.LE, value, high.value)
             )
+        case ir.RegexMatch(operand, pattern):
+            value = evaluate(operand, rows, index)
+            if value is None:
+                return None
+            return re.search(_end_of_string(pattern), value) is not None
+        case ir.StrLen(operand):
+            value = evaluate(operand, rows, index)
+            return None if value is None else len(value)
     raise NotImplementedError(f"no reference semantics for {type(node).__name__}")
 
 
@@ -98,3 +107,27 @@ def _compare(op: ir.CompareOp, a: Any, b: Any) -> bool | None:
             return x > y
         case ir.CompareOp.GE:
             return x >= y
+
+
+def _end_of_string(pattern: str) -> str:
+    """Rewrites $ so it matches only at the end of the string.
+
+    Python's $ also matches before a trailing newline; the IR's does not.
+    Escapes and character classes are left as they are.
+    """
+    out, index, in_class = [], 0, False
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\":
+            out.append(pattern[index : index + 2])
+            index += 2
+            continue
+        if in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+        elif char == "$":
+            char = "\\Z"
+        out.append(char)
+        index += 1
+    return "".join(out)

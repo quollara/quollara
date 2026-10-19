@@ -83,6 +83,11 @@ def test_row_count_is_reported_for_an_empty_plan(runtime: Runtime) -> None:
             id="incomparable",
         ),
         pytest.param(
+            ir.count_where(ir.col("Ward").matches("^5")),
+            "matches expects a string, but col('Ward') is int64",
+            id="matches_on_integer",
+        ),
+        pytest.param(
             ir.count_where(Unknown()),
             "IR node 'Unknown' has no type rule",
             id="node_without_type_rule",

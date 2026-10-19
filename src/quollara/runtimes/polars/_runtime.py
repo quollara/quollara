@@ -120,8 +120,27 @@ def _checked(plan: Plan, schema: pa.Schema) -> tuple[dict[str, ir.Agg], dict[str
             name = type(unsupported).__name__
             errors[key] = f"polars runtime does not support IR node {name!r}"
             continue
+        if (pattern_error := _pattern_error(metric)) is not None:
+            errors[key] = pattern_error
+            continue
         metrics[key] = metric
     return metrics, errors
+
+
+def _pattern_error(metric: ir.Agg) -> str | None:
+    """Compiles each pattern with Polars' regex engine before computing.
+
+    Patterns are already limited to a portable subset, but an engine may
+    still reject one, for example Rust's regex engine rejects a{,3}.
+    """
+    for node in ir.walk(metric):
+        if isinstance(node, ir.RegexMatch):
+            try:
+                pl.select(pl.lit("").str.contains(node.pattern))
+            except pl.exceptions.PolarsError as exc:
+                reason = str(exc).strip().splitlines()[-1].strip()
+                return f"polars cannot compile pattern {node.pattern!r}: {reason}"
+    return None
 
 
 def _load(dataset: Dataset, table: pa.Table) -> pl.LazyFrame:

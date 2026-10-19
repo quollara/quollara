@@ -241,3 +241,33 @@ def test_incomparable_operands_raise_with_both_types(
         typecheck.check(node, SCHEMA)
 
     assert str(excinfo.value) == message
+
+
+@pytest.mark.parametrize(
+    ("node", "family"),
+    [
+        (ir.col("Licence No.").matches("^B02"), TypeFamily.BOOLEAN),
+        (ir.col("Licence No.").str_len(), TypeFamily.INTEGER),
+        (untyped.matches("A"), TypeFamily.BOOLEAN),
+        (untyped.str_len(), TypeFamily.INTEGER),
+    ],
+    ids=str,
+)
+def test_string_functions_accept_strings(node: ir.Expr, family: TypeFamily) -> None:
+    assert typecheck.check(node, SCHEMA) is family
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        (ward.matches("^5"), "matches expects a string, but col('Ward') is int64"),
+        (ward.str_len(), "str_len expects a string, but col('Ward') is int64"),
+        (ir.lit(5).matches("5"), "matches expects a string, but lit(5) is integer"),
+    ],
+    ids=str,
+)
+def test_string_functions_reject_other_types(node: ir.Expr, message: str) -> None:
+    with pytest.raises(IRTypeError) as excinfo:
+        typecheck.check(node, SCHEMA)
+
+    assert str(excinfo.value) == message

@@ -24,11 +24,18 @@ and SQL engines share:
 
 Numbers are compared in a total order: NaN equals NaN and is greater than
 every other number, as in Polars comparisons, Postgres, Spark, and DuckDB.
+
+Regular expressions match anywhere in a string unless anchored; ``^`` and
+``$`` anchor to the start and end of the whole string, and ``.`` does not
+match a newline. Patterns are limited to a portable subset that regex engines
+interpret the same way, checked when the expression is built.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import re
+import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -138,6 +145,22 @@ class Expr(Node):
             ValueError: If ``low`` is greater than ``high``.
         """
         return Between(self, Lit(low), Lit(high))
+
+    def matches(self, pattern: str) -> RegexMatch:
+        """Returns an expression that is true where ``pattern`` matches.
+
+        Args:
+            pattern: A regular expression in the portable subset. It matches
+                anywhere in the string unless anchored with ``^`` and ``$``.
+
+        Raises:
+            ValueError: If the pattern is invalid or not portable.
+        """
+        return RegexMatch(self, pattern)
+
+    def str_len(self) -> StrLen:
+        """Returns the length of a string in Unicode code points."""
+        return StrLen(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,6 +390,47 @@ class Between(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class RegexMatch(Expr):
+    """True where the pattern matches the string; null where it is null.
+
+    Attributes:
+        operand: A string expression.
+        pattern: A regular expression in the portable subset.
+    """
+
+    operand: Expr
+    pattern: str
+
+    def __post_init__(self) -> None:
+        """Checks that the pattern is valid and portable.
+
+        Raises:
+            ValueError: If the pattern is invalid or uses a construct that
+                regex engines interpret differently.
+        """
+        _check_pattern(self.pattern)
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.operand)}.matches({self.pattern!r})"
+
+
+@dataclass(frozen=True, slots=True)
+class StrLen(Expr):
+    """The length of a string in Unicode code points; null where it is null.
+
+    Attributes:
+        operand: A string expression.
+    """
+
+    operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.operand)}.str_len()"
+
+
+@dataclass(frozen=True, slots=True)
 class Agg(Node):
     """Base class of aggregations, which reduce a dataset to one value."""
 
@@ -431,6 +495,80 @@ def _literal(value: LiteralValue) -> str:
     if isinstance(value, float) and value in (float("inf"), float("-inf")):
         return f"float({str(value)!r})"
     return repr(value)
+
+
+# Constructs that regex engines (Rust and RE2, Python, Java) interpret
+# differently, or that only some of them support.
+_NON_PORTABLE_GROUPS = (
+    ("(?=", "lookahead (?=...)"),
+    ("(?!", "negative lookahead (?!...)"),
+    ("(?<=", "lookbehind (?<=...)"),
+    ("(?<!", "negative lookbehind (?<!...)"),
+    ("(?P=", "a named backreference (?P=...)"),
+    ("(?(", "a conditional group (?(...)"),
+    ("(?>", "an atomic group (?>...)"),
+)
+_PORTABLE_FLAGS = frozenset("imsxu-")
+_INLINE_FLAGS = re.compile(r"\(\?([a-zA-Z-]+)[:)]")
+_POSIX_CLASS = re.compile(r":[a-z]+:\]")
+
+
+def _check_pattern(pattern: str) -> None:
+    construct = _non_portable_construct(pattern)
+    if construct is not None:
+        raise ValueError(
+            f"pattern {pattern!r} uses {construct}, which regex engines "
+            "interpret differently"
+        )
+    with warnings.catch_warnings():
+        # Python warns about constructs such as [[:digit:]] that it reads
+        # differently from other engines.
+        warnings.simplefilter("error")
+        try:
+            re.compile(pattern)
+        except (re.error, FutureWarning) as exc:
+            raise ValueError(f"pattern {pattern!r} is not valid: {exc}") from exc
+
+
+def _non_portable_construct(pattern: str) -> str | None:
+    """Scans a pattern, skipping escapes, for constructs outside the subset."""
+    index, in_class, after_quantifier = 0, False, False
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\":
+            escaped = pattern[index + 1 : index + 2]
+            if escaped in ("z", "Z"):
+                return f"\\{escaped} (use $ for the end of the string)"
+            if not in_class and escaped.isdigit() and escaped != "0":
+                return f"a backreference \\{escaped}"
+            index, after_quantifier = index + 2, False
+            continue
+        if in_class:
+            if pattern.startswith("[:", index):
+                return "a POSIX character class such as [:digit:]"
+            in_class = char != "]"
+            index += 1
+            continue
+        if char == "[":
+            index += 1
+            index += pattern.startswith("^", index)
+            if _POSIX_CLASS.match(pattern, index):
+                return "a POSIX character class such as [:digit:]"
+            index += pattern.startswith("]", index)  # a leading ] is literal
+            in_class, after_quantifier = True, False
+            continue
+        if pattern.startswith("(?", index):
+            for prefix, name in _NON_PORTABLE_GROUPS:
+                if pattern.startswith(prefix, index):
+                    return name
+            flags = _INLINE_FLAGS.match(pattern, index)
+            if flags and (unknown := set(flags.group(1)) - _PORTABLE_FLAGS):
+                return f"the inline flag {''.join(sorted(unknown))!r}"
+        if char == "+" and after_quantifier:
+            return "a possessive quantifier such as a++"
+        after_quantifier = char in "*+?}"
+        index += 1
+    return None
 
 
 def _as_expr(value: Expr | LiteralValue) -> Expr:

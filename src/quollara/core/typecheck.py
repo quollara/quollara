@@ -230,6 +230,18 @@ def _(node: ir.Between, schema: pa.Schema) -> TypeFamily:
 
 
 @_infer.register
+def _(node: ir.RegexMatch, schema: pa.Schema) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "matches", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.StrLen, schema: pa.Schema) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "str_len", schema)
+    return TypeFamily.INTEGER
+
+
+@_infer.register
 def _(node: ir.RowCount, schema: pa.Schema) -> TypeFamily:
     return TypeFamily.INTEGER
 

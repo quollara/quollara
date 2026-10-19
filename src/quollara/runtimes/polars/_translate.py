@@ -119,6 +119,23 @@ def _(node: ir.Between) -> pl.Expr:
     return to_polars(node.operand).is_between(low, high, closed="both")
 
 
+def _string(node: ir.Expr) -> pl.Expr:
+    # The core type rules only let string or untyped (null) operands reach a
+    # string position. The cast turns dictionary-encoded strings (Polars
+    # Categorical) and untyped nulls into String, which str functions need.
+    return to_polars(node).cast(pl.String)
+
+
+@to_polars.register
+def _(node: ir.RegexMatch) -> pl.Expr:
+    return _string(node.operand).str.contains(node.pattern)
+
+
+@to_polars.register
+def _(node: ir.StrLen) -> pl.Expr:
+    return _string(node.operand).str.len_chars()
+
+
 @to_polars.register
 def _(node: ir.RowCount) -> pl.Expr:
     return pl.len()
