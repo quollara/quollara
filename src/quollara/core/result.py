@@ -270,10 +270,16 @@ class RunResult:
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
 
+        The dictionary starts with ``schema_version``, which identifies its
+        shape. Adding a field keeps the version, so consumers should ignore
+        fields they do not know. Removing, renaming, or retyping a field, or
+        changing what a value means, increments it.
+
         Timestamps are ISO-8601 strings with their UTC offset, and enums are
         their string values.
         """
         return {
+            "schema_version": 1,
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,

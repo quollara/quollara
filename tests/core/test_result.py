@@ -135,7 +135,9 @@ def test_duration_is_time_between_start_and_finish() -> None:
     assert run_result().duration == timedelta(seconds=1.5)
 
 
-def test_to_dict_is_json_compatible() -> None:
+def test_to_dict_is_the_versioned_json_document() -> None:
+    # Pins the whole shape: a change here must also decide whether
+    # schema_version changes (see RunResult.to_dict).
     eastern = timezone(timedelta(hours=-4))
     result = run_result(
         check(Status.FAILED),
@@ -143,30 +145,41 @@ def test_to_dict_is_json_compatible() -> None:
         finished_at=FINISHED.astimezone(eastern),
     )
 
-    data = json.loads(json.dumps(result.to_dict()))
+    data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
-    assert data["started_at"] == "2026-10-19T10:00:00-04:00"
-    assert data["duration_seconds"] == 1.5
-    assert data["status"] == "failed"
-    assert data["passed"] is False
-    assert data["status_counts"] == {"passed": 0, "warned": 0, "failed": 1, "error": 0}
-    assert data["checks"] == [
-        {
-            "check_id": "not_null:a",
-            "rule_type": "not_null",
-            "description": "a has no null values",
-            "columns": ["a"],
-            "severity": "error",
-            "status": "failed",
-            "observed": None,
-            "expected": None,
-            "failing_count": None,
-            "message": None,
-            "error": None,
-            "exported_rows": None,
-        }
-    ]
-    assert data["exported_to"] is None
+    assert data == {
+        "schema_version": 1,
+        "run_id": "run-1",
+        "suite": "business_licences",
+        "dataset": "licences",
+        "runtime": "polars",
+        "quollara_version": "0.1.0",
+        "started_at": "2026-10-19T10:00:00-04:00",
+        "finished_at": "2026-10-19T10:00:01.500000-04:00",
+        "duration_seconds": 1.5,
+        "row_count": 160039,
+        "status": "failed",
+        "passed": False,
+        "status_counts": {"passed": 0, "warned": 0, "failed": 1, "error": 0},
+        "exported_to": None,
+        "checks": [
+            {
+                "check_id": "not_null:a",
+                "rule_type": "not_null",
+                "description": "a has no null values",
+                "columns": ["a"],
+                "severity": "error",
+                "status": "failed",
+                "observed": None,
+                "expected": None,
+                "failing_count": None,
+                "message": None,
+                "error": None,
+                "exported_rows": None,
+            }
+        ],
+    }
+    assert next(iter(data)) == "schema_version"
 
 
 @pytest.mark.parametrize("naive", ["started_at", "finished_at"])
