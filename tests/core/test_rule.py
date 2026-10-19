@@ -14,6 +14,7 @@ from quollara.core.rule import Outcome, Rule
 class NoNulls(Rule):
     """A column has no null values."""
 
+    rule_type: ClassVar[str] = "no_nulls"
     column: str
 
     def metrics(self) -> Mapping[str, ir.Agg]:
@@ -33,6 +34,7 @@ class NoNulls(Rule):
 class BothPresent(Rule):
     """Two columns are never null together."""
 
+    rule_type: ClassVar[str] = "both_present"
     first: str
     second: str
 
@@ -51,6 +53,8 @@ class BothPresent(Rule):
 class NotEmpty(Rule):
     """The dataset has at least one row."""
 
+    rule_type: ClassVar[str] = "not_empty"
+
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"rows": ir.row_count()}
 
@@ -59,33 +63,6 @@ class NotEmpty(Rule):
 
     def describe(self) -> str:
         return "the dataset is not empty"
-
-
-@dataclass(frozen=True)
-class HTTPStatusValid(NotEmpty):
-    """Acronym in the class name, to exercise kind derivation."""
-
-
-@dataclass(frozen=True)
-class Renamed(NotEmpty):
-    """Sets its kind explicitly."""
-
-    kind: ClassVar[str] = "custom_kind"
-
-
-@pytest.mark.parametrize(
-    ("rule_class", "kind"),
-    [
-        (NoNulls, "no_nulls"),
-        (BothPresent, "both_present"),
-        (HTTPStatusValid, "http_status_valid"),
-        (Renamed, "custom_kind"),
-    ],
-)
-def test_kind_is_derived_from_class_name_unless_set(
-    rule_class: type[Rule], kind: str
-) -> None:
-    assert rule_class.kind == kind
 
 
 @pytest.mark.parametrize(
@@ -100,7 +77,7 @@ def test_kind_is_derived_from_class_name_unless_set(
         ),
     ],
 )
-def test_check_id_uses_name_or_kind_and_columns(rule: Rule, check_id: str) -> None:
+def test_check_id_uses_name_or_rule_type_and_columns(rule: Rule, check_id: str) -> None:
     assert rule.check_id == check_id
 
 
@@ -164,3 +141,40 @@ def test_vacuous_pass_passes_without_observation() -> None:
     assert outcome.passed
     assert outcome.observed is None
     assert outcome.message == "no values to check"
+
+
+def test_rule_without_rule_type_cannot_be_instantiated() -> None:
+    @dataclass(frozen=True)
+    class Untyped(Rule):
+        def metrics(self) -> Mapping[str, ir.Agg]:
+            return {}
+
+        def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+            return Outcome(passed=True)
+
+        def describe(self) -> str:
+            return "untyped"
+
+    with pytest.raises(TypeError, match="Untyped must declare its rule type"):
+        Untyped()
+
+
+def test_intermediate_base_may_leave_rule_type_to_subclasses() -> None:
+    @dataclass(frozen=True)
+    class ColumnRule(Rule):
+        column: str
+
+        def metrics(self) -> Mapping[str, ir.Agg]:
+            return {"rows": ir.count(ir.col(self.column))}
+
+        def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+            return Outcome(passed=True)
+
+        def describe(self) -> str:
+            return self.column
+
+    @dataclass(frozen=True)
+    class Present(ColumnRule):
+        rule_type: ClassVar[str] = "present"
+
+    assert Present("a").check_id == "present:a"

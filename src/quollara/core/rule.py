@@ -7,20 +7,13 @@ decision logic therefore live in one place and work on every runtime.
 
 from __future__ import annotations
 
-import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 
 from quollara.core import ir
 from quollara.core.results import Scalar, Severity
-
-_WORD_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-
-
-def _snake_case(name: str) -> str:
-    return _WORD_BOUNDARY.sub("_", name).lower()
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,11 +78,13 @@ class Outcome:
 class Rule(ABC):
     """Base class of every data-quality rule.
 
-    Subclasses must be frozen dataclasses: rules are pure data. Their own
-    fields may be positional, because the base fields are keyword-only::
+    Subclasses must be frozen dataclasses: rules are pure data. Each concrete
+    rule declares its ``rule_type``. Its own fields may be positional, because
+    the base fields are keyword-only::
 
         @dataclass(frozen=True)
         class NotNull(Rule):
+            rule_type: ClassVar[str] = "not_null"
             column: str
 
         NotNull("Licence No.", severity=Severity.WARN)
@@ -98,23 +93,33 @@ class Rule(ABC):
     defined, to derive ``referenced_columns`` and ``check_id``.
 
     Attributes:
-        kind: The rule kind, used in check IDs and results. Derived from the
-            class name (``NotNull`` becomes ``"not_null"``) unless a subclass
-            sets it explicitly.
+        rule_type: Stable identifier of the type of rule, such as
+            ``"not_null"``, used in check IDs and results. It is declared
+            explicitly, so renaming a rule class never changes check IDs.
+            Intermediate base classes may leave it to their subclasses.
         name: An explicit check ID. Required when two checks in a suite would
             otherwise get the same derived ID.
         severity: How a violation affects the outcome of a run.
     """
 
-    kind: ClassVar[str] = "rule"
+    rule_type: ClassVar[str]
     name: str | None = None
     severity: Severity = Severity.ERROR
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Derives ``kind`` from the class name unless the subclass sets it."""
-        super().__init_subclass__(**kwargs)
-        if "kind" not in cls.__dict__:
-            cls.kind = _snake_case(cls.__name__)
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        """Refuses to create a rule whose class does not declare ``rule_type``.
+
+        Raises:
+            TypeError: If the class is abstract, or no class in its hierarchy
+                declares ``rule_type``.
+        """
+        instance = super().__new__(cls)  # raises first for abstract classes
+        if not isinstance(getattr(cls, "rule_type", None), str):
+            raise TypeError(
+                f"{cls.__name__} must declare its rule type, for example "
+                'rule_type: ClassVar[str] = "my_rule"'
+            )
+        return instance
 
     @abstractmethod
     def metrics(self) -> Mapping[str, ir.Agg]:
@@ -145,11 +150,11 @@ class Rule(ABC):
     def check_id(self) -> str:
         """The check's identifier within a suite.
 
-        This is ``name`` if set. Otherwise it is derived from the kind and
+        This is ``name`` if set. Otherwise it is derived from the rule type and
         referenced columns, for example ``"not_null:Licence No."``, or just the
-        kind for a rule that references no columns.
+        rule type for a rule that references no columns.
         """
         if self.name:
             return self.name
         columns = self.referenced_columns
-        return f"{self.kind}:{','.join(columns)}" if columns else self.kind
+        return f"{self.rule_type}:{','.join(columns)}" if columns else self.rule_type

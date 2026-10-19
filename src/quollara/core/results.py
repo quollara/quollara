@@ -54,7 +54,8 @@ class CheckResult:
 
     Attributes:
         check_id: Stable identifier of the check within its suite.
-        kind: The rule kind, for example ``"not_null"``.
+        rule_type: The type of rule that produced the check, for example
+            ``"not_null"``.
         description: Human-readable statement of the rule.
         columns: The columns the check references, in order of appearance.
         severity: The rule's severity.
@@ -68,7 +69,7 @@ class CheckResult:
     """
 
     check_id: str
-    kind: str
+    rule_type: str
     description: str
     columns: tuple[str, ...]
     severity: Severity
@@ -93,7 +94,7 @@ class CheckResult:
         """Returns the result as a JSON-compatible dictionary."""
         return {
             "check_id": self.check_id,
-            "kind": self.kind,
+            "rule_type": self.rule_type,
             "description": self.description,
             "columns": list(self.columns),
             "severity": self.severity.value,

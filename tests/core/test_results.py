@@ -13,7 +13,7 @@ FINISHED = STARTED + timedelta(seconds=1.5)
 def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
     return CheckResult(
         check_id=check_id,
-        kind="not_null",
+        rule_type="not_null",
         description="a has no null values",
         columns=("a",),
         severity=Severity.WARN if status is Status.WARNED else Severity.ERROR,
@@ -115,7 +115,7 @@ def test_to_dict_is_json_compatible() -> None:
     assert data["checks"] == [
         {
             "check_id": "not_null:a",
-            "kind": "not_null",
+            "rule_type": "not_null",
             "description": "a has no null values",
             "columns": ["a"],
             "severity": "error",
@@ -153,7 +153,7 @@ def test_error_is_set_exactly_when_status_is_error(
     with pytest.raises(ValueError, match="if and only if"):
         CheckResult(
             check_id="c",
-            kind="k",
+            rule_type="k",
             description="d",
             columns=(),
             severity=Severity.ERROR,
