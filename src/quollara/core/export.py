@@ -13,6 +13,9 @@ from typing import Any, Protocol
 
 import pyarrow as pa
 
+from quollara.core import arrow
+from quollara.core.result import HasCheckId
+
 
 @dataclass(frozen=True, eq=False)
 class FailingRows:
@@ -35,6 +38,54 @@ class FailingRows:
     def none(cls) -> FailingRows:
         """Returns an empty set of failing rows, for runs that captured none."""
         return cls(rows=pa.table({}), indices={})
+
+    @property
+    def check_ids(self) -> tuple[str, ...]:
+        """The keys that captured rows, in order; check IDs for destinations."""
+        return tuple(self.indices)
+
+    def combined(self) -> pa.Table:
+        """Returns every failing row once, with the checks it failed.
+
+        Returns:
+            The dataset's columns, plus a ``failed_checks`` column listing
+            the keys (check IDs) each row failed, in order. If the dataset
+            already has a ``failed_checks`` column, leading underscores are
+            added to the new column's name until it is unique.
+        """
+        reasons: list[list[str]] = [[] for _ in range(self.rows.num_rows)]
+        for check_id, indices in self.indices.items():
+            for index in indices.to_pylist():
+                if index is not None:  # never null: every captured row is in rows
+                    reasons[index].append(check_id)
+        column = "failed_checks"
+        while column in self.rows.column_names:
+            column = f"_{column}"
+        return self.rows.append_column(column, pa.array(reasons, pa.list_(pa.string())))
+
+    def for_check(self, check: str | HasCheckId) -> pa.Table:
+        """Returns one check's failing rows, with the dataset's own schema.
+
+        Args:
+            check: A check ID, such as ``"not_null:Licence No."`` or the
+                ``name=`` given to the check, or the rule object itself.
+
+        Returns:
+            The check's failing rows, in read order.
+
+        Raises:
+            KeyError: If the check captured no rows: it is not in the run,
+                has no row-level condition, or errored.
+        """
+        check_id = check if isinstance(check, str) else check.check_id
+        if check_id not in self.indices:
+            exported = ", ".join(repr(c) for c in self.indices) or "none"
+            raise KeyError(
+                f"no failing rows were exported for check {check_id!r}: it is "
+                "not in the run, has no row-level condition, or errored; "
+                f"checks with exported rows: {exported}"
+            )
+        return arrow.take(self.rows, self.indices[check_id])
 
 
 class FailingRowDestination(Protocol):

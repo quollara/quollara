@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pyarrow as pa
 
-from quollara.core import arrow
 from quollara.core.export import FailingRows
 from quollara.core.result import HasCheckId
 
@@ -59,7 +58,7 @@ class Memory:
     @property
     def check_ids(self) -> tuple[str, ...]:
         """The checks that exported rows, in suite order."""
-        return tuple(self._failing.indices) if self._failing is not None else ()
+        return self._failing.check_ids if self._failing is not None else ()
 
     def receive(self, run_id: str, failing: FailingRows) -> None:
         """Holds a run's failing rows, replacing any from an earlier run.
@@ -86,18 +85,7 @@ class Memory:
         Raises:
             LookupError: If no run has used this destination yet.
         """
-        failing = self._held()
-        reasons: list[list[str]] = [[] for _ in range(failing.rows.num_rows)]
-        for check_id, indices in failing.indices.items():
-            for index in indices.to_pylist():
-                if index is not None:  # never null: every exported row is in rows
-                    reasons[index].append(check_id)
-        column = "failed_checks"
-        while column in failing.rows.column_names:
-            column = f"_{column}"
-        return failing.rows.append_column(
-            column, pa.array(reasons, pa.list_(pa.string()))
-        )
+        return self._held().combined()
 
     def for_check(self, check: str | HasCheckId) -> pa.Table:
         """Returns one check's failing rows, with the dataset's own schema.
@@ -114,16 +102,7 @@ class Memory:
             KeyError: If the check exported no rows: it is not in the run,
                 has no row-level condition, or errored.
         """
-        failing = self._held()
-        check_id = check if isinstance(check, str) else check.check_id
-        if check_id not in failing.indices:
-            exported = ", ".join(repr(c) for c in failing.indices) or "none"
-            raise KeyError(
-                f"no failing rows were exported for check {check_id!r}: it is "
-                "not in the run, has no row-level condition, or errored; "
-                f"checks with exported rows: {exported}"
-            )
-        return arrow.take(failing.rows, failing.indices[check_id])
+        return self._held().for_check(check)
 
     def _held(self) -> FailingRows:
         if self._failing is None:
