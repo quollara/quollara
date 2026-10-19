@@ -7,6 +7,8 @@ from typing import Any, Protocol
 
 import pyarrow as pa
 
+from quollara.core.errors import SourceError
+
 
 class ArrowStreamExportable(Protocol):
     """An object that exports the Arrow C stream interface.
@@ -31,16 +33,27 @@ type TabularData = (
 
 
 class InMemory:
-    """A dataset over data that is already in memory.
+    """A handle to data that is already in memory, such as a DataFrame.
 
-    The data is converted to an Arrow table once, when the dataset is created,
-    and the dataset can then be read any number of times. Record batches in
-    the input are preserved.
+    The dataset keeps a reference to your object and converts it to Arrow
+    each time it is read. A run therefore checks the object as it is when the
+    run happens, just as other sources read their data at run time.
+    Conversion shares memory with the object wherever its layout allows, for
+    example for Polars DataFrames and for pandas numeric and string columns,
+    so the dataset holds no copy of your data.
 
-    Inputs other than pyarrow tables and readers are copied, so later changes
-    to the original object are not seen. Conversion alone is not enough:
-    pandas shares numeric columns with Arrow without copying them. pyarrow
-    tables are immutable and are used as they are.
+    Some inputs are converted once, when the dataset is created:
+
+    - A pyarrow ``RecordBatchReader`` can only be consumed once, so it is
+      read into a table that can be checked repeatedly.
+    - A mapping of column names to values is converted into a table. Python
+      lists must be copied anyway, and malformed input fails immediately.
+
+    pyarrow tables are immutable and are used as they are.
+
+    The dataset holds the object, not a variable: after ``df = df[...]`` it
+    still refers to the original DataFrame. Changing the object while a run
+    reads it has undefined results.
 
     Example::
 
@@ -51,7 +64,7 @@ class InMemory:
     """
 
     def __init__(self, data: TabularData, *, name: str = "in_memory") -> None:
-        """Snapshots ``data`` as an Arrow table.
+        """Creates a handle to ``data``.
 
         Args:
             data: A pyarrow ``Table`` or ``RecordBatchReader``; a Polars,
@@ -61,15 +74,12 @@ class InMemory:
 
         Raises:
             TypeError: If ``data`` is not a supported kind of tabular data.
-            ValueError: If ``name`` is empty, or ``data`` is malformed, for
+            ValueError: If ``name`` is empty, or a mapping is malformed, for
                 example columns of different lengths.
         """
         if not name:
             raise ValueError("dataset name must be a non-empty string")
-        if isinstance(data, (pa.Table, pa.RecordBatchReader)):
-            self._table = pa.table(data)
-        else:
-            self._table = _copy(_to_table(data))
+        self._data = _prepare(data)
         self._name = name
 
     @property
@@ -78,34 +88,41 @@ class InMemory:
         return self._name
 
     def read(self) -> pa.RecordBatchReader:
-        """Returns a new reader over the snapshot, positioned at the start."""
-        return pa.RecordBatchReader.from_batches(
-            self._table.schema, self._table.to_batches()
-        )
+        """Streams the data as it is now, as Arrow record batches.
+
+        Returns:
+            A new reader positioned at the start of the data.
+
+        Raises:
+            SourceError: If the object's current contents cannot be converted
+                to Arrow, for example a pandas column mixing numbers and text.
+        """
+        data = self._data
+        if isinstance(data, pa.Table):
+            return pa.RecordBatchReader.from_batches(data.schema, data.to_batches())
+        try:
+            return pa.RecordBatchReader.from_stream(data)
+        except (pa.ArrowException, TypeError, ValueError) as exc:
+            raise SourceError(
+                f"could not convert dataset {self._name!r} to Arrow: {exc}"
+            ) from exc
 
     def __repr__(self) -> str:
-        """Returns a summary of the dataset's name and shape."""
-        table = self._table
-        return (
-            f"InMemory(name={self._name!r}, rows={table.num_rows}, "
-            f"columns={table.num_columns})"
-        )
+        """Returns the dataset's name and the type of object it holds."""
+        return f"InMemory(name={self._name!r}, data={type(self._data).__name__})"
 
 
-def _to_table(data: ArrowStreamExportable | Mapping[str, Sequence[Any]]) -> pa.Table:
+def _prepare(data: TabularData) -> pa.Table | ArrowStreamExportable:
+    if isinstance(data, pa.RecordBatchReader):
+        return data.read_all()
+    if isinstance(data, pa.Table):
+        return data
     if isinstance(data, Mapping):
-        data = dict(data)
-    try:
-        return pa.table(data)
-    except TypeError as exc:
-        raise TypeError(
-            f"InMemory cannot read {type(data).__name__}; expected a pyarrow "
-            "Table or RecordBatchReader, a DataFrame exporting "
-            "__arrow_c_stream__, or a mapping of column names to values"
-        ) from exc
-
-
-def _copy(table: pa.Table) -> pa.Table:
-    memory = pa.default_cpu_memory_manager()
-    batches = [batch.copy_to(memory) for batch in table.to_batches()]
-    return pa.Table.from_batches(batches, schema=table.schema)
+        return pa.table(dict(data))
+    if hasattr(data, "__arrow_c_stream__"):
+        return data
+    raise TypeError(
+        f"InMemory cannot read {type(data).__name__}; expected a pyarrow "
+        "Table or RecordBatchReader, a DataFrame exporting "
+        "__arrow_c_stream__, or a mapping of column names to values"
+    )
