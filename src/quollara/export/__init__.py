@@ -2,9 +2,13 @@
 
 Results and reports never contain data values. Pass a destination to
 ``qa.run(..., failing_rows=...)`` to capture failing rows from the run's own
-read. Destinations depend only on ``quollara.core``.
+read, and read them back from the destination with ``all()`` or
+``for_check()``. Every destination shares that API through
+:class:`Destination`; they differ only in where rows are kept. Destinations
+depend only on ``quollara.core``.
 """
 
+from quollara.export.destination import Destination
 from quollara.export.memory import Memory
 
-__all__ = ["Memory"]
+__all__ = ["Destination", "Memory"]

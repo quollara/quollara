@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import pyarrow as pa
-
 from quollara.core.export import FailingRows
-from quollara.core.result import HasCheckId
+from quollara.export.destination import Destination
 
 
-class Memory:
+class Memory(Destination):
     """Keeps a run's failing rows in memory.
 
     Example::
@@ -20,8 +18,6 @@ class Memory:
 
     Every check with a row-level condition exports its failing rows,
     whatever its status, so a passing check exports the rows it tolerated.
-    The destination holds the rows of the most recent run it was given;
-    ``run_id`` says which run.
     """
 
     def __init__(self, *, limit: int | None = None) -> None:
@@ -34,80 +30,16 @@ class Memory:
         Raises:
             ValueError: If ``limit`` is negative.
         """
-        if limit is not None and limit < 0:
-            raise ValueError("limit must not be negative")
-        self._limit = limit
-        self._run_id: str | None = None
-        self._failing: FailingRows | None = None
+        super().__init__(limit=limit)
+        self._failing = FailingRows.none()
 
     @property
     def name(self) -> str:
         """Destination name, recorded as ``RunResult.exported_to``."""
         return "memory"
 
-    @property
-    def limit(self) -> int | None:
-        """The most failing rows kept per check; None keeps all."""
-        return self._limit
-
-    @property
-    def run_id(self) -> str | None:
-        """The run whose rows are held, or None before any run."""
-        return self._run_id
-
-    @property
-    def check_ids(self) -> tuple[str, ...]:
-        """The checks that exported rows, in suite order."""
-        return self._failing.check_ids if self._failing is not None else ()
-
-    def receive(self, run_id: str, failing: FailingRows) -> None:
-        """Holds a run's failing rows, replacing any from an earlier run.
-
-        ``qa.run()`` calls this; users do not need to.
-
-        Args:
-            run_id: The run that captured the rows.
-            failing: The rows, with indices keyed by check ID in suite order.
-        """
-        self._run_id = run_id
+    def _store(self, failing: FailingRows) -> None:
         self._failing = failing
 
-    def all(self) -> pa.Table:
-        """Returns every failing row once, with the checks it failed.
-
-        Returns:
-            The dataset's columns, plus a ``failed_checks`` column listing
-            the IDs of the checks each row failed, in suite order. If the
-            dataset already has a ``failed_checks`` column, leading
-            underscores are added to the new column's name until it is
-            unique.
-
-        Raises:
-            LookupError: If no run has used this destination yet.
-        """
-        return self._held().combined()
-
-    def for_check(self, check: str | HasCheckId) -> pa.Table:
-        """Returns one check's failing rows, with the dataset's own schema.
-
-        Args:
-            check: A check ID, such as ``"not_null:Licence No."`` or the
-                ``name=`` given to the check, or the rule object itself.
-
-        Returns:
-            The check's failing rows, in read order.
-
-        Raises:
-            LookupError: If no run has used this destination yet.
-            KeyError: If the check exported no rows: it is not in the run,
-                has no row-level condition, or errored.
-        """
-        return self._held().for_check(check)
-
-    def _held(self) -> FailingRows:
-        if self._failing is None:
-            raise LookupError(
-                "no failing rows yet: pass this destination to "
-                "qa.run(..., failing_rows=...) first"
-            )
+    def _load(self) -> FailingRows:
         return self._failing
