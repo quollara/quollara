@@ -3,3 +3,7 @@
 Sources depend only on ``quollara.core``; they never import rules, runtimes,
 or reporting.
 """
+
+from quollara.sources.memory import InMemory
+
+__all__ = ["InMemory"]

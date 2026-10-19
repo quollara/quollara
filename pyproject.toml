@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "polars>=2.0.0",
     "pyarrow>=26.0.0",
 ]
 
@@ -19,6 +20,8 @@ build-backend = "uv_build"
 dev = [
     "import-linter>=2.15",
     "mypy>=2.4.0",
+    "pandas>=3.0.6",
+    "pandas-stubs>=3.0.5.260914",
     "pre-commit>=4.7.0",
     "pre-commit-hooks>=6.0.0",
     "pyarrow-stubs>=20.0.0.20260819",
@@ -47,6 +50,7 @@ xfail_strict = true
 
 [tool.importlinter]
 root_package = "quollara"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Sources, rules, runtimes and reporting are independent"
@@ -64,3 +68,15 @@ name = "Reporting depends only on the result model"
 type = "forbidden"
 source_modules = ["quollara.reporting"]
 forbidden_modules = ["quollara.core.ir", "quollara.core.rule", "quollara.core.dataset", "quollara.core.runtime"]
+
+[[tool.importlinter.contracts]]
+name = "Polars is used only by the Polars runtime"
+type = "forbidden"
+source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.reporting", "quollara.api"]
+forbidden_modules = ["polars"]
+
+[[tool.importlinter.contracts]]
+name = "Quollara never imports pandas"
+type = "forbidden"
+source_modules = ["quollara"]
+forbidden_modules = ["pandas"]
