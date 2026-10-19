@@ -1,0 +1,99 @@
+"""Built-in rules through qa.run and the Polars runtime, on Toronto-shaped data."""
+
+import math
+from datetime import date
+
+import quollara as qa
+from quollara.core.rule import Rule
+
+LICENCES = qa.sources.InMemory(
+    {
+        "Licence No.": [
+            "B02-4741962",
+            "B02-4728645",
+            "B02-4807677",
+            "B02-4741962",
+            None,
+        ],
+        "Category": [
+            "TOW TRUCK OWNER",
+            "BUILDING RENOVATOR",
+            "TAXI",
+            "TOW TRUCK OWNER",
+            None,
+        ],
+        "Business Phone": ["4166650062", None, "CELL", "416-665-0062", None],
+        "Licence Address Line 3": ["M5A 3K8", "L0C", "M9V 1C1", None, "D1A 1A1"],
+        "Ward": [5, 99, None, 25, 0],
+        "Score": [1.5, math.nan, None, 2.0, 0.5],
+        "Issued": [
+            date(2018, 1, 18),
+            date(2017, 9, 8),
+            date(1999, 12, 31),
+            None,
+            date(2021, 5, 1),
+        ],
+    },
+    name="licences",
+)
+
+
+def run(*checks: Rule) -> tuple[qa.RunResult, qa.export.Memory]:
+    failures = qa.export.Memory()
+    suite = qa.Suite("licences", dataset=LICENCES, checks=checks)
+    return qa.run(suite, failing_rows=failures), failures
+
+
+def test_in_set() -> None:
+    rule = qa.rules.InSet("Category", ["TOW TRUCK OWNER", "BUILDING RENOVATOR"])
+
+    result, failures = run(rule)
+
+    check = result.check(rule)
+    assert check.status is qa.Status.FAILED
+    assert (check.observed, check.failing_count, check.exported_rows) == (0.75, 1, 1)
+    assert failures.for_check(rule).column("Category").to_pylist() == ["TAXI"]
+
+
+def test_between_reports_the_values_found() -> None:
+    rule = qa.rules.Between("Ward", 1, 25)
+
+    result, failures = run(rule)
+
+    check = result.check(rule)
+    assert (
+        check.message == "2 of 4 values are outside [1, 25]; values range from 0 to 99"
+    )
+    assert failures.for_check(rule).column("Ward").to_pylist() == [99, 0]
+
+
+def test_between_treats_nan_as_the_largest_number() -> None:
+    rule = qa.rules.Between("Score", high=10.0)
+
+    result, failures = run(rule)
+
+    assert result.check(rule).failing_count == 1
+    (score,) = failures.for_check(rule).column("Score").to_pylist()
+    assert isinstance(score, float)
+    assert math.isnan(score)
+
+
+def test_between_one_sided_on_dates() -> None:
+    rule = qa.rules.Between("Issued", low=date(2000, 1, 1))
+
+    result, _ = run(rule)
+
+    assert result.check(rule).message == (
+        "1 of 4 values are below 2000-01-01; values range from 1999-12-31 to 2021-05-01"
+    )
+
+
+def test_between_with_incomparable_bounds_is_an_error() -> None:
+    rule = qa.rules.Between("Ward", low="1")
+
+    result, _ = run(rule)
+
+    assert (
+        result.check(rule).error
+        == "ge cannot compare col('Ward') (int64) with '1' (string)"
+    )
