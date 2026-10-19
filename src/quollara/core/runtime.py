@@ -59,6 +59,7 @@ class Runtime(Protocol):
     @property
     def name(self) -> str:
         """Runtime name, recorded in run results."""
+        ...
 
     def supports(self, node_type: type[ir.Node]) -> bool:
         """Reports whether this runtime can execute a kind of IR node.
@@ -72,6 +73,7 @@ class Runtime(Protocol):
         Returns:
             True if the runtime can translate nodes of this type.
         """
+        ...
 
     def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan, ideally in a single pass.
@@ -91,3 +93,4 @@ class Runtime(Protocol):
             SourceError: If the dataset cannot be read.
             ExecutionError: If the runtime fails as a whole.
         """
+        ...

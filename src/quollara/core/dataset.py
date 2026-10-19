@@ -15,6 +15,7 @@ class Dataset(Protocol):
     @property
     def name(self) -> str:
         """Human-readable dataset name, used in results and reports."""
+        ...
 
     def read(self) -> pa.RecordBatchReader:
         """Streams the dataset as Arrow record batches.
@@ -29,3 +30,4 @@ class Dataset(Protocol):
         Raises:
             SourceError: If the data cannot be read.
         """
+        ...
