@@ -6,6 +6,8 @@ nodes.
 
 Every node is an immutable dataclass that compares and hashes by value, so
 expression trees can be compared in tests and used as dictionary keys.
+``str(node)`` renders a node as the builder code that creates it, for use in
+messages and reports; ``repr(node)`` shows the dataclass form.
 
 There are two kinds of node:
 
@@ -97,6 +99,10 @@ class Col(Expr):
         if not self.name:
             raise ValueError("column name must be a non-empty string")
 
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"col({self.name!r})"
+
 
 @dataclass(frozen=True, slots=True)
 class IsNull(Expr):
@@ -108,6 +114,10 @@ class IsNull(Expr):
 
     operand: Expr
 
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.operand)}.is_null()"
+
 
 @dataclass(frozen=True, slots=True)
 class Not(Expr):
@@ -118,6 +128,12 @@ class Not(Expr):
     """
 
     operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        if isinstance(self.operand, IsNull):
+            return f"{_receiver(self.operand.operand)}.is_not_null()"
+        return f"~{_operand(self.operand)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +148,10 @@ class And(Expr):
     left: Expr
     right: Expr
 
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_operand(self.left)} & {_operand(self.right)}"
+
 
 @dataclass(frozen=True, slots=True)
 class Or(Expr):
@@ -145,6 +165,10 @@ class Or(Expr):
     left: Expr
     right: Expr
 
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_operand(self.left)} | {_operand(self.right)}"
+
 
 @dataclass(frozen=True, slots=True)
 class Agg(Node):
@@ -154,6 +178,10 @@ class Agg(Node):
 @dataclass(frozen=True, slots=True)
 class RowCount(Agg):
     """The number of rows in the dataset, including rows with nulls."""
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return "row_count()"
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +193,10 @@ class Count(Agg):
     """
 
     operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"count({self.operand})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +210,20 @@ class CountWhere(Agg):
     """
 
     predicate: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"count_where({self.predicate})"
+
+
+def _operand(node: Node) -> str:
+    """Renders an operand of ~, & or |, parenthesizing & and |."""
+    return f"({node})" if isinstance(node, (And, Or)) else str(node)
+
+
+def _receiver(node: Node) -> str:
+    """Renders a node that a method is called on, parenthesizing operators."""
+    return f"({node})" if isinstance(node, (And, Or, Not)) else str(node)
 
 
 def col(name: str) -> Col:

@@ -142,3 +142,47 @@ def test_referenced_columns_are_unique_in_first_appearance_order() -> None:
 
 def test_row_count_references_no_columns() -> None:
     assert ir.referenced_columns(ir.row_count()) == ()
+
+
+a, b, c = ir.col("a"), ir.col("b"), ir.col("c")
+BUILDERS = {
+    "col": ir.col,
+    "row_count": ir.row_count,
+    "count": ir.count,
+    "count_where": ir.count_where,
+}
+
+
+@pytest.mark.parametrize(
+    ("node", "text"),
+    [
+        (ir.col("Licence No."), "col('Licence No.')"),
+        (a.is_null(), "col('a').is_null()"),
+        (a.is_not_null(), "col('a').is_not_null()"),
+        (~a, "~col('a')"),
+        (~~a, "~~col('a')"),
+        (a & b, "col('a') & col('b')"),
+        (a & b | c, "(col('a') & col('b')) | col('c')"),
+        (a | (b & c), "col('a') | (col('b') & col('c'))"),
+        (~(a & b), "~(col('a') & col('b'))"),
+        ((~a).is_null(), "(~col('a')).is_null()"),
+        ((~a).is_not_null(), "(~col('a')).is_not_null()"),
+        ((a | b).is_null(), "(col('a') | col('b')).is_null()"),
+        (ir.row_count(), "row_count()"),
+        (ir.count(a), "count(col('a'))"),
+        (
+            ir.count_where(a.is_null() & b.is_not_null()),
+            "count_where(col('a').is_null() & col('b').is_not_null())",
+        ),
+    ],
+    ids=str,
+)
+def test_str_renders_builder_code_that_rebuilds_the_node(
+    node: ir.Node, text: str
+) -> None:
+    assert str(node) == text
+    assert eval(text, BUILDERS) == node
+
+
+def test_repr_keeps_the_dataclass_form() -> None:
+    assert repr(a.is_null()) == "IsNull(operand=Col(name='a'))"
