@@ -6,7 +6,7 @@ from typing import Any, ClassVar
 import pytest
 
 from quollara.core import ir
-from quollara.core.results import Severity
+from quollara.core.result import Severity
 from quollara.core.rule import Outcome, Rule
 
 

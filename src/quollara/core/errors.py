@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from quollara.core.results import RunResult
+    from quollara.core.result import RunResult
 
 
 class QuollaraError(Exception):

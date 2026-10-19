@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, Self
 
 from quollara.core import ir
-from quollara.core.results import Scalar, Severity
+from quollara.core.result import Scalar, Severity
 
 
 @dataclass(frozen=True, slots=True)

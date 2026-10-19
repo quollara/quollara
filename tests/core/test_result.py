@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from quollara.core.errors import ChecksFailedError
-from quollara.core.results import CheckResult, RunResult, Severity, Status
+from quollara.core.result import CheckResult, RunResult, Severity, Status
 
 STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
 FINISHED = STARTED + timedelta(seconds=1.5)
