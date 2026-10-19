@@ -58,3 +58,9 @@ name = "Core imports no other Quollara package"
 type = "forbidden"
 source_modules = ["quollara.core"]
 forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.reporting"]
+
+[[tool.importlinter.contracts]]
+name = "Reporting depends only on the result model"
+type = "forbidden"
+source_modules = ["quollara.reporting"]
+forbidden_modules = ["quollara.core.ir", "quollara.core.rule", "quollara.core.dataset", "quollara.core.runtime"]

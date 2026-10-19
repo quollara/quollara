@@ -1,0 +1,162 @@
+import json
+from datetime import UTC, datetime, timedelta, timezone
+
+import pytest
+
+from quollara.core.errors import ChecksFailedError
+from quollara.core.results import CheckResult, RunResult, Severity, Status
+
+STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
+FINISHED = STARTED + timedelta(seconds=1.5)
+
+
+def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
+    return CheckResult(
+        check_id=check_id,
+        kind="not_null",
+        description="a has no null values",
+        columns=("a",),
+        severity=Severity.WARN if status is Status.WARNED else Severity.ERROR,
+        status=status,
+        error="column 'a' not found" if status is Status.ERROR else None,
+    )
+
+
+def run_result(
+    *checks: CheckResult,
+    started_at: datetime = STARTED,
+    finished_at: datetime = FINISHED,
+) -> RunResult:
+    return RunResult(
+        run_id="run-1",
+        suite="business_licences",
+        dataset="licences",
+        runtime="polars",
+        quollara_version="0.1.0",
+        started_at=started_at,
+        finished_at=finished_at,
+        row_count=160039,
+        checks=checks,
+    )
+
+
+@pytest.mark.parametrize(
+    ("statuses", "passed", "overall"),
+    [
+        ((), True, Status.PASSED),
+        ((Status.PASSED,), True, Status.PASSED),
+        ((Status.PASSED, Status.WARNED), True, Status.WARNED),
+        ((Status.WARNED, Status.FAILED), False, Status.FAILED),
+        ((Status.FAILED, Status.ERROR), False, Status.ERROR),
+        ((Status.ERROR, Status.PASSED), False, Status.ERROR),
+    ],
+)
+def test_passed_and_overall_status_follow_worst_check(
+    statuses: tuple[Status, ...], passed: bool, overall: Status
+) -> None:
+    result = run_result(*(check(s, f"check_{i}") for i, s in enumerate(statuses)))
+
+    assert result.passed is passed
+    assert result.status is overall
+
+
+@pytest.mark.parametrize("status", [Status.FAILED, Status.ERROR])
+def test_raise_for_failures_names_checks_that_did_not_pass(status: Status) -> None:
+    result = run_result(check(Status.PASSED, "ok"), check(status, "bad"))
+
+    with pytest.raises(ChecksFailedError) as excinfo:
+        result.raise_for_failures()
+
+    assert excinfo.value.result is result
+    assert str(excinfo.value) == (
+        "suite 'business_licences' did not pass: 1 of 2 checks failed or "
+        f"errored: bad ({status.value})"
+    )
+
+
+def test_raise_for_failures_ignores_passes_and_warnings() -> None:
+    run_result(
+        check(Status.PASSED, "ok"), check(Status.WARNED, "meh")
+    ).raise_for_failures()
+
+
+def test_status_counts_include_every_status() -> None:
+    result = run_result(
+        check(Status.PASSED, "a"), check(Status.PASSED, "b"), check(Status.FAILED, "c")
+    )
+
+    assert result.status_counts == {
+        Status.PASSED: 2,
+        Status.WARNED: 0,
+        Status.FAILED: 1,
+        Status.ERROR: 0,
+    }
+
+
+def test_duration_is_time_between_start_and_finish() -> None:
+    assert run_result().duration == timedelta(seconds=1.5)
+
+
+def test_to_dict_is_json_compatible() -> None:
+    eastern = timezone(timedelta(hours=-4))
+    result = run_result(
+        check(Status.FAILED),
+        started_at=STARTED.astimezone(eastern),
+        finished_at=FINISHED.astimezone(eastern),
+    )
+
+    data = json.loads(json.dumps(result.to_dict()))
+
+    assert data["started_at"] == "2026-10-19T10:00:00-04:00"
+    assert data["duration_seconds"] == 1.5
+    assert data["status"] == "failed"
+    assert data["passed"] is False
+    assert data["status_counts"] == {"passed": 0, "warned": 0, "failed": 1, "error": 0}
+    assert data["checks"] == [
+        {
+            "check_id": "not_null:a",
+            "kind": "not_null",
+            "description": "a has no null values",
+            "columns": ["a"],
+            "severity": "error",
+            "status": "failed",
+            "observed": None,
+            "expected": None,
+            "failing_count": None,
+            "message": None,
+            "error": None,
+        }
+    ]
+
+
+@pytest.mark.parametrize("naive", ["started_at", "finished_at"])
+def test_naive_timestamps_are_rejected(naive: str) -> None:
+    timestamps = {"started_at": STARTED, "finished_at": FINISHED}
+    timestamps[naive] = timestamps[naive].replace(tzinfo=None)
+
+    with pytest.raises(ValueError, match=f"{naive} must be timezone-aware"):
+        run_result(**timestamps)
+
+
+def test_finish_before_start_is_rejected() -> None:
+    with pytest.raises(ValueError, match="earlier than started_at"):
+        run_result(started_at=FINISHED, finished_at=STARTED)
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(Status.ERROR, None), (Status.FAILED, "unexpected error message")],
+)
+def test_error_is_set_exactly_when_status_is_error(
+    status: Status, error: str | None
+) -> None:
+    with pytest.raises(ValueError, match="if and only if"):
+        CheckResult(
+            check_id="c",
+            kind="k",
+            description="d",
+            columns=(),
+            severity=Severity.ERROR,
+            status=status,
+            error=error,
+        )

@@ -1,0 +1,219 @@
+"""The result model: what happened when a suite ran, as plain data.
+
+Results carry no presentation logic. Reporters render them, and they depend on
+this module alone, never on rules, runtimes, or sources.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+from typing import Any
+
+from quollara.core.errors import ChecksFailedError
+
+type Scalar = bool | int | float | str | None
+"""A JSON-compatible value reported as observed or expected by a check."""
+
+
+class Severity(StrEnum):
+    """How a violated rule affects the outcome of a run."""
+
+    ERROR = "error"
+    """A violation fails the run."""
+
+    WARN = "warn"
+    """A violation is reported as a warning and the run still passes."""
+
+
+class Status(StrEnum):
+    """The status of a check, or the overall status of a run."""
+
+    PASSED = "passed"
+    """The data satisfied the rule."""
+
+    WARNED = "warned"
+    """The data violated a rule with ``WARN`` severity."""
+
+    FAILED = "failed"
+    """The data violated a rule with ``ERROR`` severity."""
+
+    ERROR = "error"
+    """The check could not run, for example because a column is missing."""
+
+
+_STATUS_RANK = {Status.PASSED: 0, Status.WARNED: 1, Status.FAILED: 2, Status.ERROR: 3}
+_NOT_PASSING = frozenset({Status.FAILED, Status.ERROR})
+
+
+@dataclass(frozen=True, slots=True)
+class CheckResult:
+    """The result of one check.
+
+    Attributes:
+        check_id: Stable identifier of the check within its suite.
+        kind: The rule kind, for example ``"not_null"``.
+        description: Human-readable statement of the rule.
+        columns: The columns the check references, in order of appearance.
+        severity: The rule's severity.
+        status: The outcome of the check.
+        observed: The value the check observed, if any.
+        expected: The value or threshold the check expected, if any.
+        failing_count: The number of failing values or rows, if applicable.
+        message: Additional detail about the outcome.
+        error: Why the check could not run. Set if and only if ``status`` is
+            ``ERROR``.
+    """
+
+    check_id: str
+    kind: str
+    description: str
+    columns: tuple[str, ...]
+    severity: Severity
+    status: Status
+    observed: Scalar = None
+    expected: Scalar = None
+    failing_count: int | None = None
+    message: str | None = None
+    error: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validates that ``error`` is set exactly when the check errored.
+
+        Raises:
+            ValueError: If ``error`` is set without an ``ERROR`` status, or
+                missing with one.
+        """
+        if (self.status is Status.ERROR) != (self.error is not None):
+            raise ValueError("error must be set if and only if status is ERROR")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the result as a JSON-compatible dictionary."""
+        return {
+            "check_id": self.check_id,
+            "kind": self.kind,
+            "description": self.description,
+            "columns": list(self.columns),
+            "severity": self.severity.value,
+            "status": self.status.value,
+            "observed": self.observed,
+            "expected": self.expected,
+            "failing_count": self.failing_count,
+            "message": self.message,
+            "error": self.error,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RunResult:
+    """The result of running a suite against a dataset.
+
+    Attributes:
+        run_id: Unique identifier of this run.
+        suite: Name of the suite that ran.
+        dataset: Name of the dataset that was checked.
+        runtime: Name of the runtime that computed the metrics.
+        quollara_version: Version of Quollara that produced the result.
+        started_at: When the run started. Must be timezone-aware.
+        finished_at: When the run finished. Must be timezone-aware.
+        row_count: Number of rows in the dataset, or ``None`` if it could not
+            be read.
+        checks: The result of every check in the suite, in suite order.
+    """
+
+    run_id: str
+    suite: str
+    dataset: str
+    runtime: str
+    quollara_version: str
+    started_at: datetime
+    finished_at: datetime
+    row_count: int | None
+    checks: tuple[CheckResult, ...]
+
+    def __post_init__(self) -> None:
+        """Validates the timestamps.
+
+        Raises:
+            ValueError: If a timestamp is naive, or the run finished before it
+                started.
+        """
+        for label, moment in (
+            ("started_at", self.started_at),
+            ("finished_at", self.finished_at),
+        ):
+            if moment.utcoffset() is None:
+                raise ValueError(f"{label} must be timezone-aware")
+        if self.finished_at < self.started_at:
+            raise ValueError("finished_at must not be earlier than started_at")
+
+    @property
+    def passed(self) -> bool:
+        """True unless a check failed or errored; warnings still pass."""
+        return not any(check.status in _NOT_PASSING for check in self.checks)
+
+    @property
+    def status(self) -> Status:
+        """The worst check status, ranked ERROR > FAILED > WARNED > PASSED.
+
+        A run with no checks has passed.
+        """
+        return max(
+            (check.status for check in self.checks),
+            key=_STATUS_RANK.__getitem__,
+            default=Status.PASSED,
+        )
+
+    @property
+    def duration(self) -> timedelta:
+        """How long the run took."""
+        return self.finished_at - self.started_at
+
+    @property
+    def status_counts(self) -> Mapping[Status, int]:
+        """The number of checks with each status, including zero counts."""
+        counts = dict.fromkeys(Status, 0)
+        for check in self.checks:
+            counts[check.status] += 1
+        return counts
+
+    def raise_for_failures(self) -> None:
+        """Raises if any check failed or errored. Warnings do not raise.
+
+        Raises:
+            ChecksFailedError: If the run did not pass. The message names each
+                check that did not pass and its status.
+        """
+        if self.passed:
+            return
+        not_passing = [c for c in self.checks if c.status in _NOT_PASSING]
+        details = ", ".join(f"{c.check_id} ({c.status.value})" for c in not_passing)
+        message = (
+            f"suite {self.suite!r} did not pass: {len(not_passing)} of "
+            f"{len(self.checks)} checks failed or errored: {details}"
+        )
+        raise ChecksFailedError(message, self)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the result as a JSON-compatible dictionary.
+
+        Timestamps are ISO-8601 strings with their UTC offset, and enums are
+        their string values.
+        """
+        return {
+            "run_id": self.run_id,
+            "suite": self.suite,
+            "dataset": self.dataset,
+            "runtime": self.runtime,
+            "quollara_version": self.quollara_version,
+            "started_at": self.started_at.isoformat(),
+            "finished_at": self.finished_at.isoformat(),
+            "duration_seconds": self.duration.total_seconds(),
+            "row_count": self.row_count,
+            "status": self.status.value,
+            "passed": self.passed,
+            "status_counts": {s.value: n for s, n in self.status_counts.items()},
+            "checks": [check.to_dict() for check in self.checks],
+        }
