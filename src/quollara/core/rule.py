@@ -141,6 +141,19 @@ class Rule(ABC):
     def describe(self) -> str:
         """Returns a human-readable statement of the rule, used in reports."""
 
+    def failing_rows(self) -> ir.Expr | None:
+        """Returns the condition that is true for this rule's failing rows.
+
+        The rows it selects are what failing-row export captures. Where the
+        rule reports a ``failing_count``, the condition must select exactly
+        that many rows.
+
+        Returns:
+            A boolean row expression, or None if the rule has no row-level
+            condition, as for a row count.
+        """
+        return None
+
     @property
     def referenced_columns(self) -> tuple[str, ...]:
         """The columns this rule's metrics reference, in order of appearance."""

@@ -8,49 +8,79 @@ from typing import Any, Protocol
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset
+from quollara.core.export import FailingRows
 
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    """The metrics to compute against one dataset.
+    """What to compute against one dataset.
 
     Attributes:
         metrics: Aggregations to compute, by key. Keys are opaque to runtimes;
             the runner namespaces them per check.
+        failing_rows: Row-level conditions whose matching rows to capture, by
+            key. A row matches where the condition is true; null does not
+            match. Empty unless the user asked for failing rows.
+        failing_rows_limit: The most rows to capture per condition, in read
+            order; None captures every matching row.
     """
 
     metrics: Mapping[str, ir.Agg]
+    failing_rows: Mapping[str, ir.Expr] = field(default_factory=dict)
+    failing_rows_limit: int | None = None
+
+    def __post_init__(self) -> None:
+        """Validates the keys and the limit.
+
+        Raises:
+            ValueError: If a key is both a metric and a condition, or the
+                limit is negative.
+        """
+        overlap = self.metrics.keys() & self.failing_rows.keys()
+        if overlap:
+            raise ValueError(
+                f"keys are both metrics and failing-row conditions: {sorted(overlap)}"
+            )
+        if self.failing_rows_limit is not None and self.failing_rows_limit < 0:
+            raise ValueError("failing_rows_limit must not be negative")
 
 
 @dataclass(frozen=True, slots=True)
 class ComputeResult:
     """What a runtime computed for a plan.
 
-    Every key in the plan appears in exactly one of ``values`` or ``errors``.
+    Every metric key in the plan appears in exactly one of ``values`` or
+    ``errors``, and every failing-row key in exactly one of
+    ``failing_rows.indices`` or ``errors``.
 
     Attributes:
         row_count: The total number of rows in the dataset.
         values: Computed metric values by key, as plain Python scalars
-            (``int``, ``float``, ``str``, ``bool``, or ``None``), never
-            engine-specific types.
-        errors: Messages for metrics that could not be computed, by key.
+            (``int``, ``float``, ``str``, ``bool``, ``None``, and the like),
+            never engine-specific types.
+        errors: Messages for metrics or conditions that could not be
+            computed, by key.
+        failing_rows: The captured failing rows, with indices keyed by plan
+            key and rows in the dataset's own schema. None if the plan asked
+            for none.
     """
 
     row_count: int
     values: Mapping[str, Any] = field(default_factory=dict)
     errors: Mapping[str, str] = field(default_factory=dict)
+    failing_rows: FailingRows | None = None
 
     def __post_init__(self) -> None:
         """Rejects keys that were both computed and failed.
 
         Raises:
-            ValueError: If a key appears in both ``values`` and ``errors``.
+            ValueError: If a key appears in ``errors`` and also in ``values``
+                or ``failing_rows.indices``.
         """
-        overlap = self.values.keys() & self.errors.keys()
+        captured = self.failing_rows.indices.keys() if self.failing_rows else set()
+        overlap = (self.values.keys() | captured) & self.errors.keys()
         if overlap:
-            raise ValueError(
-                f"metric keys in both values and errors: {sorted(overlap)}"
-            )
+            raise ValueError(f"keys both computed and failed: {sorted(overlap)}")
 
 
 class Runtime(Protocol):
@@ -77,6 +107,10 @@ class Runtime(Protocol):
 
     def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan, ideally in a single pass.
+
+        Failing rows requested by the plan are captured from the same read,
+        with the dataset's own schema, each row held once. Conditions are
+        type-checked with :func:`quollara.core.typecheck.check_predicate`.
 
         Every metric must first be type-checked against the dataset's Arrow
         schema with :func:`quollara.core.typecheck.check`. A metric that fails,

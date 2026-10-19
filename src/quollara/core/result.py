@@ -100,6 +100,8 @@ class CheckResult:
         message: Additional detail about the outcome.
         error: Why the check could not run. Set if and only if ``status`` is
             ``ERROR``.
+        exported_rows: How many of the check's failing rows were exported,
+            or None if they were not exported.
     """
 
     check_id: str
@@ -113,6 +115,7 @@ class CheckResult:
     failing_count: int | None = None
     message: str | None = None
     error: str | None = None
+    exported_rows: int | None = None
 
     def __post_init__(self) -> None:
         """Validates that ``error`` is set exactly when the check errored.
@@ -138,6 +141,7 @@ class CheckResult:
             "failing_count": self.failing_count,
             "message": self.message,
             "error": self.error,
+            "exported_rows": self.exported_rows,
         }
 
 
@@ -156,6 +160,8 @@ class RunResult:
         row_count: Number of rows in the dataset, or ``None`` if it could not
             be read.
         checks: The result of every check in the suite, in suite order.
+        exported_to: Where failing rows were exported, such as ``"memory"``,
+            or None if they were not exported.
     """
 
     run_id: str
@@ -167,6 +173,7 @@ class RunResult:
     finished_at: datetime
     row_count: int | None
     checks: tuple[CheckResult, ...]
+    exported_to: str | None = None
 
     def __post_init__(self) -> None:
         """Validates the timestamps.
@@ -272,5 +279,6 @@ class RunResult:
             "status": self.status.value,
             "passed": self.passed,
             "status_counts": {s.value: n for s, n in self.status_counts.items()},
+            "exported_to": self.exported_to,
             "checks": [check.to_dict() for check in self.checks],
         }

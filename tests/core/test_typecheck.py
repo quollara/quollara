@@ -322,3 +322,28 @@ def test_aggregation_type_errors(node: ir.Node, message: str) -> None:
         typecheck.check(node, SCHEMA)
 
     assert str(excinfo.value) == message
+
+
+@pytest.mark.parametrize(
+    "node", [ward.is_null(), active, untyped, ward.gt(1) & active], ids=str
+)
+def test_boolean_conditions_pass_check_predicate(node: ir.Expr) -> None:
+    typecheck.check_predicate(node, SCHEMA)
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        (ward, "failing_rows expects a boolean, but col('Ward') is int64"),
+        (ir.col("Phone").is_null(), "column 'Phone' not found"),
+        (~ward, "~ expects a boolean, but col('Ward') is int64"),
+    ],
+    ids=str,
+)
+def test_check_predicate_rejects_non_boolean_conditions(
+    node: ir.Expr, message: str
+) -> None:
+    with pytest.raises(IRTypeError) as excinfo:
+        typecheck.check_predicate(node, SCHEMA)
+
+    assert str(excinfo.value) == message

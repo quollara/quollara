@@ -160,8 +160,10 @@ def test_to_dict_is_json_compatible() -> None:
             "failing_count": None,
             "message": None,
             "error": None,
+            "exported_rows": None,
         }
     ]
+    assert data["exported_to"] is None
 
 
 @pytest.mark.parametrize("naive", ["started_at", "finished_at"])

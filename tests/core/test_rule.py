@@ -178,3 +178,7 @@ def test_intermediate_base_may_leave_rule_type_to_subclasses() -> None:
         rule_type: ClassVar[str] = "present"
 
     assert Present("a").check_id == "present:a"
+
+
+def test_rules_have_no_row_level_condition_by_default() -> None:
+    assert NotEmpty().failing_rows() is None

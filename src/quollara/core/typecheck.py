@@ -157,6 +157,22 @@ def check(node: ir.Node, schema: pa.Schema) -> TypeFamily:
     return _infer(node, schema)
 
 
+def check_predicate(node: ir.Expr, schema: pa.Schema) -> None:
+    """Checks that a row-level condition is well-typed and boolean.
+
+    Args:
+        node: A rule's failing-row condition.
+        schema: The Arrow schema of the dataset it will run against.
+
+    Raises:
+        IRTypeError: If the condition does not type-check, or is not boolean,
+            for example ``failing_rows expects a boolean, but col('Ward') is
+            int64``.
+    """
+    check(node, schema)
+    _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "failing_rows", schema)
+
+
 @singledispatch
 def _infer(node: ir.Node, schema: pa.Schema) -> TypeFamily:
     raise IRTypeError(f"IR node {type(node).__name__!r} has no type rule")
