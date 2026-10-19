@@ -12,3 +12,46 @@ dependencies = []
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.15",
+    "mypy>=2.4.0",
+    "pre-commit>=4.7.0",
+    "pre-commit-hooks>=6.0.0",
+    "pytest>=9.1.1",
+    "ruff>=0.17.1",
+]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PT", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
+markers = ["integration: needs network or external services; deselected by default"]
+xfail_strict = true
+
+[tool.importlinter]
+root_package = "quollara"
+
+[[tool.importlinter.contracts]]
+name = "Sources, rules, runtimes and reporting are independent"
+type = "independence"
+modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.reporting"]
+
+[[tool.importlinter.contracts]]
+name = "Core imports no other Quollara package"
+type = "forbidden"
+source_modules = ["quollara.core"]
+forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.reporting"]
