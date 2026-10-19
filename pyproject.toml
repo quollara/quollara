@@ -54,28 +54,28 @@ root_package = "quollara"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Sources, rules, runtimes, reporting and export are independent"
+name = "Sources, rules, runtimes, reports and export are independent"
 type = "independence"
-modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.reporting", "quollara.export"]
+modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
 
 [[tool.importlinter.contracts]]
 name = "Core imports no other Quollara package"
 type = "forbidden"
 source_modules = ["quollara.core"]
-forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.reporting", "quollara.export"]
+forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
 
 [[tool.importlinter.contracts]]
-name = "Reporting depends only on the result model"
+name = "Reports depend only on the result model"
 type = "forbidden"
-source_modules = ["quollara.reporting"]
-forbidden_modules = ["quollara.core.ir", "quollara.core.rule", "quollara.core.dataset", "quollara.core.runtime"]
+source_modules = ["quollara.report"]
+forbidden_modules = ["quollara.core.ir", "quollara.core.typecheck", "quollara.core.rule", "quollara.core.dataset", "quollara.core.runtime", "quollara.core.export", "quollara.core.arrow", "pyarrow"]
 
 [[tool.importlinter.contracts]]
 name = "Polars is used only by the Polars runtime"
 type = "forbidden"
 # api, the composition root, may reach polars through the Polars runtime.
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.reporting", "quollara.export", "quollara.api"]
+source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.report", "quollara.export", "quollara.api"]
 forbidden_modules = ["polars"]
 
 [[tool.importlinter.contracts]]

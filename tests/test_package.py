@@ -18,7 +18,8 @@ def test_version_matches_distribution_metadata() -> None:
         "quollara.sources",
         "quollara.rules",
         "quollara.runtimes",
-        "quollara.reporting",
+        "quollara.report",
+        "quollara.export",
     ],
 )
 def test_subpackage_is_importable_and_documented(module: str) -> None:

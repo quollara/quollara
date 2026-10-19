@@ -1,0 +1,71 @@
+"""Run results built by hand, so that report tests involve no runtime."""
+
+from datetime import UTC, datetime, timedelta
+
+from quollara.core.result import CheckResult, RunResult, Scalar, Severity, Status
+
+STARTED = datetime(2026, 10, 19, 14, 3, 7, 120004, tzinfo=UTC)
+RUN_ID = "3f2a9c1e-5b7d-4e0a-9c41-2d8f6a1b0e77"
+
+
+def check(
+    check_id: str = "not_null:order_id",
+    status: Status = Status.PASSED,
+    *,
+    description: str = "order_id has no null values",
+    observed: Scalar = 1.0,
+    expected: Scalar = 1.0,
+    failing_count: int | None = 0,
+    message: str | None = None,
+    exported_rows: int | None = None,
+) -> CheckResult:
+    return CheckResult(
+        check_id=check_id,
+        rule_type=check_id.split(":")[0],
+        description=description,
+        columns=(),
+        severity=Severity.WARN if status is Status.WARNED else Severity.ERROR,
+        status=status,
+        observed=observed,
+        expected=expected,
+        failing_count=failing_count,
+        message=message,
+        exported_rows=exported_rows,
+    )
+
+
+def errored(
+    check_id: str = "in_set:state",
+    error: str = "column 'state' not found",
+    *,
+    description: str = "state is one of 'new', 'paid', 'shipped'",
+) -> CheckResult:
+    return CheckResult(
+        check_id=check_id,
+        rule_type=check_id.split(":")[0],
+        description=description,
+        columns=(),
+        severity=Severity.ERROR,
+        status=Status.ERROR,
+        error=error,
+    )
+
+
+def run_result(
+    *checks: CheckResult,
+    row_count: int | None = 10000,
+    duration: timedelta = timedelta(microseconds=421337),
+    exported_to: str | None = None,
+) -> RunResult:
+    return RunResult(
+        run_id=RUN_ID,
+        suite="orders",
+        dataset="orders",
+        runtime="polars",
+        quollara_version="0.1.0",
+        started_at=STARTED,
+        finished_at=STARTED + duration,
+        row_count=row_count,
+        checks=checks,
+        exported_to=exported_to,
+    )
