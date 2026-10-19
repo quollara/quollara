@@ -10,6 +10,7 @@ Example::
         checks=[qa.rules.NotNull("order_id")],
     )
     result = qa.run(suite)
+    qa.report.show(result)  # a table of every check, in the terminal or notebook
     result.raise_for_failures()
 
     failures = qa.export.Memory()

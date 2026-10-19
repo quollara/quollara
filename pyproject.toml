@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "polars>=2.0.0",
     "pyarrow>=26.0.0",
+    "rich>=15.0.0",
 ]
 
 [build-system]
@@ -77,6 +78,12 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.report", "quollara.export", "quollara.api"]
 forbidden_modules = ["polars"]
+
+[[tool.importlinter.contracts]]
+name = "rich is used only by the reports"
+type = "forbidden"
+source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.export", "quollara.api"]
+forbidden_modules = ["rich"]
 
 [[tool.importlinter.contracts]]
 name = "Quollara never imports pandas"

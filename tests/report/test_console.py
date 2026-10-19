@@ -1,0 +1,288 @@
+import io
+
+import pytest
+
+import quollara as qa
+from quollara.core.result import CheckResult, Status
+
+from .results import RUN_ID, check, errored, run_result
+
+SKU_FAILED = check(
+    "matches:sku",
+    Status.FAILED,
+    description="sku matches '^[A-Z]{3}-[0-9]{4}$'",
+    observed=9976 / 9988,
+    failing_count=12,
+    message="12 of 9988 values do not match",
+)
+
+
+def lines_of(text: str) -> list[str]:
+    return text.splitlines()
+
+
+def row_line(text: str, check_id: str) -> str:
+    return next(line for line in lines_of(text) if line.split()[1:2] == [check_id])
+
+
+def test_header_names_the_run() -> None:
+    result = run_result(
+        check(),
+        SKU_FAILED,
+        check("between:quantity", Status.WARNED, observed=0.9997, failing_count=3),
+        errored(),
+    )
+
+    header = lines_of(qa.report.to_text(result))[:3]
+
+    assert header == [
+        "orders: ERROR",
+        "dataset orders · 10000 rows · 4 checks: 1 passed, 1 warned, 1 failed, "
+        "1 error · 0.42 s",
+        f"run {RUN_ID} · polars · 2026-10-19T14:03:07+00:00 · quollara 0.1.0",
+    ]
+
+
+def test_counts_leave_out_zeros_and_agree_in_number() -> None:
+    text = qa.report.to_text(run_result(check(), row_count=1))
+
+    assert "dataset orders · 1 row · 1 check: 1 passed · 0.42 s" in text
+
+
+def test_numbers_are_not_grouped() -> None:
+    text = qa.report.to_text(run_result(check(), row_count=1234567))
+
+    assert "1234567 rows" in text
+
+
+def test_a_run_without_checks_has_no_table() -> None:
+    text = qa.report.to_text(run_result())
+
+    assert "no checks" in text
+    assert "Status" not in text
+
+
+def test_checks_are_listed_in_suite_order_with_status_words() -> None:
+    result = run_result(
+        errored("in_set:state"),
+        check("not_null:order_id"),
+        SKU_FAILED,
+        check("between:quantity", Status.WARNED, observed=0.5, failing_count=1),
+    )
+
+    text = qa.report.to_text(result)
+
+    rows = [line.split()[:2] for line in lines_of(text) if line[:1].isupper()]
+    assert rows[-4:] == [
+        ["ERROR", "in_set:state"],
+        ["PASSED", "not_null:order_id"],
+        ["FAILED", "matches:sku"],
+        ["WARNED", "between:quantity"],
+    ]
+
+
+def test_a_row_shows_the_description_and_numbers() -> None:
+    text = qa.report.to_text(run_result(SKU_FAILED))
+
+    assert row_line(text, "matches:sku").split()[2:] == ["0.9988", "1", "12"]
+    assert "sku matches '^[A-Z]{3}-[0-9]{4}$'" in text
+
+
+@pytest.mark.parametrize(
+    ("result", "detail", "shown"),
+    [
+        (SKU_FAILED, "12 of 9988 values do not match", True),
+        (
+            check(
+                "between:quantity",
+                Status.WARNED,
+                observed=0.9997,
+                failing_count=3,
+                message="3 of 9996 values are outside [1, 100]",
+            ),
+            "3 of 9996 values are outside [1, 100]",
+            True,
+        ),
+        (
+            check(failing_count=0, message="0 of 10000 rows are null"),
+            "0 of 10000 rows are null",
+            False,
+        ),
+        (
+            check(
+                observed=0.99,
+                expected=0.98,
+                failing_count=100,
+                message="100 of 10000 rows are null",
+            ),
+            "100 of 10000 rows are null",
+            True,
+        ),
+        (
+            check(
+                observed=None,
+                expected=None,
+                failing_count=None,
+                message="no non-null values to check",
+            ),
+            "no non-null values to check",
+            True,
+        ),
+        (
+            check(
+                "row_count",
+                observed=10000,
+                expected="at least 1",
+                failing_count=None,
+                message="the dataset has 10000 rows",
+            ),
+            "the dataset has 10000 rows",
+            False,
+        ),
+        (errored(), "column 'state' not found", True),
+    ],
+    ids=[
+        "failed",
+        "warned",
+        "passed",
+        "passed with tolerated failures",
+        "passed vacuously",
+        "passed without a failing count",
+        "error",
+    ],
+)
+def test_detail_line_shows_what_is_worth_reading(
+    result: CheckResult, detail: str, shown: bool
+) -> None:
+    # A second check keeps the error from being shown as shared.
+    text = qa.report.to_text(run_result(result, check("other")))
+
+    assert (detail in text) is shown
+
+
+def test_an_error_every_check_has_is_shown_once_under_the_header() -> None:
+    error = "could not read dataset 'orders': no such file"
+    result = run_result(
+        errored("not_null:order_id", error),
+        errored("unique:order_id", error),
+        row_count=None,
+    )
+
+    text = qa.report.to_text(result)
+
+    assert text.count(error) == 1
+    assert lines_of(text)[3] == error
+    assert "row count unknown" in text
+
+
+def test_different_errors_are_shown_on_their_rows() -> None:
+    result = run_result(
+        errored("in_set:state", "column 'state' not found"),
+        errored("matches:sku", "column 'sku' not found"),
+    )
+
+    text = qa.report.to_text(result)
+
+    assert text.count("column 'state' not found") == 1
+    assert text.count("column 'sku' not found") == 1
+    assert lines_of(text)[3] == ""
+
+
+def test_exported_rows_get_a_column_and_a_footer() -> None:
+    result = run_result(
+        check("matches:sku", Status.FAILED, failing_count=12, exported_rows=10),
+        check("row_count", observed=10000, expected="at least 1", failing_count=None),
+        exported_to="memory",
+    )
+
+    text = qa.report.to_text(result)
+
+    assert "Exported" in text
+    assert row_line(text, "matches:sku").split()[-2:] == ["12", "10"]
+    assert row_line(text, "row_count").split()[-2:] == ["—", "—"]
+    assert lines_of(text)[-1] == "Failing rows were exported to memory."
+
+
+def test_without_export_there_is_no_export_column() -> None:
+    text = qa.report.to_text(run_result(SKU_FAILED))
+
+    assert "Exported" not in text
+    assert "exported" not in text
+
+
+def test_text_from_results_is_shown_literally() -> None:
+    result = run_result(
+        check(
+            "matches:code",
+            Status.FAILED,
+            description="code matches '^[a-z]+$' [bold]x[/bold] :smile:",
+            failing_count=1,
+            message="[red]1 of 2[/red] values do not match",
+        )
+    )
+
+    text = qa.report.to_text(result)
+
+    assert "code matches '^[a-z]+$' [bold]x[/bold] :smile:" in text
+    assert "[red]1 of 2[/red] values do not match" in text
+
+
+def test_long_text_wraps_and_is_never_truncated() -> None:
+    pattern = "^" + "".join(f"[a-z]{{{n}}}-" for n in range(30)) + "$"
+    assert len(pattern) > 150
+    result = run_result(check("matches:code", description=pattern))
+
+    text = qa.report.to_text(result, width=60)
+
+    assert all(len(line) <= 60 for line in lines_of(text))
+    assert "…" not in text
+    assert pattern in "".join(line.strip() for line in lines_of(text))
+
+
+@pytest.fixture
+def no_forced_color(monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in ("FORCE_COLOR", "TTY_COMPATIBLE"):
+        monkeypatch.delenv(variable, raising=False)
+
+
+def test_to_text_never_has_color_codes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")
+
+    assert "\x1b" not in qa.report.to_text(run_result(SKU_FAILED, errored()))
+
+
+@pytest.mark.usefixtures("no_forced_color")
+def test_show_writes_the_text_report_to_a_file() -> None:
+    result = run_result(SKU_FAILED, errored())
+    file = io.StringIO()
+
+    qa.report.show(result, file=file)
+
+    assert "\x1b" not in file.getvalue()
+    assert [line.rstrip() for line in lines_of(file.getvalue())] == lines_of(
+        qa.report.to_text(result)
+    )
+
+
+def test_show_honours_force_color(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    file = io.StringIO()
+
+    qa.report.show(run_result(SKU_FAILED), file=file)
+
+    assert "\x1b[" in file.getvalue()
+
+
+@pytest.mark.usefixtures("no_forced_color")
+def test_show_uses_100_columns_without_a_terminal() -> None:
+    result = run_result(check(), SKU_FAILED, errored())
+    run_line = f"run {RUN_ID} · polars · 2026-10-19T14:03:07+00:00 · quollara 0.1.0"
+    assert 80 < len(run_line) <= 100
+    wide, narrow = io.StringIO(), io.StringIO()
+
+    qa.report.show(result, file=wide)
+    qa.report.show(result, file=narrow, width=60)
+
+    assert run_line in lines_of(wide.getvalue())[2]
+    assert max(len(line) for line in lines_of(wide.getvalue())) <= 100
+    assert max(len(line) for line in lines_of(narrow.getvalue())) <= 60
