@@ -12,7 +12,6 @@ from quollara.core.errors import ExecutionError, QuollaraError, SourceError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.runtimes.polars._translate import can_translate, to_polars
 
-_ROWS = "_rows"
 _BOOLEAN_DTYPES = (pl.Boolean, pl.Null)  # an all-null column is a valid predicate
 
 
@@ -73,19 +72,18 @@ class PolarsRuntime:
             except _InvalidMetricError as exc:
                 errors[key] = str(exc)
 
-        # Internal aliases keep metric keys from colliding with column names.
-        aliases: dict[str, str] = {}
-        selection = [pl.len().alias(_ROWS)]
-        for index, (key, expr) in enumerate(exprs.items()):
-            aliases[f"_m{index}"] = key
-            selection.append(expr.alias(f"_m{index}"))
+        # Results are read back by position: the row count first, then the
+        # metrics in plan order. The aliases only make output names unique,
+        # which Polars requires.
+        selection = [pl.len()]
+        selection += [expr.alias(f"_m{i}") for i, expr in enumerate(exprs.values())]
         try:
-            row = frame.select(selection).collect().row(0, named=True)
+            row_count, *metric_values = frame.select(selection).collect().row(0)
         except pl.exceptions.PolarsError as exc:
             raise ExecutionError(f"polars could not compute the plan: {exc}") from exc
 
-        values = {key: row[alias] for alias, key in aliases.items()}
-        return ComputeResult(row_count=row[_ROWS], values=values, errors=errors)
+        values = dict(zip(exprs, metric_values, strict=True))
+        return ComputeResult(row_count=row_count, values=values, errors=errors)
 
 
 def _load(dataset: Dataset) -> pl.LazyFrame:
