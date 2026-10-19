@@ -97,3 +97,48 @@ def test_between_with_incomparable_bounds_is_an_error() -> None:
         result.check(rule).error
         == "ge cannot compare col('Ward') (int64) with '1' (string)"
     )
+
+
+def test_unique_ignores_null_keys_and_exports_every_duplicate() -> None:
+    rule = qa.rules.Unique("Licence No.")
+
+    result, failures = run(rule)
+
+    check = result.check(rule)
+    assert (check.failing_count, check.exported_rows) == (2, 2)
+    assert failures.for_check(rule).column("Licence No.").to_pylist() == [
+        "B02-4741962",
+        "B02-4741962",
+    ]
+
+
+def test_unique_over_several_columns() -> None:
+    rule = qa.rules.Unique(["Category", "Licence No."])
+
+    result, _ = run(rule)
+
+    assert result.check(rule).message == "2 of 4 rows have a duplicate"
+
+
+def test_row_count() -> None:
+    result, failures = run(
+        qa.rules.RowCount(min=1), qa.rules.RowCount(max=3, name="small")
+    )
+
+    assert result.check("row_count").status is qa.Status.PASSED
+    assert result.check("small").message == "the dataset has 5 rows"
+    assert failures.check_ids == ()
+
+
+def test_matches_the_real_toronto_shapes() -> None:
+    phone = qa.rules.Matches("Business Phone", qa.patterns.NANP_PHONE)
+    postal = qa.rules.Matches("Licence Address Line 3", qa.patterns.CA_POSTAL_CODE)
+
+    result, failures = run(phone, postal)
+
+    assert failures.for_check(phone).column("Business Phone").to_pylist() == ["CELL"]
+    assert failures.for_check(postal).column("Licence Address Line 3").to_pylist() == [
+        "L0C",
+        "D1A 1A1",
+    ]
+    assert result.check(postal).message == "2 of 4 values do not match"

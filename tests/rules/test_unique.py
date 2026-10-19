@@ -1,0 +1,75 @@
+import pytest
+
+from quollara.core import ir
+from quollara.core.rule import Outcome
+from quollara.rules import Unique
+
+
+def test_a_single_column_or_several() -> None:
+    assert Unique("Licence No.").columns == ("Licence No.",)
+    assert Unique(["Category", "Licence No."]).columns == ("Category", "Licence No.")
+
+
+def test_metrics_and_failing_rows() -> None:
+    a, b = ir.col("a"), ir.col("b")
+    rule = Unique(["a", "b"])
+
+    assert rule.failing_rows() == ir.is_duplicated(a, b)
+    assert rule.metrics() == {
+        "keyed": ir.count_where(a.is_not_null() & b.is_not_null()),
+        "duplicated": ir.count_where(ir.is_duplicated(a, b)),
+    }
+
+
+@pytest.mark.parametrize(
+    ("duplicated", "mostly", "passed"),
+    [(0, 1.0, True), (2, 1.0, False), (2, 0.98, True), (3, 0.98, False)],
+)
+def test_passes_when_the_unique_share_reaches_mostly(
+    duplicated: int, mostly: float, passed: bool
+) -> None:
+    outcome = Unique("k", mostly=mostly).evaluate(
+        {"keyed": 100, "duplicated": duplicated}
+    )
+
+    assert outcome.passed is passed
+    assert outcome.failing_count == duplicated
+    assert outcome.message == f"{duplicated} of 100 rows have a duplicate"
+
+
+def test_no_keyed_rows_passes_vacuously() -> None:
+    outcome = Unique("k").evaluate({"keyed": 0, "duplicated": 0})
+
+    assert outcome == Outcome.vacuous_pass("no non-null rows to check")
+
+
+@pytest.mark.parametrize(
+    ("rule", "description"),
+    [
+        (Unique("Licence No."), "Licence No. is unique"),
+        (Unique(["a", "b"]), "the combination of a and b is unique"),
+        (Unique(["a", "b", "c"]), "the combination of a, b and c is unique"),
+        (Unique("k", mostly=0.99), "k is unique in at least 99% of rows"),
+    ],
+)
+def test_describe_states_the_key(rule: Unique, description: str) -> None:
+    assert rule.describe() == description
+
+
+@pytest.mark.parametrize(
+    ("columns", "mostly", "message"),
+    [
+        ([], 1.0, "at least one column"),
+        ([""], 1.0, "non-empty"),
+        ("k", 2.0, "mostly must be between 0 and 1"),
+    ],
+)
+def test_invalid_rules_fail_when_created(
+    columns: list[str] | str, mostly: float, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        Unique(columns, mostly=mostly)
+
+
+def test_check_id_lists_the_key_columns() -> None:
+    assert Unique(["Category", "Licence No."]).check_id == "unique:Category,Licence No."
