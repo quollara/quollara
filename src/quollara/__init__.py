@@ -1,5 +1,35 @@
-"""Quollara: define and run data-quality checks on any data source."""
+"""Quollara: define and run data-quality checks on any data source.
 
-from importlib.metadata import version
+Example::
 
-__version__ = version("quollara")
+    import quollara as qa
+
+    suite = qa.Suite(
+        "business_licences",
+        dataset=qa.sources.InMemory(df, name="licences"),
+        checks=[qa.rules.NotNull("Licence No.")],
+    )
+    result = qa.run(suite)
+    result.raise_for_failures()
+"""
+
+from quollara import rules, sources
+from quollara._version import __version__
+from quollara.api import Suite, run
+from quollara.core.errors import ChecksFailedError, QuollaraError, SuiteDefinitionError
+from quollara.core.result import CheckResult, RunResult, Severity, Status
+
+__all__ = [
+    "CheckResult",
+    "ChecksFailedError",
+    "QuollaraError",
+    "RunResult",
+    "Severity",
+    "Status",
+    "Suite",
+    "SuiteDefinitionError",
+    "__version__",
+    "rules",
+    "run",
+    "sources",
+]

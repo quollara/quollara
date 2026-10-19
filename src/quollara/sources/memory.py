@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, Protocol
 
 import pyarrow as pa
@@ -24,10 +24,7 @@ class ArrowStreamExportable(Protocol):
 
 
 type TabularData = (
-    pa.Table
-    | pa.RecordBatchReader
-    | ArrowStreamExportable
-    | Mapping[str, Sequence[Any]]
+    pa.Table | pa.RecordBatchReader | ArrowStreamExportable | Mapping[str, Any]
 )
 """Data that :class:`InMemory` accepts."""
 

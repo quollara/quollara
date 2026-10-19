@@ -12,6 +12,10 @@ class QuollaraError(Exception):
     """Base class for every error raised by Quollara."""
 
 
+class SuiteDefinitionError(QuollaraError):
+    """A suite is defined incorrectly, for example with duplicate check IDs."""
+
+
 class SourceError(QuollaraError):
     """A dataset could not be read."""
 

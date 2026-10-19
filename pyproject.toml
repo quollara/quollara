@@ -73,6 +73,8 @@ forbidden_modules = ["quollara.core.ir", "quollara.core.rule", "quollara.core.da
 [[tool.importlinter.contracts]]
 name = "Polars is used only by the Polars runtime"
 type = "forbidden"
+# api, the composition root, may reach polars through the Polars runtime.
+allow_indirect_imports = true
 source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.reporting", "quollara.api"]
 forbidden_modules = ["polars"]
 

@@ -1,0 +1,46 @@
+import pytest
+
+import quollara as qa
+
+
+def test_public_names() -> None:
+    assert set(qa.__all__) == {
+        "CheckResult",
+        "ChecksFailedError",
+        "QuollaraError",
+        "RunResult",
+        "Severity",
+        "Status",
+        "Suite",
+        "SuiteDefinitionError",
+        "__version__",
+        "rules",
+        "run",
+        "sources",
+    }
+
+
+def test_milestone_a_walking_skeleton() -> None:
+    data = {"Licence No.": ["B02-4741962", None, "B02-4807677"], "Ward": [5, 25, None]}
+    suite = qa.Suite(
+        "business_licences",
+        dataset=qa.sources.InMemory(data, name="licences"),
+        checks=[
+            qa.rules.NotNull("Licence No."),
+            qa.rules.NotNull("Ward", mostly=0.5, severity=qa.Severity.WARN),
+        ],
+    )
+
+    result = qa.run(suite)
+
+    assert result.status is qa.Status.FAILED
+    assert [check.status for check in result.checks] == [
+        qa.Status.FAILED,
+        qa.Status.PASSED,
+    ]
+    with pytest.raises(qa.ChecksFailedError) as excinfo:
+        result.raise_for_failures()
+    assert str(excinfo.value) == (
+        "suite 'business_licences' did not pass: 1 of 2 checks failed or errored: "
+        "not_null:Licence No. (failed)"
+    )

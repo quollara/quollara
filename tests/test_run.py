@@ -1,0 +1,215 @@
+import uuid
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, ClassVar
+from unittest.mock import MagicMock, patch
+
+import pyarrow as pa
+import pytest
+
+from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
+from quollara import __version__ as version
+from quollara.core import ir
+from quollara.core.dataset import Dataset
+from quollara.core.errors import ExecutionError
+from quollara.core.rule import Outcome, Rule
+from quollara.core.runtime import ComputeResult, Plan, Runtime
+from quollara.rules import NotNull
+from quollara.runtimes.polars import PolarsRuntime
+from quollara.sources import InMemory
+
+LICENCES = InMemory(
+    {
+        "Licence No.": ["B02-4741962", None, "B02-4807677", "B02-4810001"],
+        "Ward": [5, 25, None, 6],
+    },
+    name="licences",
+)
+STARTED = datetime(2026, 10, 19, 14, 0, tzinfo=UTC)
+FINISHED = STARTED + timedelta(seconds=2)
+
+
+@dataclass(frozen=True)
+class Exploding(Rule):
+    """A rule whose evaluate() fails on the data."""
+
+    rule_type: ClassVar[str] = "exploding"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"rows": ir.row_count()}
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        raise KeyError("missing")
+
+    def describe(self) -> str:
+        return "always explodes"
+
+
+@dataclass(frozen=True)
+class NotAnOutcome(Exploding):
+    """A rule whose evaluate() returns the wrong type."""
+
+    rule_type: ClassVar[str] = "not_an_outcome"
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return True  # type: ignore[return-value]
+
+
+class FailingDataset:
+    """Dataset whose read raises the given exception."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    @property
+    def name(self) -> str:
+        return "failing"
+
+    def read(self) -> pa.RecordBatchReader:
+        raise self.error
+
+
+class FailingRuntime:
+    """Runtime that fails as a whole."""
+
+    name = "failing"
+
+    def supports(self, node_type: type[ir.Node]) -> bool:
+        return True
+
+    def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
+        raise ExecutionError("out of memory")
+
+
+class RecordingRuntime:
+    """Polars runtime that records the plans it is asked to compute."""
+
+    name = "recording"
+
+    def __init__(self) -> None:
+        self.plans: list[Plan] = []
+        self._polars = PolarsRuntime()
+
+    def supports(self, node_type: type[ir.Node]) -> bool:
+        return self._polars.supports(node_type)
+
+    def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
+        self.plans.append(plan)
+        return self._polars.compute(dataset, plan)
+
+
+@pytest.fixture
+def mock_clock() -> Iterator[MagicMock]:
+    with patch("quollara.api._utc_now", autospec=True) as clock:
+        clock.side_effect = [STARTED, FINISHED]
+        yield clock
+
+
+def run_checks(
+    *checks: Rule, dataset: Dataset = LICENCES, runtime: Runtime | None = None
+) -> RunResult:
+    suite = Suite("business_licences", dataset=dataset, checks=checks)
+    return run(suite, runtime=runtime)
+
+
+def test_passing_check() -> None:
+    (check,) = run_checks(NotNull("Ward", mostly=0.75)).checks
+
+    assert check.status is Status.PASSED
+    assert check.check_id == "not_null:Ward"
+    assert check.rule_type == "not_null"
+    assert check.description == "Ward is non-null in at least 75% of rows"
+    assert check.columns == ("Ward",)
+    assert check.severity is Severity.ERROR
+    assert (check.observed, check.expected, check.failing_count) == (0.75, 0.75, 1)
+    assert check.message == "1 of 4 rows are null"
+    assert check.error is None
+
+
+def test_failing_check() -> None:
+    (check,) = run_checks(NotNull("Licence No.")).checks
+
+    assert check.status is Status.FAILED
+    assert (check.observed, check.expected, check.failing_count) == (0.75, 1.0, 1)
+
+
+def test_violated_warning_is_warned_and_the_run_still_passes() -> None:
+    result = run_checks(NotNull("Licence No.", severity=Severity.WARN))
+
+    assert result.checks[0].status is Status.WARNED
+    assert result.passed
+
+
+def test_missing_column_is_an_error_for_that_check_only() -> None:
+    result = run_checks(NotNull("Phone"), NotNull("Ward", mostly=0.5))
+
+    assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
+    assert result.checks[0].error == "column 'Phone' not found"
+
+
+@pytest.mark.parametrize(
+    ("rule", "error"),
+    [
+        (Exploding(), "evaluate raised KeyError: 'missing'"),
+        (NotAnOutcome(), "evaluate returned bool, not an Outcome"),
+    ],
+)
+def test_misbehaving_rule_is_an_error_for_that_check_only(
+    rule: Rule, error: str
+) -> None:
+    result = run_checks(rule, NotNull("Ward", mostly=0.5))
+
+    assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
+    assert result.checks[0].error == error
+
+
+def test_unreadable_dataset_makes_every_check_an_error() -> None:
+    dataset = FailingDataset(OSError("disk unavailable"))
+
+    result = run_checks(NotNull("Ward"), NotNull("Licence No."), dataset=dataset)
+
+    assert result.row_count is None
+    assert [c.status for c in result.checks] == [Status.ERROR, Status.ERROR]
+    assert {c.error for c in result.checks} == {
+        "could not read dataset 'failing': disk unavailable"
+    }
+    with pytest.raises(ChecksFailedError):
+        result.raise_for_failures()
+
+
+def test_runtime_failure_makes_every_check_an_error() -> None:
+    result = run_checks(NotNull("Ward"), runtime=FailingRuntime())
+
+    assert result.checks[0].status is Status.ERROR
+    assert result.checks[0].error == "out of memory"
+    assert result.runtime == "failing"
+
+
+def test_the_whole_suite_is_computed_in_one_call() -> None:
+    runtime = RecordingRuntime()
+
+    result = run_checks(NotNull("Ward"), NotNull("Licence No."), runtime=runtime)
+
+    assert len(runtime.plans) == 1
+    assert len(runtime.plans[0].metrics) == 4
+    assert result.runtime == "recording"
+
+
+def test_run_records_where_and_when_it_ran(mock_clock: MagicMock) -> None:
+    result = run_checks(NotNull("Ward", mostly=0.5))
+
+    assert uuid.UUID(result.run_id)
+    assert result.suite == "business_licences"
+    assert result.dataset == "licences"
+    assert result.runtime == "polars"
+    assert result.quollara_version == version
+    assert (result.started_at, result.finished_at) == (STARTED, FINISHED)
+    assert result.row_count == 4
+    assert mock_clock.call_count == 2
+
+
+def test_each_run_has_a_new_id() -> None:
+    first, second = run_checks(NotNull("Ward")), run_checks(NotNull("Ward"))
+
+    assert first.run_id != second.run_id
