@@ -40,6 +40,40 @@ def run_result(
     )
 
 
+def test_statuses_are_declared_from_best_to_worst() -> None:
+    assert list(Status) == [Status.PASSED, Status.WARNED, Status.FAILED, Status.ERROR]
+
+
+@pytest.mark.parametrize(
+    ("status", "passing"),
+    [
+        (Status.PASSED, True),
+        (Status.WARNED, True),
+        (Status.FAILED, False),
+        (Status.ERROR, False),
+    ],
+)
+def test_only_failed_and_error_statuses_fail_a_run(
+    status: Status, passing: bool
+) -> None:
+    assert status.is_passing is passing
+
+
+@pytest.mark.parametrize(
+    ("statuses", "worst"),
+    [
+        ([], Status.PASSED),
+        ([Status.PASSED, Status.WARNED], Status.WARNED),
+        ([Status.ERROR, Status.WARNED, Status.PASSED], Status.ERROR),
+        ([Status.FAILED, Status.WARNED], Status.FAILED),
+    ],
+)
+def test_worst_uses_declaration_order_not_string_order(
+    statuses: list[Status], worst: Status
+) -> None:
+    assert Status.worst(statuses) is worst
+
+
 @pytest.mark.parametrize(
     ("statuses", "passed", "overall"),
     [

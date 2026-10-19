@@ -6,11 +6,11 @@ this module alone, never on rules, runtimes, or sources.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import Any, assert_never
 
 from quollara.core.errors import ChecksFailedError
 
@@ -29,7 +29,12 @@ class Severity(StrEnum):
 
 
 class Status(StrEnum):
-    """The status of a check, or the overall status of a run."""
+    """The status of a check, or the overall status of a run.
+
+    Members are declared from best to worst outcome; :meth:`worst` relies on
+    this order. Members compare as plain strings, so never use ``max()`` or
+    ``<`` on them directly.
+    """
 
     PASSED = "passed"
     """The data satisfied the rule."""
@@ -43,9 +48,29 @@ class Status(StrEnum):
     ERROR = "error"
     """The check could not run, for example because a column is missing."""
 
+    @property
+    def is_passing(self) -> bool:
+        """True for statuses that do not fail a run: passed and warned."""
+        match self:
+            case Status.PASSED | Status.WARNED:
+                return True
+            case Status.FAILED | Status.ERROR:
+                return False
+            case _:
+                assert_never(self)
 
-_STATUS_RANK = {Status.PASSED: 0, Status.WARNED: 1, Status.FAILED: 2, Status.ERROR: 3}
-_NOT_PASSING = frozenset({Status.FAILED, Status.ERROR})
+    @classmethod
+    def worst(cls, statuses: Iterable[Status]) -> Status:
+        """Returns the worst of ``statuses``, by declaration order.
+
+        Args:
+            statuses: The statuses to compare.
+
+        Returns:
+            The worst status, or ``PASSED`` if ``statuses`` is empty.
+        """
+        order = list(cls)
+        return max(statuses, key=order.index, default=cls.PASSED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +178,7 @@ class RunResult:
     @property
     def passed(self) -> bool:
         """True unless a check failed or errored; warnings still pass."""
-        return not any(check.status in _NOT_PASSING for check in self.checks)
+        return all(check.status.is_passing for check in self.checks)
 
     @property
     def status(self) -> Status:
@@ -161,11 +186,7 @@ class RunResult:
 
         A run with no checks has passed.
         """
-        return max(
-            (check.status for check in self.checks),
-            key=_STATUS_RANK.__getitem__,
-            default=Status.PASSED,
-        )
+        return Status.worst(check.status for check in self.checks)
 
     @property
     def duration(self) -> timedelta:
@@ -189,7 +210,7 @@ class RunResult:
         """
         if self.passed:
             return
-        not_passing = [c for c in self.checks if c.status in _NOT_PASSING]
+        not_passing = [c for c in self.checks if not c.status.is_passing]
         details = ", ".join(f"{c.check_id} ({c.status.value})" for c in not_passing)
         message = (
             f"suite {self.suite!r} did not pass: {len(not_passing)} of "
