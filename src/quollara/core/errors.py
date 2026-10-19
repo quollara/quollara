@@ -28,7 +28,7 @@ class IRTypeError(QuollaraError):
     """An IR expression does not type-check against a dataset's schema.
 
     The message describes the problem in terms of the expression as the user
-    wrote it, for example ``~ expects a boolean, but col('Ward') is int64``.
+    wrote it, for example ``~ expects a boolean, but col('quantity') is int64``.
     """
 
 

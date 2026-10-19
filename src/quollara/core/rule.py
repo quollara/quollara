@@ -87,7 +87,7 @@ class Rule(ABC):
             rule_type: ClassVar[str] = "not_null"
             column: str
 
-        NotNull("Licence No.", severity=Severity.WARN)
+        NotNull("order_id", severity=Severity.WARN)
 
     ``metrics()`` must be pure and cheap. It is also called when a suite is
     defined, to derive ``referenced_columns`` and ``check_id``.
@@ -164,7 +164,7 @@ class Rule(ABC):
         """The check's identifier within a suite.
 
         This is ``name`` if set. Otherwise it is derived from the rule type and
-        referenced columns, for example ``"not_null:Licence No."``, or just the
+        referenced columns, for example ``"not_null:order_id"``, or just the
         rule type for a rule that references no columns.
         """
         if self.name:

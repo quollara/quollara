@@ -166,7 +166,7 @@ def check_predicate(node: ir.Expr, schema: pa.Schema) -> None:
 
     Raises:
         IRTypeError: If the condition does not type-check, or is not boolean,
-            for example ``failing_rows expects a boolean, but col('Ward') is
+            for example ``failing_rows expects a boolean, but col('quantity') is
             int64``.
     """
     check(node, schema)

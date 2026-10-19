@@ -57,7 +57,7 @@ class InMemory:
         import polars as pl
         import quollara as qa
 
-        licences = qa.sources.InMemory(pl.read_csv("licences.csv"), name="licences")
+        orders = qa.sources.InMemory(pl.read_csv("orders.csv"), name="orders")
     """
 
     def __init__(self, data: TabularData, *, name: str = "in_memory") -> None:

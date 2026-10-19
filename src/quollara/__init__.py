@@ -5,9 +5,9 @@ Example::
     import quollara as qa
 
     suite = qa.Suite(
-        "business_licences",
-        dataset=qa.sources.InMemory(df, name="licences"),
-        checks=[qa.rules.NotNull("Licence No.")],
+        "orders",
+        dataset=qa.sources.InMemory(df, name="orders"),
+        checks=[qa.rules.NotNull("order_id")],
     )
     result = qa.run(suite)
     result.raise_for_failures()

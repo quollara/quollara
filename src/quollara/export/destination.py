@@ -85,7 +85,7 @@ class Destination(ABC):
         """Returns one check's failing rows, with the dataset's own schema.
 
         Args:
-            check: A check ID, such as ``"not_null:Licence No."`` or the
+            check: A check ID, such as ``"not_null:order_id"`` or the
                 ``name=`` given to the check, or the rule object itself.
 
         Returns:

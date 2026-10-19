@@ -20,8 +20,8 @@ class Between(Rule):
 
     Example::
 
-        qa.rules.Between("Ward", 1, 25)
-        qa.rules.Between("Issued", low=date(2000, 1, 1))
+        qa.rules.Between("quantity", 1, 100)
+        qa.rules.Between("created_at", low=date(2020, 1, 1))
 
     Attributes:
         column: The column to check.

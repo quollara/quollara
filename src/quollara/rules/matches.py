@@ -21,8 +21,8 @@ class Matches(Rule):
 
     Example::
 
-        PHONE = r"^[2-9][0-9]{2}-?[0-9]{3}-?[0-9]{4}$"
-        qa.rules.Matches("Business Phone", PHONE, mostly=0.98)
+        SKU = r"^[A-Z]{3}-[0-9]{4}$"
+        qa.rules.Matches("sku", SKU, mostly=0.98)
 
     Attributes:
         column: The string column to check.

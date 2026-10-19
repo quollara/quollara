@@ -19,7 +19,7 @@ class InSet(Rule):
 
     Example::
 
-        qa.rules.InSet("Category", ["TOW TRUCK OWNER", "BUILDING RENOVATOR"])
+        qa.rules.InSet("status", ["pending", "shipped", "delivered"])
 
     Attributes:
         column: The column to check.

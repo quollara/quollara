@@ -33,9 +33,9 @@ class Suite:
     Example::
 
         suite = qa.Suite(
-            "business_licences",
-            dataset=qa.sources.InMemory(df, name="licences"),
-            checks=[qa.rules.NotNull("Licence No.")],
+            "orders",
+            dataset=qa.sources.InMemory(df, name="orders"),
+            checks=[qa.rules.NotNull("order_id")],
         )
 
     Attributes:

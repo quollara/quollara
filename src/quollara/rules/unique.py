@@ -23,8 +23,8 @@ class Unique(Rule):
 
     Example::
 
-        qa.rules.Unique("Licence No.")
-        qa.rules.Unique(["Category", "Licence No."])
+        qa.rules.Unique("order_id")
+        qa.rules.Unique(["customer_id", "order_date"])
 
     Attributes:
         columns: The key column, or key columns, stored as a tuple.

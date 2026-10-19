@@ -229,11 +229,11 @@ class RunResult:
 
         Example::
 
-            result.check("not_null:Licence No.").status
-            result.check(phone_rule).observed
+            result.check("not_null:order_id").status
+            result.check(sku_rule).observed
 
         Args:
-            check: A check ID, such as ``"not_null:Licence No."`` or the
+            check: A check ID, such as ``"not_null:order_id"`` or the
                 ``name=`` given to the check, or the rule object itself.
 
         Returns:

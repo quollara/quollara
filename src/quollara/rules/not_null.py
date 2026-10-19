@@ -17,8 +17,8 @@ class NotNull(Rule):
 
     Example::
 
-        qa.rules.NotNull("Licence No.")
-        qa.rules.NotNull("Ward", mostly=0.95)
+        qa.rules.NotNull("order_id")
+        qa.rules.NotNull("customer_email", mostly=0.95)
 
     Attributes:
         column: The column to check.

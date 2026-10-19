@@ -14,7 +14,7 @@ class Memory(Destination):
         failures = qa.export.Memory(limit=100)
         result = qa.run(suite, failing_rows=failures)
         failures.all()                                   # every failing row once
-        failures.for_check("not_null:Business Phone")    # one check's rows
+        failures.for_check("not_null:customer_email")    # one check's rows
 
     Every check with a row-level condition exports its failing rows,
     whatever its status, so a passing check exports the rows it tolerated.
