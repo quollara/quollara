@@ -18,6 +18,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.170.2",
     "import-linter>=2.15",
     "mypy>=2.4.0",
     "pandas>=3.0.6",

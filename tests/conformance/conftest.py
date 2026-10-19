@@ -12,6 +12,8 @@ RUNTIME_FACTORIES: dict[str, Callable[[], Runtime]] = {
 }
 
 
-@pytest.fixture(params=sorted(RUNTIME_FACTORIES))
+# Module scope: runtimes are stateless, and Hypothesis-driven tests cannot use
+# function-scoped fixtures.
+@pytest.fixture(params=sorted(RUNTIME_FACTORIES), scope="module")
 def runtime(request: pytest.FixtureRequest) -> Runtime:
     return RUNTIME_FACTORIES[request.param]()
