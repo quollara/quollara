@@ -1,6 +1,9 @@
 import json
+import math
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -218,3 +221,43 @@ def test_unknown_check_raises_key_error_listing_the_ids() -> None:
         result.check("phone")
 
     assert "checks: 'licence_present', 'not_null:a'" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("value", "encoded"),
+    [
+        (math.nan, "NaN"),
+        (math.inf, "Infinity"),
+        (-math.inf, "-Infinity"),
+        (1.5, 1.5),
+        (Decimal("1.50"), "1.50"),
+        (date(2026, 10, 19), "2026-10-19"),
+        (datetime(2026, 10, 19, 14, 30, tzinfo=UTC), "2026-10-19T14:30:00+00:00"),
+        (time(14, 30), "14:30:00"),
+        (timedelta(hours=1, minutes=30), "PT5400S"),
+        (timedelta(milliseconds=1500), "PT1.5S"),
+        (-timedelta(seconds=2), "-PT2S"),
+        (True, True),
+        ("text", "text"),
+        (None, None),
+    ],
+    ids=repr,
+)
+def test_observed_values_are_encoded_as_strict_json(value: Any, encoded: Any) -> None:
+    result = run_result(
+        CheckResult(
+            check_id="c",
+            rule_type="custom",
+            description="d",
+            columns=(),
+            severity=Severity.ERROR,
+            status=Status.PASSED,
+            observed=value,
+            expected=value,
+        )
+    )
+
+    data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
+
+    assert data["checks"][0]["observed"] == encoded
+    assert data["checks"][0]["expected"] == encoded

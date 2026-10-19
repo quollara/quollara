@@ -6,16 +6,23 @@ this module alone, never on rules, runtimes, or sources.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol, assert_never
 
 from quollara.core.errors import ChecksFailedError
 
-type Scalar = bool | int | float | str | None
-"""A JSON-compatible value reported as observed or expected by a check."""
+type Scalar = (
+    bool | int | float | str | Decimal | date | datetime | time | timedelta | None
+)
+"""A value reported as observed or expected by a check.
+
+``to_dict()`` encodes every such value as valid JSON.
+"""
 
 
 class HasCheckId(Protocol):
@@ -136,8 +143,8 @@ class CheckResult:
             "columns": list(self.columns),
             "severity": self.severity.value,
             "status": self.status.value,
-            "observed": self.observed,
-            "expected": self.expected,
+            "observed": _json(self.observed),
+            "expected": _json(self.expected),
             "failing_count": self.failing_count,
             "message": self.message,
             "error": self.error,
@@ -282,3 +289,33 @@ class RunResult:
             "exported_to": self.exported_to,
             "checks": [check.to_dict() for check in self.checks],
         }
+
+
+def _json(value: Scalar) -> Any:
+    """Encodes a value so that strict JSON (``allow_nan=False``) accepts it.
+
+    NaN and infinities become ``"NaN"``, ``"Infinity"`` and ``"-Infinity"``;
+    decimals become strings, to keep their precision; dates and times
+    become ISO-8601 strings; durations become ISO-8601 durations such as
+    ``"PT5400S"``.
+    """
+    match value:
+        case float() if math.isnan(value):
+            return "NaN"
+        case float() if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        case Decimal():
+            return str(value)
+        case datetime() | date() | time():
+            return value.isoformat()
+        case timedelta():
+            return _iso_duration(value)
+        case _:
+            return value
+
+
+def _iso_duration(duration: timedelta) -> str:
+    microseconds = abs(duration) // timedelta(microseconds=1)
+    seconds, fraction = divmod(microseconds, 1_000_000)
+    text = f"{seconds}.{fraction:06d}".rstrip("0").rstrip(".")
+    return f"{'-' if duration < timedelta(0) else ''}PT{text}S"
