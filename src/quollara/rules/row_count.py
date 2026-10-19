@@ -64,7 +64,7 @@ class RowCount(Rule):
             within,
             observed=rows,
             expected=self._bounds(),
-            message=f"the dataset has {rows:,} {_rows(rows)}",
+            message=f"the dataset has {rows} {_rows(rows)}",
         )
 
     def describe(self) -> str:
@@ -74,10 +74,10 @@ class RowCount(Rule):
 
     def _bounds(self) -> str:
         if self.min is not None and self.max is not None:
-            return f"between {self.min:,} and {self.max:,}"
+            return f"between {self.min} and {self.max}"
         if self.min is not None:
-            return f"at least {self.min:,}"
-        return f"at most {self.max:,}"
+            return f"at least {self.min}"
+        return f"at most {self.max}"
 
 
 def _rows(count: int | None) -> str:

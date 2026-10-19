@@ -39,10 +39,10 @@ def test_passes_when_the_non_null_share_reaches_mostly(
     )
 
 
-def test_message_groups_thousands() -> None:
+def test_message_prints_counts_without_locale_grouping() -> None:
     outcome = NotNull("Licence No.").evaluate({"rows": 160_039, "nulls": 3})
 
-    assert outcome.message == "3 of 160,039 rows are null"
+    assert outcome.message == "3 of 160039 rows are null"
 
 
 def test_dataset_without_rows_passes_vacuously() -> None:

@@ -68,7 +68,7 @@ class NotNull(Rule):
             observed=share,
             expected=self.mostly,
             failing_count=nulls,
-            message=f"{nulls:,} of {rows:,} rows are null",
+            message=f"{nulls} of {rows} rows are null",
         )
 
     def describe(self) -> str:

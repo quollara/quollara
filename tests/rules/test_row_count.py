@@ -46,7 +46,7 @@ def test_outcome_reports_the_count_and_the_bounds() -> None:
     [
         (RowCount(min=1), "the dataset has at least 1 row"),
         (RowCount(max=5), "the dataset has at most 5 rows"),
-        (RowCount(min=1, max=200_000), "the dataset has between 1 and 200,000 rows"),
+        (RowCount(min=1, max=200_000), "the dataset has between 1 and 200000 rows"),
     ],
 )
 def test_describe_states_the_bounds(rule: RowCount, description: str) -> None:

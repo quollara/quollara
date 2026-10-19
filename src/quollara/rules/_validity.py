@@ -40,7 +40,7 @@ def share_outcome(
         observed=share,
         expected=mostly,
         failing_count=failing,
-        message=f"{failing:,} of {judged:,} {unit} {problem}",
+        message=f"{failing} of {judged} {unit} {problem}",
     )
 
 
