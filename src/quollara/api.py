@@ -13,8 +13,10 @@ from datetime import UTC, datetime
 from typing import assert_never
 
 from quollara._version import __version__
+from quollara.core import ir
 from quollara.core.dataset import Dataset
 from quollara.core.errors import ExecutionError, SourceError, SuiteDefinitionError
+from quollara.core.export import FailingRowDestination, FailingRows
 from quollara.core.result import CheckResult, RunResult, Severity, Status
 from quollara.core.rule import Outcome, Rule
 from quollara.core.runtime import ComputeResult, Plan, Runtime
@@ -77,31 +79,55 @@ class Suite:
             first_index[check_id] = index
 
 
-def run(suite: Suite, *, runtime: Runtime | None = None) -> RunResult:
+def run(
+    suite: Suite,
+    *,
+    runtime: Runtime | None = None,
+    failing_rows: FailingRowDestination | None = None,
+) -> RunResult:
     """Runs every check in a suite against its dataset.
 
     The runtime computes the metrics of all checks in a single pass. Each
     check's rule then decides from the computed values whether the data
     satisfied it.
 
+    Example::
+
+        failures = qa.export.Memory()
+        result = qa.run(suite, failing_rows=failures)
+        failures.all()
+
     Args:
         suite: The suite to run.
         runtime: The runtime that computes metrics. Defaults to a new
             :class:`~quollara.runtimes.polars.PolarsRuntime`.
+        failing_rows: Where to export the rows that fail each check's
+            row-level condition, captured from the same read. Every check
+            with a condition exports, whatever its status. Results only
+            record how many rows were exported and where.
 
     Returns:
         The result of every check, in suite order. If the dataset cannot be
         read, or the runtime fails as a whole, every check has status
-        ``ERROR`` with the reason; nothing is raised.
+        ``ERROR`` with the reason; nothing is raised. A check whose failing
+        rows could not be exported is also ``ERROR``.
     """
     runtime = runtime if runtime is not None else PolarsRuntime()
+    run_id = str(uuid.uuid4())
     started_at = _utc_now()
+    conditions: dict[str, ir.Expr] = {}
+    if failing_rows is not None:
+        for index, check in enumerate(suite.checks):
+            if (condition := check.failing_rows()) is not None:
+                conditions[_export_key(index)] = condition
     plan = Plan(
         metrics={
             _key(index, name): metric
             for index, check in enumerate(suite.checks)
             for name, metric in check.metrics().items()
-        }
+        },
+        failing_rows=conditions,
+        failing_rows_limit=failing_rows.limit if failing_rows is not None else None,
     )
 
     computed: ComputeResult | None = None
@@ -115,8 +141,11 @@ def run(suite: Suite, *, runtime: Runtime | None = None) -> RunResult:
             for index, check in enumerate(suite.checks)
         )
 
+    if failing_rows is not None:
+        failing_rows.receive(run_id, _by_check_id(suite, computed))
+
     return RunResult(
-        run_id=str(uuid.uuid4()),
+        run_id=run_id,
         suite=suite.name,
         dataset=suite.dataset.name,
         runtime=runtime.name,
@@ -125,6 +154,7 @@ def run(suite: Suite, *, runtime: Runtime | None = None) -> RunResult:
         finished_at=_utc_now(),
         row_count=computed.row_count if computed is not None else None,
         checks=checks,
+        exported_to=failing_rows.name if failing_rows is not None else None,
     )
 
 
@@ -136,6 +166,24 @@ def _key(index: int, metric_name: str) -> str:
     # The check's position is unique and contains no ".", so keys from
     # different checks cannot collide, whatever their metric names are.
     return f"{index}.{metric_name}"
+
+
+def _export_key(index: int) -> str:
+    # Metric keys always contain a ".", so a bare position cannot collide.
+    return str(index)
+
+
+def _by_check_id(suite: Suite, computed: ComputeResult | None) -> FailingRows:
+    """Re-keys captured failing rows from plan keys to check IDs."""
+    if computed is None or computed.failing_rows is None:
+        return FailingRows.none()
+    captured = computed.failing_rows
+    indices = {
+        check.check_id: captured.indices[_export_key(index)]
+        for index, check in enumerate(suite.checks)
+        if _export_key(index) in captured.indices
+    }
+    return FailingRows(rows=captured.rows, indices=indices)
 
 
 def _defined_id(check: Rule, index: int) -> str:
@@ -152,17 +200,26 @@ def _defined_id(check: Rule, index: int) -> str:
 def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResult:
     keys = {name: _key(index, name) for name in check.metrics()}
     errors = [computed.errors[key] for key in keys.values() if key in computed.errors]
+    export_error = computed.errors.get(_export_key(index))
+    if export_error is not None and export_error not in errors:
+        errors.append(f"could not export failing rows: {export_error}")
+    exported = None
+    if computed.failing_rows is not None:
+        exported = computed.failing_rows.indices.get(_export_key(index))
+    exported_rows = len(exported) if exported is not None else None
     if errors:
-        return _errored(check, "; ".join(dict.fromkeys(errors)))
+        return _errored(check, "; ".join(dict.fromkeys(errors)), exported_rows)
 
     values = {name: computed.values[key] for name, key in keys.items()}
     try:
         outcome = check.evaluate(values)
     except Exception as exc:
-        return _errored(check, f"evaluate raised {type(exc).__name__}: {exc}")
+        message = f"evaluate raised {type(exc).__name__}: {exc}"
+        return _errored(check, message, exported_rows)
     if not isinstance(outcome, Outcome):
         kind = type(outcome).__name__
-        return _errored(check, f"evaluate returned {kind}, not an Outcome")
+        message = f"evaluate returned {kind}, not an Outcome"
+        return _errored(check, message, exported_rows)
 
     return CheckResult(
         check_id=check.check_id,
@@ -175,6 +232,7 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         expected=outcome.expected,
         failing_count=outcome.failing_count,
         message=outcome.message,
+        exported_rows=exported_rows,
     )
 
 
@@ -188,7 +246,7 @@ def _violation(severity: Severity) -> Status:
             assert_never(severity)
 
 
-def _errored(check: Rule, error: str) -> CheckResult:
+def _errored(check: Rule, error: str, exported_rows: int | None = None) -> CheckResult:
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
@@ -197,4 +255,5 @@ def _errored(check: Rule, error: str) -> CheckResult:
         severity=check.severity,
         status=Status.ERROR,
         error=error,
+        exported_rows=exported_rows,
     )

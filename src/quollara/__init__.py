@@ -11,9 +11,13 @@ Example::
     )
     result = qa.run(suite)
     result.raise_for_failures()
+
+    failures = qa.export.Memory()
+    qa.run(suite, failing_rows=failures)
+    failures.all()  # every failing row once, with the checks it failed
 """
 
-from quollara import rules, sources
+from quollara import export, rules, sources
 from quollara._version import __version__
 from quollara.api import Suite, run
 from quollara.core.errors import ChecksFailedError, QuollaraError, SuiteDefinitionError
@@ -29,6 +33,7 @@ __all__ = [
     "Suite",
     "SuiteDefinitionError",
     "__version__",
+    "export",
     "rules",
     "run",
     "sources",

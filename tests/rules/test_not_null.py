@@ -73,3 +73,7 @@ def test_identity_and_severity() -> None:
     assert NotNull("Licence No.").check_id == "not_null:Licence No."
     assert NotNull("Licence No.", name="licence_present").check_id == "licence_present"
     assert NotNull("Ward", severity=Severity.WARN).severity is Severity.WARN
+
+
+def test_failing_rows_are_the_null_rows() -> None:
+    assert NotNull("Ward").failing_rows() == ir.col("Ward").is_null()

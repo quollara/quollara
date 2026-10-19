@@ -43,6 +43,10 @@ class NotNull(Rule):
         nulls = ir.count_where(ir.col(self.column).is_null())
         return {"rows": ir.row_count(), "nulls": nulls}
 
+    def failing_rows(self) -> ir.Expr:
+        """Rows where the column is null."""
+        return ir.col(self.column).is_null()
+
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         """Passes if the share of non-null rows is at least ``mostly``.
 
