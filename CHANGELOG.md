@@ -6,7 +6,8 @@ The first release.
 
 ### Checks
 - Suites of checks, declared in Python and validated when defined:
-  `NotNull`, `Unique`, `Matches`, `InSet`, `Between`, and `RowCount`, with
+  `NotNull`, `Unique`, `Matches`, `InSet`, `Between`, `RowCount`, and
+  `Satisfies`, with
   `mostly`, `severity`, `name=`, and `description=`, the check in your own
   words, which reports show instead of the generated sentence.
 - One missing-value policy: a rule skips the rows where a value it needs is
@@ -17,6 +18,9 @@ The first release.
   a condition selects, as if the data held only those. Results record how
   many rows it applied to (`applies_to`), and reports say the condition in
   words and "applies to 4 of 8 rows".
+- `Satisfies(condition)`: every row satisfies a condition across columns,
+  such as `shipped_at ≥ created_at`, skipping the rows it can't decide for
+  a missing value.
 - Custom rules: a frozen dataclass that asks for aggregations and decides
   from their values, by a range with `Outcome.within()` or by any condition
   with `Outcome.passed_if()`. A suite checks that a rule hands over

@@ -150,6 +150,7 @@ licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licence
 | `InSet(column, values)` | values are among the allowed ones |
 | `Between(column, low=, high=)` | values are within the bounds (either may be omitted) |
 | `RowCount(min=, max=)` | the dataset's size is within the bounds |
+| `Satisfies(condition)` | every row satisfies a condition, such as one column against another |
 
 - **Tolerance:** `mostly=0.98` passes if at least 98% of values pass.
 - **Missing values:** a rule skips the rows where its column is missing:
@@ -184,8 +185,8 @@ paid_orders = qa.Suite(
         qa.rules.Between("quantity", 1, 100, where=paid),
     ],
 )
-result = qa.run(paid_orders)
-result.check("between:quantity").applies_to   # 2: the paid orders
+paid_result = qa.run(paid_orders)
+paid_result.check("between:quantity").applies_to   # 2: the paid orders
 ```
 
 - **The same check, on fewer rows:** the check runs as if the data held
@@ -202,6 +203,34 @@ result.check("between:quantity").applies_to   # 2: the paid orders
   and `.is_not_null()`, joined with `&` (and) and `|` (or).
 - The filter does not change the check's ID: the same check with two
   filters needs `name=`.
+
+### Conditions across columns
+
+`Satisfies` checks a condition of your own, for what a column rule can't
+say, such as one column against another:
+
+```python
+from datetime import date
+
+shipments = qa.sources.InMemory(
+    {
+        "order_id": [1, 2, 3],
+        "created_at": [date(2026, 10, 1), date(2026, 10, 2), date(2026, 10, 3)],
+        "shipped_at": [date(2026, 10, 2), date(2026, 10, 1), None],
+    },
+    name="shipments",
+)
+shipped_after = qa.rules.Satisfies(ir.col("shipped_at").ge(ir.col("created_at")))
+shipped = qa.run(qa.Suite("shipments", dataset=shipments, checks=[shipped_after]))
+shipped.check(shipped_after).failing_count   # 1: order 2 shipped before it was made
+shipped.check(shipped_after).skipped         # 1: order 3 has not shipped yet
+```
+
+- **Missing values** follow the same policy: a row the condition can't
+  decide is skipped, and the report names the column that was missing.
+- **The description** says the condition in words, "shipped_at ≥
+  created_at", or shows it as code when it is not simple.
+- **`where=` and `mostly=`** work as for every rule.
 
 ## Results
 
