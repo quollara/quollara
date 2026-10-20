@@ -11,16 +11,25 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import BinaryIO
+from email.utils import parsedate_to_datetime
+from functools import partial
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit, urlunsplit
 
+import httpx
+
+from quollara._version import __version__
 from quollara.core.errors import SourceError
 
+type Location = Path | str
+"""An absolute local path, or an ``http://`` or ``https://`` URL."""
+
 _CHUNK_SIZE = 1024 * 1024
+_TIMEOUT = httpx.Timeout(30.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,27 +48,59 @@ class Fetched:
 
 
 @contextmanager
-def fetched(location: Path) -> Iterator[Fetched]:
+def fetched(location: Location) -> Generator[Fetched]:
     """Copies a file into a temporary directory, verifying the copy.
 
     Args:
-        location: An absolute local path.
+        location: An absolute local path, or an http(s) URL.
 
     Yields:
         The verified copy, valid until the context exits.
 
     Raises:
-        SourceError: If the file cannot be read, or changes while it is read.
+        SourceError: If the file cannot be read, is incomplete, or changes
+            while it is read.
     """
     with tempfile.TemporaryDirectory(prefix="quollara-") as directory:
-        yield _copy_local(location, Path(directory) / (location.name or "data"))
+        target = Path(directory) / (file_name(location) or "data")
+        if isinstance(location, Path):
+            yield _copy_local(location, target)
+        else:
+            yield _download(location, target)
+
+
+def described(location: Location) -> str:
+    """Returns a location as results record it: a path, or a URL without a password.
+
+    Args:
+        location: An absolute local path, or an http(s) URL.
+    """
+    if isinstance(location, Path):
+        return str(location)
+    parts = urlsplit(location)
+    if parts.password is None:
+        return location
+    host = parts.netloc.rpartition("@")[2]
+    return urlunsplit(parts._replace(netloc=f"{parts.username}:***@{host}"))
+
+
+def file_name(location: Location) -> str:
+    """Returns the last segment of a path or of a URL's path, without a query.
+
+    Args:
+        location: An absolute local path, or an http(s) URL.
+    """
+    if isinstance(location, Path):
+        return location.name
+    return PurePosixPath(unquote(urlsplit(location).path)).name
 
 
 def _copy_local(source: Path, target: Path) -> Fetched:
     try:
         before = _stat(source)
-        with source.open("rb") as reader, target.open("wb") as writer:
-            digest, copied = _copy(reader, writer)
+        with source.open("rb") as reader:
+            chunks = iter(partial(reader.read, _CHUNK_SIZE), b"")
+            digest, copied = _store(chunks, target)
         after = _stat(source)
     except OSError as exc:
         raise SourceError(f"{source}: {exc.strerror or exc}") from exc
@@ -74,14 +115,62 @@ def _copy_local(source: Path, target: Path) -> Fetched:
     return Fetched(target, digest, modified_at)
 
 
-def _copy(reader: BinaryIO, writer: BinaryIO) -> tuple[str, int]:
+def _download(url: str, target: Path) -> Fetched:
+    shown = described(url)
+    headers = {"User-Agent": f"quollara/{__version__}"}
+    try:
+        with httpx.stream(
+            "GET", url, headers=headers, follow_redirects=True, timeout=_TIMEOUT
+        ) as response:
+            if not response.is_success:
+                raise SourceError(
+                    f"{shown}: HTTP {response.status_code} {response.reason_phrase}"
+                )
+            try:
+                digest, _ = _store(response.iter_bytes(_CHUNK_SIZE), target)
+            except httpx.RemoteProtocolError:
+                # The server closed the connection early. Say how much arrived
+                # when the server said how much to expect.
+                _require_complete(shown, response)
+                raise
+            _require_complete(shown, response)
+            return Fetched(target, digest, _last_modified(response))
+    except httpx.HTTPError as exc:
+        raise SourceError(f"{shown}: could not download: {exc}") from exc
+
+
+def _require_complete(shown: str, response: httpx.Response) -> None:
+    # Content-Length counts the bytes on the wire, as num_bytes_downloaded
+    # does, even when the body is compressed.
+    expected = response.headers.get("Content-Length", "")
+    received = response.num_bytes_downloaded
+    if expected.isdigit() and int(expected) != received:
+        raise SourceError(
+            f"{shown}: download incomplete: {expected} bytes expected, "
+            f"{received} received"
+        )
+
+
+def _last_modified(response: httpx.Response) -> datetime | None:
+    value = response.headers.get("Last-Modified")
+    if value is None:
+        return None
+    try:
+        moment = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    return moment.astimezone(UTC) if moment.utcoffset() is not None else None
+
+
+def _store(chunks: Iterable[bytes], target: Path) -> tuple[str, int]:
     digest = hashlib.sha256()
-    copied = 0
-    while chunk := reader.read(_CHUNK_SIZE):
-        digest.update(chunk)
-        writer.write(chunk)
-        copied += len(chunk)
-    return digest.hexdigest(), copied
+    size = 0
+    with target.open("wb") as writer:
+        for chunk in chunks:
+            digest.update(chunk)
+            writer.write(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
 
 
 def _stat(path: Path) -> os.stat_result:

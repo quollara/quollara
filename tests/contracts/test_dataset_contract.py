@@ -14,6 +14,7 @@ import pyarrow as pa
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 import pytest
+from support.web import LocalWebServer, Response
 
 from quollara.core.dataset import Dataset, Snapshot
 from quollara.sources import File, InMemory
@@ -39,20 +40,49 @@ class DatasetCase:
     expected_rows: list[dict[str, Any]]
 
 
-def csv_file(directory: Path) -> DatasetCase:
-    path = directory / "licences.csv"
-    pacsv.write_csv(TABLE, path)
+@dataclass(frozen=True)
+class Places:
+    """Where a case may put its data: an empty directory, and a web server."""
+
+    directory: Path
+    web: LocalWebServer
+
+
+def csv_bytes() -> bytes:
+    sink = pa.BufferOutputStream()
+    pacsv.write_csv(TABLE, sink)
+    return sink.getvalue().to_pybytes()
+
+
+def parquet_bytes() -> bytes:
+    sink = pa.BufferOutputStream()
+    pq.write_table(TABLE, sink)
+    return sink.getvalue().to_pybytes()
+
+
+def csv_file(places: Places) -> DatasetCase:
+    path = places.directory / "licences.csv"
+    path.write_bytes(csv_bytes())
     return DatasetCase(File(path, schema={"Ward": pa.int64()}), ROWS)
 
 
-def parquet_file(directory: Path) -> DatasetCase:
-    path = directory / "licences.parquet"
-    pq.write_table(TABLE, path)
+def parquet_file(places: Places) -> DatasetCase:
+    path = places.directory / "licences.parquet"
+    path.write_bytes(parquet_bytes())
     return DatasetCase(File(path), ROWS)
 
 
-# Each factory receives an empty directory it may write files into.
-DATASET_CASES: dict[str, Callable[[Path], DatasetCase]] = {
+def csv_url(places: Places) -> DatasetCase:
+    url = places.web.serve("/licences.csv", Response(csv_bytes()))
+    return DatasetCase(File(url, schema={"Ward": pa.int64()}), ROWS)
+
+
+def parquet_url(places: Places) -> DatasetCase:
+    url = places.web.serve("/licences.parquet", Response(parquet_bytes()))
+    return DatasetCase(File(url), ROWS)
+
+
+DATASET_CASES: dict[str, Callable[[Places], DatasetCase]] = {
     "in_memory_arrow_table": lambda _: DatasetCase(InMemory(TABLE), ROWS),
     "in_memory_multi_batch_reader": lambda _: DatasetCase(
         InMemory(multi_batch_reader()), ROWS
@@ -62,12 +92,16 @@ DATASET_CASES: dict[str, Callable[[Path], DatasetCase]] = {
     "in_memory_dict": lambda _: DatasetCase(InMemory(TABLE.to_pydict()), ROWS),
     "file_csv": csv_file,
     "file_parquet": parquet_file,
+    "file_csv_over_http": csv_url,
+    "file_parquet_over_http": parquet_url,
 }
 
 
 @pytest.fixture(params=sorted(DATASET_CASES))
-def case(request: pytest.FixtureRequest, tmp_path: Path) -> DatasetCase:
-    return DATASET_CASES[request.param](tmp_path)
+def case(
+    request: pytest.FixtureRequest, tmp_path: Path, web_server: LocalWebServer
+) -> DatasetCase:
+    return DATASET_CASES[request.param](Places(tmp_path, web_server))
 
 
 def test_name_is_a_non_empty_string(case: DatasetCase) -> None:

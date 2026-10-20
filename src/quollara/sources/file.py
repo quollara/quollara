@@ -1,18 +1,18 @@
-"""Files read as CSV or Parquet."""
+"""Files, local or at an http(s) URL, read as CSV or Parquet."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Literal
 
 import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
 from quollara.core.result import SnapshotInfo
-from quollara.sources._fetch import fetched
+from quollara.sources._fetch import Location, described, fetched, file_name
 from quollara.sources._formats import Csv, Format, Parquet
 
 type FileFormat = Literal["csv", "parquet"]
@@ -20,12 +20,13 @@ type FileFormat = Literal["csv", "parquet"]
 
 
 class File:
-    """A file, read as CSV or Parquet; each run checks a snapshot of it.
+    """A file, local or at a URL, read as CSV or Parquet; each run checks a snapshot.
 
-    Each run copies the file, verifies that the copy is complete and that the
-    file did not change while it was read, and parses the copy. The result
-    records the file's path, when it was last modified, and the SHA-256 of
-    the bytes checked.
+    Each run copies the file (a URL is downloaded), verifies that the copy is
+    complete and that the file did not change while it was read, and parses
+    the copy. The result records where the file is, when it was last
+    modified, and the SHA-256 of the bytes checked. Nothing is retried: a
+    failed read makes every check ``ERROR`` with the reason.
 
     CSV columns are text unless their type is declared in ``schema``, so
     values arrive exactly as written: ``01234`` stays ``01234``. A check that
@@ -38,7 +39,7 @@ class File:
     Example::
 
         orders = qa.sources.File("orders.csv", schema={"quantity": pa.int64()})
-        events = qa.sources.File("exports/events.parquet")
+        events = qa.sources.File("https://example.org/exports/events.parquet")
     """
 
     def __init__(
@@ -54,7 +55,9 @@ class File:
         """Describes a file to read, without reading it.
 
         Args:
-            location: A local path.
+            location: A local path, or an ``http://`` or ``https://`` URL.
+                Redirects are followed; a password in the URL is never
+                recorded.
             format: ``"csv"`` or ``"parquet"``. Inferred from the extension
                 (``.csv``, ``.parquet``, or ``.pq``) when omitted.
             schema: CSV only: the type of each listed column, as a pyarrow
@@ -63,20 +66,22 @@ class File:
                 a missing value, such as ``["NA"]``.
             delimiter: CSV only: the character between fields.
             name: Dataset name, used in results and reports. Defaults to the
-                file name.
+                file name, the last segment of a URL's path.
 
         Raises:
-            ValueError: If the location is not a local path, the format is
+            ValueError: If the location is neither a local path nor an http(s)
+                URL, the format is
                 unknown or cannot be inferred, CSV options are given for a
                 Parquet file, ``delimiter`` is not one character, or ``name``
                 is empty.
             TypeError: If a ``schema`` value is not a pyarrow type, or
                 ``null_values`` is a single string.
         """
-        self._path = _local_path(location)
-        self._format_name = format if format is not None else _format_of(self._path)
+        self._location = _location(location)
+        base_name = file_name(self._location)
+        self._format_name = format if format is not None else _format_of(base_name)
         self._format = _parser(self._format_name, schema, null_values, delimiter)
-        self._name = name if name is not None else self._path.name
+        self._name = name if name is not None else base_name
         if not self._name:
             raise ValueError("dataset name must be a non-empty string")
 
@@ -89,17 +94,19 @@ class File:
         """Copies the file, verifies the copy, and parses it.
 
         Returns:
-            The file's data, recorded with its path, modification time, and
-            the SHA-256 of the bytes parsed.
+            The file's data, recorded with its path or URL, its modification
+            time (a URL's ``Last-Modified`` header), and the SHA-256 of the
+            bytes parsed.
 
         Raises:
-            SourceError: If the file cannot be read, changes while it is read,
-                or is not valid in its format.
+            SourceError: If the file cannot be read or downloaded, is
+                incomplete, changes while it is read, or is not valid in its
+                format.
         """
-        with fetched(self._path) as copy:
+        with fetched(self._location) as copy:
             table = self._format.read(copy.path)
         info = SnapshotInfo(
-            source=str(self._path),
+            source=described(self._location),
             taken_at=_utc_now(),
             modified_at=copy.modified_at,
             sha256=copy.sha256,
@@ -108,26 +115,30 @@ class File:
 
     def __repr__(self) -> str:
         """Returns the file's location and format."""
-        return f"File({str(self._path)!r}, format={self._format_name!r})"
+        return f"File({described(self._location)!r}, format={self._format_name!r})"
 
 
-def _local_path(location: str | os.PathLike[str]) -> Path:
+def _location(location: str | os.PathLike[str]) -> Location:
     text = os.fspath(location)
-    if "://" in text:
-        scheme = text.split("://", 1)[0]
-        raise ValueError(f"File cannot read {scheme}:// locations; use a local path")
-    return Path(text).expanduser().absolute()
+    if "://" not in text:
+        return Path(text).expanduser().absolute()
+    scheme = text.split("://", 1)[0]
+    if scheme.lower() in ("http", "https"):
+        return text
+    raise ValueError(
+        f"File cannot read {scheme}:// locations; use a local path or an http(s) URL"
+    )
 
 
-def _format_of(path: Path) -> FileFormat:
-    match path.suffix.lower():
+def _format_of(name: str) -> FileFormat:
+    match PurePath(name).suffix.lower():
         case ".csv":
             return "csv"
         case ".parquet" | ".pq":
             return "parquet"
         case _:
             raise ValueError(
-                f"cannot tell the format of {path.name!r} from its extension; "
+                f"cannot tell the format of {name!r} from its extension; "
                 "pass format='csv' or format='parquet'"
             )
 

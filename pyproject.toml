@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.28.1",
     "polars>=2.0.0",
     "pyarrow>=26.0.0",
     "rich>=15.0.0",
@@ -46,6 +47,8 @@ files = ["src", "tests"]
 
 [tool.pytest]
 testpaths = ["tests"]
+# Shared test helpers live in tests/support and are imported as support.*.
+pythonpath = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
 markers = ["integration: needs network or external services; deselected by default"]
 xfail_strict = true
@@ -84,6 +87,14 @@ name = "rich is used only by the reports"
 type = "forbidden"
 source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.export", "quollara.api"]
 forbidden_modules = ["rich"]
+
+[[tool.importlinter.contracts]]
+name = "httpx is used only by the sources"
+type = "forbidden"
+# api, the composition root, may reach httpx through the sources.
+allow_indirect_imports = true
+source_modules = ["quollara.core", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api"]
+forbidden_modules = ["httpx"]
 
 [[tool.importlinter.contracts]]
 name = "Quollara never imports pandas"

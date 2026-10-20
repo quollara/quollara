@@ -89,7 +89,7 @@ def test_schema_types_are_pyarrow_types() -> None:
 
 
 @pytest.mark.parametrize("location", ["sftp://host/orders.csv", "s3://bucket/a.csv"])
-def test_only_local_paths_are_read(location: str) -> None:
+def test_only_local_paths_and_http_urls_are_read(location: str) -> None:
     scheme = location.split(":")[0]
 
     with pytest.raises(ValueError, match=f"cannot read {scheme}:// locations"):
