@@ -36,8 +36,8 @@ class Ckan:
     Example::
 
         portal = qa.sources.Ckan("https://ckan.example.org")
-        portal.resources("business-licences")         # what the dataset offers
-        licences = portal.resource("169e90ba-…", name="licences")
+        portal.resources("orders")                    # what the dataset offers
+        orders = portal.resource("3f2a9c1e-…", name="orders")
     """
 
     def __init__(self, url: str) -> None:
