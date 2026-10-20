@@ -9,7 +9,15 @@ import pytest
 from quollara.core import ir
 from quollara.core.result import Severity
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
-from quollara.rules import Between, InSet, Matches, NotNull, RowCount, Unique
+from quollara.rules import (
+    Between,
+    InSet,
+    Matches,
+    NotNull,
+    RowCount,
+    Satisfies,
+    Unique,
+)
 
 
 @dataclass(frozen=True)
@@ -268,6 +276,7 @@ def test_a_rule_has_no_description_unless_given() -> None:
         InSet("a", ["x"], description="every order has an ID"),
         Between("a", 1, 9, description="every order has an ID"),
         RowCount(min=1, description="every order has an ID"),
+        Satisfies(ir.col("a").gt(0), description="every order has an ID"),
     ],
     ids=lambda rule: rule.rule_type,
 )
@@ -292,6 +301,7 @@ def test_a_rule_applies_to_every_row_unless_given_where() -> None:
         InSet("a", ["x"], where=ir.col("b").eq(1)),
         Between("a", 1, 2, where=ir.col("b").eq(1)),
         RowCount(min=1, where=ir.col("b").eq(1)),
+        Satisfies(ir.col("a").gt(0), where=ir.col("b").eq(1)),
     ],
     ids=lambda rule: rule.rule_type,
 )

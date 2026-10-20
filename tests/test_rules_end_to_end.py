@@ -6,6 +6,7 @@ from datetime import date
 import pytest
 
 import quollara as qa
+from quollara.core import ir
 from quollara.core.rule import Rule
 
 # Patterns are user policy, defined here as a user would define them.
@@ -175,3 +176,20 @@ def test_each_rule_reports_the_rows_it_skipped_for_a_missing_value(
 
     check = result.check(rule)
     assert (check.skipped, check.missing_columns) == (skipped, missing_columns)
+
+
+def test_satisfies_compares_columns_and_skips_rows_it_cannot_decide() -> None:
+    issued_since_2000 = ir.col("Issued").ge(date(2000, 1, 1))
+    rule = qa.rules.Satisfies(issued_since_2000 & ir.col("Ward").le(25))
+
+    result, failures = run(rule)
+
+    check = result.check(rule)
+    # Issued: 2018, 2017, 1999, missing, 2021; Ward: 5, 99, missing, 25, 0.
+    # 1999 and a missing ward is false whatever the ward; a missing date and
+    # ward 25 cannot be decided, so that row is skipped.
+    assert check.status is qa.Status.FAILED
+    assert (check.failing_count, check.skipped) == (2, 1)
+    assert check.missing_columns == ("Issued",)
+    assert check.message == "2 of 4 rows do not satisfy it"
+    assert failures.for_check(rule).column("Ward").to_pylist() == [99, None]
