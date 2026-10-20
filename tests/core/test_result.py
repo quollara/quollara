@@ -185,6 +185,8 @@ def test_to_dict_is_the_versioned_json_document() -> None:
                 "unit": None,
                 "required": None,
                 "failing_count": None,
+                "skipped": None,
+                "missing_columns": [],
                 "message": None,
                 "error": None,
                 "exported_rows": None,
@@ -485,3 +487,25 @@ def test_the_unit_and_range_are_recorded_with_the_type_of_each_end() -> None:
             "maximum_type": None,
         },
     )
+
+
+def test_skipped_rows_and_their_missing_columns_are_in_the_json() -> None:
+    result = run_result(
+        CheckResult(
+            check_id="unique:order_id,sku",
+            rule_type="unique",
+            description="the combination of order_id and sku is unique",
+            columns=("order_id", "sku"),
+            severity=Severity.ERROR,
+            status=Status.PASSED,
+            observed=1.0,
+            unit=Unit.SHARE,
+            failing_count=0,
+            skipped=3,
+            missing_columns=("order_id", "sku"),
+        )
+    )
+
+    (entry,) = json.loads(json.dumps(result.to_dict()))["checks"]
+
+    assert (entry["skipped"], entry["missing_columns"]) == (3, ["order_id", "sku"])

@@ -1,6 +1,6 @@
 import dataclasses
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -149,6 +149,66 @@ def test_vacuous_pass_passes_without_observation() -> None:
     assert outcome.passed
     assert outcome.observed is None
     assert outcome.message == "no values to check"
+
+
+def test_an_outcome_skips_nothing_unless_it_says_so() -> None:
+    outcome = Outcome.within(0.5, minimum=1, unit=Unit.SHARE)
+
+    assert (outcome.skipped, outcome.missing_columns) == (None, ())
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: Outcome.within(0.5, minimum=1, skipped=2, missing_columns=["quantity"]),
+        lambda: Outcome.passed_if(True, skipped=2, missing_columns=["quantity"]),
+        lambda: Outcome.vacuous_pass(skipped=2, missing_columns=["quantity"]),
+    ],
+    ids=["within", "passed_if", "vacuous_pass"],
+)
+def test_skipped_rows_are_recorded_with_their_missing_columns(
+    build: Callable[[], Outcome],
+) -> None:
+    outcome = build()
+
+    assert (outcome.skipped, outcome.missing_columns) == (2, ("quantity",))
+
+
+@pytest.mark.parametrize(
+    ("skipped", "missing_columns", "error", "message"),
+    [
+        (-1, (), ValueError, "skipped must be a non-negative integer, got -1"),
+        (True, (), ValueError, "skipped must be a non-negative integer, got True"),
+        (
+            2,
+            (),
+            ValueError,
+            "2 rows were skipped, so missing_columns must name the columns "
+            "that were missing",
+        ),
+        (
+            0,
+            ("quantity",),
+            ValueError,
+            "missing_columns names the columns of skipped rows, but no rows "
+            "were skipped",
+        ),
+        (
+            1,
+            "quantity",
+            TypeError,
+            "missing_columns must be a sequence of column names, got 'quantity'",
+        ),
+    ],
+    ids=["negative", "bool", "no-columns", "columns-without-rows", "one-string"],
+)
+def test_skipped_rows_and_their_columns_must_agree(
+    skipped: int, missing_columns: object, error: type[Exception], message: str
+) -> None:
+    with pytest.raises(error) as excinfo:
+        Outcome(passed=True, skipped=skipped, missing_columns=missing_columns)  # type: ignore[arg-type]
+
+    assert str(excinfo.value) == message
 
 
 def test_rule_without_rule_type_cannot_be_instantiated() -> None:

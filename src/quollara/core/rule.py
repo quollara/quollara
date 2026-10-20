@@ -8,7 +8,7 @@ decision logic therefore live in one place and work on every runtime.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, ClassVar, Self, assert_never
@@ -34,6 +34,11 @@ class Outcome:
         required: The range ``observed`` had to be in, if the rule decided
             by one. ``passed`` must agree with it.
         failing_count: The number of failing values or rows, if applicable.
+        skipped: How many rows the rule skipped because a value it needs is
+            missing: they neither pass nor fail. None if the rule does not
+            judge rows one by one, as for a row count.
+        missing_columns: The columns that were missing in the skipped rows,
+            in order; given exactly when ``skipped`` is positive.
         message: Additional detail about the decision.
     """
 
@@ -42,17 +47,24 @@ class Outcome:
     unit: Unit | None = None
     required: Requirement | None = None
     failing_count: int | None = None
+    skipped: int | None = None
+    missing_columns: tuple[str, ...] = ()
     message: str | None = None
 
     def __post_init__(self) -> None:
         """Validates that the outcome says what it means.
 
         Raises:
-            ValueError: If ``passed`` contradicts ``required``, or a value
-                does not fit ``unit``: a share must be a number from 0 to 1,
-                and a count a non-negative integer.
-            TypeError: If ``observed`` cannot be compared with the range.
+            ValueError: If ``passed`` contradicts ``required``, a value does
+                not fit ``unit`` (a share must be a number from 0 to 1, and
+                a count a non-negative integer), ``skipped`` is not a
+                non-negative integer, or ``missing_columns`` is given
+                without skipped rows, or missing with them.
+            TypeError: If ``observed`` cannot be compared with the range, or
+                ``missing_columns`` holds anything but strings.
         """
+        _check_skipped(self.skipped, self.missing_columns)
+        object.__setattr__(self, "missing_columns", tuple(self.missing_columns))
         required = self.required
         if self.unit is not None:
             ends = (required.minimum, required.maximum) if required else ()
@@ -74,6 +86,8 @@ class Outcome:
         observed: Scalar = None,
         unit: Unit | None = None,
         failing_count: int | None = None,
+        skipped: int | None = None,
+        missing_columns: Sequence[str] = (),
         message: str | None = None,
     ) -> Outcome:
         """Returns an outcome that passed if ``condition`` is true.
@@ -85,16 +99,22 @@ class Outcome:
             observed: The value the rule observed.
             unit: What kind of quantity ``observed`` is.
             failing_count: The number of failing values or rows.
+            skipped: How many rows the rule skipped because a value it needs
+                is missing.
+            missing_columns: The columns missing in the skipped rows.
             message: Additional detail about the decision.
 
         Raises:
-            ValueError: If ``observed`` does not fit ``unit``.
+            ValueError: If ``observed`` does not fit ``unit``, or the skipped
+                rows and their columns don't agree.
         """
         return cls(
             passed=condition,
             observed=observed,
             unit=unit,
             failing_count=failing_count,
+            skipped=skipped,
+            missing_columns=tuple(missing_columns),
             message=message,
         )
 
@@ -107,6 +127,8 @@ class Outcome:
         maximum: Scalar = None,
         unit: Unit | None = None,
         failing_count: int | None = None,
+        skipped: int | None = None,
+        missing_columns: Sequence[str] = (),
         message: str | None = None,
     ) -> Outcome:
         """Returns an outcome that passed if ``observed`` is in a range.
@@ -125,11 +147,15 @@ class Outcome:
             maximum: The greatest passing value, or None for no upper end.
             unit: What kind of quantity ``observed`` and the ends are.
             failing_count: The number of failing values or rows.
+            skipped: How many rows the rule skipped because a value it needs
+                is missing.
+            missing_columns: The columns missing in the skipped rows.
             message: Additional detail about the decision.
 
         Raises:
             ValueError: If both ends are None, an end is NaN, the minimum is
-                greater than the maximum, or a value does not fit ``unit``.
+                greater than the maximum, a value does not fit ``unit``, or
+                the skipped rows and their columns don't agree.
             TypeError: If ``observed`` cannot be compared with an end.
         """
         required = Requirement(minimum, maximum)
@@ -139,20 +165,36 @@ class Outcome:
             unit=unit,
             required=required,
             failing_count=failing_count,
+            skipped=skipped,
+            missing_columns=tuple(missing_columns),
             message=message,
         )
 
     @classmethod
-    def vacuous_pass(cls, message: str = "no values to check") -> Outcome:
+    def vacuous_pass(
+        cls,
+        message: str = "no values to check",
+        *,
+        skipped: int | None = None,
+        missing_columns: Sequence[str] = (),
+    ) -> Outcome:
         """Returns a passing outcome for a rule that had nothing to check.
 
-        For example, a validity rule passes vacuously when its column has no
-        non-null values.
+        For example, a validity rule passes vacuously when every value of its
+        column is missing, and skips every row.
 
         Args:
             message: Why there was nothing to check.
+            skipped: How many rows the rule skipped because a value it needs
+                is missing.
+            missing_columns: The columns missing in the skipped rows.
         """
-        return cls(passed=True, message=message)
+        return cls(
+            passed=True,
+            skipped=skipped,
+            missing_columns=tuple(missing_columns),
+            message=message,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -256,6 +298,30 @@ class Rule(ABC):
             return self.name
         columns = self.referenced_columns
         return f"{self.rule_type}:{','.join(columns)}" if columns else self.rule_type
+
+
+def _check_skipped(skipped: int | None, missing_columns: Sequence[str]) -> None:
+    if skipped is not None and (
+        isinstance(skipped, bool) or not isinstance(skipped, int) or skipped < 0
+    ):
+        raise ValueError(f"skipped must be a non-negative integer, got {skipped!r}")
+    if isinstance(missing_columns, str) or not all(
+        isinstance(column, str) for column in missing_columns
+    ):
+        raise TypeError(
+            f"missing_columns must be a sequence of column names, got "
+            f"{missing_columns!r}"
+        )
+    if skipped and not missing_columns:
+        raise ValueError(
+            f"{skipped} rows were skipped, so missing_columns must name the "
+            "columns that were missing"
+        )
+    if missing_columns and not skipped:
+        raise ValueError(
+            "missing_columns names the columns of skipped rows, but no rows "
+            "were skipped"
+        )
 
 
 def _fits(value: Scalar, unit: Unit) -> bool:

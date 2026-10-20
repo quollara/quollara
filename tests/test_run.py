@@ -76,6 +76,22 @@ class AtLeastTwoRows(Exploding):
         return Outcome.within(values["rows"], minimum=2, unit=Unit.COUNT)
 
 
+@dataclass(frozen=True)
+class SkipsMissingWards(Exploding):
+    """A custom rule that skips the rows whose ward is missing, and says so."""
+
+    rule_type: ClassVar[str] = "skips_missing_wards"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"missing": ir.count_where(ir.col("Ward").is_null())}
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        missing = values["missing"]
+        return Outcome.passed_if(
+            True, skipped=missing, missing_columns=["Ward"] if missing else []
+        )
+
+
 class FailingDataset:
     """Dataset whose snapshot raises the given exception."""
 
@@ -247,6 +263,23 @@ def test_the_range_and_unit_reach_the_result() -> None:
     assert check.status is Status.PASSED
     assert check.unit is Unit.COUNT
     assert check.required == Requirement(minimum=2)
+
+
+def test_the_rows_a_check_skipped_reach_the_result() -> None:
+    check = run_checks(SkipsMissingWards()).check("skips_missing_wards:Ward")
+
+    assert (check.skipped, check.missing_columns) == (1, ("Ward",))
+
+
+def test_an_errored_check_skipped_nothing_it_can_report() -> None:
+    gone = InMemory({"Licence No.": ["B02-4741962"]}, name="no wards")
+
+    check = run_checks(SkipsMissingWards(), dataset=gone).check(
+        "skips_missing_wards:Ward"
+    )
+
+    assert check.status is Status.ERROR
+    assert (check.skipped, check.missing_columns) == (None, ())
 
 
 def test_unreadable_dataset_makes_every_check_an_error() -> None:

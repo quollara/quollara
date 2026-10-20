@@ -317,6 +317,8 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         unit=outcome.unit,
         required=outcome.required,
         failing_count=outcome.failing_count,
+        skipped=outcome.skipped,
+        missing_columns=outcome.missing_columns,
         message=outcome.message,
         exported_rows=exported_rows,
     )

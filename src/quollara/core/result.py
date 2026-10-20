@@ -188,6 +188,10 @@ class CheckResult:
         required: The range ``observed`` had to be in to pass, if the rule
             decided by one.
         failing_count: The number of failing values or rows, if applicable.
+        skipped: How many rows the check skipped because a value it needs is
+            missing; they neither passed nor failed. None for an ``ERROR``,
+            or a check that does not judge rows one by one.
+        missing_columns: The columns that were missing in the skipped rows.
         message: Additional detail about the outcome.
         error: Why the check could not run. Set if and only if ``status`` is
             ``ERROR``.
@@ -206,6 +210,8 @@ class CheckResult:
     unit: Unit | None = None
     required: Requirement | None = None
     failing_count: int | None = None
+    skipped: int | None = None
+    missing_columns: tuple[str, ...] = ()
     message: str | None = None
     error: str | None = None
     exported_rows: int | None = None
@@ -233,7 +239,9 @@ class CheckResult:
 
         ``unit`` is ``"share"``, ``"count"``, or None. ``required`` is the
         range ``observed`` had to be in, as :meth:`Requirement.to_dict`, or
-        None for a check that did not decide by a range.
+        None for a check that did not decide by a range. ``skipped`` is the
+        number of rows skipped for a missing value, or None, and
+        ``missing_columns`` the columns that were missing in them.
         """
         return {
             "check_id": self.check_id,
@@ -248,6 +256,8 @@ class CheckResult:
             "unit": self.unit.value if self.unit is not None else None,
             "required": self.required.to_dict() if self.required else None,
             "failing_count": self.failing_count,
+            "skipped": self.skipped,
+            "missing_columns": list(self.missing_columns),
             "message": self.message,
             "error": self.error,
             "exported_rows": self.exported_rows,
