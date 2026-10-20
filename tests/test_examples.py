@@ -77,9 +77,11 @@ def test_the_script_runs_against_a_ckan_portal(
     assert result.check("between:Ward").failing_count == 1
     assert result.check("row_count").status is qa.Status.PASSED
     assert (tmp_path / "report.html").read_text().startswith("<!DOCTYPE html>")
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report == json.loads(qa.report.to_json(result))
     assert result.exported_to is not None
     manifest = json.loads((Path(result.exported_to) / "_manifest.json").read_text())
-    assert manifest["suite"] == "toronto_business_licences"
+    assert manifest["run_id"] == report["run_id"]
 
 
 def test_the_notebook_is_saved_without_outputs() -> None:
