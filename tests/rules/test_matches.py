@@ -9,8 +9,9 @@ from quollara.rules import Matches
 PHONE = r"^[0-9]{10}$"
 
 
-def test_metrics_count_values_and_mismatches() -> None:
+def test_metrics_count_rows_values_and_mismatches() -> None:
     assert Matches("Business Phone", PHONE).metrics() == {
+        "rows": ir.row_count(),
         "values": ir.count(ir.col("Business Phone")),
         "invalid": ir.count_where(~ir.col("Business Phone").matches(PHONE)),
     }
@@ -33,7 +34,7 @@ def test_passes_when_the_matching_share_reaches_mostly(
     values: int, invalid: int, mostly: float, passed: bool, share: float
 ) -> None:
     outcome = Matches("p", PHONE, mostly=mostly).evaluate(
-        {"values": values, "invalid": invalid}
+        {"rows": values + 7, "values": values, "invalid": invalid}
     )
 
     assert outcome == Outcome(
@@ -42,14 +43,24 @@ def test_passes_when_the_matching_share_reaches_mostly(
         unit=Unit.SHARE,
         required=Requirement(minimum=mostly),
         failing_count=invalid,
+        skipped=7,
+        missing_columns=("p",),
         message=f"{invalid} of {values} values do not match",
     )
 
 
-def test_no_non_null_values_passes_vacuously() -> None:
-    outcome = Matches("p", PHONE).evaluate({"values": 0, "invalid": 0})
+def test_rows_without_a_value_are_skipped_not_judged() -> None:
+    outcome = Matches("p", PHONE).evaluate({"rows": 10, "values": 10, "invalid": 1})
 
-    assert outcome == Outcome.vacuous_pass("no non-null values to check")
+    assert (outcome.skipped, outcome.missing_columns) == (0, ())
+
+
+def test_no_present_values_passes_vacuously_skipping_every_row() -> None:
+    outcome = Matches("p", PHONE).evaluate({"rows": 3, "values": 0, "invalid": 0})
+
+    assert outcome == Outcome.vacuous_pass(
+        "no values to check", skipped=3, missing_columns=["p"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -58,7 +69,7 @@ def test_no_non_null_values_passes_vacuously() -> None:
         (Matches("p", "^A"), "p matches '^A'"),
         (
             Matches("p", "^A", mostly=0.98),
-            "p matches '^A' in at least 98% of non-null values",
+            "p matches '^A' in at least 98% of present values",
         ),
     ],
 )

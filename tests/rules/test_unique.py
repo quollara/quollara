@@ -16,8 +16,11 @@ def test_metrics_and_failing_rows() -> None:
 
     assert rule.failing_rows() == ir.is_duplicated(a, b)
     assert rule.metrics() == {
+        "rows": ir.row_count(),
         "keyed": ir.count_where(a.is_not_null() & b.is_not_null()),
         "duplicated": ir.count_where(ir.is_duplicated(a, b)),
+        "missing_0": ir.count_where(a.is_null()),
+        "missing_1": ir.count_where(b.is_null()),
     }
 
 
@@ -29,7 +32,7 @@ def test_passes_when_the_unique_share_reaches_mostly(
     duplicated: int, mostly: float, passed: bool
 ) -> None:
     outcome = Unique("k", mostly=mostly).evaluate(
-        {"keyed": 100, "duplicated": duplicated}
+        {"rows": 100, "keyed": 100, "duplicated": duplicated}
     )
 
     assert outcome.passed is passed
@@ -38,9 +41,27 @@ def test_passes_when_the_unique_share_reaches_mostly(
 
 
 def test_no_keyed_rows_passes_vacuously() -> None:
-    outcome = Unique("k").evaluate({"keyed": 0, "duplicated": 0})
+    outcome = Unique("k").evaluate({"rows": 2, "keyed": 0, "duplicated": 0})
 
-    assert outcome == Outcome.vacuous_pass("no non-null rows to check")
+    assert outcome == Outcome.vacuous_pass(
+        "no rows to check", skipped=2, missing_columns=["k"]
+    )
+
+
+def test_rows_with_an_incomplete_key_are_skipped_naming_the_missing_columns() -> None:
+    outcome = Unique(["a", "b", "c"]).evaluate(
+        {
+            "rows": 10,
+            "keyed": 7,
+            "duplicated": 2,
+            "missing_0": 0,
+            "missing_1": 3,
+            "missing_2": 1,
+        }
+    )
+
+    assert outcome.message == "2 of 7 rows have a duplicate"
+    assert (outcome.skipped, outcome.missing_columns) == (3, ("b", "c"))
 
 
 @pytest.mark.parametrize(

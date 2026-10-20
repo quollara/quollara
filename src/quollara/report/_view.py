@@ -114,7 +114,7 @@ def link_target(location: str) -> str | None:
 
 def _summary(result: RunResult) -> Section:
     rows = "unknown" if result.row_count is None else str(result.row_count)
-    fields = [Field("Checks", _checks_summary(result)), Field("Rows checked", rows)]
+    fields = [Field("Checks", _checks_summary(result)), Field("Rows read", rows)]
     if result.exported_to is not None:
         fields.append(Field("Failing rows saved to", result.exported_to, "location"))
     return Section("Summary", tuple(fields))
@@ -173,7 +173,11 @@ def _shared_error(result: RunResult) -> str | None:
 
 def _row(check: CheckResult, *, row_errors: bool) -> Row:
     observed, required = shown_measure(check.observed, check.unit, check.required)
-    details = (_detail(check, row_errors=row_errors), _export_note(check))
+    details = (
+        _detail(check, row_errors=row_errors),
+        _skipped_note(check),
+        _export_note(check),
+    )
     return Row(
         status=check.status,
         check_id=check.check_id,
@@ -183,6 +187,23 @@ def _row(check: CheckResult, *, row_errors: bool) -> Row:
         required=required,
         failing=shown(check.failing_count),
     )
+
+
+def _skipped_note(check: CheckResult) -> Detail | None:
+    # Rows a check left out because a value was missing neither passed nor
+    # failed; said for every status, since a pass over them is not a pass.
+    if not check.skipped or check.status is Status.ERROR:
+        return None
+    rows = _counted(check.skipped, "row")
+    return Detail(
+        f"{rows} skipped: {_either(check.missing_columns)} is missing", "note"
+    )
+
+
+def _either(columns: tuple[str, ...]) -> str:
+    if len(columns) <= 1:
+        return "".join(columns)
+    return f"{', '.join(columns[:-1])} or {columns[-1]}"
 
 
 def _export_note(check: CheckResult) -> Detail | None:
@@ -205,7 +226,7 @@ def _detail(check: CheckResult, *, row_errors: bool) -> Detail | None:
                 return Detail(check.message, "message")
             return None
         case Status.PASSED:
-            # "0 of 10000 rows are null" adds nothing to a pass. Tolerated
+            # "0 of 10000 rows are missing x" adds nothing to a pass. Tolerated
             # failures, and a pass with nothing observed, are worth a line.
             tolerated = check.failing_count is not None and check.failing_count > 0
             if check.message is not None and (tolerated or check.observed is None):

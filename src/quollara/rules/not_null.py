@@ -1,4 +1,4 @@
-"""The NotNull rule: a column has no null values."""
+"""The NotNull rule: a column has no missing values."""
 
 from __future__ import annotations
 
@@ -13,7 +13,10 @@ from quollara.rules._validity import check_mostly
 
 @dataclass(frozen=True)
 class NotNull(Rule):
-    """A column has no null values, or at most a tolerated share of them.
+    """A column has no missing values, or at most a tolerated share of them.
+
+    It is the rule that requires a value: other rules skip the rows where
+    their column is missing.
 
     Example::
 
@@ -22,8 +25,8 @@ class NotNull(Rule):
 
     Attributes:
         column: The column to check.
-        mostly: The share of rows that must be non-null, from 0 to 1. The
-            default of 1 requires every row to be non-null.
+        mostly: The share of rows that must have a value, from 0 to 1. The
+            default of 1 requires every row to have one.
     """
 
     rule_type: ClassVar[str] = "not_null"
@@ -39,40 +42,43 @@ class NotNull(Rule):
         check_mostly(self.mostly)
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts all rows, and the rows where the column is null."""
-        nulls = ir.count_where(ir.col(self.column).is_null())
-        return {"rows": ir.row_count(), "nulls": nulls}
+        """Counts all rows, and the rows where the column is missing."""
+        missing = ir.count_where(ir.col(self.column).is_null())
+        return {"rows": ir.row_count(), "missing": missing}
 
     def failing_rows(self) -> ir.Expr:
-        """Rows where the column is null."""
+        """Rows where the column is missing."""
         return ir.col(self.column).is_null()
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
-        """Passes if the share of non-null rows is at least ``mostly``.
+        """Passes if the share of rows with a value is at least ``mostly``.
 
-        A dataset with no rows passes, because there is nothing to check.
+        A dataset with no rows passes, because there is nothing to check. No
+        row is skipped: a missing value is what this rule checks.
 
         Args:
-            values: The computed ``rows`` and ``nulls`` counts.
+            values: The computed ``rows`` and ``missing`` counts.
 
         Returns:
-            The outcome: the non-null share, required to be at least
-            ``mostly``, with the number of null rows as the failing count.
+            The outcome: the share of rows with a value, required to be at
+            least ``mostly``, with the number of missing values as the
+            failing count.
         """
-        rows, nulls = values["rows"], values["nulls"]
+        rows, missing = values["rows"], values["missing"]
         if rows == 0:
-            return Outcome.vacuous_pass("the dataset has no rows")
-        share = (rows - nulls) / rows
+            return Outcome.vacuous_pass("the dataset has no rows", skipped=0)
+        share = (rows - missing) / rows
         return Outcome.within(
             share,
             minimum=self.mostly,
             unit=Unit.SHARE,
-            failing_count=nulls,
-            message=f"{nulls} of {rows} rows are null",
+            failing_count=missing,
+            skipped=0,
+            message=f"{missing} of {rows} rows are missing {self.column}",
         )
 
     def describe(self) -> str:
         """Returns the rule as a sentence, for reports."""
         if self.mostly == 1:
-            return f"{self.column} has no null values"
-        return f"{self.column} is non-null in at least {self.mostly * 100:g}% of rows"
+            return f"{self.column} has no missing values"
+        return f"{self.column} is present in at least {self.mostly * 100:g}% of rows"

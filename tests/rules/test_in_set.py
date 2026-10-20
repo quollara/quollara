@@ -22,6 +22,7 @@ def test_metrics_and_failing_rows() -> None:
     outside = ~ir.col("Category").is_in(CATEGORIES)
 
     assert rule.metrics() == {
+        "rows": ir.row_count(),
         "values": ir.count(ir.col("Category")),
         "invalid": ir.count_where(outside),
     }
@@ -36,18 +37,23 @@ def test_passes_when_the_allowed_share_reaches_mostly(
     invalid: int, mostly: float, passed: bool
 ) -> None:
     outcome = InSet("Category", CATEGORIES, mostly=mostly).evaluate(
-        {"values": 100, "invalid": invalid}
+        {"rows": 104, "values": 100, "invalid": invalid}
     )
 
     assert outcome.passed is passed
     assert outcome.failing_count == invalid
     assert outcome.message == f"{invalid} of 100 values are not in the set"
+    assert (outcome.skipped, outcome.missing_columns) == (4, ("Category",))
 
 
-def test_no_non_null_values_passes_vacuously() -> None:
-    outcome = InSet("Category", CATEGORIES).evaluate({"values": 0, "invalid": 0})
+def test_no_present_values_passes_vacuously_skipping_every_row() -> None:
+    outcome = InSet("Category", CATEGORIES).evaluate(
+        {"rows": 2, "values": 0, "invalid": 0}
+    )
 
-    assert outcome == Outcome.vacuous_pass("no non-null values to check")
+    assert outcome == Outcome.vacuous_pass(
+        "no values to check", skipped=2, missing_columns=["Category"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -57,7 +63,7 @@ def test_no_non_null_values_passes_vacuously() -> None:
         (InSet("c", list("ABCDEFG")), "c is one of 'A', 'B', 'C', 'D', 'E' and 2 more"),
         (
             InSet("w", [1, 2], mostly=0.5),
-            "w is one of 1, 2 in at least 50% of non-null values",
+            "w is one of 1, 2 in at least 50% of present values",
         ),
     ],
 )

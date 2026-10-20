@@ -93,7 +93,7 @@ def test_sections_label_every_fact_and_read_top_to_bottom() -> None:
     assert titles(root) == ["Summary", "Data", "Checks", "Run"]
     assert texts(root, "Summary") == {
         "Checks": "1 passed, 0 warned, 1 failed, 0 errors (2 checks)",
-        "Rows checked": "10000",
+        "Rows read": "10000",
         "Failing rows saved to": "/data/failures/orders.parquet",
     }
     assert texts(root, "Data") == {
@@ -167,6 +167,16 @@ def test_a_note_says_when_a_limit_kept_fewer_failing_rows() -> None:
     assert note.text == "10 of 12 failing rows exported"
 
 
+def test_a_note_says_how_many_rows_a_check_skipped_and_why() -> None:
+    skipping = check("in_set:status", skipped=177, missing_columns=("status",))
+
+    row = rows(page(run_result(skipping)))[0]
+
+    assert row.one("div", "qa-detail-note").text == (
+        "177 rows skipped: status is missing"
+    )
+
+
 def test_an_error_every_check_has_is_a_banner_shown_once() -> None:
     error = "could not read dataset 'orders': no such file"
     result = run_result(errored("a:x", error), errored("b:y", error), row_count=None)
@@ -182,7 +192,7 @@ def test_a_run_without_checks_has_no_table() -> None:
 
     assert root.all("table") == []
     assert "Checks" not in titles(root)
-    assert texts(root, "Summary") == {"Checks": "none", "Rows checked": "10000"}
+    assert texts(root, "Summary") == {"Checks": "none", "Rows read": "10000"}
 
 
 @pytest.mark.parametrize(
@@ -203,7 +213,7 @@ def test_a_run_without_checks_has_no_table() -> None:
                 failing_count=1,
                 message="1 of 100",
             ),
-            check(failing_count=0, message="0 of 100 rows are null"),
+            check(failing_count=0, message="0 of 100 rows are missing order_id"),
         ),
     ],
     ids=["mixed statuses", "passing notes"],

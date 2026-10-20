@@ -8,48 +8,57 @@ from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import NotNull
 
 
-def test_metrics_count_rows_and_nulls() -> None:
+def test_metrics_count_rows_and_missing_values() -> None:
     assert NotNull("Ward").metrics() == {
         "rows": ir.row_count(),
-        "nulls": ir.count_where(ir.col("Ward").is_null()),
+        "missing": ir.count_where(ir.col("Ward").is_null()),
     }
 
 
 @pytest.mark.parametrize(
-    ("rows", "nulls", "mostly", "passed", "share"),
+    ("rows", "missing", "mostly", "passed", "share"),
     [
-        pytest.param(10, 0, 1.0, True, 1.0, id="no_nulls"),
-        pytest.param(10, 3, 1.0, False, 0.7, id="some_nulls"),
+        pytest.param(10, 0, 1.0, True, 1.0, id="none_missing"),
+        pytest.param(10, 3, 1.0, False, 0.7, id="some_missing"),
         pytest.param(50, 1, 0.98, True, 0.98, id="exactly_at_mostly"),
-        pytest.param(50, 2, 0.98, False, 0.96, id="one_null_too_many"),
-        pytest.param(4, 4, 0.0, True, 0.0, id="mostly_zero_allows_all_nulls"),
+        pytest.param(50, 2, 0.98, False, 0.96, id="one_missing_too_many"),
+        pytest.param(4, 4, 0.0, True, 0.0, id="mostly_zero_allows_all_missing"),
     ],
 )
-def test_passes_when_the_non_null_share_reaches_mostly(
-    rows: int, nulls: int, mostly: float, passed: bool, share: float
+def test_passes_when_the_share_of_present_values_reaches_mostly(
+    rows: int, missing: int, mostly: float, passed: bool, share: float
 ) -> None:
-    outcome = NotNull("Ward", mostly=mostly).evaluate({"rows": rows, "nulls": nulls})
+    outcome = NotNull("Ward", mostly=mostly).evaluate(
+        {"rows": rows, "missing": missing}
+    )
 
     assert outcome == Outcome(
         passed=passed,
         observed=share,
         unit=Unit.SHARE,
         required=Requirement(minimum=mostly),
-        failing_count=nulls,
-        message=f"{nulls} of {rows} rows are null",
+        failing_count=missing,
+        skipped=0,
+        message=f"{missing} of {rows} rows are missing Ward",
     )
 
 
 def test_message_prints_counts_without_locale_grouping() -> None:
-    outcome = NotNull("Licence No.").evaluate({"rows": 160_039, "nulls": 3})
+    outcome = NotNull("Licence No.").evaluate({"rows": 160_039, "missing": 3})
 
-    assert outcome.message == "3 of 160039 rows are null"
+    assert outcome.message == "3 of 160039 rows are missing Licence No."
 
 
 def test_dataset_without_rows_passes_vacuously() -> None:
-    outcome = NotNull("Ward").evaluate({"rows": 0, "nulls": 0})
+    outcome = NotNull("Ward").evaluate({"rows": 0, "missing": 0})
 
-    assert outcome == Outcome.vacuous_pass("the dataset has no rows")
+    assert outcome == Outcome.vacuous_pass("the dataset has no rows", skipped=0)
+
+
+def test_no_row_is_skipped_since_missing_values_are_what_it_checks() -> None:
+    outcome = NotNull("Ward").evaluate({"rows": 10, "missing": 4})
+
+    assert (outcome.skipped, outcome.missing_columns) == (0, ())
 
 
 @pytest.mark.parametrize("mostly", [-0.1, 1.1, math.nan])
@@ -61,9 +70,9 @@ def test_mostly_outside_zero_to_one_is_rejected(mostly: float) -> None:
 @pytest.mark.parametrize(
     ("rule", "description"),
     [
-        (NotNull("Licence No."), "Licence No. has no null values"),
-        (NotNull("Ward", mostly=0.5), "Ward is non-null in at least 50% of rows"),
-        (NotNull("Ward", mostly=0.985), "Ward is non-null in at least 98.5% of rows"),
+        (NotNull("Licence No."), "Licence No. has no missing values"),
+        (NotNull("Ward", mostly=0.5), "Ward is present in at least 50% of rows"),
+        (NotNull("Ward", mostly=0.985), "Ward is present in at least 98.5% of rows"),
     ],
 )
 def test_describe_states_the_rule(rule: NotNull, description: str) -> None:
@@ -76,5 +85,5 @@ def test_identity_and_severity() -> None:
     assert NotNull("Ward", severity=Severity.WARN).severity is Severity.WARN
 
 
-def test_failing_rows_are_the_null_rows() -> None:
+def test_failing_rows_are_the_rows_missing_the_column() -> None:
     assert NotNull("Ward").failing_rows() == ir.col("Ward").is_null()

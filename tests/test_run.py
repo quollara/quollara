@@ -173,12 +173,12 @@ def test_passing_check() -> None:
     assert check.status is Status.PASSED
     assert check.check_id == "not_null:Ward"
     assert check.rule_type == "not_null"
-    assert check.description == "Ward is non-null in at least 75% of rows"
+    assert check.description == "Ward is present in at least 75% of rows"
     assert check.columns == ("Ward",)
     assert check.severity is Severity.ERROR
     assert (check.observed, check.unit, check.failing_count) == (0.75, Unit.SHARE, 1)
     assert check.required == Requirement(minimum=0.75)
-    assert check.message == "1 of 4 rows are null"
+    assert check.message == "1 of 4 rows are missing Ward"
     assert check.error is None
 
 
@@ -233,8 +233,8 @@ def test_the_authors_description_is_shown_and_the_rule_kept_as_its_definition() 
     plain = run_checks(NotNull("Licence No.")).check("not_null:Licence No.")
 
     assert check.description == "each licence has a ward"
-    assert check.definition == "Ward is non-null in at least 75% of rows"
-    assert plain.description == plain.definition == "Licence No. has no null values"
+    assert check.definition == "Ward is present in at least 75% of rows"
+    assert plain.description == plain.definition == "Licence No. has no missing values"
 
 
 def test_an_errored_check_keeps_the_authors_description() -> None:
@@ -244,7 +244,7 @@ def test_an_errored_check_keeps_the_authors_description() -> None:
 
     assert check.status is Status.ERROR
     assert check.description == "each licence has a phone"
-    assert check.definition == "Phone has no null values"
+    assert check.definition == "Phone has no missing values"
 
 
 def test_a_vacuous_pass_has_no_range() -> None:

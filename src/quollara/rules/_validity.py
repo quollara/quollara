@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from quollara.core.rule import Outcome, Unit
 
 
@@ -16,34 +18,48 @@ def check_mostly(mostly: float) -> None:
 
 
 def share_outcome(
-    judged: int, failing: int, mostly: float, problem: str, *, unit: str = "values"
+    judged: int,
+    failing: int,
+    mostly: float,
+    problem: str,
+    *,
+    unit: str = "values",
+    skipped: int = 0,
+    missing_columns: Sequence[str] = (),
 ) -> Outcome:
     """Decides a rule that passes when the share of passing items is high enough.
 
     Args:
-        judged: How many values or rows were judged (nulls excluded).
+        judged: How many values or rows were judged; skipped rows are not.
         failing: How many of them failed.
         mostly: The share that must pass, from 0 to 1.
         problem: What the failing items do, for the message, such as
             "do not match".
         unit: What was judged, for the message: "values" or "rows".
+        skipped: How many rows were skipped because a value was missing.
+        missing_columns: The columns that were missing in the skipped rows.
 
     Returns:
-        The outcome: the passing share, required to be at least ``mostly``.
-        With nothing to judge, a vacuous pass.
+        The outcome: the passing share, required to be at least ``mostly``,
+        with the skipped rows. With nothing to judge, a vacuous pass.
     """
+    columns = tuple(missing_columns) if skipped else ()
     if judged == 0:
-        return Outcome.vacuous_pass(f"no non-null {unit} to check")
+        return Outcome.vacuous_pass(
+            f"no {unit} to check", skipped=skipped, missing_columns=columns
+        )
     share = (judged - failing) / judged
     return Outcome.within(
         share,
         minimum=mostly,
         unit=Unit.SHARE,
         failing_count=failing,
+        skipped=skipped,
+        missing_columns=columns,
         message=f"{failing} of {judged} {unit} {problem}",
     )
 
 
-def mostly_suffix(mostly: float, of: str = "non-null values") -> str:
-    """Returns ``" in at least 98% of non-null values"``, or "" when mostly is 1."""
+def mostly_suffix(mostly: float, of: str = "present values") -> str:
+    """Returns ``" in at least 98% of present values"``, or "" when mostly is 1."""
     return "" if mostly == 1 else f" in at least {mostly * 100:g}% of {of}"

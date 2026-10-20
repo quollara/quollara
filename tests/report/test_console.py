@@ -1,3 +1,4 @@
+import dataclasses
 import io
 import re
 from datetime import UTC, datetime
@@ -60,7 +61,7 @@ def test_the_summary_counts_checks_and_says_where_failing_rows_are() -> None:
 
     assert summary == {
         "Checks": "1 passed, 1 warned, 1 failed, 1 error (4 checks)",
-        "Rows checked": "10000",
+        "Rows read": "10000",
         "Failing rows saved to": "memory",
     }
 
@@ -110,13 +111,13 @@ def test_without_a_snapshot_the_data_section_names_the_dataset() -> None:
     text = qa.report.to_text(run_result(errored(), row_count=None))
 
     assert section(text, "Data") == {"Dataset": "orders"}
-    assert section(text, "Summary")["Rows checked"] == "unknown"
+    assert section(text, "Summary")["Rows read"] == "unknown"
 
 
 def test_numbers_are_not_grouped() -> None:
     text = qa.report.to_text(run_result(check(), row_count=1234567))
 
-    assert section(text, "Summary")["Rows checked"] == "1234567"
+    assert section(text, "Summary")["Rows read"] == "1234567"
 
 
 def test_the_run_section_names_every_fact() -> None:
@@ -195,8 +196,8 @@ def test_a_row_shows_the_description_and_numbers() -> None:
             True,
         ),
         (
-            check(failing_count=0, message="0 of 10000 rows are null"),
-            "0 of 10000 rows are null",
+            check(failing_count=0, message="0 of 10000 rows are missing order_id"),
+            "0 of 10000 rows are missing order_id",
             False,
         ),
         (
@@ -204,9 +205,9 @@ def test_a_row_shows_the_description_and_numbers() -> None:
                 observed=0.99,
                 required=Requirement(minimum=0.98),
                 failing_count=100,
-                message="100 of 10000 rows are null",
+                message="100 of 10000 rows are missing order_id",
             ),
-            "100 of 10000 rows are null",
+            "100 of 10000 rows are missing order_id",
             True,
         ),
         (
@@ -215,9 +216,9 @@ def test_a_row_shows_the_description_and_numbers() -> None:
                 unit=None,
                 required=None,
                 failing_count=None,
-                message="no non-null values to check",
+                message="no values to check",
             ),
-            "no non-null values to check",
+            "no values to check",
             True,
         ),
         (
@@ -317,6 +318,72 @@ def test_a_note_says_when_a_limit_kept_fewer_failing_rows() -> None:
 
     assert "10 of 12 failing rows exported" in text
     assert "of 3 failing rows exported" not in text
+
+
+@pytest.mark.parametrize(
+    ("result", "note"),
+    [
+        (
+            check("in_set:status", skipped=177, missing_columns=("status",)),
+            "177 rows skipped: status is missing",
+        ),
+        (
+            check(
+                "matches:sku",
+                Status.WARNED,
+                observed=0.5,
+                failing_count=1,
+                message="1 of 2 values do not match",
+                skipped=1,
+                missing_columns=("sku",),
+            ),
+            "1 row skipped: sku is missing",
+        ),
+        (
+            check(
+                "unique:order_id,sku",
+                Status.FAILED,
+                observed=0.9,
+                failing_count=2,
+                skipped=40,
+                missing_columns=("order_id", "sku"),
+            ),
+            "40 rows skipped: order_id or sku is missing",
+        ),
+        (
+            check(
+                "unique:a,b,c",
+                skipped=3,
+                missing_columns=("a", "b", "c"),
+            ),
+            "3 rows skipped: a, b or c is missing",
+        ),
+    ],
+    ids=["passed", "warned, one row", "failed, two columns", "three columns"],
+)
+def test_a_note_says_how_many_rows_a_check_skipped_and_why(
+    result: CheckResult, note: str
+) -> None:
+    lines = qa.report.to_text(run_result(result)).splitlines()
+
+    assert f"         {note}" in lines
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        check(skipped=0),
+        check(skipped=None),
+        dataclasses.replace(errored(), skipped=3, missing_columns=("state",)),
+    ],
+    ids=["none skipped", "not a row check", "error"],
+)
+def test_no_skipped_note_without_skipped_rows_or_for_an_error(
+    result: CheckResult,
+) -> None:
+    text = qa.report.to_text(run_result(result, check("other")))
+
+    assert "skipped" not in text
 
 
 def test_without_export_there_is_no_export_column_or_location() -> None:

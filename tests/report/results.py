@@ -24,11 +24,13 @@ def check(
     check_id: str = "not_null:order_id",
     status: Status = Status.PASSED,
     *,
-    description: str = "order_id has no null values",
+    description: str = "order_id has no missing values",
     observed: Scalar = 1.0,
     unit: Unit | None = Unit.SHARE,
     required: Requirement | None = ALL,
     failing_count: int | None = 0,
+    skipped: int | None = None,
+    missing_columns: tuple[str, ...] = (),
     message: str | None = None,
     exported_rows: int | None = None,
 ) -> CheckResult:
@@ -43,6 +45,8 @@ def check(
         unit=unit,
         required=required,
         failing_count=failing_count,
+        skipped=skipped,
+        missing_columns=missing_columns,
         message=message,
         exported_rows=exported_rows,
     )

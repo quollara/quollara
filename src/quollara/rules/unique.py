@@ -17,9 +17,9 @@ from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
 class Unique(Rule):
     """No two rows share a value, or a key across several columns.
 
-    Rows with a null in any key column are ignored: missing values are for
-    ``NotNull``. Every row whose key appears more than once fails, so a
-    duplicated pair counts as two failing rows.
+    A row with a missing value in any key column is skipped, and reported;
+    use ``NotNull`` to require a value. Every row whose key appears more
+    than once fails, so a duplicated pair counts as two failing rows.
 
     Example::
 
@@ -28,7 +28,7 @@ class Unique(Rule):
 
     Attributes:
         columns: The key column, or key columns, stored as a tuple.
-        mostly: The share of rows with a non-null key whose key is unique,
+        mostly: The share of rows with a complete key whose key is unique,
             from 0 to 1.
     """
 
@@ -53,27 +53,42 @@ class Unique(Rule):
         self.failing_rows()
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts the rows with a non-null key, and those whose key repeats."""
-        keyed = functools.reduce(
-            operator.and_, (key.is_not_null() for key in self._keys())
-        )
-        return {
+        """Counts all rows, those with a complete key, and those whose key repeats.
+
+        For a key of several columns, also counts the rows where each key
+        column is missing, to say which were.
+        """
+        keys = self._keys()
+        keyed = functools.reduce(operator.and_, (key.is_not_null() for key in keys))
+        metrics: dict[str, ir.Agg] = {
+            "rows": ir.row_count(),
             "keyed": ir.count_where(keyed),
             "duplicated": ir.count_where(self.failing_rows()),
         }
+        if len(keys) > 1:
+            for index, key in enumerate(keys):
+                metrics[f"missing_{index}"] = ir.count_where(key.is_null())
+        return metrics
 
     def failing_rows(self) -> ir.Expr:
-        """Rows whose key appears in another row; rows with a null key never fail."""
+        """Rows whose key appears in another row; incomplete keys are skipped."""
         return ir.is_duplicated(*self._keys())
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         """Passes if at least ``mostly`` of the keyed rows have a unique key."""
+        columns = tuple(self.columns)
+        if len(columns) > 1:
+            missing = [c for i, c in enumerate(columns) if values[f"missing_{i}"]]
+        else:
+            missing = list(columns)
         return share_outcome(
             values["keyed"],
             values["duplicated"],
             self.mostly,
             "have a duplicate",
             unit="rows",
+            skipped=values["rows"] - values["keyed"],
+            missing_columns=missing,
         )
 
     def describe(self) -> str:

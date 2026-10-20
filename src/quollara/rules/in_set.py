@@ -16,7 +16,10 @@ _LISTED = 5
 
 @dataclass(frozen=True)
 class InSet(Rule):
-    """A column's values belong to an allowed set; nulls are ignored.
+    """A column's values belong to an allowed set.
+
+    Rows where the column is missing are skipped, and reported; use
+    ``NotNull`` to require a value.
 
     Example::
 
@@ -25,8 +28,9 @@ class InSet(Rule):
     Attributes:
         column: The column to check.
         values: The allowed values, stored as a tuple. At least one is
-            required, and None is not allowed (use ``NotNull`` for nulls).
-        mostly: The share of non-null values that must be allowed, from 0
+            required, and None is not allowed (use ``NotNull`` for missing
+            values).
+        mostly: The share of present values that must be allowed, from 0
             to 1.
     """
 
@@ -54,18 +58,26 @@ class InSet(Rule):
         self.failing_rows()
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts the non-null values, and those not in the set."""
-        values = ir.count(ir.col(self.column))
-        return {"values": values, "invalid": ir.count_where(self.failing_rows())}
+        """Counts all rows, the present values, and those not in the set."""
+        return {
+            "rows": ir.row_count(),
+            "values": ir.count(ir.col(self.column)),
+            "invalid": ir.count_where(self.failing_rows()),
+        }
 
     def failing_rows(self) -> ir.Expr:
-        """Rows whose value is not in the set; null values are not failures."""
+        """Rows whose value is not in the set; missing values are skipped."""
         return ~ir.col(self.column).is_in(self.values)
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
-        """Passes if the share of allowed non-null values is at least ``mostly``."""
+        """Passes if the share of allowed present values is at least ``mostly``."""
         return share_outcome(
-            values["values"], values["invalid"], self.mostly, "are not in the set"
+            values["values"],
+            values["invalid"],
+            self.mostly,
+            "are not in the set",
+            skipped=values["rows"] - values["values"],
+            missing_columns=(self.column,),
         )
 
     def describe(self) -> str:

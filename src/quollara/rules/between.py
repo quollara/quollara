@@ -15,9 +15,11 @@ from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
 
 @dataclass(frozen=True)
 class Between(Rule):
-    """A column's values lie within inclusive bounds; nulls are ignored.
+    """A column's values lie within inclusive bounds.
 
-    Either bound may be omitted for a one-sided check.
+    Either bound may be omitted for a one-sided check. Rows where the column
+    is missing are skipped, and reported; use ``NotNull`` to require a
+    value.
 
     Example::
 
@@ -28,7 +30,7 @@ class Between(Rule):
         column: The column to check.
         low: The inclusive lower bound, or None for no lower bound.
         high: The inclusive upper bound, or None for no upper bound.
-        mostly: The share of non-null values that must lie within the
+        mostly: The share of present values that must lie within the
             bounds, from 0 to 1.
     """
 
@@ -50,13 +52,14 @@ class Between(Rule):
         self.failing_rows()
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts the non-null values and those outside the bounds.
+        """Counts all rows, the present values, and those outside the bounds.
 
         Also finds the smallest and largest values, which the failure
         message reports.
         """
         c = ir.col(self.column)
         return {
+            "rows": ir.row_count(),
             "values": ir.count(c),
             "invalid": ir.count_where(self.failing_rows()),
             "minimum": ir.minimum(c),
@@ -64,13 +67,18 @@ class Between(Rule):
         }
 
     def failing_rows(self) -> ir.Expr:
-        """Rows whose value is outside the bounds; null values are not failures."""
+        """Rows whose value is outside the bounds; missing values are skipped."""
         return ~self._within()
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
-        """Passes if at least ``mostly`` of the non-null values are within bounds."""
+        """Passes if at least ``mostly`` of the present values are within bounds."""
         outcome = share_outcome(
-            values["values"], values["invalid"], self.mostly, f"are {self._outside()}"
+            values["values"],
+            values["invalid"],
+            self.mostly,
+            f"are {self._outside()}",
+            skipped=values["rows"] - values["values"],
+            missing_columns=(self.column,),
         )
         if values["invalid"]:
             lowest, highest = written(values["minimum"]), written(values["maximum"])

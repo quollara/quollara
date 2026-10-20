@@ -18,6 +18,7 @@ from quollara.rules import Between
 def test_bounds_choose_the_condition(rule: Between, failing: ir.Expr) -> None:
     assert rule.failing_rows() == failing
     assert rule.metrics() == {
+        "rows": ir.row_count(),
         "values": ir.count(ir.col("Ward")),
         "invalid": ir.count_where(failing),
         "minimum": ir.minimum(ir.col("Ward")),
@@ -27,7 +28,7 @@ def test_bounds_choose_the_condition(rule: Between, failing: ir.Expr) -> None:
 
 def test_failure_message_reports_the_values_found() -> None:
     outcome = Between("Ward", 1, 25).evaluate(
-        {"values": 10, "invalid": 2, "minimum": 0, "maximum": 99}
+        {"rows": 13, "values": 10, "invalid": 2, "minimum": 0, "maximum": 99}
     )
 
     assert outcome == Outcome(
@@ -36,6 +37,8 @@ def test_failure_message_reports_the_values_found() -> None:
         unit=Unit.SHARE,
         required=Requirement(minimum=1.0),
         failing_count=2,
+        skipped=3,
+        missing_columns=("Ward",),
         message="2 of 10 values are outside [1, 25]; values range from 0 to 99",
     )
 
@@ -48,7 +51,9 @@ def test_failure_message_reports_the_values_found() -> None:
     ],
 )
 def test_one_sided_messages(rule: Between, message: str) -> None:
-    outcome = rule.evaluate({"values": 4, "invalid": 1, "minimum": "a", "maximum": "z"})
+    outcome = rule.evaluate(
+        {"rows": 4, "values": 4, "invalid": 1, "minimum": "a", "maximum": "z"}
+    )
 
     assert outcome.message is not None
     assert outcome.message.startswith(message)
@@ -56,7 +61,7 @@ def test_one_sided_messages(rule: Between, message: str) -> None:
 
 def test_passing_message_has_no_range() -> None:
     outcome = Between("Ward", 1, 25).evaluate(
-        {"values": 10, "invalid": 0, "minimum": 1, "maximum": 25}
+        {"rows": 10, "values": 10, "invalid": 0, "minimum": 1, "maximum": 25}
     )
 
     assert outcome.message == "0 of 10 values are outside [1, 25]"
@@ -66,19 +71,19 @@ def test_mostly_boundary() -> None:
     rule = Between("Ward", 1, 25, mostly=0.98)
 
     assert rule.evaluate(
-        {"values": 50, "invalid": 1, "minimum": 0, "maximum": 1}
+        {"rows": 50, "values": 50, "invalid": 1, "minimum": 0, "maximum": 1}
     ).passed
     assert not rule.evaluate(
-        {"values": 50, "invalid": 2, "minimum": 0, "maximum": 1}
+        {"rows": 50, "values": 50, "invalid": 2, "minimum": 0, "maximum": 1}
     ).passed
 
 
-def test_no_non_null_values_passes_vacuously() -> None:
+def test_no_rows_passes_vacuously() -> None:
     outcome = Between("Ward", 1, 25).evaluate(
-        {"values": 0, "invalid": 0, "minimum": None, "maximum": None}
+        {"rows": 0, "values": 0, "invalid": 0, "minimum": None, "maximum": None}
     )
 
-    assert outcome == Outcome.vacuous_pass("no non-null values to check")
+    assert outcome == Outcome.vacuous_pass("no values to check", skipped=0)
 
 
 @pytest.mark.parametrize(
@@ -88,7 +93,7 @@ def test_no_non_null_values_passes_vacuously() -> None:
         (Between("Issued", low=date(2000, 1, 1)), "Issued is at least 2000-01-01"),
         (
             Between("Fee", high=100, mostly=0.9),
-            "Fee is at most 100 in at least 90% of non-null values",
+            "Fee is at most 100 in at least 90% of present values",
         ),
     ],
 )

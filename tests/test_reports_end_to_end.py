@@ -24,16 +24,17 @@ def test_a_real_run_is_reported_as_text_and_json() -> None:
     assert lines[0] == "orders: FAILED"
     assert section(text, "Summary") == {
         "Checks": "0 passed, 0 warned, 2 failed, 0 errors (2 checks)",
-        "Rows checked": "3",
+        "Rows read": "3",
         "Failing rows saved to": "memory",
     }
-    assert "         1 of 3 rows are null" in lines
+    assert "         1 of 3 rows are missing order_id" in lines
     assert "         1 of 2 values do not match" in lines
+    assert "         1 row skipped: sku is missing" in lines
     assert document["schema_version"] == 1
-    assert [check["check_id"] for check in document["checks"]] == [
-        "not_null:order_id",
-        "matches:sku",
-    ]
+    assert [
+        (check["check_id"], check["skipped"], check["missing_columns"])
+        for check in document["checks"]
+    ] == [("not_null:order_id", 0, []), ("matches:sku", 1, ["sku"])]
 
 
 def test_a_real_run_is_reported_as_an_html_page() -> None:

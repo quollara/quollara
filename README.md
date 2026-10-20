@@ -56,7 +56,7 @@ orders: FAILED
 
 Summary
   Checks            0 passed, 0 warned, 3 failed, 0 errors (3 checks)
-  Rows checked      4
+  Rows read         4
 
 Data
   Dataset           orders
@@ -67,8 +67,8 @@ Checks
 Status   Check                                             Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────
 FAILED   not_null:order_id                                      75%       100%         1
-         order_id has no null values
-         1 of 4 rows are null
+         order_id has no missing values
+         1 of 4 rows are missing order_id
 FAILED   between:quantity                                       75%       100%         1
          quantity is between 1 and 100
          1 of 4 values are outside [1, 100]; values

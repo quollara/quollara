@@ -3,6 +3,8 @@
 import math
 from datetime import date
 
+import pytest
+
 import quollara as qa
 from quollara.core.rule import Rule
 
@@ -150,3 +152,26 @@ def test_matches_the_real_toronto_shapes() -> None:
         "D1A 1A1",
     ]
     assert result.check(postal).message == "2 of 4 values do not match"
+
+
+@pytest.mark.parametrize(
+    ("rule", "skipped", "missing_columns"),
+    [
+        (qa.rules.NotNull("Ward"), 0, ()),
+        (qa.rules.InSet("Category", ["TAXI"]), 1, ("Category",)),
+        (qa.rules.Matches("Business Phone", PHONE), 2, ("Business Phone",)),
+        (qa.rules.Between("Ward", 1, 25), 1, ("Ward",)),
+        (qa.rules.Unique("Licence No."), 1, ("Licence No.",)),
+        (qa.rules.Unique(["Licence No.", "Ward"]), 2, ("Licence No.", "Ward")),
+        (qa.rules.Unique(["Category", "Issued"]), 2, ("Category", "Issued")),
+        (qa.rules.RowCount(min=1), None, ()),
+    ],
+    ids=lambda value: value.check_id if isinstance(value, Rule) else None,
+)
+def test_each_rule_reports_the_rows_it_skipped_for_a_missing_value(
+    rule: Rule, skipped: int | None, missing_columns: tuple[str, ...]
+) -> None:
+    result, _ = run(rule)
+
+    check = result.check(rule)
+    assert (check.skipped, check.missing_columns) == (skipped, missing_columns)

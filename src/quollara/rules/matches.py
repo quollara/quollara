@@ -14,7 +14,10 @@ from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
 
 @dataclass(frozen=True)
 class Matches(Rule):
-    r"""A string column's values match a regular expression; nulls are ignored.
+    r"""A string column's values match a regular expression.
+
+    Rows where the column is missing are skipped, and reported; use
+    ``NotNull`` to require a value.
 
     What counts as valid is yours to define, so Quollara ships no patterns.
     Prefer ``[0-9]`` to ``\d`` for digits: ``\d`` also matches non-ASCII
@@ -29,7 +32,7 @@ class Matches(Rule):
         column: The string column to check.
         pattern: A regular expression in the portable subset. It matches
             anywhere unless anchored with ``^`` and ``$``.
-        mostly: The share of non-null values that must match, from 0 to 1.
+        mostly: The share of present values that must match, from 0 to 1.
     """
 
     rule_type: ClassVar[str] = "matches"
@@ -48,18 +51,26 @@ class Matches(Rule):
         self.failing_rows()
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts the non-null values, and those that do not match."""
-        values = ir.count(ir.col(self.column))
-        return {"values": values, "invalid": ir.count_where(self.failing_rows())}
+        """Counts all rows, the present values, and those that do not match."""
+        return {
+            "rows": ir.row_count(),
+            "values": ir.count(ir.col(self.column)),
+            "invalid": ir.count_where(self.failing_rows()),
+        }
 
     def failing_rows(self) -> ir.Expr:
-        """Rows whose value does not match; null values are not failures."""
+        """Rows whose value does not match; missing values are skipped."""
         return ~ir.col(self.column).matches(self.pattern)
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
-        """Passes if the share of non-null values that match is at least ``mostly``."""
+        """Passes if the share of present values that match is at least ``mostly``."""
         return share_outcome(
-            values["values"], values["invalid"], self.mostly, "do not match"
+            values["values"],
+            values["invalid"],
+            self.mostly,
+            "do not match",
+            skipped=values["rows"] - values["values"],
+            missing_columns=(self.column,),
         )
 
     def describe(self) -> str:
