@@ -20,6 +20,7 @@ def test_public_names() -> None:
         "rules",
         "run",
         "sources",
+        "testing",
     }
 
 

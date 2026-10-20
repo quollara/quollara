@@ -7,7 +7,7 @@ together. Every other package depends on ``quollara.core`` alone.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime
 from typing import assert_never
@@ -18,9 +18,9 @@ from quollara.core.dataset import Dataset, Snapshot
 from quollara.core.errors import ExecutionError, SourceError, SuiteDefinitionError
 from quollara.core.export import FailingRowDestination, FailingRows
 from quollara.core.result import CheckResult, RunResult, Severity, Status
-from quollara.core.rule import Outcome, Rule
+from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.runtime import ComputeResult, Plan, Runtime
-from quollara.core.words import in_words
+from quollara.core.words import definition
 from quollara.runtimes.polars import PolarsRuntime
 
 
@@ -261,26 +261,11 @@ def _check_ir(check: Rule, index: int) -> None:
             f"checks[{index}] ({check.rule_type}) could not be defined: "
             f"{type(exc).__name__}: {exc}"
         ) from exc
-    if not isinstance(metrics, Mapping):
-        kind = type(metrics).__name__
-        raise SuiteDefinitionError(
-            f"checks[{index}] ({check.rule_type}): metrics() returned a {kind}, "
-            "not a mapping of names to IR aggregations"
-        )
-    parts: list[tuple[str, object, type[ir.Node]]] = [
-        (f"metrics()[{name!r}]", metric, ir.Agg) for name, metric in metrics.items()
-    ]
-    if condition is not None:
-        parts.append(("failing_rows()", condition, ir.Expr))
-    if check.where is not None:
-        parts.append(("where=", check.where, ir.Expr))
-    for place, node, kind in parts:
-        try:
-            ir.validate(node, kind)
-        except TypeError as exc:
-            raise SuiteDefinitionError(
-                f"checks[{index}] ({check.rule_type}): {place}: {exc}"
-            ) from exc
+    try:
+        validate_ir(check, metrics, condition)
+    except TypeError as exc:
+        message = f"checks[{index}] ({check.rule_type}): {exc}"
+        raise SuiteDefinitionError(message) from exc
 
 
 def _defined_id(check: Rule, index: int) -> str:
@@ -332,18 +317,18 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         message = f"evaluate returned {kind}, not an Outcome"
         return _errored(check, message, exported_rows)
 
-    definition = _definition(check)
+    stated = definition(check)
     applies_to = None
     if check.where is not None:
         applies_to = computed.values[_applies_key(index)]
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
-        description=check.description or definition,
+        description=check.description or stated,
         columns=check.referenced_columns,
         severity=check.severity,
         status=Status.PASSED if outcome.passed else _violation(check.severity),
-        definition=definition,
+        definition=stated,
         observed=outcome.observed,
         unit=outcome.unit,
         required=outcome.required,
@@ -354,14 +339,6 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         message=outcome.message,
         exported_rows=exported_rows,
     )
-
-
-def _definition(check: Rule) -> str:
-    # The rule's own statement, and the rows it was limited to.
-    definition = check.describe()
-    if check.where is None:
-        return definition
-    return f"{definition}, where {in_words(check.where)}"
 
 
 def _violation(severity: Severity) -> Status:
@@ -375,15 +352,15 @@ def _violation(severity: Severity) -> Status:
 
 
 def _errored(check: Rule, error: str, exported_rows: int | None = None) -> CheckResult:
-    definition = _definition(check)
+    stated = definition(check)
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
-        description=check.description or definition,
+        description=check.description or stated,
         columns=check.referenced_columns,
         severity=check.severity,
         status=Status.ERROR,
-        definition=definition,
+        definition=stated,
         error=error,
         exported_rows=exported_rows,
     )

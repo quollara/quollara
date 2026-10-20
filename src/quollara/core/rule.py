@@ -306,6 +306,41 @@ class Rule(ABC):
         return f"{self.rule_type}:{','.join(columns)}" if columns else self.rule_type
 
 
+def validate_ir(rule: Rule, metrics: object, condition: object) -> None:
+    """Checks that a rule hands the runtime IR, before anything runs.
+
+    Anything else, such as the bool that Python's ``==`` gives, would
+    otherwise fail only when the check runs.
+
+    Args:
+        rule: The rule, for its ``where=`` condition.
+        metrics: What the rule's ``metrics()`` returned.
+        condition: What the rule's ``failing_rows()`` returned.
+
+    Raises:
+        TypeError: If ``metrics`` is not a mapping, or a metric, the
+            condition, or ``where=`` is not IR of the right kind. The message
+            starts with the place, such as ``failing_rows(): ``.
+    """
+    if not isinstance(metrics, Mapping):
+        raise TypeError(
+            f"metrics() returned a {type(metrics).__name__}, not a mapping of "
+            "names to IR aggregations"
+        )
+    parts: list[tuple[str, object, type[ir.Node]]] = [
+        (f"metrics()[{name!r}]", metric, ir.Agg) for name, metric in metrics.items()
+    ]
+    if condition is not None:
+        parts.append(("failing_rows()", condition, ir.Expr))
+    if rule.where is not None:
+        parts.append(("where=", rule.where, ir.Expr))
+    for place, node, kind in parts:
+        try:
+            ir.validate(node, kind)
+        except TypeError as exc:
+            raise TypeError(f"{place}: {exc}") from exc
+
+
 def _check_skipped(skipped: int | None, missing_columns: Sequence[str]) -> None:
     if skipped is not None and (
         isinstance(skipped, bool) or not isinstance(skipped, int) or skipped < 0

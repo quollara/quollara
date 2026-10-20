@@ -1,0 +1,386 @@
+"""qa.testing.evaluate: a rule on example rows, with a verdict per row."""
+
+import dataclasses
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, ClassVar
+
+import pyarrow as pa
+import pytest
+
+import quollara as qa
+from quollara.core import ir
+from quollara.core.errors import IRTypeError
+from quollara.core.rule import Outcome, Rule
+
+c = ir.col
+PAID = c("status").eq("paid")
+ORDERS: list[dict[str, Any]] = [
+    {"id": 1, "status": "paid", "amount": 25.0, "refund": 0.0, "sku": "A"},
+    {"id": 2, "status": "paid", "amount": None, "refund": 5.0, "sku": "B"},
+    {"id": 3, "status": "paid", "amount": 0.0, "refund": 1.0, "sku": "A"},
+    {"id": 4, "status": "new", "amount": None, "refund": None, "sku": "A"},
+    {"id": 5, "status": "new", "amount": 12.0, "refund": 20.0, "sku": None},
+    {"id": 6, "status": None, "amount": None, "refund": 0.0, "sku": "B"},
+    {"id": 7, "status": "cancelled", "amount": 9.0, "refund": 9.0, "sku": "C"},
+    {"id": 8, "status": "paid", "amount": 40.0, "refund": None, "sku": "B"},
+]
+RULES = [
+    qa.rules.NotNull("amount"),
+    qa.rules.NotNull("amount", mostly=0.5),
+    qa.rules.Between("amount", low=0.01),
+    qa.rules.Between("amount", 1, 30),
+    qa.rules.InSet("sku", ["A", "B"]),
+    qa.rules.Matches("sku", "^[AB]$"),
+    qa.rules.Unique("sku"),
+    qa.rules.Unique(["sku", "status"]),
+    qa.rules.RowCount(min=5),
+    qa.rules.Satisfies(c("amount").gt(10)),
+    qa.rules.Satisfies(c("refund").le(c("amount")), mostly=0.5),
+]
+
+
+@pytest.mark.parametrize("where", [None, PAID], ids=["all rows", "where"])
+@pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.check_id)
+def test_evaluate_agrees_with_a_run_on_the_same_rows(
+    rule: Rule, where: ir.Expr | None
+) -> None:
+    rule = dataclasses.replace(rule, where=where)
+    failures = qa.export.Memory()
+    dataset = qa.sources.InMemory(pa.Table.from_pylist(ORDERS), name="orders")
+    suite = qa.Suite("orders", dataset=dataset, checks=[rule])
+    check = qa.run(suite, failing_rows=failures).checks[0]
+
+    tried = qa.testing.evaluate(rule, ORDERS)
+
+    outcome = tried.outcome
+    assert (check.status is qa.Status.PASSED) == tried.passed
+    assert (
+        outcome.observed,
+        outcome.required,
+        outcome.failing_count,
+        outcome.skipped,
+        outcome.missing_columns,
+        outcome.message,
+    ) == (
+        check.observed,
+        check.required,
+        check.failing_count,
+        check.skipped,
+        check.missing_columns,
+        check.message,
+    )
+    if rule.failing_rows() is not None:
+        exported = failures.for_check(rule).column("id").to_pylist()
+        assert [ORDERS[i]["id"] for i in tried.failing] == exported
+
+
+@pytest.mark.parametrize(
+    ("rule", "rows", "verdicts"),
+    [
+        (
+            qa.rules.NotNull("amount", where=PAID),
+            [("paid", None), ("paid", 1.0), ("new", None)],
+            ["fails", "passes", "out of scope"],
+        ),
+        (
+            qa.rules.Between("amount", 1, 10, where=PAID),
+            [("paid", 0.0), ("paid", None), ("new", 0.0), ("paid", 5.0)],
+            ["fails", "skipped: amount is missing", "out of scope", "passes"],
+        ),
+        (
+            qa.rules.InSet("amount", [1.0, 2.0], where=PAID),
+            [("paid", 3.0), ("paid", None), (None, 3.0), ("paid", 2.0)],
+            ["fails", "skipped: amount is missing", "out of scope", "passes"],
+        ),
+        (
+            qa.rules.Satisfies(c("amount").gt(0), where=PAID),
+            [("paid", 0.0), ("paid", None), ("new", 0.0), ("paid", 40.0)],
+            ["fails", "skipped: amount is missing", "out of scope", "passes"],
+        ),
+        (
+            # A duplicate out of scope does not count.
+            qa.rules.Unique("amount", where=PAID),
+            [("paid", 1.0), ("paid", 1.0), ("paid", None), ("new", 2.0), ("paid", 2.0)],
+            ["fails", "fails", "skipped: amount is missing", "out of scope", "passes"],
+        ),
+    ],
+    ids=lambda value: value.rule_type if isinstance(value, Rule) else "",
+)
+def test_each_row_gets_a_verdict(
+    rule: Rule, rows: list[tuple[str | None, float | None]], verdicts: list[str]
+) -> None:
+    examples = [{"status": status, "amount": amount} for status, amount in rows]
+
+    tried = qa.testing.evaluate(rule, examples)
+
+    assert list(tried.verdicts) == verdicts
+    assert tried.failing == tuple(i for i, v in enumerate(verdicts) if v == "fails")
+    assert tried.skipped == tuple(
+        i for i, v in enumerate(verdicts) if v.startswith("skipped")
+    )
+
+
+def test_a_pattern_check_skips_a_missing_value() -> None:
+    tried = qa.testing.evaluate(
+        qa.rules.Matches("sku", "^[A-Z]$"), [{"sku": "a"}, {"sku": None}, {"sku": "A"}]
+    )
+
+    assert tried.verdicts == ("fails", "skipped: sku is missing", "passes")
+
+
+def test_a_skipped_row_names_every_column_it_is_missing() -> None:
+    rule = qa.rules.Satisfies(c("refund").le(c("amount")))
+    rows: list[dict[str, Any]] = [
+        {"amount": None, "refund": None},
+        {"amount": 5.0, "refund": None},
+    ]
+
+    tried = qa.testing.evaluate(rule, rows)
+
+    # In the order the condition names them.
+    assert tried.verdicts == (
+        "skipped: refund or amount is missing",
+        "skipped: refund is missing",
+    )
+
+
+def test_a_rule_on_the_whole_dataset_has_no_verdicts() -> None:
+    tried = qa.testing.evaluate(
+        qa.rules.RowCount(min=2, where=PAID), [{"status": "paid"}, {"status": "new"}]
+    )
+
+    assert (tried.verdicts, tried.failing, tried.skipped) == ((), (), ())
+    assert not tried.passed
+    assert tried.outcome.message == "found 1 row"
+
+
+@dataclass(frozen=True)
+class AmountsAboveZero(Rule):
+    """A custom rule that does not report the rows it skips."""
+
+    rule_type: ClassVar[str] = "amounts_above_zero"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"bad": ir.count_where(self.failing_rows())}
+
+    def failing_rows(self) -> ir.Expr:
+        return c("amount").le(0)
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome.passed_if(values["bad"] == 0, failing_count=values["bad"])
+
+    def describe(self) -> str:
+        return "amount is above zero"
+
+
+def test_a_custom_rule_that_does_not_report_skipped_rows_shows_them_passing() -> None:
+    tried = qa.testing.evaluate(
+        AmountsAboveZero(), [{"amount": -1.0}, {"amount": None}]
+    )
+
+    assert tried.verdicts == ("fails", "passes")
+
+
+EXAMPLE: list[dict[str, Any]] = [
+    {"status": "paid", "amount": 0.0},
+    {"status": "paid", "amount": None},
+    {"status": None, "amount": None},
+    {"status": "paid", "amount": 40.0},
+]
+
+
+def test_it_prints_as_a_table_of_rows_and_verdicts() -> None:
+    tried = qa.testing.evaluate(
+        qa.rules.Satisfies(c("amount").gt(0), where=PAID), EXAMPLE
+    )
+
+    assert str(tried) == (
+        "amount > 0, where status is 'paid'\n"
+        "\n"
+        "row  status  amount  verdict\n"
+        "0    'paid'  0.0     fails\n"
+        "1    'paid'  —       skipped: amount is missing\n"
+        "2    —       —       out of scope\n"
+        "3    'paid'  40.0    passes\n"
+        "\n"
+        "The check fails on these rows: 1 of 2 rows do not satisfy it"
+    )
+    assert repr(tried) == str(tried)
+
+
+def test_a_rule_on_the_whole_dataset_prints_its_rows_without_verdicts() -> None:
+    tried = qa.testing.evaluate(qa.rules.RowCount(min=1), [{"sku": "A"}])
+
+    assert str(tried) == (
+        "the dataset has at least 1 row\n"
+        "\n"
+        "row  sku\n"
+        "0    'A'\n"
+        "\n"
+        "The check passes on these rows: found 1 row"
+    )
+
+
+def test_a_notebook_shows_the_same_table_escaped() -> None:
+    rule = qa.rules.InSet("sku", ["<A>"])
+    tried = qa.testing.evaluate(rule, [{"sku": "<B>"}, {"sku": None}])
+
+    shown = tried._repr_html_()
+
+    assert "<th>row</th><th>sku</th><th>verdict</th>" in shown
+    assert "<td>0</td><td>&#x27;&lt;B&gt;&#x27;</td><td>fails</td>" in shown
+    assert "<td>1</td><td>—</td><td>skipped: sku is missing</td>" in shown
+    assert "<strong>sku is one of &#x27;&lt;A&gt;&#x27;</strong>" in shown
+    assert "<p>The check fails on these rows: 1 of 1 values are not in the set</p>" in (
+        shown
+    )
+
+
+def test_rows_can_be_a_pyarrow_table() -> None:
+    table = pa.table({"amount": pa.array([None, 2], pa.int32())})
+
+    tried = qa.testing.evaluate(qa.rules.Between("amount", 1, 3), table)
+
+    assert tried.verdicts == ("skipped: amount is missing", "passes")
+
+
+def test_a_column_of_only_missing_values_has_no_type_and_still_checks() -> None:
+    rows = [{"amount": None}, {"amount": None}]
+
+    assert qa.testing.evaluate(qa.rules.NotNull("amount"), rows).failing == (0, 1)
+    assert qa.testing.evaluate(qa.rules.Between("amount", 1, 3), rows).passed
+
+
+def test_schema_declares_the_types_of_some_columns() -> None:
+    rows: list[dict[str, Any]] = [
+        {"created": None, "amount": 3},
+        {"created": date(2025, 5, 1), "amount": 4},
+    ]
+    rule = qa.rules.Satisfies(c("amount").gt(3.5) & c("created").ge(date(2026, 1, 1)))
+
+    tried = qa.testing.evaluate(rule, rows, schema={"amount": pa.float64()})
+
+    assert [row["amount"] for row in tried.rows] == [3.0, 4.0]
+    assert tried.verdicts == ("fails", "fails")
+    without = qa.testing.evaluate(
+        qa.rules.Between("created", low=date(2026, 1, 1)),
+        [{"created": None}],
+        schema={"created": pa.date32()},
+    )
+    assert without.verdicts == ("skipped: created is missing",)
+
+
+@pytest.mark.parametrize(
+    ("rows", "schema", "error", "message"),
+    [
+        ({"amount": [1, 2]}, None, TypeError, "rows must be a list of dicts"),
+        ([1, 2], None, TypeError, r"rows\[0\] is a int, not a dict"),
+        ([{"amount": 1}], {"amount": "int"}, TypeError, "not a pyarrow type"),
+        ([{"amount": 1}], {"amonut": pa.int64()}, ValueError, "'amonut', which no row"),
+        (
+            pa.table({"amount": [1]}),
+            {"amount": pa.int64()},
+            TypeError,
+            "a pyarrow Table has its own types",
+        ),
+        (
+            [{"amount": "x"}],
+            {"amount": pa.int64()},
+            ValueError,
+            "don't fit their types",
+        ),
+        ([{"amount": 1}, {"amount": "x"}], None, ValueError, "don't fit their types"),
+    ],
+    ids=[
+        "columns",
+        "not-dicts",
+        "not-a-type",
+        "unknown-column",
+        "schema-with-table",
+        "value-of-wrong-type",
+        "mixed-values",
+    ],
+)
+def test_rows_that_cannot_be_typed_are_refused(
+    rows: Any, schema: Any, error: type[Exception], message: str
+) -> None:
+    with pytest.raises(error, match=message):
+        qa.testing.evaluate(qa.rules.NotNull("amount"), rows, schema=schema)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        qa.rules.Between("amount", low=0.01),
+        qa.rules.NotNull("amonut"),
+        qa.rules.NotNull("amount", where=c("amount")),
+        qa.rules.NotNull("amount", where=c("state").eq("paid")),
+    ],
+    ids=["ill-typed", "unknown-column", "where-not-boolean", "where-unknown-column"],
+)
+def test_a_rule_that_cannot_run_raises_the_error_a_run_reports(rule: Rule) -> None:
+    rows = [{"amount": "12.50", "status": "paid"}]
+    dataset = qa.sources.InMemory(pa.Table.from_pylist(rows))
+    check = qa.run(qa.Suite("s", dataset=dataset, checks=[rule])).checks[0]
+    assert check.error is not None
+
+    with pytest.raises(IRTypeError) as excinfo:
+        qa.testing.evaluate(rule, rows)
+
+    assert str(excinfo.value) == check.error
+
+
+@dataclass(frozen=True)
+class ComparedWithEquals(Rule):
+    """A custom rule written with Python's == by mistake."""
+
+    rule_type: ClassVar[str] = "compared_with_equals"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"rows": ir.row_count()}
+
+    def failing_rows(self) -> ir.Expr:
+        return c("sku") == "A"  # type: ignore[return-value,comparison-overlap]
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome.passed_if(True)
+
+    def describe(self) -> str:
+        return "sku is A"
+
+
+def test_a_rule_that_hands_no_ir_is_refused() -> None:
+    with pytest.raises(TypeError, match=r"failing_rows\(\): .*compare with \.eq\(\)"):
+        qa.testing.evaluate(ComparedWithEquals(), [{"sku": "A"}])
+
+
+@dataclass(frozen=True)
+class PerRowAverage(Rule):
+    """A custom rule whose decision breaks on a single row."""
+
+    rule_type: ClassVar[str] = "per_row_average"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"rows": ir.row_count(), "bad": ir.count_where(c("amount").le(0))}
+
+    def failing_rows(self) -> ir.Expr:
+        return c("amount").le(0)
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        spread = values["bad"] / (values["rows"] - 1)
+        return Outcome.passed_if(spread == 0, failing_count=values["bad"])
+
+    def describe(self) -> str:
+        return "amount is above zero"
+
+
+def test_an_error_in_the_rule_on_one_row_says_which_row() -> None:
+    with pytest.raises(ZeroDivisionError) as excinfo:
+        qa.testing.evaluate(PerRowAverage(), [{"amount": -1.0}, {"amount": 2.0}])
+
+    assert excinfo.value.__notes__ == [
+        "while deciding whether row 1 is skipped, by evaluating the rule on that "
+        "row alone"
+    ]

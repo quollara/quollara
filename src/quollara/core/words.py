@@ -7,7 +7,12 @@ description never says less than the declaration does.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from quollara.core import ir
+
+if TYPE_CHECKING:
+    from quollara.core.rule import Rule
 
 _COMPARED_WITH_A_VALUE = {
     ir.CompareOp.EQ: "is",
@@ -82,6 +87,25 @@ def in_words(condition: ir.Expr) -> str:
         case ir.Or(left, right):
             return f"{_joined(left, ir.And)} or {_joined(right, ir.And)}"
     return str(condition)
+
+
+def definition(rule: Rule) -> str:
+    """Returns a rule's statement, with the rows it is limited to.
+
+    This is the rule's ``describe()``, followed by its ``where=`` condition
+    in words, such as ``"amount > 0, where status is 'paid'"``. Results keep
+    it as the check's definition.
+
+    Args:
+        rule: The rule to state.
+
+    Returns:
+        The statement.
+    """
+    statement = rule.describe()
+    if rule.where is None:
+        return statement
+    return f"{statement}, where {in_words(rule.where)}"
 
 
 def _joined(operand: ir.Expr, other: type[ir.And | ir.Or]) -> str:
