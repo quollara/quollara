@@ -152,8 +152,10 @@ licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licence
 | `RowCount(min=, max=)` | the dataset's size is within the bounds |
 
 - **Tolerance:** `mostly=0.98` passes if at least 98% of values pass.
-- **Nulls:** every rule except `NotNull` ignores nulls; check them with
-  `NotNull`.
+- **Missing values:** a rule skips the rows where its column is missing:
+  they neither pass nor fail, and the percentage covers the other rows.
+  Every report says how many rows a check skipped, and which column was
+  missing. `NotNull` is the rule that requires a value.
 - **Warnings:** `severity=qa.Severity.WARN` reports a violation as `WARNED`,
   and the run still passes.
 - **Names:** each check gets an ID such as `between:quantity`. Use `name=` to
@@ -173,6 +175,7 @@ check = result.check("between:quantity")
 check.status          # Status.FAILED
 check.observed        # 0.75: the share of values that passed
 check.failing_count   # 1
+check.skipped         # 0: rows left out because quantity was missing
 check.message         # '1 of 4 values are outside [1, 100]; values range from 1 to 250'
 
 result.snapshot       # where the data came from, when, and its fingerprint
@@ -198,6 +201,9 @@ page = qa.report.to_html(result)    # one self-contained HTML page
   Summary, Data, Checks, and Run.
 - **Observed and Required:** a share is shown as a percentage, and what a
   check required as a range, such as `≥ 98%`, `10 to 20`, or `100%`.
+- **Skipped rows:** a check that left rows out because a value was missing
+  says so under its description, such as `177 rows skipped: status is
+  missing`, whether it passed or not.
 - **In a notebook,** a result alone in a cell shows the HTML report.
 - **The JSON document** is the record to keep or send on. Each observed
   value, and each end of a required range, comes with its type, such as
@@ -294,6 +300,13 @@ result = qa.run(qa.Suite("orders", dataset=orders, checks=[Positive("order_id")]
 
 `Outcome.within()` decides by a range, so reports show it beside the observed
 value, here `≤ 0`; `Outcome.passed_if()` takes any other condition.
+
+- **Comparisons are methods:** `.eq()`, `.ne()`, `.lt()`, `.le()`, `.gt()`,
+  and `.ge()`. Python's `==` compares two expressions as values and gives
+  a bool, so a suite rejects a rule built with it, saying to use `.eq()`.
+- **Skipped rows:** a rule that skips rows for a missing value reports them
+  with `skipped=` and `missing_columns=` on its outcome, and reports show
+  them as the built-in rules' are.
 
 ## Examples
 

@@ -9,9 +9,15 @@ The first release.
   `NotNull`, `Unique`, `Matches`, `InSet`, `Between`, and `RowCount`, with
   `mostly`, `severity`, `name=`, and `description=`, the check in your own
   words, which reports show instead of the generated sentence.
+- One missing-value policy: a rule skips the rows where a value it needs is
+  missing, and results and reports say how many and which column
+  (`skipped`, `missing_columns`). `NotNull` is the rule that requires a
+  value. Rules say "missing", not "null".
 - Custom rules: a frozen dataclass that asks for aggregations and decides
   from their values, by a range with `Outcome.within()` or by any condition
-  with `Outcome.passed_if()`.
+  with `Outcome.passed_if()`. A suite checks that a rule hands over
+  expressions when it is defined: Python's `==` instead of `.eq()` is a
+  `SuiteDefinitionError` there, not a failure when the suite runs.
 - One pass over the data for a whole suite, on Polars.
 - A guarantee: every check computes exactly what it declares, or reports
   `ERROR` and why. `FAILED` (bad data) and `ERROR` (a check that could not
@@ -35,7 +41,8 @@ The first release.
   They read top to bottom: the suite and its status, then labeled
   sections for the summary, the data checked, the checks, and the run.
   Checks show what was observed beside what was required, with shares as
-  percentages and requirements as ranges such as `≥ 98%`.
+  percentages and requirements as ranges such as `≥ 98%`, and a note for
+  the rows a check skipped.
 
 ### Failing rows
 - Destinations: `Memory`, `Parquet` (one file per run), and
