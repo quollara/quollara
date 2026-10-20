@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Literal, assert_never
 
 from quollara.core.result import CheckResult, RunResult, Status
-from quollara.report._values import duration, shown, shown_pair
+from quollara.report._values import duration, shown, shown_measure
 
 type DetailKind = Literal["error", "message", "note"]
-"""Why a detail line is shown: an error, a problem found, or a passing note."""
+"""Why a detail line is shown: an error, a problem found, or a note."""
 
 
 @dataclass(frozen=True)
@@ -35,11 +35,10 @@ class Row:
     status: Status
     check_id: str
     description: str
-    detail: Detail | None
+    details: tuple[Detail, ...]
     observed: str
-    expected: str
+    required: str
     failing: str
-    exported: str
 
 
 type FieldKind = Literal["text", "location"]
@@ -74,7 +73,6 @@ class ReportView:
             the data checked.
         shared_error: An error every check has, shown once.
         rows: The checks, in suite order.
-        shows_exported: Whether the checks show how many rows were exported.
         run: The run's own facts, shown last.
     """
 
@@ -83,7 +81,6 @@ class ReportView:
     sections: tuple[Section, ...]
     shared_error: str | None
     rows: tuple[Row, ...]
-    shows_exported: bool
     run: Section
 
 
@@ -97,7 +94,6 @@ def view(result: RunResult) -> ReportView:
         sections=(_summary(result), _data(result)),
         shared_error=shared_error,
         rows=tuple(rows),
-        shows_exported=result.exported_to is not None,
         run=_run(result),
     )
 
@@ -176,17 +172,26 @@ def _shared_error(result: RunResult) -> str | None:
 
 
 def _row(check: CheckResult, *, row_errors: bool) -> Row:
-    observed, expected = shown_pair(check.observed, check.expected)
+    observed, required = shown_measure(check.observed, check.unit, check.required)
+    details = (_detail(check, row_errors=row_errors), _export_note(check))
     return Row(
         status=check.status,
         check_id=check.check_id,
         description=check.description,
-        detail=_detail(check, row_errors=row_errors),
+        details=tuple(detail for detail in details if detail is not None),
         observed=observed,
-        expected=expected,
+        required=required,
         failing=shown(check.failing_count),
-        exported=shown(check.exported_rows),
     )
+
+
+def _export_note(check: CheckResult) -> Detail | None:
+    # Every failing row is usually exported, so this is said only when a
+    # limit kept fewer, and the saved rows are not all of them.
+    exported, failing = check.exported_rows, check.failing_count
+    if exported is None or failing is None or exported >= failing:
+        return None
+    return Detail(f"{exported} of {failing} failing rows exported", "note")
 
 
 def _detail(check: CheckResult, *, row_errors: bool) -> Detail | None:

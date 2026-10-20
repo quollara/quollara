@@ -4,7 +4,7 @@ import pytest
 from support.text_report import section
 
 import quollara as qa
-from quollara.core.result import RunResult, SnapshotInfo, Status
+from quollara.core.result import Requirement, RunResult, SnapshotInfo, Status
 
 from .html_tree import Element, parse
 from .results import RUN_ID, STARTED, check, errored, run_result
@@ -143,16 +143,28 @@ def test_a_row_shows_the_description_detail_and_numbers() -> None:
     assert row.one("div", "qa-description").text == "sku matches '^[A-Z]{3}-[0-9]{4}$'"
     assert row.one("div", "qa-detail").text == "12 of 9988 values do not match"
     assert row.one("div", "qa-detail").classes == {"qa-detail", "qa-detail-message"}
-    assert [cell.text for cell in row.all("td", "qa-num")] == ["0.9988", "1", "12"]
+    assert [cell.text for cell in row.all("td", "qa-num")] == ["99.88%", "100%", "12"]
 
 
-def test_the_exported_column_appears_only_when_rows_were_exported() -> None:
-    exported = page(run_result(check(exported_rows=0), exported_to="memory"))
-    not_exported = page(run_result(check()))
+def test_the_columns_are_observed_required_and_failing() -> None:
+    root = page(run_result(check(exported_rows=0), exported_to="memory"))
 
-    assert [th.text for th in exported.all("th")][-1] == "Exported"
-    assert "Exported" not in [th.text for th in not_exported.all("th")]
-    assert [td.text for td in rows(exported)[0].all("td", "qa-num")][-1] == "0"
+    assert [th.text for th in root.all("th")] == [
+        "Status",
+        "Check",
+        "Observed",
+        "Required",
+        "Failing",
+    ]
+
+
+def test_a_note_says_when_a_limit_kept_fewer_failing_rows() -> None:
+    limited = check("matches:sku", Status.FAILED, failing_count=12, exported_rows=10)
+
+    row = rows(page(run_result(limited, exported_to="memory")))[0]
+
+    note = row.one("div", "qa-detail-note")
+    assert note.text == "10 of 12 failing rows exported"
 
 
 def test_an_error_every_check_has_is_a_banner_shown_once() -> None:
@@ -178,8 +190,19 @@ def test_a_run_without_checks_has_no_table() -> None:
     [
         run_result(SKU_FAILED, check(), errored(), snapshot=SNAPSHOT),
         run_result(
-            check(observed=None, expected=None, failing_count=None, message="none"),
-            check(observed=0.99, expected=0.98, failing_count=1, message="1 of 100"),
+            check(
+                observed=None,
+                unit=None,
+                required=None,
+                failing_count=None,
+                message="none",
+            ),
+            check(
+                observed=0.99,
+                required=Requirement(minimum=0.98),
+                failing_count=1,
+                message="1 of 100",
+            ),
             check(failing_count=0, message="0 of 100 rows are null"),
         ),
     ],
@@ -219,7 +242,8 @@ def test_every_value_from_the_result_is_shown_as_text() -> None:
                 Status.FAILED,
                 description=HOSTILE,
                 observed=HOSTILE,
-                expected=HOSTILE,
+                unit=None,
+                required=Requirement(HOSTILE, HOSTILE),
                 failing_count=1,
                 message=HOSTILE,
             ),

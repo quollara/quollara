@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from quollara.core import ir
-from quollara.core.rule import Outcome, Rule
+from quollara.core.rule import Outcome, Rule, Unit
 
 
 @dataclass(frozen=True)
@@ -57,13 +57,11 @@ class RowCount(Rule):
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         """Passes if the row count is within the bounds."""
         rows: int = values["rows"]
-        within = (self.min is None or rows >= self.min) and (
-            self.max is None or rows <= self.max
-        )
-        return Outcome.passed_if(
-            within,
-            observed=rows,
-            expected=self._bounds(),
+        return Outcome.within(
+            rows,
+            minimum=self.min,
+            maximum=self.max,
+            unit=Unit.COUNT,
             message=f"the dataset has {rows} {_rows(rows)}",
         )
 

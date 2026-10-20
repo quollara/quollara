@@ -160,7 +160,8 @@ def test_passing_check() -> None:
     assert check.description == "Ward is non-null in at least 75% of rows"
     assert check.columns == ("Ward",)
     assert check.severity is Severity.ERROR
-    assert (check.observed, check.expected, check.failing_count) == (0.75, 0.75, 1)
+    assert (check.observed, check.unit, check.failing_count) == (0.75, Unit.SHARE, 1)
+    assert check.required == Requirement(minimum=0.75)
     assert check.message == "1 of 4 rows are null"
     assert check.error is None
 
@@ -169,7 +170,8 @@ def test_failing_check() -> None:
     check = run_checks(NotNull("Licence No.")).check("not_null:Licence No.")
 
     assert check.status is Status.FAILED
-    assert (check.observed, check.expected, check.failing_count) == (0.75, 1.0, 1)
+    assert (check.observed, check.failing_count) == (0.75, 1)
+    assert check.required == Requirement(minimum=1.0)
 
 
 def test_violated_warning_is_warned_and_the_run_still_passes() -> None:
@@ -206,6 +208,16 @@ def test_misbehaving_rule_is_an_error_for_that_check_only(
 
     assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
     assert result.check(rule).error == error
+
+
+def test_a_vacuous_pass_has_no_range() -> None:
+    empty = InMemory(pa.table({"Ward": pa.array([], pa.int64())}), name="empty")
+
+    check = run_checks(NotNull("Ward"), dataset=empty).check("not_null:Ward")
+
+    assert check.status is Status.PASSED
+    assert (check.observed, check.required) == (None, None)
+    assert check.message == "the dataset has no rows"
 
 
 def test_the_range_and_unit_reach_the_result() -> None:

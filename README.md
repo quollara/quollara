@@ -64,16 +64,16 @@ Data
   Read at           2026-10-20T01:44:32+00:00
 
 Checks
-Status   Check                                             Observed   Expected   Failing
+Status   Check                                             Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────
-FAILED   not_null:order_id                                     0.75          1         1
+FAILED   not_null:order_id                                      75%       100%         1
          order_id has no null values
          1 of 4 rows are null
-FAILED   between:quantity                                      0.75          1         1
+FAILED   between:quantity                                       75%       100%         1
          quantity is between 1 and 100
          1 of 4 values are outside [1, 100]; values
          range from 1 to 250
-FAILED   in_set:status                                         0.75          1         1
+FAILED   in_set:status                                          75%       100%         1
          status is one of 'new', 'paid', 'shipped'
          1 of 4 values are not in the set
 
@@ -192,6 +192,8 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 
 - **Read top to bottom:** the suite and its status, then labeled sections:
   Summary, Data, Checks, and Run.
+- **Observed and Required:** a share is shown as a percentage, and what a
+  check required as a range, such as `≥ 98%`, `10 to 20`, or `100%`.
 - **In a notebook,** a result alone in a cell shows the HTML report.
 - **The JSON document** is the record to keep or send on. Each observed and
   expected value comes with its type, such as `"date"` or `"decimal"`, so

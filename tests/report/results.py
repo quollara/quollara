@@ -4,12 +4,17 @@ from datetime import UTC, datetime, timedelta
 
 from quollara.core.result import (
     CheckResult,
+    Requirement,
     RunResult,
     Scalar,
     Severity,
     SnapshotInfo,
     Status,
+    Unit,
 )
+
+ALL = Requirement(minimum=1.0)
+"""A share required to be 100%, as for a rule without ``mostly``."""
 
 STARTED = datetime(2026, 10, 19, 14, 3, 7, 120004, tzinfo=UTC)
 RUN_ID = "3f2a9c1e-5b7d-4e0a-9c41-2d8f6a1b0e77"
@@ -21,7 +26,8 @@ def check(
     *,
     description: str = "order_id has no null values",
     observed: Scalar = 1.0,
-    expected: Scalar = 1.0,
+    unit: Unit | None = Unit.SHARE,
+    required: Requirement | None = ALL,
     failing_count: int | None = 0,
     message: str | None = None,
     exported_rows: int | None = None,
@@ -34,7 +40,8 @@ def check(
         severity=Severity.WARN if status is Status.WARNED else Severity.ERROR,
         status=status,
         observed=observed,
-        expected=expected,
+        unit=unit,
+        required=required,
         failing_count=failing_count,
         message=message,
         exported_rows=exported_rows,

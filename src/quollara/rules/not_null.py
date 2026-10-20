@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from quollara.core import ir
-from quollara.core.rule import Outcome, Rule
+from quollara.core.rule import Outcome, Rule, Unit
 from quollara.rules._validity import check_mostly
 
 
@@ -56,17 +56,17 @@ class NotNull(Rule):
             values: The computed ``rows`` and ``nulls`` counts.
 
         Returns:
-            The outcome, with the non-null share as the observed value and
-            the number of null rows as the failing count.
+            The outcome: the non-null share, required to be at least
+            ``mostly``, with the number of null rows as the failing count.
         """
         rows, nulls = values["rows"], values["nulls"]
         if rows == 0:
             return Outcome.vacuous_pass("the dataset has no rows")
         share = (rows - nulls) / rows
-        return Outcome.passed_if(
-            share >= self.mostly,
-            observed=share,
-            expected=self.mostly,
+        return Outcome.within(
+            share,
+            minimum=self.mostly,
+            unit=Unit.SHARE,
             failing_count=nulls,
             message=f"{nulls} of {rows} rows are null",
         )

@@ -6,7 +6,7 @@ import pytest
 from support.text_report import section
 
 import quollara as qa
-from quollara.core.result import CheckResult, SnapshotInfo, Status
+from quollara.core.result import CheckResult, Requirement, SnapshotInfo, Status, Unit
 
 from .results import RUN_ID, STARTED, check, errored, run_result
 
@@ -175,7 +175,7 @@ def test_checks_are_listed_in_suite_order_with_status_words() -> None:
 def test_a_row_shows_the_description_and_numbers() -> None:
     text = qa.report.to_text(run_result(SKU_FAILED))
 
-    assert row_line(text, "matches:sku").split()[2:] == ["0.9988", "1", "12"]
+    assert row_line(text, "matches:sku").split()[2:] == ["99.88%", "100%", "12"]
     assert "sku matches '^[A-Z]{3}-[0-9]{4}$'" in text
 
 
@@ -202,7 +202,7 @@ def test_a_row_shows_the_description_and_numbers() -> None:
         (
             check(
                 observed=0.99,
-                expected=0.98,
+                required=Requirement(minimum=0.98),
                 failing_count=100,
                 message="100 of 10000 rows are null",
             ),
@@ -212,7 +212,8 @@ def test_a_row_shows_the_description_and_numbers() -> None:
         (
             check(
                 observed=None,
-                expected=None,
+                unit=None,
+                required=None,
                 failing_count=None,
                 message="no non-null values to check",
             ),
@@ -223,7 +224,8 @@ def test_a_row_shows_the_description_and_numbers() -> None:
             check(
                 "row_count",
                 observed=10000,
-                expected="at least 1",
+                unit=Unit.COUNT,
+                required=Requirement(minimum=1),
                 failing_count=None,
                 message="the dataset has 10000 rows",
             ),
@@ -279,18 +281,42 @@ def test_different_errors_are_shown_on_their_rows() -> None:
     assert "column 'state' not found" not in lines_of(text)
 
 
-def test_exported_rows_get_a_column() -> None:
+def test_the_columns_are_observed_required_and_failing() -> None:
+    result = run_result(
+        check("matches:sku", Status.FAILED, failing_count=12, exported_rows=12),
+        check(
+            "row_count",
+            observed=10000,
+            unit=Unit.COUNT,
+            required=Requirement(minimum=1),
+            failing_count=None,
+        ),
+        exported_to="memory",
+    )
+
+    lines = lines_of(qa.report.to_text(result))
+
+    header = next(line for line in lines if line.startswith("Status"))
+    assert header.split() == ["Status", "Check", "Observed", "Required", "Failing"]
+    assert row_line("\n".join(lines), "row_count").split()[2:] == [
+        "10000",
+        "≥",
+        "1",
+        "—",
+    ]
+
+
+def test_a_note_says_when_a_limit_kept_fewer_failing_rows() -> None:
     result = run_result(
         check("matches:sku", Status.FAILED, failing_count=12, exported_rows=10),
-        check("row_count", observed=10000, expected="at least 1", failing_count=None),
+        check("matches:code", Status.FAILED, failing_count=3, exported_rows=3),
         exported_to="memory",
     )
 
     text = qa.report.to_text(result)
 
-    assert "Exported" in text
-    assert row_line(text, "matches:sku").split()[-2:] == ["12", "10"]
-    assert row_line(text, "row_count").split()[-2:] == ["—", "—"]
+    assert "10 of 12 failing rows exported" in text
+    assert "of 3 failing rows exported" not in text
 
 
 def test_without_export_there_is_no_export_column_or_location() -> None:

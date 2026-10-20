@@ -1,9 +1,9 @@
 """How result values are shown in reports for people.
 
-Numbers are shown plainly, without locale-specific grouping. A float is shown
-with as few significant digits as it can be without contradicting the check's
-status: a failing share of 0.99999 is never shown as ``1`` beside an expected
-``1``.
+Numbers are shown plainly, without locale-specific grouping, and shares as
+percentages. A float is shown with as few significant digits as it can be
+without contradicting the check's status: a failing share of 0.99999 is never
+shown as ``100%`` beside a required ``100%``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import assert_never
 
-from quollara.core.result import Scalar
+from quollara.core.result import Requirement, Scalar, Unit
 
 MISSING = "—"
 
@@ -56,25 +56,47 @@ def shown(value: Scalar) -> str:
             assert_never(value)
 
 
-def shown_pair(observed: Scalar, expected: Scalar) -> tuple[str, str]:
-    """Returns the texts for a check's observed and expected values.
+def shown_measure(
+    observed: Scalar, unit: Unit | None, required: Requirement | None
+) -> tuple[str, str]:
+    """Returns the texts for a check's observed value and its required range.
 
-    When both are finite numbers, floats gain significant digits until the
-    texts compare the same way as the values: unequal values never look
-    alike, and the smaller never looks larger.
+    A share is shown as a percentage. A range is shown as ``≥ 98%``,
+    ``≤ 5``, ``10 to 20``, or one value when both ends are equal; a share
+    required to be at least 100% is shown as ``100%``. When the values are
+    finite numbers, floats gain significant digits until the observed text
+    compares with each end's text as the values do: the observed value never
+    looks inside a range it is outside of, or the reverse, and a value that
+    is not whole never looks whole.
 
     Args:
         observed: The value the check observed.
-        expected: The value or threshold the check expected.
+        unit: What kind of quantity the values are.
+        required: The range the observed value had to be in, if any.
 
     Returns:
-        The observed and expected texts.
+        The observed and required texts; ``—`` for no value or no range.
     """
-    first, second = _finite_number(observed), _finite_number(expected)
-    if first is None or second is None:
-        return shown(observed), shown(expected)
-    observed_text, expected_text = _numbers(first, second)
-    return observed_text, expected_text
+    minimum = required.minimum if required is not None else None
+    maximum = required.maximum if required is not None else None
+    present = [value for value in (observed, minimum, maximum) if value is not None]
+    numbers = [_finite_number(value) for value in present]
+    share = unit is Unit.SHARE
+    texts: list[str]
+    if present and all(number is not None for number in numbers):
+        finite = [number for number in numbers if number is not None]
+        texts = list(_numbers(*finite, scale=100 if share else 1))
+        if share:
+            texts = [f"{text}%" for text in texts]
+    else:
+        texts = [shown(value) for value in present]
+    shown_values = iter(texts)
+    observed_text = next(shown_values) if observed is not None else MISSING
+    low = next(shown_values) if minimum is not None else None
+    high = next(shown_values) if maximum is not None else None
+    if share and minimum == 1 and maximum is None:
+        high = low  # a share is at most 100%, so this requires exactly 100%
+    return observed_text, _range(low, high)
 
 
 def duration(value: timedelta, *, places: int = 6) -> str:
@@ -119,13 +141,35 @@ def _finite_number(value: Scalar) -> _Number | None:
             return None
 
 
-def _numbers(*values: _Number) -> tuple[str, ...]:
-    texts: tuple[str, ...] = ()
+def _range(low: str | None, high: str | None) -> str:
+    if low is None and high is None:
+        return MISSING
+    if low is None:
+        return f"≤ {high}"
+    if high is None:
+        return f"≥ {low}"
+    if low == high:
+        return low
+    return f"{low} to {high}"
+
+
+def _numbers(*values: _Number, scale: int = 1) -> tuple[str, ...]:
+    # Scaling keeps the values' order, so texts are checked against the
+    # values themselves; the scaled value decides only whether a text may
+    # look whole, so a threshold of 0.98 is shown as 98, not as the float's
+    # 17-digit expansion.
+    scaled = tuple(value * scale for value in values)
     for digits in range(_MIN_DIGITS, _MAX_DIGITS + 1):
-        texts = tuple(_number_text(value, digits) for value in values)
-        if _faithful(values, texts):
-            break
-    return texts
+        texts = tuple(_number_text(value, digits) for value in scaled)
+        if _faithful(values, scaled, texts):
+            return texts
+    # Distinct values that scaling made equal: exact decimal texts.
+    return tuple(_exact(Decimal(value) * scale) for value in values)
+
+
+def _exact(value: Decimal) -> str:
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _number_text(value: _Number, digits: int) -> str:
@@ -136,15 +180,20 @@ def _number_text(value: _Number, digits: int) -> str:
     return format(value, f".{min(max(digits, whole_digits), _MAX_DIGITS)}g")
 
 
-def _faithful(values: tuple[_Number, ...], texts: tuple[str, ...]) -> bool:
+def _faithful(
+    values: tuple[_Number, ...], scaled: tuple[_Number, ...], texts: tuple[str, ...]
+) -> bool:
     exact = [Decimal(value) for value in values]
     displayed = [Decimal(text) for text in texts]
-    for value, text in zip(exact, displayed, strict=True):
-        if not _is_whole(value) and _is_whole(text):
+    for value, text in zip(scaled, displayed, strict=True):
+        if not _is_whole(Decimal(value)) and _is_whole(text):
             return False
-    if len(values) == 2:
-        return _order(*exact) == _order(*displayed)
-    return True
+    # The first value is compared with each of the others: an observed
+    # value with each end of its range.
+    return all(
+        _order(exact[0], other) == _order(displayed[0], text)
+        for other, text in zip(exact[1:], displayed[1:], strict=True)
+    )
 
 
 def _is_whole(number: Decimal) -> bool:

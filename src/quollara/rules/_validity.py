@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from quollara.core.rule import Outcome
+from quollara.core.rule import Outcome, Unit
 
 
 def check_mostly(mostly: float) -> None:
@@ -29,16 +29,16 @@ def share_outcome(
         unit: What was judged, for the message: "values" or "rows".
 
     Returns:
-        The outcome, with the passing share as the observed value. With
-        nothing to judge, a vacuous pass.
+        The outcome: the passing share, required to be at least ``mostly``.
+        With nothing to judge, a vacuous pass.
     """
     if judged == 0:
         return Outcome.vacuous_pass(f"no non-null {unit} to check")
     share = (judged - failing) / judged
-    return Outcome.passed_if(
-        share >= mostly,
-        observed=share,
-        expected=mostly,
+    return Outcome.within(
+        share,
+        minimum=mostly,
+        unit=Unit.SHARE,
         failing_count=failing,
         message=f"{failing} of {judged} {unit} {problem}",
     )

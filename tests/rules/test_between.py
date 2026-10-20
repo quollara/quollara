@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from quollara.core import ir
-from quollara.core.rule import Outcome
+from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import Between
 
 
@@ -33,7 +33,8 @@ def test_failure_message_reports_the_values_found() -> None:
     assert outcome == Outcome(
         passed=False,
         observed=0.8,
-        expected=1.0,
+        unit=Unit.SHARE,
+        required=Requirement(minimum=1.0),
         failing_count=2,
         message="2 of 10 values are outside [1, 25]; values range from 0 to 99",
     )

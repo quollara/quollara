@@ -112,35 +112,29 @@ def _location(location: str) -> str:
 
 
 def _table(page: ReportView) -> str:
-    numbers = ["Observed", "Expected", "Failing"]
-    if page.shows_exported:
-        numbers.append("Exported")
+    numbers = ["Observed", "Required", "Failing"]
     head = '<th scope="col">Status</th><th scope="col">Check</th>' + "".join(
         f'<th scope="col" class="qa-num">{name}</th>' for name in numbers
     )
-    body = "\n".join(_row(row, exported=page.shows_exported) for row in page.rows)
+    body = "\n".join(_row(row) for row in page.rows)
     return (
         '<div class="qa-scroll"><table class="qa-checks">\n'
         f"<thead><tr>{head}</tr></thead>\n<tbody>\n{body}\n</tbody>\n</table></div>"
     )
 
 
-def _row(row: Row, *, exported: bool) -> str:
-    numbers = [row.observed, row.expected, row.failing]
-    if exported:
-        numbers.append(row.exported)
+def _row(row: Row) -> str:
+    numbers = [row.observed, row.required, row.failing]
     cells = "".join(f'<td class="qa-num">{_e(number)}</td>' for number in numbers)
     return (
         f'<tr class="qa-{row.status.value}"><td>{_badge(row.status)}</td>'
         f'<td><div class="qa-id">{_e(row.check_id)}</div>'
         f'<div class="qa-description">{_e(row.description)}</div>'
-        f"{_detail(row.detail)}</td>{cells}</tr>"
+        f"{''.join(_detail(detail) for detail in row.details)}</td>{cells}</tr>"
     )
 
 
-def _detail(detail: Detail | None) -> str:
-    if detail is None:
-        return ""
+def _detail(detail: Detail) -> str:
     return f'<div class="qa-detail qa-detail-{detail.kind}">{_e(detail.text)}</div>'
 
 

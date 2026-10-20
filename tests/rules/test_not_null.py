@@ -4,7 +4,7 @@ import pytest
 
 from quollara.core import ir
 from quollara.core.result import Severity
-from quollara.core.rule import Outcome
+from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import NotNull
 
 
@@ -33,7 +33,8 @@ def test_passes_when_the_non_null_share_reaches_mostly(
     assert outcome == Outcome(
         passed=passed,
         observed=share,
-        expected=mostly,
+        unit=Unit.SHARE,
+        required=Requirement(minimum=mostly),
         failing_count=nulls,
         message=f"{nulls} of {rows} rows are null",
     )

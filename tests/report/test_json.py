@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import quollara as qa
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import Requirement, SnapshotInfo
 
 from .results import STARTED, check, errored, run_result
 
@@ -15,9 +15,20 @@ def reject(constant: str) -> object:
 
 def test_document_is_the_result_dictionary() -> None:
     result = run_result(
-        check("custom:nan", observed=math.nan, expected=math.inf),
-        check("custom:decimal", observed=Decimal("12.50"), expected=date(2026, 1, 1)),
-        check("custom:duration", observed=timedelta(minutes=90), expected=None),
+        check("custom:nan", observed=math.nan, unit=None, required=None),
+        check(
+            "custom:decimal",
+            observed=Decimal("12.50"),
+            unit=None,
+            required=Requirement(Decimal("10"), math.inf),
+        ),
+        check(
+            "custom:date",
+            observed=date(2026, 1, 1),
+            unit=None,
+            required=Requirement(minimum=date(2025, 12, 31)),
+        ),
+        check("custom:duration", observed=timedelta(minutes=90), unit=None),
         errored(),
         exported_to="memory",
         snapshot=SnapshotInfo(

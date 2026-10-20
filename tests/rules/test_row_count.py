@@ -1,7 +1,7 @@
 import pytest
 
 from quollara.core import ir
-from quollara.core.rule import Outcome
+from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import RowCount
 
 
@@ -30,13 +30,25 @@ def test_passes_within_inclusive_bounds(
     assert rule.evaluate({"rows": rows}).passed is passed
 
 
-def test_outcome_reports_the_count_and_the_bounds() -> None:
-    outcome = RowCount(min=10, max=100).evaluate({"rows": 1})
+@pytest.mark.parametrize(
+    ("rule", "required", "passed"),
+    [
+        (RowCount(min=10, max=100), Requirement(10, 100), False),
+        (RowCount(min=10), Requirement(minimum=10), False),
+        (RowCount(max=100), Requirement(maximum=100), True),
+    ],
+    ids=["both", "min", "max"],
+)
+def test_outcome_reports_the_count_and_the_bounds(
+    rule: RowCount, required: Requirement, passed: bool
+) -> None:
+    outcome = rule.evaluate({"rows": 1})
 
     assert outcome == Outcome(
-        passed=False,
+        passed=passed,
         observed=1,
-        expected="between 10 and 100",
+        unit=Unit.COUNT,
+        required=required,
         message="the dataset has 1 row",
     )
 

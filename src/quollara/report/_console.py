@@ -148,10 +148,7 @@ def _table(page: ReportView) -> Table:
     table = Table(box=box.SIMPLE_HEAD, show_edge=False, pad_edge=False)
     table.add_column("Status", no_wrap=True)
     table.add_column("Check", overflow="fold")
-    numbers = ["Observed", "Expected", "Failing"]
-    if page.shows_exported:
-        numbers.append("Exported")
-    for number in numbers:
+    for number in ("Observed", "Required", "Failing"):
         table.add_column(number, justify="right", no_wrap=True, overflow="fold")
 
     for row in page.rows:
@@ -159,11 +156,9 @@ def _table(page: ReportView) -> Table:
             Text(row.status.upper(), style=_style(row.status)),
             _check_cell(row),
             Text(row.observed),
-            Text(row.expected),
+            Text(row.required),
             Text(row.failing),
         ]
-        if page.shows_exported:
-            cells.append(Text(row.exported))
         table.add_row(*cells)
     return table
 
@@ -171,9 +166,9 @@ def _table(page: ReportView) -> Table:
 def _check_cell(row: Row) -> Text:
     # The ID, then what the check declares, then what happened.
     cell = Text.assemble((row.check_id, "bold"), "\n", row.description)
-    if row.detail is not None:
+    for detail in row.details:
         cell.append("\n")
-        cell.append(row.detail.text, style=_detail_style(row.detail.kind))
+        cell.append(detail.text, style=_detail_style(detail.kind))
     return cell
 
 

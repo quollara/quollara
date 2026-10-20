@@ -3,7 +3,7 @@ import math
 import pytest
 
 from quollara.core import ir
-from quollara.core.rule import Outcome
+from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import Matches
 
 PHONE = r"^[0-9]{10}$"
@@ -39,7 +39,8 @@ def test_passes_when_the_matching_share_reaches_mostly(
     assert outcome == Outcome(
         passed=passed,
         observed=share,
-        expected=mostly,
+        unit=Unit.SHARE,
+        required=Requirement(minimum=mostly),
         failing_count=invalid,
         message=f"{invalid} of {values} values do not match",
     )
