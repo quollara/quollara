@@ -22,6 +22,7 @@ build-backend = "uv_build"
 dev = [
     "hypothesis>=6.170.2",
     "import-linter>=2.15",
+    "moto[server]>=5.2.4",
     "mypy>=2.4.0",
     "pandas>=3.0.6",
     "pandas-stubs>=3.0.5.260914",
