@@ -1,18 +1,21 @@
-"""Parsing a local copy of a file into an Arrow table."""
+"""File formats: choosing one, and parsing a local copy into an Arrow table."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import BinaryIO, Protocol
+from pathlib import Path, PurePath
+from typing import BinaryIO, Literal, Protocol
 
 import pyarrow as pa
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
 from quollara.core.errors import SourceError
+
+type FileFormat = Literal["csv", "parquet"]
+"""The file formats sources read."""
 
 
 class Format(Protocol):
@@ -54,7 +57,7 @@ class Csv:
                 declared column is missing, or a value does not fit its
                 declared type.
         """
-        _require_uncompressed(path)
+        _reject_gzip_content(path)
         # Values may contain newlines inside quotes. Allowing them costs some
         # parallelism, but a record split in two would change the data.
         parse = pacsv.ParseOptions(delimiter=self.delimiter, newlines_in_values=True)
@@ -90,14 +93,105 @@ class Parquet:
         Raises:
             SourceError: If the file is compressed or not valid Parquet.
         """
-        _require_uncompressed(path)
+        _reject_gzip_content(path)
         try:
             return pq.read_table(path)
         except (pa.ArrowException, OSError) as exc:
             raise SourceError(f"could not read the Parquet file: {exc}") from exc
 
 
-def _require_uncompressed(path: Path) -> None:
+def csv_options(
+    schema: Mapping[str, pa.DataType] | None, null_values: Sequence[str], delimiter: str
+) -> Csv:
+    """Validates CSV options as a user gave them.
+
+    Raises:
+        ValueError: If ``delimiter`` is not one character.
+        TypeError: If a ``schema`` value is not a pyarrow type, or
+            ``null_values`` is a single string.
+    """
+    if len(delimiter) != 1:
+        raise ValueError("delimiter must be a single character")
+    if isinstance(null_values, str):
+        raise TypeError("null_values must be a sequence of strings, such as ['NA']")
+    for column, data_type in (schema or {}).items():
+        if not isinstance(data_type, pa.DataType):
+            raise TypeError(
+                f"schema[{column!r}] is a {type(data_type).__name__}, not a pyarrow "
+                "type such as pa.int64()"
+            )
+    return Csv(dict(schema or {}), tuple(null_values), delimiter)
+
+
+def format_named(name: str) -> FileFormat:
+    """Returns the format a user or a portal names, such as ``"CSV"``.
+
+    Raises:
+        ValueError: If the format is not one sources read.
+    """
+    match name.lower():
+        case "csv":
+            return "csv"
+        case "parquet":
+            return "parquet"
+        case _:
+            raise ValueError(
+                f"unknown format {name.lower()!r}; expected 'csv' or 'parquet'"
+            )
+
+
+def format_of(file_name: str) -> FileFormat:
+    """Returns the format a file name's extension implies.
+
+    Raises:
+        ValueError: If the extension does not imply a format sources read.
+    """
+    match PurePath(file_name).suffix.lower():
+        case ".csv":
+            return "csv"
+        case ".parquet" | ".pq":
+            return "parquet"
+        case _:
+            raise ValueError(
+                f"cannot tell the format of {file_name!r} from its extension; "
+                "pass format='csv' or format='parquet'"
+            )
+
+
+def reject_compressed_name(file_name: str) -> None:
+    """Rejects a file whose name says it is compressed.
+
+    Raises:
+        ValueError: If the name ends with a compression extension, such as
+            ``.gz``. Compressed files are not supported yet.
+    """
+    match PurePath(file_name).suffix.lower():
+        case ".gz" | ".bz2" | ".xz" | ".zst" | ".zip":
+            raise ValueError(
+                f"{file_name!r} is compressed; compressed files are not supported "
+                "yet, so decompress it first"
+            )
+
+
+def reader(file_format: FileFormat, csv: Csv) -> Format:
+    """Returns the parser for a format, with the CSV options given.
+
+    Raises:
+        ValueError: If CSV options are given for Parquet.
+    """
+    match file_format:
+        case "csv":
+            return csv
+        case "parquet":
+            if csv != Csv():
+                raise ValueError(
+                    "schema, null_values, and delimiter apply to CSV files only; "
+                    "Parquet files carry their own types"
+                )
+            return Parquet()
+
+
+def _reject_gzip_content(path: Path) -> None:
     # Compressed files are not supported yet. A name can hide compression,
     # so the gzip signature is checked in the bytes themselves.
     with path.open("rb") as file:

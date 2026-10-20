@@ -14,10 +14,11 @@ import pyarrow as pa
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 import pytest
+from support.ckan import FakeCkanPortal
 from support.web import LocalWebServer, Response
 
 from quollara.core.dataset import Dataset, Snapshot
-from quollara.sources import File, InMemory
+from quollara.sources import Ckan, File, InMemory
 
 TABLE = pa.table(
     {
@@ -82,6 +83,15 @@ def parquet_url(places: Places) -> DatasetCase:
     return DatasetCase(File(url), ROWS)
 
 
+def ckan_file(places: Places) -> DatasetCase:
+    portal = FakeCkanPortal(places.web)
+    portal.add_file(
+        "licences", "file-1", csv_bytes(), name="Licences", file_format="CSV"
+    )
+    resource = Ckan(portal.url).resource("file-1", schema={"Ward": pa.int64()})
+    return DatasetCase(resource, ROWS)
+
+
 DATASET_CASES: dict[str, Callable[[Places], DatasetCase]] = {
     "in_memory_arrow_table": lambda _: DatasetCase(InMemory(TABLE), ROWS),
     "in_memory_multi_batch_reader": lambda _: DatasetCase(
@@ -94,6 +104,7 @@ DATASET_CASES: dict[str, Callable[[Places], DatasetCase]] = {
     "file_parquet": parquet_file,
     "file_csv_over_http": csv_url,
     "file_parquet_over_http": parquet_url,
+    "ckan_file_resource": ckan_file,
 }
 
 

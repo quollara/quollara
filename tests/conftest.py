@@ -4,6 +4,7 @@ from collections.abc import Iterator
 
 import pytest
 from hypothesis import settings
+from support.ckan import FakeCkanPortal
 from support.web import LocalWebServer
 
 # Generated-data tests are deterministic and keep no example database. The
@@ -26,3 +27,9 @@ def web_server() -> Iterator[LocalWebServer]:
         yield server
     finally:
         server.close()
+
+
+@pytest.fixture
+def ckan_portal(web_server: LocalWebServer) -> FakeCkanPortal:
+    """A small CKAN portal on the local web server."""
+    return FakeCkanPortal(web_server)

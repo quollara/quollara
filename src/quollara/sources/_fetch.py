@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,6 +30,7 @@ type Location = Path | str
 
 _CHUNK_SIZE = 1024 * 1024
 _TIMEOUT = httpx.Timeout(30.0)
+_HEADERS = {"User-Agent": f"quollara/{__version__}"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,33 @@ def file_name(location: Location) -> str:
     return PurePosixPath(unquote(urlsplit(location).path)).name
 
 
+def get(url: str, params: Mapping[str, str]) -> httpx.Response:
+    """Sends a GET request, such as an API call, with the downloads' settings.
+
+    Args:
+        url: An http(s) URL.
+        params: Query parameters.
+
+    Returns:
+        The response, whatever its status.
+
+    Raises:
+        SourceError: If the server cannot be reached or does not answer in
+            time.
+    """
+    try:
+        return httpx.get(
+            url,
+            params=params,
+            headers=_HEADERS,
+            follow_redirects=True,
+            timeout=_TIMEOUT,
+        )
+    except httpx.HTTPError as exc:
+        shown = described(url)
+        raise SourceError(f"{shown}: could not reach the server: {exc}") from exc
+
+
 def _copy_local(source: Path, target: Path) -> Fetched:
     try:
         before = _stat(source)
@@ -117,10 +145,9 @@ def _copy_local(source: Path, target: Path) -> Fetched:
 
 def _download(url: str, target: Path) -> Fetched:
     shown = described(url)
-    headers = {"User-Agent": f"quollara/{__version__}"}
     try:
         with httpx.stream(
-            "GET", url, headers=headers, follow_redirects=True, timeout=_TIMEOUT
+            "GET", url, headers=_HEADERS, follow_redirects=True, timeout=_TIMEOUT
         ) as response:
             if not response.is_success:
                 raise SourceError(

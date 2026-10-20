@@ -5,18 +5,21 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path, PurePath
-from typing import Literal
+from pathlib import Path
 
 import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
 from quollara.core.result import SnapshotInfo
 from quollara.sources._fetch import Location, described, fetched, file_name
-from quollara.sources._formats import Csv, Format, Parquet
-
-type FileFormat = Literal["csv", "parquet"]
-"""The formats :class:`File` reads."""
+from quollara.sources._formats import (
+    FileFormat,
+    csv_options,
+    format_named,
+    format_of,
+    reader,
+    reject_compressed_name,
+)
 
 
 class File:
@@ -81,9 +84,12 @@ class File:
         """
         self._location = _location(location)
         base_name = file_name(self._location)
-        _require_uncompressed(base_name)
-        self._format_name = format if format is not None else _format_of(base_name)
-        self._format = _parser(self._format_name, schema, null_values, delimiter)
+        reject_compressed_name(base_name)
+        self._format_name = (
+            format_named(format) if format is not None else format_of(base_name)
+        )
+        csv = csv_options(schema, null_values, delimiter)
+        self._reader = reader(self._format_name, csv)
         self._name = name if name is not None else base_name
         if not self._name:
             raise ValueError("dataset name must be a non-empty string")
@@ -107,7 +113,7 @@ class File:
                 format.
         """
         with fetched(self._location) as copy:
-            table = self._format.read(copy.path)
+            table = self._reader.read(copy.path)
         info = SnapshotInfo(
             source=described(self._location),
             taken_at=_utc_now(),
@@ -131,64 +137,6 @@ def _location(location: str | os.PathLike[str]) -> Location:
     raise ValueError(
         f"File cannot read {scheme}:// locations; use a local path or an http(s) URL"
     )
-
-
-def _require_uncompressed(name: str) -> None:
-    match PurePath(name).suffix.lower():
-        case ".gz" | ".bz2" | ".xz" | ".zst" | ".zip":
-            raise ValueError(
-                f"{name!r} is compressed; compressed files are not supported yet, "
-                "so decompress it first"
-            )
-
-
-def _format_of(name: str) -> FileFormat:
-    match PurePath(name).suffix.lower():
-        case ".csv":
-            return "csv"
-        case ".parquet" | ".pq":
-            return "parquet"
-        case _:
-            raise ValueError(
-                f"cannot tell the format of {name!r} from its extension; "
-                "pass format='csv' or format='parquet'"
-            )
-
-
-def _parser(
-    format: str,
-    schema: Mapping[str, pa.DataType] | None,
-    null_values: Sequence[str],
-    delimiter: str,
-) -> Format:
-    match format:
-        case "parquet":
-            if schema or null_values or delimiter != ",":
-                raise ValueError(
-                    "schema, null_values, and delimiter apply to CSV files only; "
-                    "Parquet files carry their own types"
-                )
-            return Parquet()
-        case "csv":
-            return _csv(schema or {}, null_values, delimiter)
-        case _:
-            raise ValueError(f"unknown format {format!r}; expected 'csv' or 'parquet'")
-
-
-def _csv(
-    schema: Mapping[str, pa.DataType], null_values: Sequence[str], delimiter: str
-) -> Csv:
-    if len(delimiter) != 1:
-        raise ValueError("delimiter must be a single character")
-    if isinstance(null_values, str):
-        raise TypeError("null_values must be a sequence of strings, such as ['NA']")
-    for column, data_type in schema.items():
-        if not isinstance(data_type, pa.DataType):
-            raise TypeError(
-                f"schema[{column!r}] is a {type(data_type).__name__}, not a pyarrow "
-                "type such as pa.int64()"
-            )
-    return Csv(dict(schema), tuple(null_values), delimiter)
 
 
 def _utc_now() -> datetime:
