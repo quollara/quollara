@@ -7,14 +7,18 @@ model in ``quollara.core``. ``to_<format>()`` returns the report, and
 Example::
 
     result = qa.run(suite)
-    qa.report.show(result)                 # a table in the terminal or notebook
+    qa.report.show(result)                 # in a terminal, or as HTML in a notebook
     logger.info("%s", qa.report.to_text(result))
     report = qa.report.to_json(result)     # a versioned JSON document
     page = qa.report.to_html(result)       # a self-contained HTML page
 """
 
+from quollara.report import _notebook
 from quollara.report._console import show, to_text
-from quollara.report._html import to_html
+from quollara.report._html import fragment, to_html
 from quollara.report._json import to_json
 
 __all__ = ["show", "to_html", "to_json", "to_text"]
+
+# Inside IPython, a result alone in a cell shows its report.
+_notebook.register_display(html=fragment, text=to_text)

@@ -12,6 +12,8 @@ from rich.table import Table
 from rich.text import Text
 
 from quollara.core.result import RunResult, Status
+from quollara.report import _notebook
+from quollara.report._html import fragment
 from quollara.report._view import DetailKind, ReportView, Row, link_target, view
 
 _DEFAULT_WIDTH = 100
@@ -20,13 +22,14 @@ _DEFAULT_WIDTH = 100
 def show(
     result: RunResult, *, file: TextIO | None = None, width: int | None = None
 ) -> None:
-    """Prints the console report.
+    """Prints the console report, or shows the HTML report in a notebook.
 
-    The report is colored in a terminal, rendered by rich in Jupyter, and
-    plain text when written to a file or a pipe. Color follows the usual
-    conventions, including the ``NO_COLOR`` and ``FORCE_COLOR`` variables.
-    Where links work, the snapshot's source and the exported rows' location
-    are links.
+    The report is colored in a terminal, and plain text when written to a
+    file or a pipe. Color follows the usual conventions, including the
+    ``NO_COLOR`` and ``FORCE_COLOR`` variables. Where links work, the
+    snapshot's source and the exported rows' location are links. In a
+    notebook, such as Jupyter, it shows the HTML report, as a result alone
+    in a cell does, unless ``file`` is given.
 
     Example::
 
@@ -38,10 +41,14 @@ def show(
         width: The width in characters. Defaults to the terminal's width, or
             100 when the output is not a terminal.
     """
+    if file is None and _notebook.in_notebook():
+        # A notebook shows the same report as a result displayed alone.
+        _notebook.display_html(fragment(result))
+        return
     console = Console(
         file=file,
         width=width,
-        force_jupyter=False if file is not None else None,
+        force_jupyter=False,
         markup=False,
         emoji=False,
         highlight=False,
