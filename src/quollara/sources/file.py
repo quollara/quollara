@@ -32,6 +32,7 @@ class File:
     values arrive exactly as written: ``01234`` stays ``01234``. A check that
     needs a number, such as a range, reports an ``ERROR`` on a text column,
     naming the column to declare. Parquet files carry their own types.
+    Compressed files, such as ``.csv.gz``, are not supported yet.
 
     Creating a ``File`` reads nothing, so suites can be defined anywhere;
     problems with the file itself are reported when a run reads it.
@@ -70,7 +71,8 @@ class File:
 
         Raises:
             ValueError: If the location is neither a local path nor an http(s)
-                URL, the format is
+                URL, its name ends with a compression extension such as
+                ``.gz`` (not supported yet), the format is
                 unknown or cannot be inferred, CSV options are given for a
                 Parquet file, ``delimiter`` is not one character, or ``name``
                 is empty.
@@ -79,6 +81,7 @@ class File:
         """
         self._location = _location(location)
         base_name = file_name(self._location)
+        _require_uncompressed(base_name)
         self._format_name = format if format is not None else _format_of(base_name)
         self._format = _parser(self._format_name, schema, null_values, delimiter)
         self._name = name if name is not None else base_name
@@ -128,6 +131,15 @@ def _location(location: str | os.PathLike[str]) -> Location:
     raise ValueError(
         f"File cannot read {scheme}:// locations; use a local path or an http(s) URL"
     )
+
+
+def _require_uncompressed(name: str) -> None:
+    match PurePath(name).suffix.lower():
+        case ".gz" | ".bz2" | ".xz" | ".zst" | ".zip":
+            raise ValueError(
+                f"{name!r} is compressed; compressed files are not supported yet, "
+                "so decompress it first"
+            )
 
 
 def _format_of(name: str) -> FileFormat:

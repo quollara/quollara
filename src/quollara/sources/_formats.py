@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import BinaryIO, Protocol
 
 import pyarrow as pa
 import pyarrow.csv as pacsv
@@ -50,9 +50,11 @@ class Csv:
         """Parses a CSV file whose first row names its columns.
 
         Raises:
-            SourceError: If the file is not valid CSV, a declared column is
-                missing, or a value does not fit its declared type.
+            SourceError: If the file is compressed or not valid CSV, a
+                declared column is missing, or a value does not fit its
+                declared type.
         """
+        _require_uncompressed(path)
         # Values may contain newlines inside quotes. Allowing them costs some
         # parallelism, but a record split in two would change the data.
         parse = pacsv.ParseOptions(delimiter=self.delimiter, newlines_in_values=True)
@@ -70,7 +72,10 @@ class Csv:
             quoted_strings_can_be_null=True,
         )
         try:
-            return pacsv.read_csv(path, parse_options=parse, convert_options=convert)
+            with _raw(path) as stream:
+                return pacsv.read_csv(
+                    stream, parse_options=parse, convert_options=convert
+                )
         except pa.ArrowInvalid as exc:
             raise SourceError(_conversion_problem(exc, names)) from exc
 
@@ -83,17 +88,38 @@ class Parquet:
         """Parses a Parquet file.
 
         Raises:
-            SourceError: If the file is not valid Parquet.
+            SourceError: If the file is compressed or not valid Parquet.
         """
+        _require_uncompressed(path)
         try:
             return pq.read_table(path)
         except (pa.ArrowException, OSError) as exc:
             raise SourceError(f"could not read the Parquet file: {exc}") from exc
 
 
+def _require_uncompressed(path: Path) -> None:
+    # Compressed files are not supported yet. A name can hide compression,
+    # so the gzip signature is checked in the bytes themselves.
+    with path.open("rb") as file:
+        if file.read(2) == b"\x1f\x8b":
+            raise SourceError(
+                "the file is gzip-compressed; compressed files are not supported "
+                "yet, so decompress it first"
+            )
+
+
+def _raw(path: Path) -> BinaryIO:
+    # pyarrow decompresses a path by its extension, but never a file object:
+    # what is parsed is then exactly the bytes that were fingerprinted.
+    return path.open("rb")
+
+
 def _column_names(path: Path, parse: pacsv.ParseOptions) -> list[str]:
     try:
-        with pacsv.open_csv(path, parse_options=parse) as reader:
+        with (
+            _raw(path) as stream,
+            pacsv.open_csv(stream, parse_options=parse) as reader,
+        ):
             return reader.schema.names
     except pa.ArrowInvalid as exc:
         raise SourceError(f"could not read the CSV: {exc}") from exc

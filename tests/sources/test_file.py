@@ -1,4 +1,5 @@
 import contextlib
+import gzip
 import hashlib
 import os
 import tempfile
@@ -104,6 +105,32 @@ def test_the_name_defaults_to_the_file_name(tmp_path: Path) -> None:
 def test_an_empty_name_is_rejected() -> None:
     with pytest.raises(ValueError, match="non-empty"):
         File("orders.csv", name="")
+
+
+@pytest.mark.parametrize(
+    ("location", "options"),
+    [
+        ("orders.csv.gz", {}),
+        ("orders.csv.gz", {"format": "csv"}),
+        ("orders.csv.bz2", {"format": "csv"}),
+        ("orders.parquet.zip", {"format": "parquet"}),
+        ("https://example.org/orders.csv.gz?version=7", {"format": "csv"}),
+    ],
+    ids=["gz", "gz as csv", "bz2", "zip", "url"],
+)
+def test_compressed_files_are_rejected_when_created(
+    location: str, options: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match="is compressed; compressed files are not"):
+        File(location, **options)
+
+
+@pytest.mark.parametrize("name", ["orders.csv", "orders.parquet"])
+def test_gzip_content_is_rejected_whatever_the_name(tmp_path: Path, name: str) -> None:
+    path = write(tmp_path / name, gzip.compress(b"code\nA\n"))
+
+    with pytest.raises(SourceError, match="the file is gzip-compressed"):
+        File(path).snapshot()
 
 
 # CSV: text unless declared
