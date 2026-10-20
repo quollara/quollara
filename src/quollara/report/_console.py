@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import io
-import os
-from pathlib import Path
 from typing import TextIO, assert_never
 
 from rich import box
@@ -13,8 +11,8 @@ from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
-from quollara.core.result import CheckResult, RunResult, SnapshotInfo, Status
-from quollara.report._values import duration, shown, shown_pair
+from quollara.core.result import RunResult, Status
+from quollara.report._view import DetailKind, ReportView, Row, link_target, view
 
 _DEFAULT_WIDTH = 100
 
@@ -50,7 +48,7 @@ def show(
     )
     if width is None and not (console.is_terminal or console.is_jupyter):
         console.width = _DEFAULT_WIDTH
-    console.print(_report(result))
+    console.print(_report(view(result)))
 
 
 def to_text(result: RunResult, *, width: int = _DEFAULT_WIDTH) -> str:
@@ -78,153 +76,87 @@ def to_text(result: RunResult, *, width: int = _DEFAULT_WIDTH) -> str:
         emoji=False,
         highlight=False,
     )
-    console.print(_report(result))
+    console.print(_report(view(result)))
     return "".join(f"{line.rstrip()}\n" for line in buffer.getvalue().splitlines())
 
 
-def _report(result: RunResult) -> Group:
-    shared_error = _shared_error(result)
-    parts: list[RenderableType] = _header(result)
-    if shared_error is not None:
-        parts.append(Text(shared_error, style=_style(Status.ERROR)))
-    if result.checks:
-        parts += [Text(), _table(result, row_errors=shared_error is None)]
+def _report(page: ReportView) -> Group:
+    parts: list[RenderableType] = _header(page)
+    if page.shared_error is not None:
+        parts.append(Text(page.shared_error, style=_style(Status.ERROR)))
+    if page.rows:
+        parts += [Text(), _table(page)]
     return Group(*parts)
 
 
-def _header(result: RunResult) -> list[RenderableType]:
-    status = result.status
-    rows = (
-        "row count unknown"
-        if result.row_count is None
-        else _counted(result.row_count, "row")
-    )
-    facts = [
-        f"dataset {result.dataset}",
-        rows,
-        _checks_summary(result),
-        duration(result.duration, places=2),
-    ]
-    run = [
-        f"run {result.run_id}",
-        result.runtime,
-        result.started_at.isoformat(timespec="seconds"),
-        f"quollara {result.quollara_version}",
-    ]
-    lines: list[RenderableType] = [
-        Text.assemble((result.suite, "bold"), ": ", (status.upper(), _style(status))),
-        Text(" · ".join(facts)),
-    ]
+def _header(page: ReportView) -> list[RenderableType]:
+    title = (page.suite, "bold"), ": ", (page.status.upper(), _style(page.status))
+    lines: list[RenderableType] = [Text.assemble(*title), Text(" · ".join(page.facts))]
     # What was checked, and where its failures went, sit together.
-    if result.snapshot is not None:
-        lines.append(_provenance(result.snapshot))
-    if result.exported_to is not None:
-        lines.append(Text.assemble("failing rows in ", _linked(result.exported_to)))
-    lines.append(Text(" · ".join(run), style="dim"))
+    if page.snapshot is not None:
+        source = _linked(page.snapshot.source)
+        facts = "".join(f" · {fact}" for fact in page.snapshot.facts)
+        lines.append(Text.assemble("snapshot of ", source, facts))
+    if page.exported_to is not None:
+        lines.append(Text.assemble("failing rows in ", _linked(page.exported_to)))
+    lines.append(Text(" · ".join(page.run), style="dim"))
     return lines
 
 
-def _provenance(snapshot: SnapshotInfo) -> Text:
-    # What was checked, and when: the line users compare with their source.
-    facts = []
-    if snapshot.modified_at is not None:
-        facts.append(f"modified {snapshot.modified_at.isoformat(timespec='seconds')}")
-    facts.append(f"taken {snapshot.taken_at.isoformat(timespec='seconds')}")
-    if snapshot.sha256 is not None:
-        facts.append(f"sha256 {snapshot.sha256[:12]}")
-    return Text.assemble(
-        "snapshot of ", _linked(snapshot.source), "".join(f" · {f}" for f in facts)
-    )
-
-
 def _linked(location: str) -> Text:
-    # A path or URI becomes a link where links work: terminals that support
-    # them, and Jupyter. Elsewhere, rich prints the text alone. Locations
-    # such as "memory" are not places to open.
-    if "://" in location:
-        target = location
-    elif os.path.isabs(location):
-        target = Path(location).as_uri()
-    else:
+    # A link where links work: terminals that support them, and Jupyter.
+    # Elsewhere, rich prints the text alone.
+    target = link_target(location)
+    if target is None:
         return Text(location)
     return Text(location, style=Style(link=target))
 
 
-def _checks_summary(result: RunResult) -> str:
-    if not result.checks:
-        return "no checks"
-    counts = ", ".join(
-        _counted(count, "error") if status is Status.ERROR else f"{count} {status}"
-        for status, count in result.status_counts.items()
-        if count
-    )
-    return f"{_counted(len(result.checks), 'check')}: {counts}"
-
-
-def _counted(count: int, noun: str) -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
-
-
-def _shared_error(result: RunResult) -> str | None:
-    # An error every check has, such as an unreadable dataset, is shown once.
-    errors = {check.error for check in result.checks}
-    return errors.pop() if len(errors) == 1 else None
-
-
-def _table(result: RunResult, *, row_errors: bool) -> Table:
+def _table(page: ReportView) -> Table:
     # Text wraps in the check column alone; status and numbers keep their
     # width, so the text has room even in an 80-column terminal.
     table = Table(box=box.SIMPLE_HEAD, show_edge=False, pad_edge=False)
     table.add_column("Status", no_wrap=True)
     table.add_column("Check", overflow="fold")
-    exported = result.exported_to is not None
-    numbers = ["Observed", "Expected", "Failing"] + (["Exported"] if exported else [])
+    numbers = ["Observed", "Expected", "Failing"]
+    if page.shows_exported:
+        numbers.append("Exported")
     for number in numbers:
         table.add_column(number, justify="right", no_wrap=True, overflow="fold")
 
-    for check in result.checks:
-        observed, expected = shown_pair(check.observed, check.expected)
+    for row in page.rows:
         cells = [
-            Text(check.status.upper(), style=_style(check.status)),
-            _check_cell(check, row_errors=row_errors),
-            Text(observed),
-            Text(expected),
-            Text(shown(check.failing_count)),
+            Text(row.status.upper(), style=_style(row.status)),
+            _check_cell(row),
+            Text(row.observed),
+            Text(row.expected),
+            Text(row.failing),
         ]
-        if exported:
-            cells.append(Text(shown(check.exported_rows)))
+        if page.shows_exported:
+            cells.append(Text(row.exported))
         table.add_row(*cells)
     return table
 
 
-def _check_cell(check: CheckResult, *, row_errors: bool) -> Text:
+def _check_cell(row: Row) -> Text:
     # The ID, then what the check declares, then what happened.
-    cell = Text.assemble((check.check_id, "bold"), "\n", check.description)
-    detail = _detail(check, row_errors=row_errors)
-    if detail is not None:
+    cell = Text.assemble((row.check_id, "bold"), "\n", row.description)
+    if row.detail is not None:
         cell.append("\n")
-        cell.append(*detail)
+        cell.append(row.detail.text, style=_detail_style(row.detail.kind))
     return cell
 
 
-def _detail(check: CheckResult, *, row_errors: bool) -> tuple[str, str] | None:
-    """Returns the line shown under a check's description, and its style."""
-    match check.status:
-        case Status.ERROR:
-            if row_errors and check.error is not None:
-                return check.error, _style(Status.ERROR)
-            return None
-        case Status.WARNED | Status.FAILED:
-            return (check.message, "") if check.message is not None else None
-        case Status.PASSED:
-            # "0 of 10000 rows are null" adds nothing to a pass. Tolerated
-            # failures, and a pass with nothing observed, are worth a line.
-            tolerated = check.failing_count is not None and check.failing_count > 0
-            if check.message is not None and (tolerated or check.observed is None):
-                return check.message, "dim"
-            return None
+def _detail_style(kind: DetailKind) -> str:
+    match kind:
+        case "error":
+            return _style(Status.ERROR)
+        case "message":
+            return ""
+        case "note":
+            return "dim"
         case _:
-            assert_never(check.status)
+            assert_never(kind)
 
 
 def _style(status: Status) -> str:
