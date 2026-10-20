@@ -9,6 +9,7 @@ import pytest
 from quollara.core import ir
 from quollara.core.result import Severity
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
+from quollara.rules import Between, InSet, Matches, NotNull, RowCount, Unique
 
 
 @dataclass(frozen=True)
@@ -189,6 +190,38 @@ def test_intermediate_base_may_leave_rule_type_to_subclasses() -> None:
 
 def test_rules_have_no_row_level_condition_by_default() -> None:
     assert NotEmpty().failing_rows() is None
+
+
+# The author's description
+
+
+def test_a_rule_has_no_description_unless_given() -> None:
+    assert NoNulls("a").description is None
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        NotNull("a", description="every order has an ID"),
+        Unique("a", description="every order has an ID"),
+        Matches("a", "^[A-Z]+$", description="every order has an ID"),
+        InSet("a", ["x"], description="every order has an ID"),
+        Between("a", 1, 9, description="every order has an ID"),
+        RowCount(min=1, description="every order has an ID"),
+    ],
+    ids=lambda rule: rule.rule_type,
+)
+def test_every_built_in_rule_takes_a_description(rule: Rule) -> None:
+    undescribed = dataclasses.replace(rule, description=None)
+
+    assert rule.description == "every order has an ID"
+    assert rule.check_id == undescribed.check_id
+    assert rule.describe() == undescribed.describe()
+
+
+def test_the_description_is_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        NotNull("a", 1.0, "every order has an ID")  # type: ignore[call-arg]
 
 
 # Deciding by a range

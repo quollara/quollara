@@ -176,6 +176,7 @@ def test_to_dict_is_the_versioned_json_document() -> None:
                 "check_id": "not_null:a",
                 "rule_type": "not_null",
                 "description": "a has no null values",
+                "definition": "a has no null values",
                 "columns": ["a"],
                 "severity": "error",
                 "status": "failed",
@@ -191,6 +192,26 @@ def test_to_dict_is_the_versioned_json_document() -> None:
         ],
     }
     assert next(iter(data)) == "schema_version"
+
+
+@pytest.mark.parametrize(
+    ("definition", "kept"),
+    [("", "a has no null values"), ("a matches '^x$'", "a matches '^x$'")],
+    ids=["defaults to the description", "kept"],
+)
+def test_a_result_always_has_a_definition(definition: str, kept: str) -> None:
+    result = CheckResult(
+        check_id="not_null:a",
+        rule_type="not_null",
+        description="a has no null values",
+        columns=("a",),
+        severity=Severity.ERROR,
+        status=Status.PASSED,
+        definition=definition,
+    )
+
+    assert result.definition == kept
+    assert result.to_dict()["definition"] == kept
 
 
 @pytest.mark.parametrize("naive", ["started_at", "finished_at"])

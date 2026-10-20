@@ -88,3 +88,24 @@ def test_rule_that_cannot_build_its_metrics_is_rejected() -> None:
 def test_empty_name_is_rejected() -> None:
     with pytest.raises(ValueError, match="non-empty"):
         Suite("", dataset=LICENCES, checks=[])
+
+
+@pytest.mark.parametrize("description", ["", "   ", 42], ids=repr)
+def test_a_description_must_be_non_empty_text(description: object) -> None:
+    checks = [NotNull("Licence No."), NotNull("Ward", description=description)]  # type: ignore[arg-type]
+
+    with pytest.raises(SuiteDefinitionError) as excinfo:
+        Suite("licences", dataset=LICENCES, checks=checks)
+
+    assert str(excinfo.value) == (
+        f"checks[1] (not_null:Ward): description must be non-empty text, "
+        f"got {description!r}"
+    )
+
+
+def test_a_description_is_kept_as_written() -> None:
+    check = NotNull("Ward", description="  every licence is in a ward ")
+
+    suite = Suite("licences", dataset=LICENCES, checks=[check])
+
+    assert suite.checks[0].description == "  every licence is in a ward "

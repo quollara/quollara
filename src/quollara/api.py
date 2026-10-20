@@ -56,7 +56,8 @@ class Suite:
             ValueError: If ``name`` is empty.
             TypeError: If an item in ``checks`` is not a ``Rule``.
             SuiteDefinitionError: If a check cannot build its metrics or its
-                description, or two checks have the same ID.
+                description, its ``description=`` is not non-empty text, or
+                two checks have the same ID.
         """
         if not self.name:
             raise ValueError("suite name must be a non-empty string")
@@ -70,6 +71,7 @@ class Suite:
                     f"checks[{index}] is a {type(check).__name__}, not a Rule"
                 )
             check_id = _defined_id(check, index)
+            _check_description(check, index, check_id)
             if check_id in first_index:
                 raise SuiteDefinitionError(
                     f"duplicate check ID {check_id!r} "
@@ -234,6 +236,17 @@ def _defined_id(check: Rule, index: int) -> str:
         ) from exc
 
 
+def _check_description(check: Rule, index: int, check_id: str) -> None:
+    # An author's description is shown as written, so it must say something.
+    text = check.description
+    if text is None or (isinstance(text, str) and text.strip()):
+        return
+    raise SuiteDefinitionError(
+        f"checks[{index}] ({check_id}): description must be non-empty text, "
+        f"got {text!r}"
+    )
+
+
 def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResult:
     keys = {name: _key(index, name) for name in check.metrics()}
     errors = [computed.errors[key] for key in keys.values() if key in computed.errors]
@@ -258,13 +271,15 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         message = f"evaluate returned {kind}, not an Outcome"
         return _errored(check, message, exported_rows)
 
+    definition = check.describe()
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
-        description=check.describe(),
+        description=check.description or definition,
         columns=check.referenced_columns,
         severity=check.severity,
         status=Status.PASSED if outcome.passed else _violation(check.severity),
+        definition=definition,
         observed=outcome.observed,
         unit=outcome.unit,
         required=outcome.required,
@@ -285,13 +300,15 @@ def _violation(severity: Severity) -> Status:
 
 
 def _errored(check: Rule, error: str, exported_rows: int | None = None) -> CheckResult:
+    definition = check.describe()
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
-        description=check.describe(),
+        description=check.description or definition,
         columns=check.referenced_columns,
         severity=check.severity,
         status=Status.ERROR,
+        definition=definition,
         error=error,
         exported_rows=exported_rows,
     )

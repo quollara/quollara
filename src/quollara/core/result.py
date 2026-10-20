@@ -176,10 +176,13 @@ class CheckResult:
         check_id: Stable identifier of the check within its suite.
         rule_type: The type of rule that produced the check, for example
             ``"not_null"``.
-        description: Human-readable statement of the rule.
+        description: What the check means, as reports show it: the suite
+            author's description, or else the rule's own statement.
         columns: The columns the check references, in order of appearance.
         severity: The rule's severity.
         status: The outcome of the check.
+        definition: The rule's own statement, generated from its
+            parameters, such as a pattern. Defaults to ``description``.
         observed: The value the check observed, if any.
         unit: What kind of quantity ``observed`` is, if the rule says.
         required: The range ``observed`` had to be in to pass, if the rule
@@ -198,6 +201,7 @@ class CheckResult:
     columns: tuple[str, ...]
     severity: Severity
     status: Status
+    definition: str = ""
     observed: Scalar = None
     unit: Unit | None = None
     required: Requirement | None = None
@@ -207,12 +211,14 @@ class CheckResult:
     exported_rows: int | None = None
 
     def __post_init__(self) -> None:
-        """Validates that ``error`` is set exactly when the check errored.
+        """Fills in the definition, and validates ``error``.
 
         Raises:
             ValueError: If ``error`` is set without an ``ERROR`` status, or
                 missing with one.
         """
+        if not self.definition:
+            object.__setattr__(self, "definition", self.description)
         if (self.status is Status.ERROR) != (self.error is not None):
             raise ValueError("error must be set if and only if status is ERROR")
 
@@ -233,6 +239,7 @@ class CheckResult:
             "check_id": self.check_id,
             "rule_type": self.rule_type,
             "description": self.description,
+            "definition": self.definition,
             "columns": list(self.columns),
             "severity": self.severity.value,
             "status": self.status.value,

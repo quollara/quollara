@@ -181,11 +181,15 @@ class Rule(ABC):
         name: An explicit check ID. Required when two checks in a suite would
             otherwise get the same derived ID.
         severity: How a violation affects the outcome of a run.
+        description: The check in the suite author's words, such as
+            ``"sku is a catalog code"``. Reports show it as written instead
+            of ``describe()``, which results keep as the check's definition.
     """
 
     rule_type: ClassVar[str]
     name: str | None = None
     severity: Severity = Severity.ERROR
+    description: str | None = None
 
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         """Refuses to create a rule whose class does not declare ``rule_type``.

@@ -210,6 +210,27 @@ def test_misbehaving_rule_is_an_error_for_that_check_only(
     assert result.check(rule).error == error
 
 
+def test_the_authors_description_is_shown_and_the_rule_kept_as_its_definition() -> None:
+    described = NotNull("Ward", mostly=0.75, description="each licence has a ward")
+
+    check = run_checks(described, NotNull("Licence No.")).check(described)
+    plain = run_checks(NotNull("Licence No.")).check("not_null:Licence No.")
+
+    assert check.description == "each licence has a ward"
+    assert check.definition == "Ward is non-null in at least 75% of rows"
+    assert plain.description == plain.definition == "Licence No. has no null values"
+
+
+def test_an_errored_check_keeps_the_authors_description() -> None:
+    described = NotNull("Phone", description="each licence has a phone")
+
+    check = run_checks(described).check(described)
+
+    assert check.status is Status.ERROR
+    assert check.description == "each licence has a phone"
+    assert check.definition == "Phone has no null values"
+
+
 def test_a_vacuous_pass_has_no_range() -> None:
     empty = InMemory(pa.table({"Ward": pa.array([], pa.int64())}), name="empty")
 

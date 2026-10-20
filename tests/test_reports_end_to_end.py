@@ -52,3 +52,24 @@ def test_a_real_run_is_reported_as_an_html_page() -> None:
     assert '<div class="qa-id">unique:order_id</div>' in html
     assert "<dt>Source</dt><dd>in-memory dict</dd>" in html
     assert "<dt>Failing rows saved to</dt><dd>memory</dd>" in html
+
+
+def test_reports_show_the_authors_description_and_json_keeps_the_rule() -> None:
+    pattern = r"^[A-Z]{3}-[0-9]{4}$"
+    suite = qa.Suite(
+        "orders",
+        dataset=qa.sources.InMemory({"sku": ["ABC-1234", "bad"]}, name="orders"),
+        checks=[qa.rules.Matches("sku", pattern, description="sku is a catalog code")],
+    )
+    result = qa.run(suite)
+
+    text = qa.report.to_text(result, width=200)
+    html = qa.report.to_html(result)
+    (check,) = json.loads(qa.report.to_json(result))["checks"]
+
+    assert "sku is a catalog code" in text
+    assert '<div class="qa-description">sku is a catalog code</div>' in html
+    assert pattern not in text
+    assert pattern not in html
+    assert check["description"] == "sku is a catalog code"
+    assert check["definition"] == f"sku matches '{pattern}'"
