@@ -23,9 +23,7 @@ class NoNulls(Rule):
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         nulls = values["nulls"]
-        return Outcome.passed_if(
-            nulls == 0, observed=nulls, expected=0, failing_count=nulls
-        )
+        return Outcome.within(nulls, maximum=0, unit=Unit.COUNT, failing_count=nulls)
 
     def describe(self) -> str:
         return f"{self.column} has no null values"
@@ -120,7 +118,11 @@ def test_evaluate_decides_from_metric_values() -> None:
     rule = NoNulls("a")
 
     assert rule.evaluate({"nulls": 0}) == Outcome(
-        passed=True, observed=0, expected=0, failing_count=0
+        passed=True,
+        observed=0,
+        unit=Unit.COUNT,
+        required=Requirement(maximum=0),
+        failing_count=0,
     )
     assert not rule.evaluate({"nulls": 3}).passed
 
@@ -128,11 +130,15 @@ def test_evaluate_decides_from_metric_values() -> None:
 @pytest.mark.parametrize("condition", [True, False])
 def test_passed_if_carries_condition_and_details(condition: bool) -> None:
     outcome = Outcome.passed_if(
-        condition, observed=0.97, expected=0.98, failing_count=12, message="m"
+        condition, observed=0.97, unit=Unit.SHARE, failing_count=12, message="m"
     )
 
     assert outcome == Outcome(
-        passed=condition, observed=0.97, expected=0.98, failing_count=12, message="m"
+        passed=condition,
+        observed=0.97,
+        unit=Unit.SHARE,
+        failing_count=12,
+        message="m",
     )
 
 

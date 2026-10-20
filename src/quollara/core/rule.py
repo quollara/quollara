@@ -29,7 +29,6 @@ class Outcome:
     Attributes:
         passed: Whether the data satisfied the rule.
         observed: The value the rule observed, for example a match ratio.
-        expected: The value or threshold the rule expected.
         unit: What kind of quantity ``observed`` and the range's ends are,
             if any.
         required: The range ``observed`` had to be in, if the rule decided
@@ -40,7 +39,6 @@ class Outcome:
 
     passed: bool
     observed: Scalar = None
-    expected: Scalar = None
     unit: Unit | None = None
     required: Requirement | None = None
     failing_count: int | None = None
@@ -74,7 +72,6 @@ class Outcome:
         condition: bool,
         *,
         observed: Scalar = None,
-        expected: Scalar = None,
         unit: Unit | None = None,
         failing_count: int | None = None,
         message: str | None = None,
@@ -86,7 +83,6 @@ class Outcome:
         Args:
             condition: Whether the data satisfied the rule.
             observed: The value the rule observed.
-            expected: The value or threshold the rule expected.
             unit: What kind of quantity ``observed`` is.
             failing_count: The number of failing values or rows.
             message: Additional detail about the decision.
@@ -97,7 +93,6 @@ class Outcome:
         return cls(
             passed=condition,
             observed=observed,
-            expected=expected,
             unit=unit,
             failing_count=failing_count,
             message=message,

@@ -20,7 +20,7 @@ from quollara.core.errors import ChecksFailedError
 type Scalar = (
     bool | int | float | str | Decimal | date | datetime | time | timedelta | None
 )
-"""A value reported as observed or expected by a check.
+"""A value a check observed, or an end of the range it required.
 
 ``to_dict()`` encodes every such value as valid JSON, next to the name of its
 type.
@@ -181,7 +181,6 @@ class CheckResult:
         severity: The rule's severity.
         status: The outcome of the check.
         observed: The value the check observed, if any.
-        expected: The value or threshold the check expected, if any.
         unit: What kind of quantity ``observed`` is, if the rule says.
         required: The range ``observed`` had to be in to pass, if the rule
             decided by one.
@@ -200,7 +199,6 @@ class CheckResult:
     severity: Severity
     status: Status
     observed: Scalar = None
-    expected: Scalar = None
     unit: Unit | None = None
     required: Requirement | None = None
     failing_count: int | None = None
@@ -221,12 +219,11 @@ class CheckResult:
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
 
-        ``observed_type`` and ``expected_type`` name the type of each value,
-        or are None for no value, so a reader can decode values that JSON
-        holds as strings: ``"decimal"``, ``"date"``, ``"datetime"``,
-        ``"time"``, ``"duration"``, and the ``"NaN"`` and infinities of a
-        ``"float"``. The other types are ``"boolean"``, ``"integer"``, and
-        ``"string"``.
+        ``observed_type`` names the observed value's type, or is None for no
+        value, so a reader can decode values that JSON holds as strings:
+        ``"decimal"``, ``"date"``, ``"datetime"``, ``"time"``, ``"duration"``,
+        and the ``"NaN"`` and infinities of a ``"float"``. The other types are
+        ``"boolean"``, ``"integer"``, and ``"string"``.
 
         ``unit`` is ``"share"``, ``"count"``, or None. ``required`` is the
         range ``observed`` had to be in, as :meth:`Requirement.to_dict`, or
@@ -241,8 +238,6 @@ class CheckResult:
             "status": self.status.value,
             "observed": _json(self.observed),
             "observed_type": _type_of(self.observed),
-            "expected": _json(self.expected),
-            "expected_type": _type_of(self.expected),
             "unit": self.unit.value if self.unit is not None else None,
             "required": self.required.to_dict() if self.required else None,
             "failing_count": self.failing_count,

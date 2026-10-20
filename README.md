@@ -195,9 +195,10 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 - **Observed and Required:** a share is shown as a percentage, and what a
   check required as a range, such as `≥ 98%`, `10 to 20`, or `100%`.
 - **In a notebook,** a result alone in a cell shows the HTML report.
-- **The JSON document** is the record to keep or send on. Each observed and
-  expected value comes with its type, such as `"date"` or `"decimal"`, so
-  values that JSON holds as strings decode the same way everywhere.
+- **The JSON document** is the record to keep or send on. Each observed
+  value, and each end of a required range, comes with its type, such as
+  `"date"` or `"decimal"`, so values that JSON holds as strings decode the
+  same way everywhere.
 - **The HTML page** loads nothing and runs no JavaScript, so you can attach or
   archive it.
 - **Links:** the snapshot's source and the failing rows' location are links
@@ -257,7 +258,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from quollara.core import ir
-from quollara.core.rule import Outcome, Rule
+from quollara.core.rule import Outcome, Rule, Unit
 
 
 @dataclass(frozen=True)
@@ -275,8 +276,9 @@ class Positive(Rule):
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         bad = values["not_positive"]
-        return Outcome.passed_if(
-            bad == 0, observed=bad, failing_count=bad, message=f"{bad} values are not positive"
+        return Outcome.within(
+            bad, maximum=0, unit=Unit.COUNT, failing_count=bad,
+            message=f"{bad} values are not positive",
         )
 
     def describe(self) -> str:
@@ -285,6 +287,9 @@ class Positive(Rule):
 
 result = qa.run(qa.Suite("orders", dataset=orders, checks=[Positive("order_id")]))
 ```
+
+`Outcome.within()` decides by a range, so reports show it beside the observed
+value, here `≤ 0`; `Outcome.passed_if()` takes any other condition.
 
 ## Examples
 

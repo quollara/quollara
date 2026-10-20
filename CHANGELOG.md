@@ -9,7 +9,8 @@ The first release.
   `NotNull`, `Unique`, `Matches`, `InSet`, `Between`, and `RowCount`, with
   `mostly`, `severity`, and `name=`.
 - Custom rules: a frozen dataclass that asks for aggregations and decides
-  from their values.
+  from their values, by a range with `Outcome.within()` or by any condition
+  with `Outcome.passed_if()`.
 - One pass over the data for a whole suite, on Polars.
 - A guarantee: every check computes exactly what it declares, or reports
   `ERROR` and why. `FAILED` (bad data) and `ERROR` (a check that could not
@@ -25,12 +26,15 @@ The first release.
 
 ### Results and reports
 - Results as plain data, with `raise_for_failures()` for pipelines and a
-  versioned JSON document, the record to keep or send on. Each observed and
-  expected value comes with the name of its type.
+  versioned JSON document, the record to keep or send on. A check records
+  what it observed, whether that is a share or a count, and the range it
+  required; each value comes with the name of its type.
 - Reports: the terminal (with links), plain text, JSON, and a
   self-contained HTML page; in notebooks, a result shows its HTML report.
   They read top to bottom: the suite and its status, then labeled
   sections for the summary, the data checked, the checks, and the run.
+  Checks show what was observed beside what was required, with shares as
+  percentages and requirements as ranges such as `≥ 98%`.
 
 ### Failing rows
 - Destinations: `Memory`, `Parquet` (one file per run), and

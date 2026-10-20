@@ -266,7 +266,6 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         severity=check.severity,
         status=Status.PASSED if outcome.passed else _violation(check.severity),
         observed=outcome.observed,
-        expected=outcome.expected,
         unit=outcome.unit,
         required=outcome.required,
         failing_count=outcome.failing_count,

@@ -28,7 +28,7 @@ def shown(value: Scalar) -> str:
     """Returns the text for a value shown on its own.
 
     Args:
-        value: An observed, expected, or counted value.
+        value: An observed, required, or counted value.
 
     Returns:
         The value as text: plain digits for numbers, ISO 8601 for dates and

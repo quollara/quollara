@@ -181,8 +181,6 @@ def test_to_dict_is_the_versioned_json_document() -> None:
                 "status": "failed",
                 "observed": None,
                 "observed_type": None,
-                "expected": None,
-                "expected_type": None,
                 "unit": None,
                 "required": None,
                 "failing_count": None,
@@ -287,7 +285,9 @@ def test_values_are_encoded_as_strict_json_with_their_type(
             severity=Severity.ERROR,
             status=Status.PASSED,
             observed=value,
-            expected=value,
+            # A range's ends are encoded as observed values are; NaN and
+            # None cannot be an end.
+            required=None if value is None or value != value else Requirement(value),
         )
     )
 
@@ -298,10 +298,9 @@ def test_values_are_encoded_as_strict_json_with_their_type(
         encoded,
         type_name,
     )
-    assert (encoded_check["expected"], encoded_check["expected_type"]) == (
-        encoded,
-        type_name,
-    )
+    if encoded_check["required"] is not None:
+        required = encoded_check["required"]
+        assert (required["minimum"], required["minimum_type"]) == (encoded, type_name)
 
 
 SHA256 = "3f9a1c2b4d5e" + "0" * 52
