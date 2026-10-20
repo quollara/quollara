@@ -346,3 +346,97 @@ def test_portable_patterns_are_accepted(pattern: str) -> None:
 def test_is_duplicated_needs_an_operand() -> None:
     with pytest.raises(ValueError, match="at least one expression"):
         ir.is_duplicated()
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [
+        ir.count,
+        ir.count_where,
+        ir.n_unique,
+        ir.minimum,
+        ir.maximum,
+        ir.mean,
+        ir.is_duplicated,
+    ],
+    ids=lambda builder: builder.__name__,
+)
+def test_builders_reject_what_is_not_an_expression(
+    builder: Callable[[object], ir.Node],
+) -> None:
+    with pytest.raises(TypeError) as excinfo:
+        builder("status")
+
+    assert str(excinfo.value) == (
+        f"{builder.__name__} expects an IR expression, got 'status' (a str)"
+    )
+
+
+def test_a_bool_from_python_equality_points_at_eq() -> None:
+    # == compares nodes as values, so it gives a bool, not a condition.
+    with pytest.raises(TypeError) as excinfo:
+        ir.count_where(ir.col("status") == "paid")  # type: ignore[arg-type,comparison-overlap]
+
+    assert str(excinfo.value) == (
+        "count_where expects an IR expression, got the bool False; "
+        "compare with .eq(), not =="
+    )
+
+
+def test_validate_accepts_trees_made_by_the_builders() -> None:
+    status = ir.col("status")
+    tree = ir.count_where(
+        status.is_in(["paid", "shipped"])
+        & ir.col("quantity").between(1, 100)
+        & ~ir.is_duplicated(ir.col("order_id"), status)
+    )
+
+    ir.validate(tree, ir.Agg)
+
+
+@pytest.mark.parametrize(
+    ("tree", "kind", "message"),
+    [
+        (
+            ir.CountWhere(False),  # type: ignore[arg-type]
+            ir.Agg,
+            "the predicate of count_where(False) is the bool False, not an IR "
+            "expression; compare with .eq(), not ==",
+        ),
+        (
+            ir.count_where(ir.Not(ir.Compare(ir.CompareOp.EQ, ir.col("a"), 1))),  # type: ignore[arg-type]
+            ir.Agg,
+            "the right of col('a').eq(1) is 1 (an int), not an IR expression",
+        ),
+        (
+            ir.IsDuplicated((ir.col("a"), "b")),  # type: ignore[arg-type]
+            ir.Expr,
+            "one of the operands of is_duplicated(col('a'), b) is 'b' (a str), "
+            "not an IR expression",
+        ),
+        (
+            ir.col("a").is_null(),
+            ir.Agg,
+            "col('a').is_null() is not an IR aggregation",
+        ),
+        (
+            ir.row_count(),
+            ir.Expr,
+            "row_count() is not an IR expression",
+        ),
+    ],
+    ids=[
+        "bool-operand",
+        "nested-literal",
+        "tuple-operand",
+        "expr-for-agg",
+        "agg-for-expr",
+    ],
+)
+def test_validate_names_what_is_not_ir_and_where(
+    tree: ir.Node, kind: type[ir.Node], message: str
+) -> None:
+    with pytest.raises(TypeError) as excinfo:
+        ir.validate(tree, kind)
+
+    assert str(excinfo.value) == message

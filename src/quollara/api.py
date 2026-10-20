@@ -7,7 +7,7 @@ together. Every other package depends on ``quollara.core`` alone.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime
 from typing import assert_never
@@ -56,8 +56,9 @@ class Suite:
             ValueError: If ``name`` is empty.
             TypeError: If an item in ``checks`` is not a ``Rule``.
             SuiteDefinitionError: If a check cannot build its metrics or its
-                description, its ``description=`` is not non-empty text, or
-                two checks have the same ID.
+                description, its metrics or failing-row condition are not
+                IR, its ``description=`` is not non-empty text, or two
+                checks have the same ID.
         """
         if not self.name:
             raise ValueError("suite name must be a non-empty string")
@@ -70,6 +71,7 @@ class Suite:
                 raise TypeError(
                     f"checks[{index}] is a {type(check).__name__}, not a Rule"
                 )
+            _check_ir(check, index)
             check_id = _defined_id(check, index)
             _check_description(check, index, check_id)
             if check_id in first_index:
@@ -223,6 +225,37 @@ def _by_check_id(suite: Suite, computed: ComputeResult | None) -> FailingRows:
         if _export_key(index) in captured.indices
     }
     return FailingRows(rows=captured.rows, indices=indices)
+
+
+def _check_ir(check: Rule, index: int) -> None:
+    # A rule must hand the runtime IR. Anything else, such as the bool that
+    # Python's == gives, would otherwise fail only when the suite runs.
+    try:
+        metrics = check.metrics()
+        condition = check.failing_rows()
+    except Exception as exc:
+        raise SuiteDefinitionError(
+            f"checks[{index}] ({check.rule_type}) could not be defined: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+    if not isinstance(metrics, Mapping):
+        kind = type(metrics).__name__
+        raise SuiteDefinitionError(
+            f"checks[{index}] ({check.rule_type}): metrics() returned a {kind}, "
+            "not a mapping of names to IR aggregations"
+        )
+    parts: list[tuple[str, object, type[ir.Node]]] = [
+        (f"metrics()[{name!r}]", metric, ir.Agg) for name, metric in metrics.items()
+    ]
+    if condition is not None:
+        parts.append(("failing_rows()", condition, ir.Expr))
+    for place, node, kind in parts:
+        try:
+            ir.validate(node, kind)
+        except TypeError as exc:
+            raise SuiteDefinitionError(
+                f"checks[{index}] ({check.rule_type}): {place}: {exc}"
+            ) from exc
 
 
 def _defined_id(check: Rule, index: int) -> str:

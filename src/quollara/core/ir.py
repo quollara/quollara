@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import typing
 import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -701,8 +702,11 @@ def count(operand: Expr) -> Count:
 
     Args:
         operand: The expression whose non-null values are counted.
+
+    Raises:
+        TypeError: If ``operand`` is not an IR expression.
     """
-    return Count(operand)
+    return Count(_expression(operand, "count"))
 
 
 def count_where(predicate: Expr) -> CountWhere:
@@ -710,8 +714,12 @@ def count_where(predicate: Expr) -> CountWhere:
 
     Args:
         predicate: A boolean expression. Rows where it is null are not counted.
+
+    Raises:
+        TypeError: If ``predicate`` is not an IR expression, such as the bool
+            that Python's ``==`` returns.
     """
-    return CountWhere(predicate)
+    return CountWhere(_expression(predicate, "count_where"))
 
 
 def is_duplicated(*operands: Expr) -> IsDuplicated:
@@ -722,28 +730,135 @@ def is_duplicated(*operands: Expr) -> IsDuplicated:
 
     Raises:
         ValueError: If no operands are given.
+        TypeError: If an operand is not an IR expression.
     """
-    return IsDuplicated(operands)
+    return IsDuplicated(tuple(_expression(o, "is_duplicated") for o in operands))
 
 
 def n_unique(operand: Expr) -> NUnique:
-    """Returns an aggregation counting distinct non-null values."""
-    return NUnique(operand)
+    """Returns an aggregation counting distinct non-null values.
+
+    Raises:
+        TypeError: If ``operand`` is not an IR expression.
+    """
+    return NUnique(_expression(operand, "n_unique"))
 
 
 def minimum(operand: Expr) -> Minimum:
-    """Returns an aggregation of the smallest non-null value."""
-    return Minimum(operand)
+    """Returns an aggregation of the smallest non-null value.
+
+    Raises:
+        TypeError: If ``operand`` is not an IR expression.
+    """
+    return Minimum(_expression(operand, "minimum"))
 
 
 def maximum(operand: Expr) -> Maximum:
-    """Returns an aggregation of the largest non-null value."""
-    return Maximum(operand)
+    """Returns an aggregation of the largest non-null value.
+
+    Raises:
+        TypeError: If ``operand`` is not an IR expression.
+    """
+    return Maximum(_expression(operand, "maximum"))
 
 
 def mean(operand: Expr) -> Mean:
-    """Returns an aggregation of the mean of the non-null values."""
-    return Mean(operand)
+    """Returns an aggregation of the mean of the non-null values.
+
+    Raises:
+        TypeError: If ``operand`` is not an IR expression.
+    """
+    return Mean(_expression(operand, "mean"))
+
+
+def validate(node: object, kind: type[Node] = Node) -> None:
+    """Checks that a tree is made of IR nodes, as its node types declare.
+
+    Nodes built with the builders always are. A tree built from node classes
+    directly, or a rule that returns something else, such as the bool that
+    Python's ``==`` gives for ``col("status") == "paid"``, is not, and would
+    otherwise fail only when a suite runs.
+
+    Args:
+        node: The tree to check.
+        kind: The kind of node the root must be, such as ``Agg`` for a
+            metric or ``Expr`` for a condition.
+
+    Raises:
+        TypeError: If the root, or any operand, is not the kind of node its
+            place requires. The message names the operand and its parent.
+    """
+    if not isinstance(node, kind):
+        raise TypeError(f"{_described(node)} is not {_kind_name(kind)}{_hint(node)}")
+    for name, required, many in _operand_fields(type(node)):
+        value = getattr(node, name)
+        for operand in value if many and isinstance(value, tuple) else (value,):
+            if not isinstance(operand, required):
+                place = f"one of the {name}" if many else f"the {name}"
+                raise TypeError(
+                    f"{place} of {node} is {_described(operand)}, not "
+                    f"{_kind_name(required)}{_hint(operand)}"
+                )
+            validate(operand, required)
+
+
+type _OperandFields = tuple[tuple[str, type[Node], bool], ...]
+_operand_fields_of: dict[type[Node], _OperandFields] = {}
+
+
+def _operand_fields(node_type: type[Node]) -> _OperandFields:
+    """The fields of a node type declared to hold nodes, or tuples of nodes."""
+    if node_type not in _operand_fields_of:
+        _operand_fields_of[node_type] = _declared_operands(node_type)
+    return _operand_fields_of[node_type]
+
+
+def _declared_operands(node_type: type[Node]) -> _OperandFields:
+    try:
+        hints = typing.get_type_hints(node_type)
+    except Exception:  # a node type whose annotations cannot be resolved
+        return ()
+    fields: list[tuple[str, type[Node], bool]] = []
+    for field in dataclasses.fields(node_type):
+        hint = hints.get(field.name)
+        many = typing.get_origin(hint) is tuple
+        target = typing.get_args(hint)[0] if many and typing.get_args(hint) else hint
+        if isinstance(target, type) and issubclass(target, Node):
+            fields.append((field.name, target, many))
+    return tuple(fields)
+
+
+def _expression(value: Expr, builder: str) -> Expr:
+    if isinstance(value, Expr):
+        return value
+    raise TypeError(
+        f"{builder} expects an IR expression, got {_described(value)}{_hint(value)}"
+    )
+
+
+def _described(value: object) -> str:
+    if isinstance(value, bool):
+        return f"the bool {value}"
+    if isinstance(value, Node):
+        return str(value)
+    name = type(value).__name__
+    article = "an" if name[:1].lower() in "aeiou" else "a"
+    return f"{value!r} ({article} {name})"
+
+
+def _kind_name(kind: type[Node]) -> str:
+    if issubclass(kind, Agg):
+        return "an IR aggregation"
+    if issubclass(kind, Lit):
+        return "an IR literal"
+    if issubclass(kind, Expr):
+        return "an IR expression"
+    return "an IR node"
+
+
+def _hint(value: object) -> str:
+    # Python's == and != compare nodes as values and return a bool.
+    return "; compare with .eq(), not ==" if isinstance(value, bool) else ""
 
 
 def walk(node: Node) -> Iterator[Node]:

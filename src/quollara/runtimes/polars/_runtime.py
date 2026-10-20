@@ -123,6 +123,11 @@ def _checked[N: ir.Node](
         except IRTypeError as exc:
             errors[key] = str(exc)
             continue
+        except Exception as exc:
+            # A plan built by hand can hold anything that is not IR; that is
+            # this key's error, not the whole run's (D10).
+            errors[key] = f"could not type-check: {type(exc).__name__}: {exc}"
+            continue
         unsupported = next(
             (n for n in ir.walk(node) if not can_translate(type(n))), None
         )

@@ -168,3 +168,17 @@ def test_failing_rows_limit_zero_captures_nothing(runtime: Runtime) -> None:
 
 def test_no_failing_rows_requested_means_none_captured(runtime: Runtime) -> None:
     assert runtime.compute(LICENCES, Plan(metrics={"rows": ROWS})).failing_rows is None
+
+
+def test_a_plan_entry_that_is_not_ir_is_its_own_error(runtime: Runtime) -> None:
+    # Suites reject these; a plan built by hand can still hold anything.
+    plan = Plan(
+        metrics={"rows": ROWS, "not_ir": False},  # type: ignore[dict-item]
+        failing_rows={"bad_condition": False},  # type: ignore[dict-item]
+    )
+
+    result = runtime.compute(LICENCES, plan)
+
+    assert result.values == {"rows": 3}
+    assert set(result.errors) == {"not_ir", "bad_condition"}
+    assert result.errors["bad_condition"].startswith("could not type-check: TypeError")

@@ -109,3 +109,69 @@ def test_a_description_is_kept_as_written() -> None:
     suite = Suite("licences", dataset=LICENCES, checks=[check])
 
     assert suite.checks[0].description == "  every licence is in a ward "
+
+
+@dataclass(frozen=True)
+class Handmade(Rule):
+    """A custom rule whose metrics and condition the test chooses."""
+
+    rule_type: ClassVar[str] = "handmade"
+    built: Any = None
+    condition: Any = None
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return self.built if self.built is not None else {"rows": ir.row_count()}
+
+    def failing_rows(self) -> ir.Expr | None:
+        return self.condition  # type: ignore[no-any-return]
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome(passed=True)
+
+    def describe(self) -> str:
+        return "handmade"
+
+
+@pytest.mark.parametrize(
+    ("rule", "message"),
+    [
+        (
+            Handmade(built={"paid": ir.CountWhere(ir.col("status") == "paid")}),  # type: ignore[arg-type,comparison-overlap]
+            "checks[0] (handmade): metrics()['paid']: the predicate of "
+            "count_where(False) is the bool False, not an IR expression; "
+            "compare with .eq(), not ==",
+        ),
+        (
+            Handmade(built={"paid": ir.col("status").eq("paid")}),
+            "checks[0] (handmade): metrics()['paid']: col('status').eq('paid') "
+            "is not an IR aggregation",
+        ),
+        (
+            Handmade(condition=ir.col("status") != "paid"),  # type: ignore[comparison-overlap]
+            "checks[0] (handmade): failing_rows(): the bool True is not an IR "
+            "expression; compare with .eq(), not ==",
+        ),
+        (
+            Handmade(built=[ir.row_count()]),
+            "checks[0] (handmade): metrics() returned a list, not a mapping of "
+            "names to IR aggregations",
+        ),
+    ],
+    ids=["bool-inside", "expression-as-metric", "bool-condition", "not-a-mapping"],
+)
+def test_a_rule_that_does_not_return_ir_is_rejected(rule: Rule, message: str) -> None:
+    with pytest.raises(SuiteDefinitionError) as excinfo:
+        Suite("orders", dataset=LICENCES, checks=[rule])
+
+    assert str(excinfo.value) == message
+
+
+def test_a_custom_rule_that_returns_ir_is_accepted() -> None:
+    rule = Handmade(
+        built={"paid": ir.count_where(ir.col("status").eq("paid"))},
+        condition=ir.col("status").ne("paid"),
+    )
+
+    suite = Suite("orders", dataset=LICENCES, checks=[rule])
+
+    assert suite.checks == (rule,)
