@@ -10,6 +10,7 @@ import pyarrow.parquet as pq
 import pytest
 from support.results import a_run
 from support.s3 import LocalS3
+from support.text_report import section
 
 import quollara as qa
 from quollara.core.errors import ExportError
@@ -226,6 +227,5 @@ def test_a_run_records_its_partition_and_the_snapshot(tmp_path: Path) -> None:
     manifest = json.loads((Path(result.exported_to) / "_quollara.json").read_text())
     assert result.snapshot is not None
     assert manifest["snapshot"]["sha256"] == result.snapshot.sha256
-    assert f"failing rows in {result.exported_to}" in qa.report.to_text(
-        result, width=300
-    )
+    summary = section(qa.report.to_text(result, width=300), "Summary")
+    assert summary["Failing rows"] == result.exported_to

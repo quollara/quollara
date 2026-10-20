@@ -7,6 +7,7 @@ from typing import TextIO, assert_never
 
 from rich import box
 from rich.console import Console, Group, RenderableType
+from rich.padding import Padding
 from rich.style import Style
 from rich.table import Table
 from rich.text import Text
@@ -14,7 +15,15 @@ from rich.text import Text
 from quollara.core.result import RunResult, Status
 from quollara.report import _notebook
 from quollara.report._html import fragment
-from quollara.report._view import DetailKind, ReportView, Row, link_target, view
+from quollara.report._view import (
+    DetailKind,
+    Field,
+    ReportView,
+    Row,
+    Section,
+    link_target,
+    view,
+)
 
 _DEFAULT_WIDTH = 100
 
@@ -88,26 +97,40 @@ def to_text(result: RunResult, *, width: int = _DEFAULT_WIDTH) -> str:
 
 
 def _report(page: ReportView) -> Group:
-    parts: list[RenderableType] = _header(page)
+    # Read top to bottom: the headline, labeled facts, the checks, the run.
+    headline = (page.suite, "bold"), ": ", (page.status.upper(), _style(page.status))
+    sections = (*page.sections, page.run)
+    label_width = max(len(field.label) for s in sections for field in s.fields)
+    parts: list[RenderableType] = [Text.assemble(*headline)]
+    for section in page.sections:
+        parts += [Text(), *_section(section, label_width)]
     if page.shared_error is not None:
-        parts.append(Text(page.shared_error, style=_style(Status.ERROR)))
+        parts += [Text(), Text(page.shared_error, style=_style(Status.ERROR))]
     if page.rows:
-        parts += [Text(), _table(page)]
+        parts += [Text(), Text("Checks", style="bold"), _table(page)]
+    parts += [Text(), *_section(page.run, label_width)]
     return Group(*parts)
 
 
-def _header(page: ReportView) -> list[RenderableType]:
-    title = (page.suite, "bold"), ": ", (page.status.upper(), _style(page.status))
-    lines: list[RenderableType] = [Text.assemble(*title), Text(" · ".join(page.facts))]
-    # What was checked, and where its failures went, sit together.
-    if page.snapshot is not None:
-        source = _linked(page.snapshot.source)
-        facts = "".join(f" · {fact}" for fact in page.snapshot.facts)
-        lines.append(Text.assemble("snapshot of ", source, facts))
-    if page.exported_to is not None:
-        lines.append(Text.assemble("failing rows in ", _linked(page.exported_to)))
-    lines.append(Text(" · ".join(page.run), style="dim"))
-    return lines
+def _section(section: Section, label_width: int) -> list[RenderableType]:
+    # Labels share one width across sections, so every value starts in the
+    # same column.
+    fields = Table.grid(padding=(0, 2))
+    fields.add_column(width=label_width, no_wrap=True)
+    fields.add_column(overflow="fold")
+    for field in section.fields:
+        fields.add_row(Text(field.label), _value(field))
+    return [Text(section.title, style="bold"), Padding(fields, (0, 0, 0, 2))]
+
+
+def _value(field: Field) -> Text:
+    match field.kind:
+        case "location":
+            return _linked(field.value)
+        case "text":
+            return Text(field.value)
+        case _:
+            assert_never(field.kind)
 
 
 def _linked(location: str) -> Text:

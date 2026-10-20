@@ -53,11 +53,17 @@ qa.report.show(result)
 
 ```text
 orders: FAILED
-dataset orders · 4 rows · 3 checks: 3 failed · 0.01 s
-snapshot of in-memory dict · taken 2026-10-20T01:44:32+00:00
-run eb1c04b1-4027-447a-8101-1ae8aa752436 · polars · 2026-10-20T01:44:32+00:00 · quollara
-0.1.0
 
+Summary
+  Checks            3 failed (3 checks)
+
+Data
+  Dataset           orders
+  Rows              4
+  Source            in-memory dict
+  Read at           2026-10-20T01:44:32+00:00
+
+Checks
 Status   Check                                             Observed   Expected   Failing
 ────────────────────────────────────────────────────────────────────────────────────────
 FAILED   not_null:order_id                                     0.75          1         1
@@ -70,6 +76,13 @@ FAILED   between:quantity                                      0.75          1  
 FAILED   in_set:status                                         0.75          1         1
          status is one of 'new', 'paid', 'shipped'
          1 of 4 values are not in the set
+
+Run
+  Run ID            eb1c04b1-4027-447a-8101-1ae8aa752436
+  Started at        2026-10-20T01:44:32+00:00
+  Duration          0.01 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
 ## Sources
@@ -177,6 +190,8 @@ data = qa.report.to_json(result)    # a versioned JSON document
 page = qa.report.to_html(result)    # one self-contained HTML page
 ```
 
+- **Read top to bottom:** the suite and its status, then labeled sections:
+  Summary, Data, Checks, and Run.
 - **In a notebook,** a result alone in a cell shows the HTML report.
 - **The HTML page** loads nothing and runs no JavaScript, so you can attach or
   archive it.

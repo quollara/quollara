@@ -1,4 +1,5 @@
 from support.ckan import FakeCkanPortal
+from support.text_report import section
 
 import quollara as qa
 
@@ -28,6 +29,6 @@ def test_a_ckan_table_is_checked_with_its_declared_types(
     assert result.check("between:Ward").failing_count == 1
     assert result.snapshot is not None
     assert result.snapshot.source == f"{ckan_portal.url}/datastore/dump/table-1"
-    assert f"snapshot of {ckan_portal.url}/datastore/dump/table-1 · taken " in (
-        qa.report.to_text(result, width=300)
-    )
+    data = section(qa.report.to_text(result, width=300), "Data")
+    assert data["Source"] == f"{ckan_portal.url}/datastore/dump/table-1"
+    assert "Read at" in data

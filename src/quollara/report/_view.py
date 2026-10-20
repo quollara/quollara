@@ -1,7 +1,8 @@
 """What a report shows, decided once for every format.
 
 Renderers lay out a :class:`ReportView` and decide nothing about content, so
-the console, text, and HTML reports always show the same facts.
+the console, text, and HTML reports always show the same facts, under
+the same labels, in the same order.
 """
 
 from __future__ import annotations
@@ -9,10 +10,11 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal, assert_never
 
-from quollara.core.result import CheckResult, RunResult, SnapshotInfo, Status
+from quollara.core.result import CheckResult, RunResult, Status
 from quollara.report._values import duration, shown, shown_pair
 
 type DetailKind = Literal["error", "message", "note"]
@@ -41,28 +43,51 @@ class Row:
     exported: str
 
 
-@dataclass(frozen=True)
-class SnapshotLine:
-    """What was checked: its source, and the facts about when."""
+type FieldKind = Literal["text", "location"]
+"""How a field's value is shown: as text, or as a place renderers may link."""
 
-    source: str
-    facts: tuple[str, ...]
+
+@dataclass(frozen=True)
+class Field:
+    """One fact, with the label that says what it is."""
+
+    label: str
+    value: str
+    kind: FieldKind = "text"
+
+
+@dataclass(frozen=True)
+class Section:
+    """A titled group of facts, read top to bottom."""
+
+    title: str
+    fields: tuple[Field, ...]
 
 
 @dataclass(frozen=True)
 class ReportView:
-    """Everything a report shows, formatted, in order."""
+    """Everything a report shows, formatted, in order.
+
+    Attributes:
+        suite: The suite's name, shown with ``status`` as the headline.
+        status: The run's status.
+        status_counts: The number of checks with each status.
+        sections: Labeled facts shown under the headline: the summary, then
+            the data checked.
+        shared_error: An error every check has, shown once.
+        rows: The checks, in suite order.
+        shows_exported: Whether the checks show how many rows were exported.
+        run: The run's own facts, shown last.
+    """
 
     suite: str
     status: Status
-    facts: tuple[str, ...]
     status_counts: Mapping[Status, int]
-    snapshot: SnapshotLine | None
-    exported_to: str | None
-    run: tuple[str, ...]
+    sections: tuple[Section, ...]
     shared_error: str | None
     rows: tuple[Row, ...]
     shows_exported: bool
+    run: Section
 
 
 def view(result: RunResult) -> ReportView:
@@ -72,26 +97,12 @@ def view(result: RunResult) -> ReportView:
     return ReportView(
         suite=result.suite,
         status=result.status,
-        facts=(
-            f"dataset {result.dataset}",
-            "row count unknown"
-            if result.row_count is None
-            else _counted(result.row_count, "row"),
-            _checks_summary(result),
-            duration(result.duration, places=2),
-        ),
         status_counts=result.status_counts,
-        snapshot=_snapshot_line(result.snapshot) if result.snapshot else None,
-        exported_to=result.exported_to,
-        run=(
-            f"run {result.run_id}",
-            result.runtime,
-            result.started_at.isoformat(timespec="seconds"),
-            f"quollara {result.quollara_version}",
-        ),
+        sections=(_summary(result), _data(result)),
         shared_error=shared_error,
         rows=tuple(rows),
         shows_exported=result.exported_to is not None,
+        run=_run(result),
     )
 
 
@@ -109,25 +120,52 @@ def link_target(location: str) -> str | None:
     return None
 
 
-def _snapshot_line(snapshot: SnapshotInfo) -> SnapshotLine:
-    facts = []
-    if snapshot.modified_at is not None:
-        facts.append(f"modified {snapshot.modified_at.isoformat(timespec='seconds')}")
-    facts.append(f"taken {snapshot.taken_at.isoformat(timespec='seconds')}")
-    if snapshot.sha256 is not None:
-        facts.append(f"sha256 {snapshot.sha256[:12]}")
-    return SnapshotLine(snapshot.source, tuple(facts))
+def _summary(result: RunResult) -> Section:
+    fields = [Field("Checks", _checks_summary(result))]
+    if result.exported_to is not None:
+        fields.append(Field("Failing rows", result.exported_to, "location"))
+    return Section("Summary", tuple(fields))
+
+
+def _data(result: RunResult) -> Section:
+    rows = "unknown" if result.row_count is None else str(result.row_count)
+    fields = [Field("Dataset", result.dataset), Field("Rows", rows)]
+    if (snapshot := result.snapshot) is not None:
+        fields.append(Field("Source", snapshot.source, "location"))
+        if snapshot.modified_at is not None:
+            fields.append(Field("Modified at", _moment(snapshot.modified_at)))
+        fields.append(Field("Read at", _moment(snapshot.taken_at)))
+        if snapshot.sha256 is not None:
+            fields.append(Field("SHA-256", snapshot.sha256))
+    return Section("Data", tuple(fields))
+
+
+def _run(result: RunResult) -> Section:
+    return Section(
+        "Run",
+        (
+            Field("Run ID", result.run_id),
+            Field("Started at", _moment(result.started_at)),
+            Field("Duration", duration(result.duration, places=2)),
+            Field("Runtime", result.runtime),
+            Field("Quollara version", result.quollara_version),
+        ),
+    )
+
+
+def _moment(moment: datetime) -> str:
+    return moment.isoformat(timespec="seconds")
 
 
 def _checks_summary(result: RunResult) -> str:
     if not result.checks:
-        return "no checks"
+        return "none"
     counts = ", ".join(
         _counted(count, "error") if status is Status.ERROR else f"{count} {status}"
         for status, count in result.status_counts.items()
         if count
     )
-    return f"{_counted(len(result.checks), 'check')}: {counts}"
+    return f"{counts} ({_counted(len(result.checks), 'check')})"
 
 
 def _counted(count: int, noun: str) -> str:

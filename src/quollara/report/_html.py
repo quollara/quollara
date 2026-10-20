@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from html import escape
+from typing import assert_never
 from urllib.parse import urlsplit
 
 from quollara.core.result import RunResult, Status
-from quollara.report._view import Detail, ReportView, Row, link_target, view
+from quollara.report._view import (
+    Detail,
+    Field,
+    ReportView,
+    Row,
+    Section,
+    link_target,
+    view,
+)
 
 # Only these schemes become links: never javascript:, data:, or the like,
 # whatever a source records as its location.
@@ -55,21 +64,19 @@ def fragment(result: RunResult) -> str:
 
 
 def _report(page: ReportView) -> str:
+    # Read top to bottom: the headline, labeled facts, the checks, the run.
     parts = ['<div class="quollara-report">', _header(page), _cards(page)]
-    parts.append(_provenance(page))
+    parts += [_section(section) for section in page.sections]
     if page.shared_error is not None:
         parts.append(f'<p class="qa-banner">{_e(page.shared_error)}</p>')
     if page.rows:
-        parts.append(_table(page))
-    parts.append("</div>")
+        parts.append(f"<section><h2>Checks</h2>\n{_table(page)}</section>")
+    parts += [_section(page.run), "</div>"]
     return "\n".join(parts)
 
 
 def _header(page: ReportView) -> str:
-    return (
-        f"<header><h1>{_e(page.suite)} {_badge(page.status)}</h1>\n"
-        f'<p class="qa-facts">{_e(" · ".join(page.facts))}</p></header>'
-    )
+    return f"<header><h1>{_e(page.suite)} {_badge(page.status)}</h1></header>"
 
 
 def _cards(page: ReportView) -> str:
@@ -81,16 +88,25 @@ def _cards(page: ReportView) -> str:
     return f'<ul class="qa-cards" aria-label="Checks by status">{cards}</ul>'
 
 
-def _provenance(page: ReportView) -> str:
-    items = []
-    if page.snapshot is not None:
-        facts = "".join(f" · {_e(fact)}" for fact in page.snapshot.facts)
-        items.append(("Snapshot", _location(page.snapshot.source) + facts))
-    if page.exported_to is not None:
-        items.append(("Failing rows", _location(page.exported_to)))
-    items.append(("Run", _e(" · ".join(page.run))))
-    body = "".join(f"<dt>{term}</dt><dd>{detail}</dd>" for term, detail in items)
-    return f'<dl class="qa-provenance">{body}</dl>'
+def _section(section: Section) -> str:
+    body = "".join(
+        f"<dt>{_e(field.label)}</dt><dd>{_value(field)}</dd>"
+        for field in section.fields
+    )
+    return (
+        f"<section><h2>{_e(section.title)}</h2>\n"
+        f'<dl class="qa-fields">{body}</dl></section>'
+    )
+
+
+def _value(field: Field) -> str:
+    match field.kind:
+        case "location":
+            return _location(field.value)
+        case "text":
+            return _e(field.value)
+        case _:
+            assert_never(field.kind)
 
 
 def _location(location: str) -> str:
@@ -168,10 +184,9 @@ _REPORT_CSS = """
 .quollara-report .qa-failed { --qa-status: #cf222e; }
 .quollara-report .qa-error { --qa-status: #8250df; }
 .quollara-report h1 {
-  font-size: 1.4em; margin: 0 0 .25em;
+  font-size: 1.4em; margin: 0 0 .75em;
   display: flex; flex-wrap: wrap; align-items: center; gap: .5em;
 }
-.quollara-report .qa-facts { margin: 0 0 1em; }
 .quollara-report .qa-badge {
   display: inline-block; padding: .1em .6em; border-radius: 999px;
   background: var(--qa-status); color: #ffffff;
@@ -189,12 +204,14 @@ _REPORT_CSS = """
 .quollara-report .qa-count {
   font-size: 1.4em; font-weight: 600; font-variant-numeric: tabular-nums;
 }
-.quollara-report .qa-provenance {
-  display: grid; grid-template-columns: max-content 1fr; gap: .25em 1em;
-  margin: 0 0 1em;
+.quollara-report h2 { font-size: 1.05em; margin: 1.25em 0 .4em; }
+.quollara-report .qa-fields {
+  display: grid; grid-template-columns: 10em 1fr; gap: .2em 1em; margin: 0;
 }
-.quollara-report .qa-provenance dt { font-weight: 600; }
-.quollara-report .qa-provenance dd { margin: 0; overflow-wrap: anywhere; }
+.quollara-report .qa-fields dt {
+  color: color-mix(in srgb, currentColor 70%, transparent);
+}
+.quollara-report .qa-fields dd { margin: 0; overflow-wrap: anywhere; }
 .quollara-report a { color: inherit; text-decoration: underline; }
 .quollara-report code, .quollara-report .qa-id {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

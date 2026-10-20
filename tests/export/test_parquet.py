@@ -7,6 +7,7 @@ import pyarrow.parquet as pq
 import pytest
 from support.results import STARTED, a_run
 from support.s3 import LocalS3
+from support.text_report import section
 
 import quollara as qa
 from quollara.core.errors import ExportError
@@ -188,7 +189,8 @@ def test_a_run_records_the_file_and_the_report_names_it(tmp_path: Path) -> None:
 
     assert result.exported_to == str(path)
     assert result.check("not_null:sku").exported_rows == 2
-    assert f"failing rows in {path}" in qa.report.to_text(result, width=300)
+    summary = section(qa.report.to_text(result, width=300), "Summary")
+    assert summary["Failing rows"] == str(path)
 
 
 def test_the_limit_applies_per_check(tmp_path: Path) -> None:

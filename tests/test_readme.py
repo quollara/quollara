@@ -45,8 +45,8 @@ def test_every_runnable_readme_block_runs(
 def normalized(report: str) -> list[str]:
     # Times, run IDs, and durations differ between runs; nothing else does.
     report = re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00", "<time>", report)
-    report = re.sub(r"run [0-9a-f]{8}-[0-9a-f…-]+", "run <id>", report)
-    report = re.sub(r"· [0-9.]+ s$", "· <duration>", report, flags=re.MULTILINE)
+    report = re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "<id>", report)
+    report = re.sub(r"(Duration +)[0-9.]+ s$", r"\1<duration>", report, flags=re.M)
     return [line.rstrip() for line in report.strip("\n").splitlines()]
 
 

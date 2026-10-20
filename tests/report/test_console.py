@@ -1,7 +1,9 @@
 import io
+import re
 from datetime import UTC, datetime
 
 import pytest
+from support.text_report import section
 
 import quollara as qa
 from quollara.core.result import CheckResult, SnapshotInfo, Status
@@ -22,45 +24,127 @@ def lines_of(text: str) -> list[str]:
     return text.splitlines()
 
 
+SNAPSHOT = SnapshotInfo(
+    source="https://example.org/orders.csv",
+    taken_at=STARTED,
+    modified_at=datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC),
+    sha256="3f9a1c2b4d5e" + "7" * 52,
+)
+TITLES = ("Summary", "Data", "Checks", "Run")
+
+
 def row_line(text: str, check_id: str) -> str:
     return next(line for line in lines_of(text) if line.split()[1:2] == [check_id])
 
 
-def test_header_names_the_run() -> None:
+def test_the_report_reads_top_to_bottom() -> None:
+    result = run_result(check(), SKU_FAILED, snapshot=SNAPSHOT, exported_to="memory")
+
+    lines = lines_of(qa.report.to_text(result))
+
+    assert lines[0] == "orders: FAILED"
+    assert [line for line in lines if line in TITLES] == list(TITLES)
+    assert lines[-1].split() == ["Quollara", "version", "0.1.0"]
+
+
+def test_the_summary_counts_checks_and_says_where_failing_rows_are() -> None:
     result = run_result(
         check(),
         SKU_FAILED,
         check("between:quantity", Status.WARNED, observed=0.9997, failing_count=3),
         errored(),
+        exported_to="memory",
     )
 
-    header = lines_of(qa.report.to_text(result))[:3]
+    summary = section(qa.report.to_text(result), "Summary")
 
-    assert header == [
-        "orders: ERROR",
-        "dataset orders · 10000 rows · 4 checks: 1 passed, 1 warned, 1 failed, "
-        "1 error · 0.42 s",
-        f"run {RUN_ID} · polars · 2026-10-19T14:03:07+00:00 · quollara 0.1.0",
-    ]
+    assert summary == {
+        "Checks": "1 passed, 1 warned, 1 failed, 1 error (4 checks)",
+        "Failing rows": "memory",
+    }
 
 
-def test_counts_leave_out_zeros_and_agree_in_number() -> None:
-    text = qa.report.to_text(run_result(check(), row_count=1))
+@pytest.mark.parametrize(
+    ("checks", "shown"),
+    [
+        ((check(),), "1 passed (1 check)"),
+        ((errored("a"), errored("b", "other")), "2 errors (2 checks)"),
+        ((), "none"),
+    ],
+    ids=["one", "two errors", "none"],
+)
+def test_counts_leave_out_zeros_and_agree_in_number(
+    checks: tuple[CheckResult, ...], shown: str
+) -> None:
+    text = qa.report.to_text(run_result(*checks))
 
-    assert "dataset orders · 1 row · 1 check: 1 passed · 0.42 s" in text
+    assert section(text, "Summary")["Checks"] == shown
+
+
+def test_the_data_section_says_what_was_checked_and_when() -> None:
+    text = qa.report.to_text(run_result(check(), snapshot=SNAPSHOT), width=200)
+
+    assert section(text, "Data") == {
+        "Dataset": "orders",
+        "Rows": "10000",
+        "Source": "https://example.org/orders.csv",
+        "Modified at": "2026-10-17T06:11:21+00:00",
+        "Read at": "2026-10-19T14:03:07+00:00",
+        "SHA-256": "3f9a1c2b4d5e" + "7" * 52,
+    }
+
+
+def test_the_data_section_leaves_out_what_the_source_does_not_say() -> None:
+    snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
+
+    text = qa.report.to_text(run_result(check(), snapshot=snapshot))
+
+    assert list(section(text, "Data")) == ["Dataset", "Rows", "Source", "Read at"]
+
+
+def test_without_a_snapshot_the_data_section_names_the_dataset() -> None:
+    text = qa.report.to_text(run_result(errored(), row_count=None))
+
+    assert section(text, "Data") == {"Dataset": "orders", "Rows": "unknown"}
 
 
 def test_numbers_are_not_grouped() -> None:
     text = qa.report.to_text(run_result(check(), row_count=1234567))
 
-    assert "1234567 rows" in text
+    assert section(text, "Data")["Rows"] == "1234567"
+
+
+def test_the_run_section_names_every_fact() -> None:
+    text = qa.report.to_text(run_result(check()))
+
+    assert section(text, "Run") == {
+        "Run ID": RUN_ID,
+        "Started at": "2026-10-19T14:03:07+00:00",
+        "Duration": "0.42 s",
+        "Runtime": "polars",
+        "Quollara version": "0.1.0",
+    }
+
+
+def test_values_start_in_one_column_across_sections() -> None:
+    result = run_result(check(), snapshot=SNAPSHOT, exported_to="memory")
+
+    lines = lines_of(qa.report.to_text(result, width=200))
+
+    labeled = [line for line in lines if line.startswith("  ") and line[2] != " "]
+    values = [re.split(r" {2,}", line.strip(), maxsplit=1)[1] for line in labeled]
+    starts = {
+        len(line) - len(value) for line, value in zip(labeled, values, strict=True)
+    }
+    assert len(labeled) == 13
+    assert len(starts) == 1
 
 
 def test_a_run_without_checks_has_no_table() -> None:
-    text = qa.report.to_text(run_result())
+    lines = lines_of(qa.report.to_text(run_result()))
 
-    assert "no checks" in text
-    assert "Status" not in text
+    assert "Checks" not in lines
+    assert not any(line.startswith("Status") for line in lines)
 
 
 def test_checks_are_listed_in_suite_order_with_status_words() -> None:
@@ -71,9 +155,10 @@ def test_checks_are_listed_in_suite_order_with_status_words() -> None:
         check("between:quantity", Status.WARNED, observed=0.5, failing_count=1),
     )
 
-    text = qa.report.to_text(result)
+    lines = lines_of(qa.report.to_text(result))
 
-    rows = [line.split()[:2] for line in lines_of(text) if line[:1].isupper()]
+    table = lines[lines.index("Checks") : lines.index("Run")]
+    rows = [line.split()[:2] for line in table if line[:1].isupper()]
     assert rows[-4:] == [
         ["ERROR", "in_set:state"],
         ["PASSED", "not_null:order_id"],
@@ -161,7 +246,7 @@ def test_detail_line_shows_what_is_worth_reading(
     assert (detail in text) is shown
 
 
-def test_an_error_every_check_has_is_shown_once_under_the_header() -> None:
+def test_an_error_every_check_has_is_shown_once_above_the_checks() -> None:
     error = "could not read dataset 'orders': no such file"
     result = run_result(
         errored("not_null:order_id", error),
@@ -171,9 +256,9 @@ def test_an_error_every_check_has_is_shown_once_under_the_header() -> None:
 
     text = qa.report.to_text(result)
 
+    lines = lines_of(text)
     assert text.count(error) == 1
-    assert lines_of(text)[3] == error
-    assert "row count unknown" in text
+    assert lines.index("Data") < lines.index(error) < lines.index("Checks")
 
 
 def test_different_errors_are_shown_on_their_rows() -> None:
@@ -186,10 +271,10 @@ def test_different_errors_are_shown_on_their_rows() -> None:
 
     assert text.count("column 'state' not found") == 1
     assert text.count("column 'sku' not found") == 1
-    assert lines_of(text)[3] == ""
+    assert "column 'state' not found" not in lines_of(text)
 
 
-def test_exported_rows_get_a_column_and_a_header_line() -> None:
+def test_exported_rows_get_a_column() -> None:
     result = run_result(
         check("matches:sku", Status.FAILED, failing_count=12, exported_rows=10),
         check("row_count", observed=10000, expected="at least 1", failing_count=None),
@@ -201,14 +286,13 @@ def test_exported_rows_get_a_column_and_a_header_line() -> None:
     assert "Exported" in text
     assert row_line(text, "matches:sku").split()[-2:] == ["12", "10"]
     assert row_line(text, "row_count").split()[-2:] == ["—", "—"]
-    assert lines_of(text)[2] == "failing rows in memory"
 
 
-def test_without_export_there_is_no_export_column() -> None:
+def test_without_export_there_is_no_export_column_or_location() -> None:
     text = qa.report.to_text(run_result(SKU_FAILED))
 
     assert "Exported" not in text
-    assert "failing rows in" not in text
+    assert "Failing rows" not in section(text, "Summary")
 
 
 def test_text_from_results_is_shown_literally() -> None:
@@ -276,67 +360,19 @@ def test_show_honours_force_color(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("no_forced_color")
 def test_show_uses_100_columns_without_a_terminal() -> None:
-    result = run_result(check(), SKU_FAILED, errored())
-    run_line = f"run {RUN_ID} · polars · 2026-10-19T14:03:07+00:00 · quollara 0.1.0"
-    assert 80 < len(run_line) <= 100
+    location = "s3://lake/q/run_date=2026-10-19/run_id=" + RUN_ID
+    result = run_result(check(exported_rows=0), SKU_FAILED, exported_to=location)
+    line = f"  {'Failing rows':<16}  {location}"
+    assert 80 < len(line) <= 100
     wide, narrow = io.StringIO(), io.StringIO()
 
     qa.report.show(result, file=wide)
     qa.report.show(result, file=narrow, width=60)
 
-    assert run_line in lines_of(wide.getvalue())[2]
+    assert line in [shown.rstrip() for shown in lines_of(wide.getvalue())]
     assert max(len(line) for line in lines_of(wide.getvalue())) <= 100
     assert max(len(line) for line in lines_of(narrow.getvalue())) <= 60
-
-
-def test_the_snapshot_line_says_what_was_checked_and_when() -> None:
-    snapshot = SnapshotInfo(
-        source="https://example.org/orders.csv",
-        taken_at=STARTED,
-        modified_at=datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC),
-        sha256="3f9a1c2b4d5e" + "7" * 52,
-    )
-    result = run_result(check(), snapshot=snapshot)
-
-    lines = lines_of(qa.report.to_text(result, width=200))
-
-    assert lines[2] == (
-        "snapshot of https://example.org/orders.csv · "
-        "modified 2026-10-17T06:11:21+00:00 · "
-        "taken 2026-10-19T14:03:07+00:00 · sha256 3f9a1c2b4d5e"
-    )
-    assert lines[3].startswith(f"run {RUN_ID}")
-
-
-def test_the_snapshot_line_leaves_out_what_the_source_does_not_say() -> None:
-    snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
-
-    lines = lines_of(qa.report.to_text(run_result(check(), snapshot=snapshot)))
-
-    assert lines[2] == (
-        "snapshot of in-memory DataFrame · taken 2026-10-19T14:03:07+00:00"
-    )
-
-
-def test_without_a_snapshot_there_is_no_snapshot_line() -> None:
-    text = qa.report.to_text(run_result(errored(), row_count=None))
-
-    assert "snapshot of" not in text
-
-
-def test_the_export_line_follows_the_snapshot_line() -> None:
-    snapshot = SnapshotInfo(source="https://example.org/orders.csv", taken_at=STARTED)
-    result = run_result(
-        check(exported_rows=0),
-        snapshot=snapshot,
-        exported_to="s3://lake/quality/run_date=2026-10-19/run_id=r1",
-    )
-
-    lines = lines_of(qa.report.to_text(result, width=200))
-
-    assert lines[2].startswith("snapshot of https://example.org/orders.csv · ")
-    assert lines[3] == "failing rows in s3://lake/quality/run_date=2026-10-19/run_id=r1"
-    assert lines[4].startswith(f"run {RUN_ID}")
+    assert section(narrow.getvalue(), "Summary")["Failing rows"] == location
 
 
 def link(target: str) -> str:

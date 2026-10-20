@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from support.text_report import section
 
 import quollara as qa
 from quollara.core.result import RunResult, SnapshotInfo, Status
@@ -33,6 +34,22 @@ def rows(root: Element) -> list[Element]:
     return root.one("tbody").all("tr")
 
 
+def titles(root: Element) -> list[str]:
+    return [found.one("h2").text for found in root.all("section")]
+
+
+def fields(root: Element, title: str) -> dict[str, Element]:
+    """Returns a section's values by label, as their ``<dd>`` elements."""
+    found = next(s for s in root.all("section") if s.one("h2").text == title)
+    listing = found.one("dl", "qa-fields")
+    labels = [term.text for term in listing.all("dt")]
+    return dict(zip(labels, listing.all("dd"), strict=True))
+
+
+def texts(root: Element, title: str) -> dict[str, str]:
+    return {label: value.text for label, value in fields(root, title).items()}
+
+
 # The document
 
 
@@ -54,16 +71,13 @@ def test_the_page_is_a_complete_self_contained_document() -> None:
     assert "@import" not in markup
 
 
-def test_the_header_names_the_suite_status_and_facts() -> None:
+def test_the_header_names_the_suite_and_status() -> None:
     result = run_result(check(), SKU_FAILED, errored())
 
     header = page(result).one("header")
 
     assert header.one("h1").text == "orders ERROR"
     assert header.one("h1").one("span", "qa-badge").classes == {"qa-badge", "qa-error"}
-    assert header.one("p", "qa-facts").text == (
-        "dataset orders · 10000 rows · 3 checks: 1 passed, 1 failed, 1 error · 0.42 s"
-    )
 
 
 def test_a_card_counts_each_status_including_zeros() -> None:
@@ -77,24 +91,36 @@ def test_a_card_counts_each_status_including_zeros() -> None:
     ]
 
 
-def test_provenance_lists_the_snapshot_the_export_and_the_run() -> None:
+def test_sections_label_every_fact_and_read_top_to_bottom() -> None:
     result = run_result(
         check(exported_rows=0),
+        SKU_FAILED,
         snapshot=SNAPSHOT,
         exported_to="/data/failures/orders.parquet",
     )
 
-    provenance = page(result).one("dl", "qa-provenance")
+    root = page(result)
 
-    terms = [term.text for term in provenance.all("dt")]
-    details = [detail.text for detail in provenance.all("dd")]
-    assert terms == ["Snapshot", "Failing rows", "Run"]
-    assert details == [
-        "https://example.org/orders.csv · modified 2026-10-17T06:11:21+00:00 · "
-        "taken 2026-10-19T14:03:07+00:00 · sha256 3f9a1c2b4d5e",
-        "/data/failures/orders.parquet",
-        f"run {RUN_ID} · polars · 2026-10-19T14:03:07+00:00 · quollara 0.1.0",
-    ]
+    assert titles(root) == ["Summary", "Data", "Checks", "Run"]
+    assert texts(root, "Summary") == {
+        "Checks": "1 passed, 1 failed (2 checks)",
+        "Failing rows": "/data/failures/orders.parquet",
+    }
+    assert texts(root, "Data") == {
+        "Dataset": "orders",
+        "Rows": "10000",
+        "Source": "https://example.org/orders.csv",
+        "Modified at": "2026-10-17T06:11:21+00:00",
+        "Read at": "2026-10-19T14:03:07+00:00",
+        "SHA-256": "3f9a1c2b4d5e" + "7" * 52,
+    }
+    assert texts(root, "Run") == {
+        "Run ID": RUN_ID,
+        "Started at": "2026-10-19T14:03:07+00:00",
+        "Duration": "0.42 s",
+        "Runtime": "polars",
+        "Quollara version": "0.1.0",
+    }
 
 
 # The checks
@@ -154,7 +180,8 @@ def test_a_run_without_checks_has_no_table() -> None:
     root = page(run_result())
 
     assert root.all("table") == []
-    assert "no checks" in root.one("p", "qa-facts").text
+    assert "Checks" not in titles(root)
+    assert texts(root, "Summary") == {"Checks": "none"}
 
 
 @pytest.mark.parametrize(
@@ -173,7 +200,8 @@ def test_html_and_text_reports_show_the_same_facts(result: RunResult) -> None:
     root = page(result)
     text = qa.report.to_text(result, width=300)
 
-    assert root.one("p", "qa-facts").text in text
+    for title in ("Summary", "Data", "Run"):
+        assert texts(root, title) == section(text, title)
     for checked, row in zip(result.checks, rows(root), strict=True):
         # A check's error or message is shown by both reports, or by neither.
         detail = checked.error or checked.message or ""
@@ -240,7 +268,7 @@ def test_only_http_https_and_file_locations_become_links(
 ) -> None:
     root = page(run_result(check(exported_rows=0), exported_to=location))
 
-    exported = root.one("dl", "qa-provenance").all("dd")[0]
+    exported = fields(root, "Summary")["Failing rows"]
 
     assert exported.text == location
     assert [a.attrs["href"] for a in exported.all("a")] == ([href] if href else [])

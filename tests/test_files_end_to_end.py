@@ -2,6 +2,7 @@ import hashlib
 from pathlib import Path
 
 import pyarrow as pa
+from support.text_report import section
 
 import quollara as qa
 
@@ -33,7 +34,9 @@ def test_a_csv_file_is_checked_as_declared(tmp_path: Path) -> None:
     assert result.snapshot is not None
     assert result.snapshot.source == str(path)
     assert result.snapshot.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert f"snapshot of {path} · modified " in qa.report.to_text(result, width=300)
+    data = section(qa.report.to_text(result, width=300), "Data")
+    assert data["Source"] == str(path)
+    assert "Modified at" in data
 
 
 def test_the_text_none_is_a_value_unless_declared_missing(tmp_path: Path) -> None:

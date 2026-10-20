@@ -1,5 +1,7 @@
 import json
 
+from support.text_report import section
+
 import quollara as qa
 
 
@@ -15,14 +17,18 @@ def test_a_real_run_is_reported_as_text_and_json() -> None:
     )
     result = qa.run(suite, failing_rows=qa.export.Memory())
 
-    lines = qa.report.to_text(result).splitlines()
+    text = qa.report.to_text(result)
+    lines = text.splitlines()
     document = json.loads(qa.report.to_json(result))
 
     assert lines[0] == "orders: FAILED"
-    assert lines[1].startswith("dataset orders · 3 rows · 2 checks: 2 failed · ")
+    assert section(text, "Summary") == {
+        "Checks": "2 failed (2 checks)",
+        "Failing rows": "memory",
+    }
+    assert section(text, "Data")["Rows"] == "3"
     assert "         1 of 3 rows are null" in lines
     assert "         1 of 2 values do not match" in lines
-    assert "failing rows in memory" in lines[:5]
     assert document["schema_version"] == 1
     assert [check["check_id"] for check in document["checks"]] == [
         "not_null:order_id",
@@ -44,5 +50,5 @@ def test_a_real_run_is_reported_as_an_html_page() -> None:
     assert "<title>orders: FAILED · Quollara report</title>" in html
     assert '<div class="qa-id">not_null:order_id</div>' in html
     assert '<div class="qa-id">unique:order_id</div>' in html
-    assert "<dt>Snapshot</dt><dd>in-memory dict · taken " in html
+    assert "<dt>Source</dt><dd>in-memory dict</dd>" in html
     assert "<dt>Failing rows</dt><dd>memory</dd>" in html
