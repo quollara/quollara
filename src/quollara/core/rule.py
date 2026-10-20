@@ -10,20 +10,30 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar, Self
+from decimal import Decimal
+from typing import Any, ClassVar, Self, assert_never
 
 from quollara.core import ir
-from quollara.core.result import Scalar, Severity
+from quollara.core.result import Requirement, Scalar, Severity, Unit
+
+__all__ = ["Outcome", "Requirement", "Rule", "Unit"]
 
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
     """A rule's decision about the data.
 
+    Prefer :meth:`within` for a rule that passes when a value is in a range,
+    so that reports can show the range.
+
     Attributes:
         passed: Whether the data satisfied the rule.
         observed: The value the rule observed, for example a match ratio.
         expected: The value or threshold the rule expected.
+        unit: What kind of quantity ``observed`` and the range's ends are,
+            if any.
+        required: The range ``observed`` had to be in, if the rule decided
+            by one. ``passed`` must agree with it.
         failing_count: The number of failing values or rows, if applicable.
         message: Additional detail about the decision.
     """
@@ -31,8 +41,32 @@ class Outcome:
     passed: bool
     observed: Scalar = None
     expected: Scalar = None
+    unit: Unit | None = None
+    required: Requirement | None = None
     failing_count: int | None = None
     message: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validates that the outcome says what it means.
+
+        Raises:
+            ValueError: If ``passed`` contradicts ``required``, or a value
+                does not fit ``unit``: a share must be a number from 0 to 1,
+                and a count a non-negative integer.
+            TypeError: If ``observed`` cannot be compared with the range.
+        """
+        required = self.required
+        if self.unit is not None:
+            ends = (required.minimum, required.maximum) if required else ()
+            for value in (self.observed, *ends):
+                if value is not None and not _fits(value, self.unit):
+                    raise ValueError(f"{value!r} is not a {self.unit.value}")
+        if required is not None and self.passed != required.admits(self.observed):
+            place = "outside" if self.passed else "inside"
+            raise ValueError(
+                f"passed is {self.passed}, but the observed value "
+                f"{self.observed!r} is {place} the required range"
+            )
 
     @classmethod
     def passed_if(
@@ -41,22 +75,74 @@ class Outcome:
         *,
         observed: Scalar = None,
         expected: Scalar = None,
+        unit: Unit | None = None,
         failing_count: int | None = None,
         message: str | None = None,
     ) -> Outcome:
         """Returns an outcome that passed if ``condition`` is true.
 
+        For a decision that is a range, use :meth:`within`.
+
         Args:
             condition: Whether the data satisfied the rule.
             observed: The value the rule observed.
             expected: The value or threshold the rule expected.
+            unit: What kind of quantity ``observed`` is.
             failing_count: The number of failing values or rows.
             message: Additional detail about the decision.
+
+        Raises:
+            ValueError: If ``observed`` does not fit ``unit``.
         """
         return cls(
             passed=condition,
             observed=observed,
             expected=expected,
+            unit=unit,
+            failing_count=failing_count,
+            message=message,
+        )
+
+    @classmethod
+    def within(
+        cls,
+        observed: Scalar,
+        *,
+        minimum: Scalar = None,
+        maximum: Scalar = None,
+        unit: Unit | None = None,
+        failing_count: int | None = None,
+        message: str | None = None,
+    ) -> Outcome:
+        """Returns an outcome that passed if ``observed`` is in a range.
+
+        Both ends are inclusive. Reports show the range beside the observed
+        value, so they never show a status the range contradicts.
+
+        Example::
+
+            Outcome.within(share, minimum=self.mostly, unit=Unit.SHARE)
+            Outcome.within(rows, minimum=1, maximum=1000, unit=Unit.COUNT)
+
+        Args:
+            observed: The value the rule observed. None never passes.
+            minimum: The least passing value, or None for no lower end.
+            maximum: The greatest passing value, or None for no upper end.
+            unit: What kind of quantity ``observed`` and the ends are.
+            failing_count: The number of failing values or rows.
+            message: Additional detail about the decision.
+
+        Raises:
+            ValueError: If both ends are None, an end is NaN, the minimum is
+                greater than the maximum, or a value does not fit ``unit``.
+            TypeError: If ``observed`` cannot be compared with an end.
+        """
+        required = Requirement(minimum, maximum)
+        return cls(
+            passed=required.admits(observed),
+            observed=observed,
+            unit=unit,
+            required=required,
             failing_count=failing_count,
             message=message,
         )
@@ -171,3 +257,15 @@ class Rule(ABC):
             return self.name
         columns = self.referenced_columns
         return f"{self.rule_type}:{','.join(columns)}" if columns else self.rule_type
+
+
+def _fits(value: Scalar, unit: Unit) -> bool:
+    if isinstance(value, bool):
+        return False
+    match unit:
+        case Unit.SHARE:
+            return isinstance(value, int | float | Decimal) and 0 <= value <= 1
+        case Unit.COUNT:
+            return isinstance(value, int) and value >= 0
+        case _:
+            assert_never(unit)

@@ -10,10 +10,12 @@ import pytest
 from quollara.core.errors import ChecksFailedError
 from quollara.core.result import (
     CheckResult,
+    Requirement,
     RunResult,
     Severity,
     SnapshotInfo,
     Status,
+    Unit,
 )
 
 STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
@@ -181,6 +183,8 @@ def test_to_dict_is_the_versioned_json_document() -> None:
                 "observed_type": None,
                 "expected": None,
                 "expected_type": None,
+                "unit": None,
+                "required": None,
                 "failing_count": None,
                 "message": None,
                 "error": None,
@@ -365,3 +369,99 @@ def test_invalid_snapshot_records_are_rejected(
 
     with pytest.raises(ValueError, match=message):
         SnapshotInfo(**fields)
+
+
+# Requirements
+
+
+@pytest.mark.parametrize(
+    ("requirement", "admitted", "refused"),
+    [
+        (Requirement(minimum=0.98), [0.98, 0.99, 1.0], [0.9799, math.nan, None]),
+        (Requirement(maximum=5), [0, 5], [6, None]),
+        (Requirement(1, 25), [1, 13, 25], [0, 26]),
+        (Requirement(3, 3), [3], [2, 4]),
+        (
+            Requirement(minimum=date(2026, 10, 13)),
+            [date(2026, 10, 13), date(2026, 10, 20)],
+            [date(2026, 10, 12)],
+        ),
+    ],
+    ids=["minimum", "maximum", "both ends", "equal ends", "dates"],
+)
+def test_a_requirement_admits_the_values_in_its_inclusive_range(
+    requirement: Requirement, admitted: list[Any], refused: list[Any]
+) -> None:
+    assert [requirement.admits(value) for value in admitted] == [True] * len(admitted)
+    assert [requirement.admits(value) for value in refused] == [False] * len(refused)
+
+
+@pytest.mark.parametrize(
+    ("minimum", "maximum", "message"),
+    [
+        (None, None, "needs a minimum, a maximum, or both"),
+        (math.nan, None, "must not be NaN"),
+        (None, Decimal("NaN"), "must not be NaN"),
+        (26, 1, "minimum 26 is greater than its maximum 1"),
+    ],
+    ids=["no ends", "NaN minimum", "NaN maximum", "reversed"],
+)
+def test_invalid_requirements_are_rejected(
+    minimum: Any, maximum: Any, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        Requirement(minimum, maximum)
+
+
+def test_ends_and_values_that_cannot_be_compared_raise_type_error() -> None:
+    with pytest.raises(TypeError):
+        Requirement(date(2026, 10, 13), 25)
+    with pytest.raises(TypeError):
+        Requirement(minimum=1).admits("text")
+
+
+def test_the_unit_and_range_are_recorded_with_the_type_of_each_end() -> None:
+    result = run_result(
+        CheckResult(
+            check_id="updated_since:a",
+            rule_type="updated_since",
+            description="a has a value on or after 2026-10-13",
+            columns=("a",),
+            severity=Severity.ERROR,
+            status=Status.PASSED,
+            observed=0.99,
+            unit=Unit.SHARE,
+            required=Requirement(Decimal("0.98"), 1.0),
+        ),
+        CheckResult(
+            check_id="updated_since:b",
+            rule_type="updated_since",
+            description="b has a value on or after 2026-10-13",
+            columns=("b",),
+            severity=Severity.ERROR,
+            status=Status.PASSED,
+            observed=date(2026, 10, 20),
+            required=Requirement(minimum=date(2026, 10, 13)),
+        ),
+    )
+
+    share, latest = json.loads(json.dumps(result.to_dict(), allow_nan=False))["checks"]
+
+    assert (share["unit"], share["required"]) == (
+        "share",
+        {
+            "minimum": "0.98",
+            "minimum_type": "decimal",
+            "maximum": 1.0,
+            "maximum_type": "float",
+        },
+    )
+    assert (latest["unit"], latest["required"]) == (
+        None,
+        {
+            "minimum": "2026-10-13",
+            "minimum_type": "date",
+            "maximum": None,
+            "maximum_type": None,
+        },
+    )

@@ -13,7 +13,7 @@ from quollara import __version__ as version
 from quollara.core import ir
 from quollara.core.dataset import Dataset, Snapshot
 from quollara.core.errors import ExecutionError, SourceError
-from quollara.core.rule import Outcome, Rule
+from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import ComputeResult, Plan, Runtime
 from quollara.rules import NotNull
 from quollara.runtimes.polars import PolarsRuntime
@@ -54,6 +54,26 @@ class NotAnOutcome(Exploding):
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         return True  # type: ignore[return-value]
+
+
+@dataclass(frozen=True)
+class Contradicting(Exploding):
+    """A rule whose evaluate() claims a pass that its own range refutes."""
+
+    rule_type: ClassVar[str] = "contradicting"
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome(passed=True, observed=0.5, required=Requirement(minimum=0.85))
+
+
+@dataclass(frozen=True)
+class AtLeastTwoRows(Exploding):
+    """A rule that decides by a range."""
+
+    rule_type: ClassVar[str] = "at_least_two_rows"
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome.within(values["rows"], minimum=2, unit=Unit.COUNT)
 
 
 class FailingDataset:
@@ -171,7 +191,13 @@ def test_missing_column_is_an_error_for_that_check_only() -> None:
     [
         (Exploding(), "evaluate raised KeyError: 'missing'"),
         (NotAnOutcome(), "evaluate returned bool, not an Outcome"),
+        (
+            Contradicting(),
+            "evaluate raised ValueError: passed is True, but the observed value "
+            "0.5 is outside the required range",
+        ),
     ],
+    ids=["raises", "wrong type", "contradicts its range"],
 )
 def test_misbehaving_rule_is_an_error_for_that_check_only(
     rule: Rule, error: str
@@ -180,6 +206,14 @@ def test_misbehaving_rule_is_an_error_for_that_check_only(
 
     assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
     assert result.check(rule).error == error
+
+
+def test_the_range_and_unit_reach_the_result() -> None:
+    check = run_checks(AtLeastTwoRows()).check("at_least_two_rows")
+
+    assert check.status is Status.PASSED
+    assert check.unit is Unit.COUNT
+    assert check.required == Requirement(minimum=2)
 
 
 def test_unreadable_dataset_makes_every_check_an_error() -> None:

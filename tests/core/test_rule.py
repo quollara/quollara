@@ -1,4 +1,5 @@
 import dataclasses
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
@@ -7,7 +8,7 @@ import pytest
 
 from quollara.core import ir
 from quollara.core.result import Severity
-from quollara.core.rule import Outcome, Rule
+from quollara.core.rule import Outcome, Requirement, Rule, Unit
 
 
 @dataclass(frozen=True)
@@ -182,3 +183,75 @@ def test_intermediate_base_may_leave_rule_type_to_subclasses() -> None:
 
 def test_rules_have_no_row_level_condition_by_default() -> None:
     assert NotEmpty().failing_rows() is None
+
+
+# Deciding by a range
+
+
+@pytest.mark.parametrize(
+    ("observed", "passed"),
+    [(0.98, True), (1.0, True), (0.9799, False), (None, False)],
+)
+def test_within_passes_from_the_minimum_up(
+    observed: float | None, passed: bool
+) -> None:
+    outcome = Outcome.within(observed, minimum=0.98, unit=Unit.SHARE, failing_count=2)
+
+    assert outcome == Outcome(
+        passed=passed,
+        observed=observed,
+        unit=Unit.SHARE,
+        required=Requirement(minimum=0.98),
+        failing_count=2,
+    )
+
+
+@pytest.mark.parametrize(
+    ("observed", "passed"), [(9, False), (10, True), (20, True), (21, False)]
+)
+def test_within_includes_both_ends(observed: int, passed: bool) -> None:
+    outcome = Outcome.within(observed, minimum=10, maximum=20, unit=Unit.COUNT)
+
+    assert outcome.passed is passed
+
+
+def test_within_needs_an_end() -> None:
+    with pytest.raises(ValueError, match="needs a minimum, a maximum, or both"):
+        Outcome.within(5)
+
+
+def test_within_raises_for_a_value_it_cannot_compare() -> None:
+    with pytest.raises(TypeError):
+        Outcome.within("five", minimum=1)
+
+
+@pytest.mark.parametrize(
+    ("unit", "value"),
+    [
+        (Unit.SHARE, 1.5),
+        (Unit.SHARE, -0.1),
+        (Unit.SHARE, math.nan),
+        (Unit.SHARE, "0.5"),
+        (Unit.SHARE, True),
+        (Unit.COUNT, -1),
+        (Unit.COUNT, 2.0),
+        (Unit.COUNT, True),
+    ],
+    ids=repr,
+)
+def test_values_must_fit_their_unit(unit: Unit, value: object) -> None:
+    with pytest.raises(ValueError, match=f"is not a {unit.value}"):
+        Outcome.passed_if(True, observed=value, unit=unit)  # type: ignore[arg-type]
+
+
+def test_the_ends_of_a_range_must_fit_the_unit_too() -> None:
+    with pytest.raises(ValueError, match=r"1\.5 is not a share"):
+        Outcome.within(0.5, maximum=1.5, unit=Unit.SHARE)
+
+
+def test_an_outcome_cannot_contradict_its_range() -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"passed is True, but the observed value 0\.5 is outside the required",
+    ):
+        Outcome(passed=True, observed=0.5, required=Requirement(minimum=0.85))

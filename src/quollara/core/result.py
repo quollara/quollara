@@ -91,6 +91,83 @@ class Status(StrEnum):
         return max(statuses, key=order.index, default=cls.PASSED)
 
 
+class Unit(StrEnum):
+    """What kind of quantity a check observed, so reports can show it."""
+
+    SHARE = "share"
+    """A fraction of values or rows, from 0 to 1; reports show a percentage."""
+
+    COUNT = "count"
+    """A number of values or rows."""
+
+
+@dataclass(frozen=True, slots=True)
+class Requirement:
+    """The range a check's observed value had to be in to pass.
+
+    Both ends are inclusive, and either may be open. Equal ends require
+    exactly that value.
+
+    Attributes:
+        minimum: The least passing value, or None for no lower end.
+        maximum: The greatest passing value, or None for no upper end.
+    """
+
+    minimum: Scalar = None
+    maximum: Scalar = None
+
+    def __post_init__(self) -> None:
+        """Validates the ends.
+
+        Raises:
+            ValueError: If both ends are None, an end is NaN, or the minimum
+                is greater than the maximum.
+            TypeError: If the ends cannot be compared with each other.
+        """
+        if self.minimum is None and self.maximum is None:
+            raise ValueError("a requirement needs a minimum, a maximum, or both")
+        if _is_nan(self.minimum) or _is_nan(self.maximum):
+            raise ValueError("a requirement's ends must not be NaN")
+        low: Any = self.minimum
+        if low is not None and self.maximum is not None and low > self.maximum:
+            raise ValueError(
+                f"a requirement's minimum {self.minimum!r} is greater than its "
+                f"maximum {self.maximum!r}"
+            )
+
+    def admits(self, value: Scalar) -> bool:
+        """Reports whether ``value`` is in the range. None never is.
+
+        Args:
+            value: The value to test.
+
+        Returns:
+            True if the value is at least the minimum and at most the maximum.
+
+        Raises:
+            TypeError: If the value cannot be compared with an end.
+        """
+        if value is None:
+            return False
+        candidate: Any = value
+        above = self.minimum is None or candidate >= self.minimum
+        below = self.maximum is None or candidate <= self.maximum
+        return bool(above and below)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the requirement as a JSON-compatible dictionary.
+
+        Each end is encoded as ``CheckResult.to_dict()`` encodes values, next
+        to the name of its type.
+        """
+        return {
+            "minimum": _json(self.minimum),
+            "minimum_type": _type_of(self.minimum),
+            "maximum": _json(self.maximum),
+            "maximum_type": _type_of(self.maximum),
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class CheckResult:
     """The result of one check.
@@ -105,6 +182,9 @@ class CheckResult:
         status: The outcome of the check.
         observed: The value the check observed, if any.
         expected: The value or threshold the check expected, if any.
+        unit: What kind of quantity ``observed`` is, if the rule says.
+        required: The range ``observed`` had to be in to pass, if the rule
+            decided by one.
         failing_count: The number of failing values or rows, if applicable.
         message: Additional detail about the outcome.
         error: Why the check could not run. Set if and only if ``status`` is
@@ -121,6 +201,8 @@ class CheckResult:
     status: Status
     observed: Scalar = None
     expected: Scalar = None
+    unit: Unit | None = None
+    required: Requirement | None = None
     failing_count: int | None = None
     message: str | None = None
     error: str | None = None
@@ -145,6 +227,10 @@ class CheckResult:
         ``"time"``, ``"duration"``, and the ``"NaN"`` and infinities of a
         ``"float"``. The other types are ``"boolean"``, ``"integer"``, and
         ``"string"``.
+
+        ``unit`` is ``"share"``, ``"count"``, or None. ``required`` is the
+        range ``observed`` had to be in, as :meth:`Requirement.to_dict`, or
+        None for a check that did not decide by a range.
         """
         return {
             "check_id": self.check_id,
@@ -157,6 +243,8 @@ class CheckResult:
             "observed_type": _type_of(self.observed),
             "expected": _json(self.expected),
             "expected_type": _type_of(self.expected),
+            "unit": self.unit.value if self.unit is not None else None,
+            "required": self.required.to_dict() if self.required else None,
             "failing_count": self.failing_count,
             "message": self.message,
             "error": self.error,
@@ -353,6 +441,16 @@ class RunResult:
             "exported_to": self.exported_to,
             "checks": [check.to_dict() for check in self.checks],
         }
+
+
+def _is_nan(value: Scalar) -> bool:
+    match value:
+        case float():
+            return math.isnan(value)
+        case Decimal():
+            return value.is_nan()
+        case _:
+            return False
 
 
 def _require_aware(label: str, moment: datetime) -> None:
