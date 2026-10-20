@@ -5,10 +5,13 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import pyarrow as pa
+import pytest
 
 import quollara as qa
 from quollara.core import ir
 from quollara.core.dataset import Dataset, Snapshot
+from quollara.core.errors import ExportError
+from quollara.core.export import FailingRows
 from quollara.core.rule import Outcome, Rule
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.runtimes.polars import PolarsRuntime
@@ -198,3 +201,50 @@ def test_to_dict_records_where_rows_went_and_how_many() -> None:
 
     assert data["exported_to"] == "memory"
     assert data["checks"][0]["exported_rows"] == 1
+
+
+class Unwritable(qa.export.Destination):
+    """A destination whose writes fail, as a full disk would."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    @property
+    def location(self) -> str:
+        return "/full/disk/failures.parquet"
+
+    def _store(self, result: qa.RunResult, failing: FailingRows) -> None:
+        raise self.error
+
+    def _load(self) -> FailingRows:
+        raise AssertionError("nothing was ever stored")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ExportError("disk full"), RuntimeError("disk full")],
+    ids=["export error", "unexpected exception"],
+)
+def test_a_failed_write_makes_exporting_checks_errors(error: Exception) -> None:
+    suite = qa.Suite(
+        "s",
+        dataset=LICENCES,
+        checks=[qa.rules.NotNull("Ward"), qa.rules.RowCount(min=1)],
+    )
+
+    result = qa.run(suite, failing_rows=Unwritable(error))
+
+    not_null = result.check("not_null:Ward")
+    assert not_null.status is qa.Status.ERROR
+    assert not_null.error == (
+        "could not write failing rows to /full/disk/failures.parquet: disk full"
+    )
+    # What the check computed is kept, so the report still shows it.
+    assert not_null.failing_count == 1
+    assert not_null.message is not None
+    assert not_null.exported_rows is None
+    assert result.check("row_count").status is qa.Status.PASSED
+    assert result.exported_to is None
+    with pytest.raises(qa.ChecksFailedError):
+        result.raise_for_failures()

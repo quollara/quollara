@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from quollara.core.export import FailingRows
+from quollara.core.result import RunResult
 from quollara.export.destination import Destination
 
 
@@ -34,11 +35,11 @@ class Memory(Destination):
         self._failing = FailingRows.none()
 
     @property
-    def name(self) -> str:
-        """Destination name, recorded as ``RunResult.exported_to``."""
+    def location(self) -> str:
+        """``"memory"``, recorded as ``RunResult.exported_to``."""
         return "memory"
 
-    def _store(self, failing: FailingRows) -> None:
+    def _store(self, result: RunResult, failing: FailingRows) -> None:
         self._failing = failing
 
     def _load(self) -> FailingRows:

@@ -14,7 +14,7 @@ from typing import Any, Protocol
 import pyarrow as pa
 
 from quollara.core import arrow
-from quollara.core.result import HasCheckId
+from quollara.core.result import HasCheckId, RunResult
 
 
 @dataclass(frozen=True, eq=False)
@@ -92,8 +92,12 @@ class FailingRowDestination(Protocol):
     """Where a run sends the rows that failed its checks."""
 
     @property
-    def name(self) -> str:
-        """Destination name, recorded as ``RunResult.exported_to``."""
+    def location(self) -> str:
+        """Where the most recent run's rows are kept.
+
+        Recorded as ``RunResult.exported_to`` once a run's rows are kept: for
+        example ``"memory"``, a file's path, or a dataset partition's URI.
+        """
         ...
 
     @property
@@ -101,11 +105,16 @@ class FailingRowDestination(Protocol):
         """The most rows to keep per check, in read order; None keeps all."""
         ...
 
-    def receive(self, run_id: str, failing: FailingRows) -> None:
-        """Takes a run's failing rows, keyed by check ID.
+    def receive(self, result: RunResult, failing: FailingRows) -> None:
+        """Keeps a run's failing rows, keyed by check ID.
 
         Args:
-            run_id: The run that captured the rows.
+            result: The run's result, for provenance: its ID, suite, dataset,
+                start, and snapshot. Its ``exported_to`` is not set yet.
             failing: The rows, with indices keyed by check ID in suite order.
+
+        Raises:
+            ExportError: If the rows cannot be kept. The message describes
+                the problem; the runner adds the location.
         """
         ...

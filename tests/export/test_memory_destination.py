@@ -1,5 +1,6 @@
 import pyarrow as pa
 import pytest
+from support.results import a_run
 
 from quollara.core.export import FailingRows
 from quollara.export import Memory
@@ -13,7 +14,7 @@ FAILING = FailingRows(
 @pytest.fixture
 def memory() -> Memory:
     destination = Memory(limit=10)
-    destination.receive("run-1", FAILING)
+    destination.receive(a_run("run-1"), FAILING)
     return destination
 
 
@@ -25,7 +26,7 @@ def test_reads_back_what_the_run_exported(memory: Memory) -> None:
 
 
 def test_receiving_again_replaces_the_rows(memory: Memory) -> None:
-    memory.receive("run-2", FailingRows.none())
+    memory.receive(a_run("run-2"), FailingRows.none())
 
     assert memory.run_id == "run-2"
     assert memory.check_ids == ()
@@ -43,8 +44,8 @@ def test_reading_before_any_run_raises_lookup_error() -> None:
     assert memory.run_id is None
 
 
-def test_name_and_limit() -> None:
-    assert Memory().name == "memory"
+def test_location_and_limit() -> None:
+    assert Memory().location == "memory"
     assert Memory().limit is None
     assert Memory(limit=5).limit == 5
 

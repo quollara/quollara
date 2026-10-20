@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime
 from typing import assert_never
 
@@ -106,7 +106,9 @@ def run(
         failing_rows: Where to export the rows that fail each check's
             row-level condition, captured from the same snapshot. Every check
             with a condition exports, whatever its status. Results only
-            record how many rows were exported and where.
+            record how many rows were exported, and where. If the rows
+            cannot be written, every check that exported is ``ERROR`` with
+            the reason, keeping what it computed.
 
     Returns:
         The result of every check, in suite order. If no snapshot can be
@@ -145,10 +147,7 @@ def run(
             for index, check in enumerate(suite.checks)
         )
 
-    if failing_rows is not None:
-        failing_rows.receive(run_id, _by_check_id(suite, computed))
-
-    return RunResult(
+    result = RunResult(
         run_id=run_id,
         suite=suite.name,
         dataset=suite.dataset.name,
@@ -158,9 +157,32 @@ def run(
         finished_at=_utc_now(),
         row_count=computed.row_count if computed is not None else None,
         checks=checks,
-        exported_to=failing_rows.name if failing_rows is not None else None,
         snapshot=snapshot.info if snapshot is not None else None,
     )
+    if failing_rows is None:
+        return result
+    return _export(failing_rows, result, _by_check_id(suite, computed))
+
+
+def _export(
+    destination: FailingRowDestination, result: RunResult, failing: FailingRows
+) -> RunResult:
+    # The user asked for these rows, so a failed write must show in the
+    # result rather than escape run() or pass silently.
+    try:
+        destination.receive(result, failing)
+    except Exception as exc:
+        reason = f"could not write failing rows to {destination.location}: {exc}"
+        checks = tuple(_unexported(check, reason) for check in result.checks)
+        return replace(result, checks=checks)
+    return replace(result, exported_to=destination.location)
+
+
+def _unexported(check: CheckResult, reason: str) -> CheckResult:
+    if check.exported_rows is None:
+        return check
+    error = reason if check.error is None else f"{check.error}; {reason}"
+    return replace(check, status=Status.ERROR, error=error, exported_rows=None)
 
 
 def _snapshot(dataset: Dataset) -> Snapshot:

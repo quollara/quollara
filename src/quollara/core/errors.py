@@ -20,6 +20,13 @@ class SourceError(QuollaraError):
     """A dataset could not be read."""
 
 
+class ExportError(QuollaraError):
+    """Failing rows could not be kept by their destination.
+
+    Destinations describe the problem; the runner adds the location.
+    """
+
+
 class ExecutionError(QuollaraError):
     """A runtime failed as a whole, rather than for individual metrics."""
 
