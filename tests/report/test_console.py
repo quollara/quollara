@@ -386,6 +386,45 @@ def test_no_skipped_note_without_skipped_rows_or_for_an_error(
     assert "skipped" not in text
 
 
+def test_a_check_with_where_says_how_many_rows_it_applied_to() -> None:
+    scoped = check(
+        "not_null:amount",
+        Status.FAILED,
+        observed=0.75,
+        failing_count=1,
+        message="1 of 4 rows are missing amount",
+        skipped=0,
+        applies_to=4,
+    )
+
+    lines = qa.report.to_text(run_result(scoped, row_count=8)).splitlines()
+
+    detail = lines.index("         1 of 4 rows are missing amount")
+    assert lines[detail + 1] == "         applies to 4 of 8 rows"
+
+
+def test_the_applies_note_follows_the_skipped_note_and_counts_one_row() -> None:
+    scoped = check(
+        "between:amount", skipped=1, missing_columns=("amount",), applies_to=1
+    )
+
+    lines = qa.report.to_text(run_result(scoped, row_count=1)).splitlines()
+
+    skipped = lines.index("         1 row skipped: amount is missing")
+    assert lines[skipped + 1] == "         applies to 1 of 1 row"
+
+
+@pytest.mark.parametrize(
+    "result",
+    [check(), dataclasses.replace(errored(), applies_to=3)],
+    ids=["no where", "error"],
+)
+def test_no_applies_note_without_where_or_for_an_error(result: CheckResult) -> None:
+    text = qa.report.to_text(run_result(result, check("other")))
+
+    assert "applies to" not in text
+
+
 def test_without_export_there_is_no_export_column_or_location() -> None:
     text = qa.report.to_text(run_result(SKU_FAILED))
 

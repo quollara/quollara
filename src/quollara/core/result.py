@@ -192,6 +192,8 @@ class CheckResult:
             missing; they neither passed nor failed. None for an ``ERROR``,
             or a check that does not judge rows one by one.
         missing_columns: The columns that were missing in the skipped rows.
+        applies_to: How many rows the check's ``where=`` condition selected;
+            None for a check without one, or an ``ERROR``.
         message: Additional detail about the outcome.
         error: Why the check could not run. Set if and only if ``status`` is
             ``ERROR``.
@@ -212,6 +214,7 @@ class CheckResult:
     failing_count: int | None = None
     skipped: int | None = None
     missing_columns: tuple[str, ...] = ()
+    applies_to: int | None = None
     message: str | None = None
     error: str | None = None
     exported_rows: int | None = None
@@ -242,6 +245,8 @@ class CheckResult:
         None for a check that did not decide by a range. ``skipped`` is the
         number of rows skipped for a missing value, or None, and
         ``missing_columns`` the columns that were missing in them.
+        ``applies_to`` is the number of rows a ``where=`` condition selected,
+        or None.
         """
         return {
             "check_id": self.check_id,
@@ -258,6 +263,7 @@ class CheckResult:
             "failing_count": self.failing_count,
             "skipped": self.skipped,
             "missing_columns": list(self.missing_columns),
+            "applies_to": self.applies_to,
             "message": self.message,
             "error": self.error,
             "exported_rows": self.exported_rows,

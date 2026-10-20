@@ -226,12 +226,18 @@ class Rule(ABC):
         description: The check in the suite author's words, such as
             ``"sku is a catalog code"``. Reports show it as written instead
             of ``describe()``, which results keep as the check's definition.
+        where: A condition that limits the check to some rows, such as
+            ``ir.col("status").eq("paid")``. The check runs as if the dataset
+            held only the rows where the condition is true; a row it cannot
+            decide, because a value it needs is missing, is left out, as with
+            any filter. The check's ID does not change.
     """
 
     rule_type: ClassVar[str]
     name: str | None = None
     severity: Severity = Severity.ERROR
     description: str | None = None
+    where: ir.Expr | None = None
 
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         """Refuses to create a rule whose class does not declare ``rule_type``.

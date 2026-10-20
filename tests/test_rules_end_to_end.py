@@ -136,7 +136,7 @@ def test_row_count() -> None:
     )
 
     assert result.check("row_count").status is qa.Status.PASSED
-    assert result.check("small").message == "the dataset has 5 rows"
+    assert result.check("small").message == "found 5 rows"
     assert failures.check_ids == ()
 
 

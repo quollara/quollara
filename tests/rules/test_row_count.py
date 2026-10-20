@@ -49,7 +49,7 @@ def test_outcome_reports_the_count_and_the_bounds(
         observed=1,
         unit=Unit.COUNT,
         required=required,
-        message="the dataset has 1 row",
+        message="found 1 row",
     )
 
 

@@ -187,6 +187,7 @@ def test_to_dict_is_the_versioned_json_document() -> None:
                 "failing_count": None,
                 "skipped": None,
                 "missing_columns": [],
+                "applies_to": None,
                 "message": None,
                 "error": None,
                 "exported_rows": None,

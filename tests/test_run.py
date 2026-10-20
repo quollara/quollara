@@ -254,7 +254,7 @@ def test_a_vacuous_pass_has_no_range() -> None:
 
     assert check.status is Status.PASSED
     assert (check.observed, check.required) == (None, None)
-    assert check.message == "the dataset has no rows"
+    assert check.message == "no rows to check"
 
 
 def test_the_range_and_unit_reach_the_result() -> None:

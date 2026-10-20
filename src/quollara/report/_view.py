@@ -87,7 +87,10 @@ class ReportView:
 def view(result: RunResult) -> ReportView:
     """Returns what every report shows for a run."""
     shared_error = _shared_error(result)
-    rows = (_row(check, row_errors=shared_error is None) for check in result.checks)
+    rows = (
+        _row(check, row_errors=shared_error is None, read=result.row_count)
+        for check in result.checks
+    )
     return ReportView(
         suite=result.suite,
         status=result.status,
@@ -171,11 +174,12 @@ def _shared_error(result: RunResult) -> str | None:
     return errors.pop() if len(errors) == 1 else None
 
 
-def _row(check: CheckResult, *, row_errors: bool) -> Row:
+def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:
     observed, required = shown_measure(check.observed, check.unit, check.required)
     details = (
         _detail(check, row_errors=row_errors),
         _skipped_note(check),
+        _applies_note(check, read),
         _export_note(check),
     )
     return Row(
@@ -198,6 +202,14 @@ def _skipped_note(check: CheckResult) -> Detail | None:
     return Detail(
         f"{rows} skipped: {_either(check.missing_columns)} is missing", "note"
     )
+
+
+def _applies_note(check: CheckResult, read: int | None) -> Detail | None:
+    # A check with where= judged a subset; say which share of the data.
+    if check.applies_to is None or read is None or check.status is Status.ERROR:
+        return None
+    rows = "row" if read == 1 else "rows"
+    return Detail(f"applies to {check.applies_to} of {read} {rows}", "note")
 
 
 def _either(columns: tuple[str, ...]) -> str:

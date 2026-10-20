@@ -52,7 +52,7 @@ def test_message_prints_counts_without_locale_grouping() -> None:
 def test_dataset_without_rows_passes_vacuously() -> None:
     outcome = NotNull("Ward").evaluate({"rows": 0, "missing": 0})
 
-    assert outcome == Outcome.vacuous_pass("the dataset has no rows", skipped=0)
+    assert outcome == Outcome.vacuous_pass("no rows to check", skipped=0)
 
 
 def test_no_row_is_skipped_since_missing_values_are_what_it_checks() -> None:

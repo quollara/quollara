@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
-from quollara.rules._text import written
+from quollara.core.words import written
 from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
 
 

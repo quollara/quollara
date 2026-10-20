@@ -175,3 +175,25 @@ def test_a_custom_rule_that_returns_ir_is_accepted() -> None:
     suite = Suite("orders", dataset=LICENCES, checks=[rule])
 
     assert suite.checks == (rule,)
+
+
+def test_a_where_that_is_not_a_condition_is_rejected() -> None:
+    check = NotNull("amount", where=ir.col("status") == "paid")  # type: ignore[arg-type,comparison-overlap]
+
+    with pytest.raises(SuiteDefinitionError) as excinfo:
+        Suite("orders", dataset=LICENCES, checks=[check])
+
+    assert str(excinfo.value) == (
+        "checks[0] (not_null): where=: the bool False is not an IR expression; "
+        "compare with .eq(), not =="
+    )
+
+
+def test_the_same_check_with_two_filters_needs_a_name() -> None:
+    paid, new = ir.col("status").eq("paid"), ir.col("status").eq("new")
+    checks = [NotNull("amount", where=paid), NotNull("amount", where=new)]
+
+    with pytest.raises(SuiteDefinitionError, match="duplicate check ID"):
+        Suite("orders", dataset=LICENCES, checks=checks)
+    named = [checks[0], NotNull("amount", where=new, name="new_amount")]
+    assert len(Suite("orders", dataset=LICENCES, checks=named).checks) == 2

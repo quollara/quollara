@@ -53,8 +53,8 @@ class NotNull(Rule):
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         """Passes if the share of rows with a value is at least ``mostly``.
 
-        A dataset with no rows passes, because there is nothing to check. No
-        row is skipped: a missing value is what this rule checks.
+        With no rows, it passes, because there is nothing to check. No row is
+        skipped: a missing value is what this rule checks.
 
         Args:
             values: The computed ``rows`` and ``missing`` counts.
@@ -66,7 +66,7 @@ class NotNull(Rule):
         """
         rows, missing = values["rows"], values["missing"]
         if rows == 0:
-            return Outcome.vacuous_pass("the dataset has no rows", skipped=0)
+            return Outcome.vacuous_pass("no rows to check", skipped=0)
         share = (rows - missing) / rows
         return Outcome.within(
             share,

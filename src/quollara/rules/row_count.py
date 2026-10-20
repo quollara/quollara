@@ -62,7 +62,7 @@ class RowCount(Rule):
             minimum=self.min,
             maximum=self.max,
             unit=Unit.COUNT,
-            message=f"the dataset has {rows} {_rows(rows)}",
+            message=f"found {rows} {_rows(rows)}",
         )
 
     def describe(self) -> str:

@@ -31,6 +31,7 @@ def check(
     failing_count: int | None = 0,
     skipped: int | None = None,
     missing_columns: tuple[str, ...] = (),
+    applies_to: int | None = None,
     message: str | None = None,
     exported_rows: int | None = None,
 ) -> CheckResult:
@@ -47,6 +48,7 @@ def check(
         failing_count=failing_count,
         skipped=skipped,
         missing_columns=missing_columns,
+        applies_to=applies_to,
         message=message,
         exported_rows=exported_rows,
     )

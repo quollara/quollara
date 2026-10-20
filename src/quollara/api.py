@@ -20,6 +20,7 @@ from quollara.core.export import FailingRowDestination, FailingRows
 from quollara.core.result import CheckResult, RunResult, Severity, Status
 from quollara.core.rule import Outcome, Rule
 from quollara.core.runtime import ComputeResult, Plan, Runtime
+from quollara.core.words import in_words
 from quollara.runtimes.polars import PolarsRuntime
 
 
@@ -123,20 +124,7 @@ def run(
     runtime = runtime if runtime is not None else PolarsRuntime()
     run_id = str(uuid.uuid4())
     started_at = _utc_now()
-    conditions: dict[str, ir.Expr] = {}
-    if failing_rows is not None:
-        for index, check in enumerate(suite.checks):
-            if (condition := check.failing_rows()) is not None:
-                conditions[_export_key(index)] = condition
-    plan = Plan(
-        metrics={
-            _key(index, name): metric
-            for index, check in enumerate(suite.checks)
-            for name, metric in check.metrics().items()
-        },
-        failing_rows=conditions,
-        failing_rows_limit=failing_rows.limit if failing_rows is not None else None,
-    )
+    plan = _plan(suite, failing_rows)
 
     snapshot: Snapshot | None = None
     computed: ComputeResult | None = None
@@ -166,6 +154,36 @@ def run(
     if failing_rows is None:
         return result
     return _export(failing_rows, result, _by_check_id(suite, computed))
+
+
+def _plan(suite: Suite, failing_rows: FailingRowDestination | None) -> Plan:
+    """Merges every check's metrics, and conditions if asked, into one plan.
+
+    A check with ``where=`` has its metrics and condition scoped to the rows
+    the condition selects, and one more metric that counts those rows.
+    """
+    metrics: dict[str, ir.Agg] = {}
+    conditions: dict[str, ir.Expr] = {}
+    scopes: dict[str, ir.Expr] = {}
+    for index, check in enumerate(suite.checks):
+        keys = []
+        for name, metric in check.metrics().items():
+            metrics[_key(index, name)] = metric
+            keys.append(_key(index, name))
+        condition = check.failing_rows() if failing_rows is not None else None
+        if condition is not None:
+            conditions[_export_key(index)] = condition
+            keys.append(_export_key(index))
+        if check.where is not None:
+            metrics[_applies_key(index)] = ir.row_count()
+            keys.append(_applies_key(index))
+            scopes.update(dict.fromkeys(keys, check.where))
+    return Plan(
+        metrics=metrics,
+        failing_rows=conditions,
+        failing_rows_limit=failing_rows.limit if failing_rows is not None else None,
+        scopes=scopes,
+    )
 
 
 def _export(
@@ -209,6 +227,11 @@ def _key(index: int, metric_name: str) -> str:
     return f"{index}.{metric_name}"
 
 
+def _applies_key(index: int) -> str:
+    # No "." as in metric keys, and not only digits as in export keys.
+    return f"{index}:applies_to"
+
+
 def _export_key(index: int) -> str:
     # Metric keys always contain a ".", so a bare position cannot collide.
     return str(index)
@@ -249,6 +272,8 @@ def _check_ir(check: Rule, index: int) -> None:
     ]
     if condition is not None:
         parts.append(("failing_rows()", condition, ir.Expr))
+    if check.where is not None:
+        parts.append(("where=", check.where, ir.Expr))
     for place, node, kind in parts:
         try:
             ir.validate(node, kind)
@@ -282,7 +307,10 @@ def _check_description(check: Rule, index: int, check_id: str) -> None:
 
 def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResult:
     keys = {name: _key(index, name) for name in check.metrics()}
-    errors = [computed.errors[key] for key in keys.values() if key in computed.errors]
+    computed_keys = [*keys.values()]
+    if check.where is not None:
+        computed_keys.append(_applies_key(index))
+    errors = [computed.errors[key] for key in computed_keys if key in computed.errors]
     export_error = computed.errors.get(_export_key(index))
     if export_error is not None and export_error not in errors:
         errors.append(f"could not export failing rows: {export_error}")
@@ -304,7 +332,10 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         message = f"evaluate returned {kind}, not an Outcome"
         return _errored(check, message, exported_rows)
 
-    definition = check.describe()
+    definition = _definition(check)
+    applies_to = None
+    if check.where is not None:
+        applies_to = computed.values[_applies_key(index)]
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
@@ -319,9 +350,18 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         failing_count=outcome.failing_count,
         skipped=outcome.skipped,
         missing_columns=outcome.missing_columns,
+        applies_to=applies_to,
         message=outcome.message,
         exported_rows=exported_rows,
     )
+
+
+def _definition(check: Rule) -> str:
+    # The rule's own statement, and the rows it was limited to.
+    definition = check.describe()
+    if check.where is None:
+        return definition
+    return f"{definition}, where {in_words(check.where)}"
 
 
 def _violation(severity: Severity) -> Status:
@@ -335,7 +375,7 @@ def _violation(severity: Severity) -> Status:
 
 
 def _errored(check: Rule, error: str, exported_rows: int | None = None) -> CheckResult:
-    definition = check.describe()
+    definition = _definition(check)
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,

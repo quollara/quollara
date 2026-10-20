@@ -279,6 +279,36 @@ def test_every_built_in_rule_takes_a_description(rule: Rule) -> None:
     assert rule.describe() == undescribed.describe()
 
 
+def test_a_rule_applies_to_every_row_unless_given_where() -> None:
+    assert NotNull("order_id").where is None
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        NotNull("a", where=ir.col("b").eq(1)),
+        Unique("a", where=ir.col("b").eq(1)),
+        Matches("a", "^x$", where=ir.col("b").eq(1)),
+        InSet("a", ["x"], where=ir.col("b").eq(1)),
+        Between("a", 1, 2, where=ir.col("b").eq(1)),
+        RowCount(min=1, where=ir.col("b").eq(1)),
+    ],
+    ids=lambda rule: rule.rule_type,
+)
+def test_every_built_in_rule_takes_where(rule: Rule) -> None:
+    assert rule.where == ir.col("b").eq(1)
+
+
+def test_where_is_keyword_only_part_of_the_value_and_not_of_the_id() -> None:
+    paid = ir.col("status").eq("paid")
+
+    assert NotNull("amount", where=paid) == NotNull("amount", where=paid)
+    assert NotNull("amount", where=paid) != NotNull("amount")
+    assert NotNull("amount", where=paid).check_id == "not_null:amount"
+    with pytest.raises(TypeError):
+        NotNull("amount", 1.0, None, Severity.ERROR, None, paid)  # type: ignore[call-arg]
+
+
 def test_the_description_is_keyword_only() -> None:
     with pytest.raises(TypeError):
         NotNull("a", 1.0, "every order has an ID")  # type: ignore[call-arg]

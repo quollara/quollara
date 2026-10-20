@@ -177,6 +177,14 @@ def test_a_note_says_how_many_rows_a_check_skipped_and_why() -> None:
     )
 
 
+def test_a_check_with_where_says_how_many_rows_it_applied_to() -> None:
+    scoped = check("not_null:amount", applies_to=4)
+
+    row = rows(page(run_result(scoped, row_count=8)))[0]
+
+    assert row.one("div", "qa-detail-note").text == "applies to 4 of 8 rows"
+
+
 def test_an_error_every_check_has_is_a_banner_shown_once() -> None:
     error = "could not read dataset 'orders': no such file"
     result = run_result(errored("a:x", error), errored("b:y", error), row_count=None)
