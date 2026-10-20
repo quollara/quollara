@@ -23,10 +23,10 @@ def test_a_real_run_is_reported_as_text_and_json() -> None:
 
     assert lines[0] == "orders: FAILED"
     assert section(text, "Summary") == {
-        "Checks": "2 failed (2 checks)",
-        "Failing rows": "memory",
+        "Checks": "0 passed, 0 warned, 2 failed, 0 errors (2 checks)",
+        "Rows checked": "3",
+        "Failing rows saved to": "memory",
     }
-    assert section(text, "Data")["Rows"] == "3"
     assert "         1 of 3 rows are null" in lines
     assert "         1 of 2 values do not match" in lines
     assert document["schema_version"] == 1
@@ -51,4 +51,4 @@ def test_a_real_run_is_reported_as_an_html_page() -> None:
     assert '<div class="qa-id">not_null:order_id</div>' in html
     assert '<div class="qa-id">unique:order_id</div>' in html
     assert "<dt>Source</dt><dd>in-memory dict</dd>" in html
-    assert "<dt>Failing rows</dt><dd>memory</dd>" in html
+    assert "<dt>Failing rows saved to</dt><dd>memory</dd>" in html

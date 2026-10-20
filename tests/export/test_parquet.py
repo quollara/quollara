@@ -192,7 +192,7 @@ def test_a_run_records_the_file_and_the_report_names_it(tmp_path: Path) -> None:
     assert result.exported_to == str(path)
     assert result.check("not_null:sku").exported_rows == 2
     summary = section(qa.report.to_text(result, width=300), "Summary")
-    assert summary["Failing rows"] == str(path)
+    assert summary["Failing rows saved to"] == str(path)
 
 
 def test_the_limit_applies_per_check(tmp_path: Path) -> None:

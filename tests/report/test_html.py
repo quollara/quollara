@@ -80,17 +80,6 @@ def test_the_header_names_the_suite_and_status() -> None:
     assert header.one("h1").one("span", "qa-badge").classes == {"qa-badge", "qa-error"}
 
 
-def test_a_card_counts_each_status_including_zeros() -> None:
-    cards = page(run_result(check(), SKU_FAILED)).one("ul", "qa-cards").all("li")
-
-    assert [(card.text, card.classes) for card in cards] == [
-        ("1 PASSED", {"qa-card", "qa-passed"}),
-        ("0 WARNED", {"qa-card", "qa-warned"}),
-        ("1 FAILED", {"qa-card", "qa-failed"}),
-        ("0 ERROR", {"qa-card", "qa-error"}),
-    ]
-
-
 def test_sections_label_every_fact_and_read_top_to_bottom() -> None:
     result = run_result(
         check(exported_rows=0),
@@ -103,12 +92,12 @@ def test_sections_label_every_fact_and_read_top_to_bottom() -> None:
 
     assert titles(root) == ["Summary", "Data", "Checks", "Run"]
     assert texts(root, "Summary") == {
-        "Checks": "1 passed, 1 failed (2 checks)",
-        "Failing rows": "/data/failures/orders.parquet",
+        "Checks": "1 passed, 0 warned, 1 failed, 0 errors (2 checks)",
+        "Rows checked": "10000",
+        "Failing rows saved to": "/data/failures/orders.parquet",
     }
     assert texts(root, "Data") == {
         "Dataset": "orders",
-        "Rows": "10000",
         "Source": "https://example.org/orders.csv",
         "Modified at": "2026-10-17T06:11:21+00:00",
         "Read at": "2026-10-19T14:03:07+00:00",
@@ -181,7 +170,7 @@ def test_a_run_without_checks_has_no_table() -> None:
 
     assert root.all("table") == []
     assert "Checks" not in titles(root)
-    assert texts(root, "Summary") == {"Checks": "none"}
+    assert texts(root, "Summary") == {"Checks": "none", "Rows checked": "10000"}
 
 
 @pytest.mark.parametrize(
@@ -268,7 +257,7 @@ def test_only_http_https_and_file_locations_become_links(
 ) -> None:
     root = page(run_result(check(exported_rows=0), exported_to=location))
 
-    exported = fields(root, "Summary")["Failing rows"]
+    exported = fields(root, "Summary")["Failing rows saved to"]
 
     assert exported.text == location
     assert [a.attrs["href"] for a in exported.all("a")] == ([href] if href else [])

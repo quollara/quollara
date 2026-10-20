@@ -60,20 +60,25 @@ def test_the_summary_counts_checks_and_says_where_failing_rows_are() -> None:
 
     assert summary == {
         "Checks": "1 passed, 1 warned, 1 failed, 1 error (4 checks)",
-        "Failing rows": "memory",
+        "Rows checked": "10000",
+        "Failing rows saved to": "memory",
     }
 
 
 @pytest.mark.parametrize(
     ("checks", "shown"),
     [
-        ((check(),), "1 passed (1 check)"),
-        ((errored("a"), errored("b", "other")), "2 errors (2 checks)"),
+        ((check(),), "1 passed, 0 warned, 0 failed, 0 errors (1 check)"),
+        ((errored(),), "0 passed, 0 warned, 0 failed, 1 error (1 check)"),
+        (
+            (errored("a"), errored("b", "other")),
+            "0 passed, 0 warned, 0 failed, 2 errors (2 checks)",
+        ),
         ((), "none"),
     ],
-    ids=["one", "two errors", "none"],
+    ids=["one pass", "one error", "two errors", "none"],
 )
-def test_counts_leave_out_zeros_and_agree_in_number(
+def test_counts_show_every_status_and_agree_in_number(
     checks: tuple[CheckResult, ...], shown: str
 ) -> None:
     text = qa.report.to_text(run_result(*checks))
@@ -86,7 +91,6 @@ def test_the_data_section_says_what_was_checked_and_when() -> None:
 
     assert section(text, "Data") == {
         "Dataset": "orders",
-        "Rows": "10000",
         "Source": "https://example.org/orders.csv",
         "Modified at": "2026-10-17T06:11:21+00:00",
         "Read at": "2026-10-19T14:03:07+00:00",
@@ -99,19 +103,20 @@ def test_the_data_section_leaves_out_what_the_source_does_not_say() -> None:
 
     text = qa.report.to_text(run_result(check(), snapshot=snapshot))
 
-    assert list(section(text, "Data")) == ["Dataset", "Rows", "Source", "Read at"]
+    assert list(section(text, "Data")) == ["Dataset", "Source", "Read at"]
 
 
 def test_without_a_snapshot_the_data_section_names_the_dataset() -> None:
     text = qa.report.to_text(run_result(errored(), row_count=None))
 
-    assert section(text, "Data") == {"Dataset": "orders", "Rows": "unknown"}
+    assert section(text, "Data") == {"Dataset": "orders"}
+    assert section(text, "Summary")["Rows checked"] == "unknown"
 
 
 def test_numbers_are_not_grouped() -> None:
     text = qa.report.to_text(run_result(check(), row_count=1234567))
 
-    assert section(text, "Data")["Rows"] == "1234567"
+    assert section(text, "Summary")["Rows checked"] == "1234567"
 
 
 def test_the_run_section_names_every_fact() -> None:
@@ -292,7 +297,7 @@ def test_without_export_there_is_no_export_column_or_location() -> None:
     text = qa.report.to_text(run_result(SKU_FAILED))
 
     assert "Exported" not in text
-    assert "Failing rows" not in section(text, "Summary")
+    assert "Failing rows saved to" not in section(text, "Summary")
 
 
 def test_text_from_results_is_shown_literally() -> None:
@@ -362,7 +367,7 @@ def test_show_honours_force_color(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_show_uses_100_columns_without_a_terminal() -> None:
     location = "s3://lake/q/run_date=2026-10-19/run_id=" + RUN_ID
     result = run_result(check(exported_rows=0), SKU_FAILED, exported_to=location)
-    line = f"  {'Failing rows':<16}  {location}"
+    line = f"  {'Failing rows saved to'}  {location}"
     assert 80 < len(line) <= 100
     wide, narrow = io.StringIO(), io.StringIO()
 
@@ -372,7 +377,7 @@ def test_show_uses_100_columns_without_a_terminal() -> None:
     assert line in [shown.rstrip() for shown in lines_of(wide.getvalue())]
     assert max(len(line) for line in lines_of(wide.getvalue())) <= 100
     assert max(len(line) for line in lines_of(narrow.getvalue())) <= 60
-    assert section(narrow.getvalue(), "Summary")["Failing rows"] == location
+    assert section(narrow.getvalue(), "Summary")["Failing rows saved to"] == location
 
 
 def link(target: str) -> str:

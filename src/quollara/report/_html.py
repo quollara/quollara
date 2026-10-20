@@ -65,7 +65,7 @@ def fragment(result: RunResult) -> str:
 
 def _report(page: ReportView) -> str:
     # Read top to bottom: the headline, labeled facts, the checks, the run.
-    parts = ['<div class="quollara-report">', _header(page), _cards(page)]
+    parts = ['<div class="quollara-report">', _header(page)]
     parts += [_section(section) for section in page.sections]
     if page.shared_error is not None:
         parts.append(f'<p class="qa-banner">{_e(page.shared_error)}</p>')
@@ -77,15 +77,6 @@ def _report(page: ReportView) -> str:
 
 def _header(page: ReportView) -> str:
     return f"<header><h1>{_e(page.suite)} {_badge(page.status)}</h1></header>"
-
-
-def _cards(page: ReportView) -> str:
-    cards = "".join(
-        f'<li class="qa-card qa-{status.value}"><span class="qa-count">{count}</span>'
-        f" {status.upper()}</li>"
-        for status, count in page.status_counts.items()
-    )
-    return f'<ul class="qa-cards" aria-label="Checks by status">{cards}</ul>'
 
 
 def _section(section: Section) -> str:
@@ -184,7 +175,7 @@ _REPORT_CSS = """
 .quollara-report .qa-failed { --qa-status: #cf222e; }
 .quollara-report .qa-error { --qa-status: #8250df; }
 .quollara-report h1 {
-  font-size: 1.4em; margin: 0 0 .75em;
+  font-size: 1.4em; margin: 0;
   display: flex; flex-wrap: wrap; align-items: center; gap: .5em;
 }
 .quollara-report .qa-badge {
@@ -192,21 +183,9 @@ _REPORT_CSS = """
   background: var(--qa-status); color: #ffffff;
   font-size: .78rem; font-weight: 600; letter-spacing: .03em;
 }
-.quollara-report .qa-cards {
-  display: flex; flex-wrap: wrap; gap: .75em;
-  list-style: none; padding: 0; margin: 0 0 1em;
-}
-.quollara-report .qa-card {
-  min-width: 7em; padding: .5em 1em; border-radius: 6px;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-top: 4px solid var(--qa-status);
-}
-.quollara-report .qa-count {
-  font-size: 1.4em; font-weight: 600; font-variant-numeric: tabular-nums;
-}
 .quollara-report h2 { font-size: 1.05em; margin: 1.25em 0 .4em; }
 .quollara-report .qa-fields {
-  display: grid; grid-template-columns: 10em 1fr; gap: .2em 1em; margin: 0;
+  display: grid; grid-template-columns: 12em 1fr; gap: .2em 1em; margin: 0;
 }
 .quollara-report .qa-fields dt {
   color: color-mix(in srgb, currentColor 70%, transparent);

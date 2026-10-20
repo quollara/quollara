@@ -263,4 +263,4 @@ def test_a_run_records_its_partition_and_the_snapshot(tmp_path: Path) -> None:
     assert result.snapshot is not None
     assert manifest["snapshot"]["sha256"] == result.snapshot.sha256
     summary = section(qa.report.to_text(result, width=300), "Summary")
-    assert summary["Failing rows"] == result.exported_to
+    assert summary["Failing rows saved to"] == result.exported_to

@@ -8,7 +8,6 @@ the same labels, in the same order.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -71,7 +70,6 @@ class ReportView:
     Attributes:
         suite: The suite's name, shown with ``status`` as the headline.
         status: The run's status.
-        status_counts: The number of checks with each status.
         sections: Labeled facts shown under the headline: the summary, then
             the data checked.
         shared_error: An error every check has, shown once.
@@ -82,7 +80,6 @@ class ReportView:
 
     suite: str
     status: Status
-    status_counts: Mapping[Status, int]
     sections: tuple[Section, ...]
     shared_error: str | None
     rows: tuple[Row, ...]
@@ -97,7 +94,6 @@ def view(result: RunResult) -> ReportView:
     return ReportView(
         suite=result.suite,
         status=result.status,
-        status_counts=result.status_counts,
         sections=(_summary(result), _data(result)),
         shared_error=shared_error,
         rows=tuple(rows),
@@ -121,15 +117,15 @@ def link_target(location: str) -> str | None:
 
 
 def _summary(result: RunResult) -> Section:
-    fields = [Field("Checks", _checks_summary(result))]
+    rows = "unknown" if result.row_count is None else str(result.row_count)
+    fields = [Field("Checks", _checks_summary(result)), Field("Rows checked", rows)]
     if result.exported_to is not None:
-        fields.append(Field("Failing rows", result.exported_to, "location"))
+        fields.append(Field("Failing rows saved to", result.exported_to, "location"))
     return Section("Summary", tuple(fields))
 
 
 def _data(result: RunResult) -> Section:
-    rows = "unknown" if result.row_count is None else str(result.row_count)
-    fields = [Field("Dataset", result.dataset), Field("Rows", rows)]
+    fields = [Field("Dataset", result.dataset)]
     if (snapshot := result.snapshot) is not None:
         fields.append(Field("Source", snapshot.source, "location"))
         if snapshot.modified_at is not None:
@@ -158,12 +154,13 @@ def _moment(moment: datetime) -> str:
 
 
 def _checks_summary(result: RunResult) -> str:
+    # Every status, zeros included, in the same order in every report, so a
+    # reader sees at a glance that nothing errored.
     if not result.checks:
         return "none"
     counts = ", ".join(
         _counted(count, "error") if status is Status.ERROR else f"{count} {status}"
         for status, count in result.status_counts.items()
-        if count
     )
     return f"{counts} ({_counted(len(result.checks), 'check')})"
 

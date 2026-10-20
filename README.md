@@ -55,11 +55,11 @@ qa.report.show(result)
 orders: FAILED
 
 Summary
-  Checks            3 failed (3 checks)
+  Checks            0 passed, 0 warned, 3 failed, 0 errors (3 checks)
+  Rows checked      4
 
 Data
   Dataset           orders
-  Rows              4
   Source            in-memory dict
   Read at           2026-10-20T01:44:32+00:00
 
