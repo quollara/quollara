@@ -6,14 +6,17 @@ Each new source adds a factory to DATASET_CASES.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import polars as pl
 import pyarrow as pa
+import pyarrow.csv as pacsv
+import pyarrow.parquet as pq
 import pytest
 
 from quollara.core.dataset import Dataset, Snapshot
-from quollara.sources import InMemory
+from quollara.sources import File, InMemory
 
 TABLE = pa.table(
     {
@@ -36,20 +39,35 @@ class DatasetCase:
     expected_rows: list[dict[str, Any]]
 
 
-DATASET_CASES: dict[str, Callable[[], DatasetCase]] = {
-    "in_memory_arrow_table": lambda: DatasetCase(InMemory(TABLE), ROWS),
-    "in_memory_multi_batch_reader": lambda: DatasetCase(
+def csv_file(directory: Path) -> DatasetCase:
+    path = directory / "licences.csv"
+    pacsv.write_csv(TABLE, path)
+    return DatasetCase(File(path, schema={"Ward": pa.int64()}), ROWS)
+
+
+def parquet_file(directory: Path) -> DatasetCase:
+    path = directory / "licences.parquet"
+    pq.write_table(TABLE, path)
+    return DatasetCase(File(path), ROWS)
+
+
+# Each factory receives an empty directory it may write files into.
+DATASET_CASES: dict[str, Callable[[Path], DatasetCase]] = {
+    "in_memory_arrow_table": lambda _: DatasetCase(InMemory(TABLE), ROWS),
+    "in_memory_multi_batch_reader": lambda _: DatasetCase(
         InMemory(multi_batch_reader()), ROWS
     ),
-    "in_memory_polars": lambda: DatasetCase(InMemory(pl.DataFrame(TABLE)), ROWS),
-    "in_memory_pandas": lambda: DatasetCase(InMemory(TABLE.to_pandas()), ROWS),
-    "in_memory_dict": lambda: DatasetCase(InMemory(TABLE.to_pydict()), ROWS),
+    "in_memory_polars": lambda _: DatasetCase(InMemory(pl.DataFrame(TABLE)), ROWS),
+    "in_memory_pandas": lambda _: DatasetCase(InMemory(TABLE.to_pandas()), ROWS),
+    "in_memory_dict": lambda _: DatasetCase(InMemory(TABLE.to_pydict()), ROWS),
+    "file_csv": csv_file,
+    "file_parquet": parquet_file,
 }
 
 
 @pytest.fixture(params=sorted(DATASET_CASES))
-def case(request: pytest.FixtureRequest) -> DatasetCase:
-    return DATASET_CASES[request.param]()
+def case(request: pytest.FixtureRequest, tmp_path: Path) -> DatasetCase:
+    return DATASET_CASES[request.param](tmp_path)
 
 
 def test_name_is_a_non_empty_string(case: DatasetCase) -> None:
