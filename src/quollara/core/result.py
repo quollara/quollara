@@ -7,6 +7,7 @@ this module alone, never on rules, runtimes, or sources.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -153,6 +154,52 @@ class CheckResult:
 
 
 @dataclass(frozen=True, slots=True)
+class SnapshotInfo:
+    """What a run checked: where the data came from, and when.
+
+    Attributes:
+        source: Where the data was read from, such as a path, a URL, or
+            ``"in-memory DataFrame"``.
+        taken_at: When the snapshot was complete. Must be timezone-aware.
+        modified_at: When the source says the data last changed, or None if
+            it does not say. Must be timezone-aware.
+        sha256: The SHA-256 digest of the bytes read, as 64 lowercase
+            hexadecimal characters, or None for data not read as bytes, such
+            as in-memory data.
+    """
+
+    source: str
+    taken_at: datetime
+    modified_at: datetime | None = None
+    sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validates the fields.
+
+        Raises:
+            ValueError: If ``source`` is empty, a timestamp is naive, or
+                ``sha256`` is not 64 lowercase hexadecimal characters.
+        """
+        if not self.source:
+            raise ValueError("source must be a non-empty string")
+        _require_aware("taken_at", self.taken_at)
+        if self.modified_at is not None:
+            _require_aware("modified_at", self.modified_at)
+        if self.sha256 is not None and not re.fullmatch("[0-9a-f]{64}", self.sha256):
+            raise ValueError("sha256 must be 64 lowercase hexadecimal characters")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the snapshot record as a JSON-compatible dictionary."""
+        modified_at = self.modified_at
+        return {
+            "source": self.source,
+            "taken_at": self.taken_at.isoformat(),
+            "modified_at": modified_at.isoformat() if modified_at is not None else None,
+            "sha256": self.sha256,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class RunResult:
     """The result of running a suite against a dataset.
 
@@ -169,6 +216,8 @@ class RunResult:
         checks: The result of every check in the suite, in suite order.
         exported_to: Where failing rows were exported, such as ``"memory"``,
             or None if they were not exported.
+        snapshot: The snapshot of the dataset that the checks ran on, or
+            None if no snapshot could be taken.
     """
 
     run_id: str
@@ -181,6 +230,7 @@ class RunResult:
     row_count: int | None
     checks: tuple[CheckResult, ...]
     exported_to: str | None = None
+    snapshot: SnapshotInfo | None = None
 
     def __post_init__(self) -> None:
         """Validates the timestamps.
@@ -189,12 +239,8 @@ class RunResult:
             ValueError: If a timestamp is naive, or the run finished before it
                 started.
         """
-        for label, moment in (
-            ("started_at", self.started_at),
-            ("finished_at", self.finished_at),
-        ):
-            if moment.utcoffset() is None:
-                raise ValueError(f"{label} must be timezone-aware")
+        _require_aware("started_at", self.started_at)
+        _require_aware("finished_at", self.finished_at)
         if self.finished_at < self.started_at:
             raise ValueError("finished_at must not be earlier than started_at")
 
@@ -289,12 +335,18 @@ class RunResult:
             "finished_at": self.finished_at.isoformat(),
             "duration_seconds": self.duration.total_seconds(),
             "row_count": self.row_count,
+            "snapshot": self.snapshot.to_dict() if self.snapshot is not None else None,
             "status": self.status.value,
             "passed": self.passed,
             "status_counts": {s.value: n for s, n in self.status_counts.items()},
             "exported_to": self.exported_to,
             "checks": [check.to_dict() for check in self.checks],
         }
+
+
+def _require_aware(label: str, moment: datetime) -> None:
+    if moment.utcoffset() is None:
+        raise ValueError(f"{label} must be timezone-aware")
 
 
 def _json(value: Scalar) -> Any:

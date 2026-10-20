@@ -10,6 +10,7 @@ def test_public_names() -> None:
         "QuollaraError",
         "RunResult",
         "Severity",
+        "SnapshotInfo",
         "Status",
         "Suite",
         "SuiteDefinitionError",

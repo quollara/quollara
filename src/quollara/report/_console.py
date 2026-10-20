@@ -10,7 +10,7 @@ from rich.console import Console, Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
-from quollara.core.result import CheckResult, RunResult, Status
+from quollara.core.result import CheckResult, RunResult, SnapshotInfo, Status
 from quollara.report._values import duration, shown, shown_pair
 
 _DEFAULT_WIDTH = 100
@@ -108,11 +108,25 @@ def _header(result: RunResult) -> list[RenderableType]:
         result.started_at.isoformat(timespec="seconds"),
         f"quollara {result.quollara_version}",
     ]
-    return [
+    lines: list[RenderableType] = [
         Text.assemble((result.suite, "bold"), ": ", (status.upper(), _style(status))),
         Text(" · ".join(facts)),
-        Text(" · ".join(run), style="dim"),
     ]
+    if result.snapshot is not None:
+        lines.append(Text(_provenance(result.snapshot)))
+    lines.append(Text(" · ".join(run), style="dim"))
+    return lines
+
+
+def _provenance(snapshot: SnapshotInfo) -> str:
+    # What was checked, and when: the line users compare with their source.
+    facts = [f"snapshot of {snapshot.source}"]
+    if snapshot.modified_at is not None:
+        facts.append(f"modified {snapshot.modified_at.isoformat(timespec='seconds')}")
+    facts.append(f"taken {snapshot.taken_at.isoformat(timespec='seconds')}")
+    if snapshot.sha256 is not None:
+        facts.append(f"sha256 {snapshot.sha256[:12]}")
+    return " · ".join(facts)
 
 
 def _checks_summary(result: RunResult) -> str:

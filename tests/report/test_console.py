@@ -1,11 +1,12 @@
 import io
+from datetime import UTC, datetime
 
 import pytest
 
 import quollara as qa
-from quollara.core.result import CheckResult, Status
+from quollara.core.result import CheckResult, SnapshotInfo, Status
 
-from .results import RUN_ID, check, errored, run_result
+from .results import RUN_ID, STARTED, check, errored, run_result
 
 SKU_FAILED = check(
     "matches:sku",
@@ -286,3 +287,38 @@ def test_show_uses_100_columns_without_a_terminal() -> None:
     assert run_line in lines_of(wide.getvalue())[2]
     assert max(len(line) for line in lines_of(wide.getvalue())) <= 100
     assert max(len(line) for line in lines_of(narrow.getvalue())) <= 60
+
+
+def test_the_snapshot_line_says_what_was_checked_and_when() -> None:
+    snapshot = SnapshotInfo(
+        source="https://example.org/orders.csv",
+        taken_at=STARTED,
+        modified_at=datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC),
+        sha256="3f9a1c2b4d5e" + "7" * 52,
+    )
+    result = run_result(check(), snapshot=snapshot)
+
+    lines = lines_of(qa.report.to_text(result, width=200))
+
+    assert lines[2] == (
+        "snapshot of https://example.org/orders.csv · "
+        "modified 2026-10-17T06:11:21+00:00 · "
+        "taken 2026-10-19T14:03:07+00:00 · sha256 3f9a1c2b4d5e"
+    )
+    assert lines[3].startswith(f"run {RUN_ID}")
+
+
+def test_the_snapshot_line_leaves_out_what_the_source_does_not_say() -> None:
+    snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
+
+    lines = lines_of(qa.report.to_text(run_result(check(), snapshot=snapshot)))
+
+    assert lines[2] == (
+        "snapshot of in-memory DataFrame · taken 2026-10-19T14:03:07+00:00"
+    )
+
+
+def test_without_a_snapshot_there_is_no_snapshot_line() -> None:
+    text = qa.report.to_text(run_result(errored(), row_count=None))
+
+    assert "snapshot of" not in text

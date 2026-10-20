@@ -22,7 +22,13 @@ from quollara import export, report, rules, sources
 from quollara._version import __version__
 from quollara.api import Suite, run
 from quollara.core.errors import ChecksFailedError, QuollaraError, SuiteDefinitionError
-from quollara.core.result import CheckResult, RunResult, Severity, Status
+from quollara.core.result import (
+    CheckResult,
+    RunResult,
+    Severity,
+    SnapshotInfo,
+    Status,
+)
 
 __all__ = [
     "CheckResult",
@@ -30,6 +36,7 @@ __all__ = [
     "QuollaraError",
     "RunResult",
     "Severity",
+    "SnapshotInfo",
     "Status",
     "Suite",
     "SuiteDefinitionError",

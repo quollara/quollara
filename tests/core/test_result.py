@@ -8,7 +8,13 @@ from typing import Any
 import pytest
 
 from quollara.core.errors import ChecksFailedError
-from quollara.core.result import CheckResult, RunResult, Severity, Status
+from quollara.core.result import (
+    CheckResult,
+    RunResult,
+    Severity,
+    SnapshotInfo,
+    Status,
+)
 
 STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
 FINISHED = STARTED + timedelta(seconds=1.5)
@@ -158,6 +164,7 @@ def test_to_dict_is_the_versioned_json_document() -> None:
         "finished_at": "2026-10-19T10:00:01.500000-04:00",
         "duration_seconds": 1.5,
         "row_count": 160039,
+        "snapshot": None,
         "status": "failed",
         "passed": False,
         "status_counts": {"passed": 0, "warned": 0, "failed": 1, "error": 0},
@@ -274,3 +281,70 @@ def test_observed_values_are_encoded_as_strict_json(value: Any, encoded: Any) ->
 
     assert data["checks"][0]["observed"] == encoded
     assert data["checks"][0]["expected"] == encoded
+
+
+SHA256 = "3f9a1c2b4d5e" + "0" * 52
+
+
+def test_snapshot_is_recorded_as_json() -> None:
+    snapshot = SnapshotInfo(
+        source="https://example.org/licences.csv",
+        taken_at=STARTED,
+        modified_at=STARTED.astimezone(timezone(timedelta(hours=-4))),
+        sha256=SHA256,
+    )
+    result = RunResult(
+        run_id="run-1",
+        suite="licences",
+        dataset="licences",
+        runtime="polars",
+        quollara_version="0.1.0",
+        started_at=STARTED,
+        finished_at=FINISHED,
+        row_count=3,
+        checks=(),
+        snapshot=snapshot,
+    )
+
+    data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
+
+    assert data["snapshot"] == {
+        "source": "https://example.org/licences.csv",
+        "taken_at": "2026-10-19T14:00:00+00:00",
+        "modified_at": "2026-10-19T10:00:00-04:00",
+        "sha256": SHA256,
+    }
+
+
+def test_snapshot_needs_only_a_source_and_when_it_was_taken() -> None:
+    snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
+
+    assert snapshot.to_dict() == {
+        "source": "in-memory DataFrame",
+        "taken_at": "2026-10-19T14:00:00+00:00",
+        "modified_at": None,
+        "sha256": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"source": ""}, "source must be a non-empty string"),
+        ({"taken_at": STARTED.replace(tzinfo=None)}, "taken_at must be timezone-aware"),
+        (
+            {"modified_at": STARTED.replace(tzinfo=None)},
+            "modified_at must be timezone-aware",
+        ),
+        ({"sha256": "3f9a1c"}, "sha256 must be 64 lowercase hexadecimal"),
+        ({"sha256": SHA256.upper()}, "sha256 must be 64 lowercase hexadecimal"),
+    ],
+    ids=["empty source", "naive taken_at", "naive modified_at", "short", "uppercase"],
+)
+def test_invalid_snapshot_records_are_rejected(
+    changes: dict[str, Any], message: str
+) -> None:
+    fields: dict[str, Any] = {"source": "orders.csv", "taken_at": STARTED} | changes
+
+    with pytest.raises(ValueError, match=message):
+        SnapshotInfo(**fields)

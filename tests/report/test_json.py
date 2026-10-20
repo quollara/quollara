@@ -4,8 +4,9 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import quollara as qa
+from quollara.core.result import SnapshotInfo
 
-from .results import check, errored, run_result
+from .results import STARTED, check, errored, run_result
 
 
 def reject(constant: str) -> object:
@@ -19,6 +20,9 @@ def test_document_is_the_result_dictionary() -> None:
         check("custom:duration", observed=timedelta(minutes=90), expected=None),
         errored(),
         exported_to="memory",
+        snapshot=SnapshotInfo(
+            source="https://example.org/orders.csv", taken_at=STARTED
+        ),
     )
 
     document = json.loads(qa.report.to_json(result), parse_constant=reject)

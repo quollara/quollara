@@ -2,7 +2,14 @@
 
 from datetime import UTC, datetime, timedelta
 
-from quollara.core.result import CheckResult, RunResult, Scalar, Severity, Status
+from quollara.core.result import (
+    CheckResult,
+    RunResult,
+    Scalar,
+    Severity,
+    SnapshotInfo,
+    Status,
+)
 
 STARTED = datetime(2026, 10, 19, 14, 3, 7, 120004, tzinfo=UTC)
 RUN_ID = "3f2a9c1e-5b7d-4e0a-9c41-2d8f6a1b0e77"
@@ -56,6 +63,7 @@ def run_result(
     row_count: int | None = 10000,
     duration: timedelta = timedelta(microseconds=421337),
     exported_to: str | None = None,
+    snapshot: SnapshotInfo | None = None,
 ) -> RunResult:
     return RunResult(
         run_id=RUN_ID,
@@ -68,4 +76,5 @@ def run_result(
         row_count=row_count,
         checks=checks,
         exported_to=exported_to,
+        snapshot=snapshot,
     )
