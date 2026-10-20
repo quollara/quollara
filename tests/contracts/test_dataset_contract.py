@@ -5,13 +5,14 @@ Each new source adds a factory to DATASET_CASES.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import polars as pl
 import pyarrow as pa
 import pytest
 
-from quollara.core.dataset import Dataset
+from quollara.core.dataset import Dataset, Snapshot
 from quollara.sources import InMemory
 
 TABLE = pa.table(
@@ -56,17 +57,28 @@ def test_name_is_a_non_empty_string(case: DatasetCase) -> None:
     assert case.dataset.name
 
 
-def test_read_returns_a_record_batch_reader(case: DatasetCase) -> None:
-    assert isinstance(case.dataset.read(), pa.RecordBatchReader)
+def test_a_snapshot_holds_all_of_the_source_data(case: DatasetCase) -> None:
+    snapshot = case.dataset.snapshot()
+
+    assert isinstance(snapshot, Snapshot)
+    assert isinstance(snapshot.table, pa.Table)
+    assert snapshot.table.to_pylist() == case.expected_rows
 
 
-def test_reads_are_repeatable(case: DatasetCase) -> None:
-    first = case.dataset.read().read_all()
-    second = case.dataset.read().read_all()
+def test_snapshots_of_unchanged_data_are_equal(case: DatasetCase) -> None:
+    first = case.dataset.snapshot()
+    second = case.dataset.snapshot()
 
-    assert first.schema == second.schema
-    assert first.equals(second)
+    assert first.table.schema == second.table.schema
+    assert first.table.equals(second.table)
+    assert first.info.source == second.info.source
+    assert first.info.sha256 == second.info.sha256
 
 
-def test_reads_return_the_source_data(case: DatasetCase) -> None:
-    assert case.dataset.read().read_all().to_pylist() == case.expected_rows
+def test_a_snapshot_says_where_its_data_came_from_and_when(case: DatasetCase) -> None:
+    before = datetime.now(UTC)
+    info = case.dataset.snapshot().info
+    after = datetime.now(UTC)
+
+    assert info.source
+    assert before <= info.taken_at <= after

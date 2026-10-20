@@ -1,12 +1,12 @@
 import dataclasses
 import inspect
 
+import pyarrow as pa
 import pytest
 
 from quollara.core import ir
 from quollara.core.runtime import Plan
 from quollara.runtimes.polars import PolarsRuntime
-from quollara.sources import InMemory
 
 ABSTRACT_NODES = (ir.Node, ir.Expr, ir.Agg)
 CONCRETE_NODES = [
@@ -38,7 +38,7 @@ def test_does_not_support_abstract_base_nodes(node_type: type[ir.Node]) -> None:
 
 
 def test_pattern_the_engine_rejects_is_an_error_for_that_metric() -> None:
-    dataset = InMemory({"p": ["aaa", None]})
+    table = pa.table({"p": ["aaa", None]})
     plan = Plan(
         metrics={
             "bad": ir.count_where(ir.col("p").matches("a{,3}")),
@@ -46,7 +46,7 @@ def test_pattern_the_engine_rejects_is_an_error_for_that_metric() -> None:
         }
     )
 
-    result = PolarsRuntime().compute(dataset, plan)
+    result = PolarsRuntime().compute(table, plan)
 
     assert result.values == {"rows": 2}
     assert result.errors["bad"].startswith("polars cannot compile pattern 'a{,3}': ")

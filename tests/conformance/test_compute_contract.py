@@ -1,4 +1,4 @@
-"""How every runtime must behave when metrics or datasets cannot be used."""
+"""How every runtime computes on a table, and what it does with bad metrics."""
 
 from dataclasses import dataclass
 
@@ -7,17 +7,15 @@ import pyarrow as pa
 import pytest
 
 from quollara.core import ir
-from quollara.core.errors import SourceError
 from quollara.core.runtime import Plan, Runtime
 from quollara.sources import InMemory
 
-LICENCES = InMemory(
+LICENCES = pa.table(
     {
         "Licence No.": ["B02-4741962", None, "B02-4807677"],
         "Ward": [5, 25, None],
         "Active": [True, None, False],
-    },
-    name="licences",
+    }
 )
 
 ROWS = ir.row_count()
@@ -26,20 +24,6 @@ ROWS = ir.row_count()
 @dataclass(frozen=True, slots=True)
 class Unknown(ir.Expr):
     """An IR node no runtime translates."""
-
-
-class FailingDataset:
-    """Dataset whose read raises the given exception."""
-
-    def __init__(self, error: Exception) -> None:
-        self.error = error
-
-    @property
-    def name(self) -> str:
-        return "failing"
-
-    def read(self) -> pa.RecordBatchReader:
-        raise self.error
 
 
 def test_row_count_is_reported_for_an_empty_plan(runtime: Runtime) -> None:
@@ -126,24 +110,6 @@ def test_runtime_does_not_support_unknown_nodes(runtime: Runtime) -> None:
     assert not runtime.supports(Unknown)
 
 
-def test_source_errors_propagate_unchanged(runtime: Runtime) -> None:
-    error = SourceError("connection refused")
-
-    with pytest.raises(SourceError) as excinfo:
-        runtime.compute(FailingDataset(error), Plan(metrics={"rows": ROWS}))
-
-    assert excinfo.value is error
-
-
-def test_other_read_failures_surface_as_source_errors(runtime: Runtime) -> None:
-    error = OSError("disk unavailable")
-
-    with pytest.raises(SourceError, match="failing") as excinfo:
-        runtime.compute(FailingDataset(error), Plan(metrics={"rows": ROWS}))
-
-    assert excinfo.value.__cause__ is error
-
-
 def test_failing_rows_are_captured_once_with_the_source_schema(
     runtime: Runtime,
 ) -> None:
@@ -174,15 +140,15 @@ def test_failing_rows_are_captured_once_with_the_source_schema(
 
 
 def test_failing_rows_keep_polars_sourced_types(runtime: Runtime) -> None:
+    # Arrow exported by Polars uses view types that pyarrow cannot take from.
     frame = pl.DataFrame({"tags": [["a"], None], "s": ["a", None]})
-    dataset = InMemory(frame)
-    source_schema = dataset.read().schema
+    table = InMemory(frame).snapshot().table
     plan = Plan(metrics={}, failing_rows={"null_s": ir.col("s").is_null()})
 
-    failing = runtime.compute(dataset, plan).failing_rows
+    failing = runtime.compute(table, plan).failing_rows
 
     assert failing is not None
-    assert failing.rows.schema == source_schema
+    assert failing.rows.schema == table.schema
     assert failing.rows.to_pylist() == [{"tags": None, "s": None}]
 
 

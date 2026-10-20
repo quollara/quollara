@@ -11,8 +11,8 @@ import pytest
 from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
 from quollara import __version__ as version
 from quollara.core import ir
-from quollara.core.dataset import Dataset
-from quollara.core.errors import ExecutionError
+from quollara.core.dataset import Dataset, Snapshot
+from quollara.core.errors import ExecutionError, SourceError
 from quollara.core.rule import Outcome, Rule
 from quollara.core.runtime import ComputeResult, Plan, Runtime
 from quollara.rules import NotNull
@@ -57,7 +57,7 @@ class NotAnOutcome(Exploding):
 
 
 class FailingDataset:
-    """Dataset whose read raises the given exception."""
+    """Dataset whose snapshot raises the given exception."""
 
     def __init__(self, error: Exception) -> None:
         self.error = error
@@ -66,8 +66,24 @@ class FailingDataset:
     def name(self) -> str:
         return "failing"
 
-    def read(self) -> pa.RecordBatchReader:
+    def snapshot(self) -> Snapshot:
         raise self.error
+
+
+class CountingDataset:
+    """In-memory dataset that counts the snapshots taken of it."""
+
+    def __init__(self, data: Mapping[str, list[Any]]) -> None:
+        self._data = InMemory(data, name="counted")
+        self.snapshots = 0
+
+    @property
+    def name(self) -> str:
+        return self._data.name
+
+    def snapshot(self) -> Snapshot:
+        self.snapshots += 1
+        return self._data.snapshot()
 
 
 class FailingRuntime:
@@ -78,7 +94,7 @@ class FailingRuntime:
     def supports(self, node_type: type[ir.Node]) -> bool:
         return True
 
-    def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
+    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
         raise ExecutionError("out of memory")
 
 
@@ -94,9 +110,9 @@ class RecordingRuntime:
     def supports(self, node_type: type[ir.Node]) -> bool:
         return self._polars.supports(node_type)
 
-    def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
+    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
         self.plans.append(plan)
-        return self._polars.compute(dataset, plan)
+        return self._polars.compute(table, plan)
 
 
 @pytest.fixture
@@ -172,12 +188,47 @@ def test_unreadable_dataset_makes_every_check_an_error() -> None:
     result = run_checks(NotNull("Ward"), NotNull("Licence No."), dataset=dataset)
 
     assert result.row_count is None
+    assert result.snapshot is None
     assert [c.status for c in result.checks] == [Status.ERROR, Status.ERROR]
     assert {c.error for c in result.checks} == {
         "could not read dataset 'failing': disk unavailable"
     }
     with pytest.raises(ChecksFailedError):
         result.raise_for_failures()
+
+
+def test_a_source_error_is_reported_with_the_dataset_name() -> None:
+    dataset = FailingDataset(SourceError("https://example.org/a.csv: HTTP 404"))
+
+    result = run_checks(NotNull("Ward"), dataset=dataset)
+
+    assert result.check("not_null:Ward").error == (
+        "could not read dataset 'failing': https://example.org/a.csv: HTTP 404"
+    )
+
+
+def test_the_result_records_the_snapshot_that_was_checked() -> None:
+    result = run_checks(NotNull("Ward"))
+
+    snapshot = result.snapshot
+    assert snapshot is not None
+    assert snapshot.source == "in-memory dict"
+    assert result.started_at <= snapshot.taken_at <= result.finished_at
+
+
+def test_a_run_takes_exactly_one_snapshot() -> None:
+    dataset = CountingDataset({"Ward": [5, None]})
+
+    run_checks(NotNull("Ward"), NotNull("Ward", name="ward_again"), dataset=dataset)
+
+    assert dataset.snapshots == 1
+
+
+def test_the_snapshot_is_recorded_even_when_the_runtime_fails() -> None:
+    result = run_checks(NotNull("Ward"), runtime=FailingRuntime())
+
+    assert result.snapshot is not None
+    assert result.snapshot.source == "in-memory dict"
 
 
 def test_runtime_failure_makes_every_check_an_error() -> None:

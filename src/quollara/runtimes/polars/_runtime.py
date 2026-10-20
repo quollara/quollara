@@ -11,8 +11,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from quollara.core import arrow, ir, typecheck
-from quollara.core.dataset import Dataset
-from quollara.core.errors import ExecutionError, IRTypeError, QuollaraError, SourceError
+from quollara.core.errors import ExecutionError, IRTypeError
 from quollara.core.export import FailingRows
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.runtimes.polars._translate import can_translate, to_polars, to_predicate
@@ -21,10 +20,10 @@ from quollara.runtimes.polars._translate import can_translate, to_polars, to_pre
 class PolarsRuntime:
     """Computes metrics in memory with Polars.
 
-    Type-checks every metric against the dataset's schema before any data is
-    loaded, reads the whole dataset into Polars, and computes all valid
-    metrics in a single pass, together with any failing rows the plan asks
-    for.
+    Type-checks every metric against the table's schema before any data is
+    loaded, loads the table into Polars without copying it, and computes all
+    valid metrics in a single pass, together with any failing rows the plan
+    asks for.
     """
 
     @property
@@ -43,23 +42,23 @@ class PolarsRuntime:
         """
         return can_translate(node_type)
 
-    def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
+    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan in a single pass.
 
         Before any data is loaded, each metric is type-checked against the
-        dataset's Arrow schema with :func:`quollara.core.typecheck.check`, and
+        table's schema with :func:`quollara.core.typecheck.check`, and
         each failing-row condition with
         :func:`quollara.core.typecheck.check_predicate`; both are also checked
         for nodes this runtime cannot translate. One that fails is reported in
         ``ComputeResult.errors``, and the others are still computed.
 
         Failing rows are found by position in Polars, then copied from the
-        Arrow table that was read, so they keep the dataset's exact schema
-        and values. Polars' own output would change types, for example
-        ``string`` to ``large_string``.
+        Arrow table, so they keep its exact schema and values. Polars' own
+        output would change types, for example ``string`` to
+        ``large_string``.
 
         Args:
-            dataset: The dataset to read.
+            table: The complete data of one snapshot.
             plan: The metrics to compute and failing rows to capture.
 
         Returns:
@@ -67,18 +66,15 @@ class PolarsRuntime:
             failing rows or an error for every condition key.
 
         Raises:
-            SourceError: If the dataset cannot be read.
             ExecutionError: If Polars cannot load the data or compute the
                 checked metrics.
         """
-        reader = _reading(dataset, dataset.read)
-        metrics, errors = _checked(plan.metrics, reader.schema, typecheck.check)
+        metrics, errors = _checked(plan.metrics, table.schema, typecheck.check)
         conditions, condition_errors = _checked(
-            plan.failing_rows, reader.schema, typecheck.check_predicate
+            plan.failing_rows, table.schema, typecheck.check_predicate
         )
         errors.update(condition_errors)
-        table = _reading(dataset, reader.read_all)
-        frame = _load(dataset, table)
+        frame = _load(table)
 
         exprs = _translated(metrics, to_polars, frame, errors)
         predicates = _translated(conditions, to_predicate, frame, errors)
@@ -112,15 +108,6 @@ class PolarsRuntime:
             errors=errors,
             failing_rows=_failing_rows(table, positions) if plan.failing_rows else None,
         )
-
-
-def _reading[T](dataset: Dataset, read: Callable[[], T]) -> T:
-    try:
-        return read()
-    except QuollaraError:
-        raise
-    except Exception as exc:
-        raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
 
 
 def _checked[N: ir.Node](
@@ -199,7 +186,7 @@ def _unused_name(name: str, taken: list[str]) -> str:
 def _failing_rows(
     table: pa.Table, positions: Mapping[str, pa.Array[Any]]
 ) -> FailingRows:
-    """Copies each failing row once from the table that was read."""
+    """Copies each failing row once from the snapshot's table."""
     if positions:
         union = pc.unique(pa.concat_arrays(list(positions.values()))).sort()
     else:
@@ -210,10 +197,10 @@ def _failing_rows(
     )
 
 
-def _load(dataset: Dataset, table: pa.Table) -> pl.LazyFrame:
+def _load(table: pa.Table) -> pl.LazyFrame:
     try:
         # Keep the record batches as separate chunks; merging them would copy
-        # the whole dataset, which matters for paginated and file sources.
+        # the whole table, which matters for paginated and file sources.
         # from_arrow returns a DataFrame for a table; its type also allows Series.
         frame = cast(pl.DataFrame, pl.from_arrow(table, rechunk=False))
         # Polars refuses to compare timestamps in different time zones, even
@@ -223,6 +210,4 @@ def _load(dataset: Dataset, table: pa.Table) -> pl.LazyFrame:
             cs.datetime(time_zone="*").dt.convert_time_zone("UTC")
         )
     except pl.exceptions.PolarsError as exc:
-        raise ExecutionError(
-            f"polars could not load dataset {dataset.name!r}: {exc}"
-        ) from exc
+        raise ExecutionError(f"polars could not load the data: {exc}") from exc

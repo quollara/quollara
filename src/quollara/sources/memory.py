@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import pyarrow as pa
 
+from quollara.core.dataset import Snapshot
 from quollara.core.errors import SourceError
+from quollara.core.result import SnapshotInfo
 
 
 class ArrowStreamExportable(Protocol):
@@ -31,11 +34,12 @@ type TabularData = (
 class InMemory:
     """A handle to data that is already in memory, such as a DataFrame.
 
-    The dataset keeps a reference to your object and converts it to Arrow
-    each time it is read. A run therefore checks the object as it is when the
-    run happens, just as other sources read their data at run time.
-    Conversion shares memory with the object wherever its layout already
-    matches Arrow's, so the dataset holds no copy of your data.
+    The dataset keeps a reference to your object, and each run takes a
+    snapshot of it by converting it to Arrow. A run therefore checks the
+    object as it is when the run happens, just as other sources read their
+    data at run time. Conversion shares memory with the object wherever its
+    layout already matches Arrow's, so the snapshot holds no copy of your
+    data.
 
     Some inputs are converted once, when the dataset is created:
 
@@ -48,7 +52,7 @@ class InMemory:
 
     The dataset holds the object, not a variable: after ``df = df[...]`` it
     still refers to the original DataFrame. Changing the object while a run
-    reads it has undefined results.
+    is in progress has undefined results.
 
     Example::
 
@@ -74,6 +78,7 @@ class InMemory:
         if not name:
             raise ValueError("dataset name must be a non-empty string")
         self._data = _prepare(data)
+        self._kind = type(data).__name__
         self._name = name
 
     @property
@@ -81,11 +86,13 @@ class InMemory:
         """Dataset name, used in results and reports."""
         return self._name
 
-    def read(self) -> pa.RecordBatchReader:
-        """Streams the data as it is now, as Arrow record batches.
+    def snapshot(self) -> Snapshot:
+        """Converts the object, as it is now, to an Arrow table.
 
         Returns:
-            A new reader positioned at the start of the data.
+            The data, recorded as coming from ``in-memory <type>``, such as
+            ``in-memory DataFrame``, at the time of the conversion. In-memory
+            data has no modification time and no fingerprint.
 
         Raises:
             SourceError: If the object's current contents cannot be converted
@@ -93,17 +100,20 @@ class InMemory:
         """
         data = self._data
         if isinstance(data, pa.Table):
-            return pa.RecordBatchReader.from_batches(data.schema, data.to_batches())
-        try:
-            return pa.RecordBatchReader.from_stream(data)
-        except (pa.ArrowException, TypeError, ValueError) as exc:
-            raise SourceError(
-                f"could not convert dataset {self._name!r} to Arrow: {exc}"
-            ) from exc
+            table = data
+        else:
+            try:
+                table = pa.RecordBatchReader.from_stream(data).read_all()
+            except (pa.ArrowException, TypeError, ValueError) as exc:
+                raise SourceError(
+                    f"could not convert the {self._kind} to Arrow: {exc}"
+                ) from exc
+        info = SnapshotInfo(source=f"in-memory {self._kind}", taken_at=_utc_now())
+        return Snapshot(table, info)
 
     def __repr__(self) -> str:
         """Returns the dataset's name and the type of object it holds."""
-        return f"InMemory(name={self._name!r}, data={type(self._data).__name__})"
+        return f"InMemory(name={self._name!r}, data={self._kind})"
 
 
 def _prepare(data: TabularData) -> pa.Table | ArrowStreamExportable:
@@ -120,3 +130,7 @@ def _prepare(data: TabularData) -> pa.Table | ArrowStreamExportable:
         "Table or RecordBatchReader, a DataFrame exporting "
         "__arrow_c_stream__, or a mapping of column names to values"
     )
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)

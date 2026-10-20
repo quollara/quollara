@@ -6,14 +6,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import pyarrow as pa
+
 from quollara.core import ir
-from quollara.core.dataset import Dataset
 from quollara.core.export import FailingRows
 
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    """What to compute against one dataset.
+    """What to compute against one table.
 
     Attributes:
         metrics: Aggregations to compute, by key. Keys are opaque to runtimes;
@@ -54,14 +55,14 @@ class ComputeResult:
     ``failing_rows.indices`` or ``errors``.
 
     Attributes:
-        row_count: The total number of rows in the dataset.
+        row_count: The total number of rows in the table.
         values: Computed metric values by key, as plain Python scalars
             (``int``, ``float``, ``str``, ``bool``, ``None``, and the like),
             never engine-specific types.
         errors: Messages for metrics or conditions that could not be
             computed, by key.
         failing_rows: The captured failing rows, with indices keyed by plan
-            key and rows in the dataset's own schema. None if the plan asked
+            key and rows in the table's own schema. None if the plan asked
             for none.
     """
 
@@ -84,7 +85,11 @@ class ComputeResult:
 
 
 class Runtime(Protocol):
-    """An execution engine that computes metrics against a dataset."""
+    """An execution engine that computes metrics on a table.
+
+    Runtimes never read data: the runner takes a snapshot of the dataset and
+    hands its table to the runtime, so reading errors never reach a runtime.
+    """
 
     @property
     def name(self) -> str:
@@ -95,7 +100,7 @@ class Runtime(Protocol):
         """Reports whether this runtime can execute a kind of IR node.
 
         The runner checks every node in a check's metrics before running it,
-        so an unsupported rule fails with a clear error before data is read.
+        so an unsupported rule fails with a clear error.
 
         Args:
             node_type: The IR node class to check.
@@ -105,29 +110,28 @@ class Runtime(Protocol):
         """
         ...
 
-    def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
+    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan, ideally in a single pass.
 
-        Failing rows requested by the plan are captured from the same read,
-        with the dataset's own schema, each row held once. Conditions are
-        type-checked with :func:`quollara.core.typecheck.check_predicate`.
+        Failing rows requested by the plan are captured from the same table,
+        with its own schema, each row held once. Conditions are type-checked
+        with :func:`quollara.core.typecheck.check_predicate`.
 
-        Every metric must first be type-checked against the dataset's Arrow
-        schema with :func:`quollara.core.typecheck.check`. A metric that fails,
+        Every metric must first be type-checked against the table's schema
+        with :func:`quollara.core.typecheck.check`. A metric that fails,
         or that cannot be computed for another reason, is reported in
         ``ComputeResult.errors`` and does not affect the other metrics. Type
         errors are reported with the checker's message, so they are identical
         on every runtime.
 
         Args:
-            dataset: The dataset to read.
+            table: The complete data of one snapshot.
             plan: The metrics to compute.
 
         Returns:
             The row count, plus a value or an error for every metric key.
 
         Raises:
-            SourceError: If the dataset cannot be read.
             ExecutionError: If the runtime fails as a whole.
         """
         ...

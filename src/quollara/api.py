@@ -14,7 +14,7 @@ from typing import assert_never
 
 from quollara._version import __version__
 from quollara.core import ir
-from quollara.core.dataset import Dataset
+from quollara.core.dataset import Dataset, Snapshot
 from quollara.core.errors import ExecutionError, SourceError, SuiteDefinitionError
 from quollara.core.export import FailingRowDestination, FailingRows
 from quollara.core.result import CheckResult, RunResult, Severity, Status
@@ -85,11 +85,13 @@ def run(
     runtime: Runtime | None = None,
     failing_rows: FailingRowDestination | None = None,
 ) -> RunResult:
-    """Runs every check in a suite against its dataset.
+    """Runs every check in a suite against a snapshot of its dataset.
 
-    The runtime computes the metrics of all checks in a single pass. Each
-    check's rule then decides from the computed values whether the data
-    satisfied it.
+    The run takes one snapshot of the dataset: all of its data, read now and
+    verified. The runtime computes the metrics of all checks on that snapshot
+    in a single pass, and each check's rule then decides from the computed
+    values whether the data satisfied it. The result records the snapshot,
+    so it says exactly what was checked and when.
 
     Example::
 
@@ -102,13 +104,13 @@ def run(
         runtime: The runtime that computes metrics. Defaults to a new
             :class:`~quollara.runtimes.polars.PolarsRuntime`.
         failing_rows: Where to export the rows that fail each check's
-            row-level condition, captured from the same read. Every check
+            row-level condition, captured from the same snapshot. Every check
             with a condition exports, whatever its status. Results only
             record how many rows were exported and where.
 
     Returns:
-        The result of every check, in suite order. If the dataset cannot be
-        read, or the runtime fails as a whole, every check has status
+        The result of every check, in suite order. If no snapshot can be
+        taken, or the runtime fails as a whole, every check has status
         ``ERROR`` with the reason; nothing is raised. A check whose failing
         rows could not be exported is also ``ERROR``.
     """
@@ -130,9 +132,11 @@ def run(
         failing_rows_limit=failing_rows.limit if failing_rows is not None else None,
     )
 
+    snapshot: Snapshot | None = None
     computed: ComputeResult | None = None
     try:
-        computed = runtime.compute(suite.dataset, plan)
+        snapshot = _snapshot(suite.dataset)
+        computed = runtime.compute(snapshot.table, plan)
     except (SourceError, ExecutionError) as exc:
         checks = tuple(_errored(check, str(exc)) for check in suite.checks)
     else:
@@ -155,7 +159,18 @@ def run(
         row_count=computed.row_count if computed is not None else None,
         checks=checks,
         exported_to=failing_rows.name if failing_rows is not None else None,
+        snapshot=snapshot.info if snapshot is not None else None,
     )
+
+
+def _snapshot(dataset: Dataset) -> Snapshot:
+    # Reading is the run's first step, so any failure in it, including an
+    # unexpected one from a user-written source, makes every check ERROR
+    # with the reason rather than escape from run().
+    try:
+        return dataset.snapshot()
+    except Exception as exc:
+        raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
 
 
 def _utc_now() -> datetime:

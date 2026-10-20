@@ -8,7 +8,7 @@ import pyarrow as pa
 
 import quollara as qa
 from quollara.core import ir
-from quollara.core.dataset import Dataset
+from quollara.core.dataset import Dataset, Snapshot
 from quollara.core.rule import Outcome, Rule
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.runtimes.polars import PolarsRuntime
@@ -54,9 +54,9 @@ class RecordingRuntime:
     def supports(self, node_type: type[ir.Node]) -> bool:
         return self._polars.supports(node_type)
 
-    def compute(self, dataset: Dataset, plan: Plan) -> ComputeResult:
+    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
         self.plans.append(plan)
-        return self._polars.compute(dataset, plan)
+        return self._polars.compute(table, plan)
 
 
 def run(
@@ -171,13 +171,13 @@ def test_without_a_destination_no_rows_are_captured() -> None:
 
 
 class FailingDataset:
-    """Dataset whose read fails."""
+    """Dataset whose snapshot fails."""
 
     @property
     def name(self) -> str:
         return "failing"
 
-    def read(self) -> pa.RecordBatchReader:
+    def snapshot(self) -> Snapshot:
         raise OSError("disk unavailable")
 
 

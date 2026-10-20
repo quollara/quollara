@@ -12,7 +12,6 @@ from hypothesis import strategies as st
 from quollara.core import arrow, ir, typecheck
 from quollara.core.errors import IRTypeError
 from quollara.core.runtime import Plan, Runtime
-from quollara.sources import InMemory
 
 from .reference import aggregate, failing_positions
 from .strategies import aggregations, ill_typed_aggregations, predicates, tables
@@ -42,7 +41,7 @@ def test_runtime_matches_the_reference(
     plan = Plan(metrics={f"m{i}": metric for i, metric in enumerate(metrics)})
     rows = table.to_pylist()
 
-    result = runtime.compute(InMemory(table), plan)
+    result = runtime.compute(table, plan)
 
     assert result.errors == {}
     expected = {key: aggregate(m, rows) for key, m in plan.metrics.items()}
@@ -59,7 +58,7 @@ def test_runtime_reports_the_type_checkers_message(
     with pytest.raises(IRTypeError) as excinfo:
         typecheck.check(metric, table.schema)
 
-    result = runtime.compute(InMemory(table), Plan(metrics={"m": metric}))
+    result = runtime.compute(table, Plan(metrics={"m": metric}))
 
     assert result.values == {}
     assert result.errors == {"m": str(excinfo.value)}
@@ -87,7 +86,7 @@ def test_runtime_captures_the_reference_failing_rows(
     plan = Plan(metrics={}, failing_rows=keys, failing_rows_limit=limit)
     rows = table.to_pylist()
 
-    result = runtime.compute(InMemory(table), plan)
+    result = runtime.compute(table, plan)
 
     assert result.errors == {}
     failing = result.failing_rows
