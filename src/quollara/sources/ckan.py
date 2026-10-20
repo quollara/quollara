@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
+from urllib.parse import quote
 
 import pyarrow as pa
 
@@ -99,7 +100,8 @@ class Ckan:
                 types that replace those the portal declares.
             null_values: Markers, besides an empty field, that mean a missing
                 value.
-            delimiter: For a CSV file: the character between fields.
+            delimiter: For a CSV file: the character between fields. A
+                table's dump is always comma-separated.
 
         Returns:
             The resource, read as a snapshot on each run.
@@ -118,6 +120,22 @@ class Ckan:
     def __repr__(self) -> str:
         """Returns the portal's URL."""
         return f"Ckan({described(self._url)!r})"
+
+    def _table_shape(self, resource_id: str) -> tuple[list[tuple[str, str]], int]:
+        # The declared field types, and the exact row count, of a table.
+        result = self._call(
+            "datastore_search",
+            f"datastore table {resource_id!r}",
+            resource_id=resource_id,
+            limit="0",
+        )
+        if result.get("total_was_estimated"):
+            raise SourceError(
+                f"the portal only estimated how many rows table {resource_id!r} "
+                "has, so a snapshot of it cannot be verified"
+            )
+        fields = [(str(f["id"]), str(f.get("type", "text"))) for f in result["fields"]]
+        return fields, int(result["total"])
 
     def _call(self, action: str, subject: str, **params: str) -> Any:
         url = f"{self._url}/api/3/action/{action}"
@@ -145,10 +163,25 @@ class CkanResource:
     """A resource on a CKAN portal, read as one snapshot per run.
 
     Each run first asks the portal what the resource is, so a resource that
-    changes from a file to a table, or moves, is read as it is now. A file
-    is downloaded and parsed as by :class:`~quollara.sources.File`: CSV
-    columns are text unless declared in ``schema``, and the snapshot records
-    the file's URL, its ``Last-Modified`` time, and the SHA-256 of its bytes.
+    changes from a file to a table, or moves, is read as it is now.
+
+    - **A file** is downloaded and parsed as by
+      :class:`~quollara.sources.File`: CSV columns are text unless declared
+      in ``schema``. The snapshot records the file's URL, its
+      ``Last-Modified`` time, and the SHA-256 of its bytes.
+    - **A datastore table** is downloaded in one request from the portal's
+      dump, never from the resource's own URL, which may point to an old
+      upload. Columns have the types the portal declares, and ``_id`` is
+      dropped. The table's row count is read before and after the dump, and
+      must equal the rows received; otherwise the table changed during the
+      read, and the snapshot fails rather than mix two versions. The
+      snapshot records the dump's URL and the SHA-256 of its bytes. CKAN
+      does not record reliably when a table last changed, so that is left
+      empty.
+
+    CKAN offers no snapshot of a table, so a full replacement that keeps the
+    same row count during a dump cannot be detected. For a true snapshot,
+    read a file resource.
 
     Create one with :meth:`Ckan.resource` or :meth:`Ckan.resources`.
     """
@@ -222,9 +255,7 @@ class CkanResource:
             "resource_show", f"resource {self._id!r}", id=self._id
         )
         if metadata.get("datastore_active"):
-            raise SourceError(
-                f"resource {self._id!r} is a datastore table, which cannot be read yet"
-            )
+            return self._table_snapshot()
         return self._file_snapshot(metadata)
 
     def __repr__(self) -> str:
@@ -232,6 +263,29 @@ class CkanResource:
         known = {"format": self._format, "kind": self._kind}
         extra = "".join(f", {key}={value!r}" for key, value in known.items() if value)
         return f"CkanResource(name={self._name!r}, id={self._id!r}{extra})"
+
+    def _table_snapshot(self) -> Snapshot:
+        portal = self._portal
+        fields, before = portal._table_shape(self._id)
+        declared = {name: _arrow_type(kind) for name, kind in fields}
+        # The dump is always comma-separated; declared types can be replaced.
+        csv = Csv({**declared, **self._csv.schema}, self._csv.null_values)
+        dump = f"{portal.url}/datastore/dump/{quote(self._id, safe='')}"
+        with fetched(dump) as copy:
+            _, after = portal._table_shape(self._id)
+            table = csv.read(copy.path)
+        if "_id" in table.column_names:
+            table = table.drop_columns(["_id"])
+        if not before == after == table.num_rows:
+            raise SourceError(
+                f"the table changed while it was read ({before} rows before, "
+                f"{after} after, {table.num_rows} received); the publisher may be "
+                "updating it, so run again later"
+            )
+        info = SnapshotInfo(
+            source=described(dump), taken_at=_utc_now(), sha256=copy.sha256
+        )
+        return Snapshot(table, info)
 
     def _file_snapshot(self, metadata: Mapping[str, Any]) -> Snapshot:
         url = str(metadata.get("url") or "")
@@ -253,6 +307,28 @@ class CkanResource:
             sha256=copy.sha256,
         )
         return Snapshot(table, info)
+
+
+def _arrow_type(ckan_type: str) -> pa.DataType:
+    # CKAN reports PostgreSQL types. Anything else, such as arrays, json, or
+    # an unknown type, stays text.
+    match ckan_type.lower():
+        case "int" | "int2" | "int4" | "int8" | "integer" | "smallint" | "bigint":
+            return pa.int64()
+        case "float4" | "float8" | "real" | "double precision" | "numeric":
+            return pa.float64()
+        case "bool" | "boolean":
+            return pa.bool_()
+        case "date":
+            return pa.date32()
+        case "timestamp":
+            return pa.timestamp("us")
+        case "timestamptz":
+            return pa.timestamp("us", tz="UTC")
+        case "time":
+            return pa.time64("us")
+        case _:
+            return pa.string()
 
 
 def _error_message(error: object) -> str:

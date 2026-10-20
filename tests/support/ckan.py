@@ -37,6 +37,7 @@ class FakeCkanPortal:
         self.resources: dict[str, dict[str, Any]] = {}
         self.tables: dict[str, FakeTable] = {}
         self.during_dump: Callable[[], None] | None = None
+        self.estimated_totals = False
         web.serve("/api/3/action/package_show", self._package_show)
         web.serve("/api/3/action/resource_show", self._resource_show)
         web.serve("/api/3/action/datastore_search", self._datastore_search)
@@ -118,7 +119,13 @@ class FakeCkanPortal:
         fields = [{"id": "_id", "type": "int"}]
         fields += [{"id": name, "type": kind} for name, kind in table.fields]
         return _success(
-            {"fields": fields, "total": len(table.rows), "records": [], "limit": 0}
+            {
+                "fields": fields,
+                "total": len(table.rows),
+                "total_was_estimated": self.estimated_totals,
+                "records": [],
+                "limit": 0,
+            }
         )
 
     def _dump(self, resource_id: str) -> Response:

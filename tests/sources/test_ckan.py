@@ -1,6 +1,8 @@
 import hashlib
 import re
-from datetime import UTC, datetime
+import urllib.request
+from datetime import UTC, date, datetime, time
+from urllib.parse import urlsplit
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -200,3 +202,105 @@ def test_each_snapshot_asks_the_portal_what_the_resource_is(
 
     shows = [r for r in ckan_portal.web.requests if "resource_show" in r]
     assert len(shows) == 2
+
+
+# Datastore tables
+
+
+def test_a_table_is_read_from_its_dump_with_the_declared_types(portal: Ckan) -> None:
+    table = portal.resource("table-1").snapshot().table
+
+    expected: dict[str, pa.DataType] = {"Licence No.": pa.string(), "Ward": pa.int64()}
+    assert table.schema == pa.schema(expected)
+    assert table.to_pylist() == [
+        {"Licence No.": "B02-4741962", "Ward": 5},
+        {"Licence No.": "B02-4728645", "Ward": None},
+    ]
+
+
+def test_a_table_is_never_read_from_its_own_url(
+    portal: Ckan, ckan_portal: FakeCkanPortal
+) -> None:
+    stale = urlsplit(ckan_portal.resources["table-1"]["url"]).path
+
+    portal.resource("table-1").snapshot()
+
+    assert "/datastore/dump/table-1" in ckan_portal.web.requests
+    assert stale not in ckan_portal.web.requests
+
+
+def test_every_ckan_type_maps_to_an_arrow_type(ckan_portal: FakeCkanPortal) -> None:
+    columns = [
+        ("whole", "int8", 7, pa.int64()),
+        ("decimal", "numeric", 12.5, pa.float64()),
+        ("ratio", "float8", 0.25, pa.float64()),
+        ("flag", "bool", True, pa.bool_()),
+        ("day", "date", date(2026, 10, 17), pa.date32()),
+        ("moment", "timestamp", datetime(2026, 10, 17, 6, 11), pa.timestamp("us")),
+        (
+            "instant",
+            "timestamptz",
+            datetime(2026, 10, 17, 6, 11, tzinfo=UTC),
+            pa.timestamp("us", tz="UTC"),
+        ),
+        ("clock", "time", time(14, 30), pa.time64("us")),
+        ("code", "text", "01234", pa.string()),
+        ("tags", "_text", "{a,b}", pa.string()),
+        ("shape", "geometry", "POINT(1 2)", pa.string()),
+    ]
+    ckan_portal.add_table(
+        "types",
+        "table-2",
+        name="Types",
+        fields=[(name, ckan_type) for name, ckan_type, _, _ in columns],
+        rows=[tuple(value for _, _, value, _ in columns)],
+    )
+
+    table = Ckan(ckan_portal.url).resource("table-2").snapshot().table
+
+    assert [(f.name, f.type) for f in table.schema] == [
+        (name, arrow_type) for name, _, _, arrow_type in columns
+    ]
+    assert table.to_pylist() == [{name: value for name, _, value, _ in columns}]
+
+
+def test_declared_types_can_be_replaced(portal: Ckan) -> None:
+    resource = portal.resource("table-1", schema={"Ward": pa.string()})
+
+    assert resource.snapshot().table.column("Ward").to_pylist() == ["5", None]
+
+
+def test_a_table_snapshot_records_its_dump_and_fingerprint_but_no_time(
+    portal: Ckan, ckan_portal: FakeCkanPortal
+) -> None:
+    info = portal.resource("table-1").snapshot().info
+
+    assert info.source == f"{ckan_portal.url}/datastore/dump/table-1"
+    assert info.modified_at is None
+    with urllib.request.urlopen(info.source) as response:
+        assert info.sha256 == hashlib.sha256(response.read()).hexdigest()
+
+
+def test_a_table_that_changes_while_it_is_read_fails(
+    portal: Ckan, ckan_portal: FakeCkanPortal
+) -> None:
+    table = ckan_portal.tables["table-1"]
+    ckan_portal.during_dump = lambda: table.rows.append(("B02-4810001", 6))
+
+    with pytest.raises(
+        SourceError,
+        match=re.escape(
+            "the table changed while it was read (2 rows before, 3 after, "
+            "2 received); the publisher may be updating it, so run again later"
+        ),
+    ):
+        portal.resource("table-1").snapshot()
+
+
+def test_an_estimated_row_count_cannot_verify_a_table(
+    portal: Ckan, ckan_portal: FakeCkanPortal
+) -> None:
+    ckan_portal.estimated_totals = True
+
+    with pytest.raises(SourceError, match="only estimated how many rows"):
+        portal.resource("table-1").snapshot()

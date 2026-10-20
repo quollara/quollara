@@ -92,6 +92,18 @@ def ckan_file(places: Places) -> DatasetCase:
     return DatasetCase(resource, ROWS)
 
 
+def ckan_table(places: Places) -> DatasetCase:
+    portal = FakeCkanPortal(places.web)
+    portal.add_table(
+        "licences",
+        "table-1",
+        name="Licences",
+        fields=[("Licence No.", "text"), ("Ward", "int4")],
+        rows=[tuple(row.values()) for row in ROWS],
+    )
+    return DatasetCase(Ckan(portal.url).resource("table-1"), ROWS)
+
+
 DATASET_CASES: dict[str, Callable[[Places], DatasetCase]] = {
     "in_memory_arrow_table": lambda _: DatasetCase(InMemory(TABLE), ROWS),
     "in_memory_multi_batch_reader": lambda _: DatasetCase(
@@ -105,6 +117,7 @@ DATASET_CASES: dict[str, Callable[[Places], DatasetCase]] = {
     "file_csv_over_http": csv_url,
     "file_parquet_over_http": parquet_url,
     "ckan_file_resource": ckan_file,
+    "ckan_datastore_table": ckan_table,
 }
 
 
