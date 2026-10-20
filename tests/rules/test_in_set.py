@@ -1,4 +1,5 @@
 import math
+from datetime import date
 
 import pytest
 
@@ -83,3 +84,8 @@ def test_invalid_sets_fail_when_created(
 
 def test_check_id() -> None:
     assert InSet("Category", CATEGORIES).check_id == "in_set:Category"
+
+
+def test_the_description_shows_values_as_written() -> None:
+    assert InSet("folder", [r"C:\data"]).describe() == r"folder is one of 'C:\data'"
+    assert InSet("day", [date(2026, 1, 1)]).describe() == "day is one of 2026-01-01"

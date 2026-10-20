@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
+from quollara.rules._text import written
 from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
 
 _LISTED = 5
@@ -69,7 +70,7 @@ class InSet(Rule):
 
     def describe(self) -> str:
         """Returns the rule as a sentence, listing up to five allowed values."""
-        listed = ", ".join(repr(value) for value in self.values[:_LISTED])
+        listed = ", ".join(written(value) for value in self.values[:_LISTED])
         if len(self.values) > _LISTED:
             listed += f" and {len(self.values) - _LISTED} more"
         return f"{self.column} is one of {listed}{mostly_suffix(self.mostly)}"

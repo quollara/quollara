@@ -34,3 +34,25 @@ def test_a_csv_file_is_checked_as_declared(tmp_path: Path) -> None:
     assert result.snapshot.source == str(path)
     assert result.snapshot.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
     assert f"snapshot of {path} · modified " in qa.report.to_text(result, width=300)
+
+
+def test_the_text_none_is_a_value_unless_declared_missing(tmp_path: Path) -> None:
+    # Regression from real data: Toronto's business licences hold the text
+    # "None" in phone fields, and their own API returns it as text. It is a
+    # value to check unless the user says it means missing.
+    path = tmp_path / "licences.csv"
+    path.write_bytes(b"phone\n4165550100\nNone\n\n")
+    rule = qa.rules.Matches("phone", "^[0-9]{10}$")
+
+    as_value = qa.run(qa.Suite("s", dataset=qa.sources.File(path), checks=[rule]))
+    as_missing = qa.run(
+        qa.Suite(
+            "s",
+            dataset=qa.sources.File(path, null_values=["None"]),
+            checks=[rule],
+        )
+    )
+
+    assert as_value.check(rule).failing_count == 1
+    assert as_value.check(rule).message == "1 of 2 values do not match"
+    assert as_missing.check(rule).failing_count == 0

@@ -83,3 +83,19 @@ def test_invalid_rules_fail_when_created(
 
 def test_check_id() -> None:
     assert Matches("Business Phone", PHONE).check_id == "matches:Business Phone"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "description"),
+    [
+        (r"^\+?1 [0-9]{3}$", r"phone matches '^\+?1 [0-9]{3}$'"),
+        (r"^it's$", r"""phone matches "^it's$" """.rstrip()),
+    ],
+    ids=["backslashes", "a single quote"],
+)
+def test_the_description_shows_the_pattern_as_written(
+    pattern: str, description: str
+) -> None:
+    # Regression: descriptions showed repr(), doubling every backslash, so a
+    # pattern copied from a report was a different pattern.
+    assert Matches("phone", pattern).describe() == description

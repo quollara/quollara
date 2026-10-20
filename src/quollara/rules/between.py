@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
+from quollara.rules._text import written
 from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
 
 
@@ -72,7 +73,7 @@ class Between(Rule):
             values["values"], values["invalid"], self.mostly, f"are {self._outside()}"
         )
         if values["invalid"]:
-            lowest, highest = _shown(values["minimum"]), _shown(values["maximum"])
+            lowest, highest = written(values["minimum"]), written(values["maximum"])
             found = f"values range from {lowest} to {highest}"
             outcome = dataclasses.replace(
                 outcome, message=f"{outcome.message}; {found}"
@@ -83,11 +84,11 @@ class Between(Rule):
         """Returns the rule as a sentence, for reports."""
         low, high = self.low, self.high
         if low is not None and high is not None:
-            bounds = f"between {_shown(low)} and {_shown(high)}"
+            bounds = f"between {written(low)} and {written(high)}"
         elif low is not None:
-            bounds = f"at least {_shown(low)}"
+            bounds = f"at least {written(low)}"
         else:
-            bounds = f"at most {_shown(high)}"
+            bounds = f"at most {written(high)}"
         return f"{self.column} is {bounds}{mostly_suffix(self.mostly)}"
 
     def _within(self) -> ir.Expr:
@@ -103,12 +104,7 @@ class Between(Rule):
     def _outside(self) -> str:
         low, high = self.low, self.high
         if low is not None and high is not None:
-            return f"outside [{_shown(low)}, {_shown(high)}]"
+            return f"outside [{written(low)}, {written(high)}]"
         if low is not None:
-            return f"below {_shown(low)}"
-        return f"above {_shown(high)}"
-
-
-def _shown(value: object) -> str:
-    """Shows strings quoted and other values as they print."""
-    return repr(value) if isinstance(value, str) else str(value)
+            return f"below {written(low)}"
+        return f"above {written(high)}"
