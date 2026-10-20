@@ -1,0 +1,231 @@
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from unittest.mock import patch
+
+import pyarrow as pa
+import pyarrow.dataset as ds
+import pyarrow.fs as pafs
+import pyarrow.parquet as pq
+import pytest
+from support.results import a_run
+from support.s3 import LocalS3
+
+import quollara as qa
+from quollara.core.errors import ExportError
+from quollara.core.export import FailingRows
+from quollara.export import ParquetDataset
+from quollara.export.parquet_dataset import PartitionKey
+
+FAILING = FailingRows(
+    rows=pa.table({"order_id": [2, 3], "sku": [None, "bad"]}),
+    indices={"not_null:sku": pa.array([0]), "matches:sku": pa.array([1])},
+)
+
+
+def files_under(root: Path) -> list[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+
+
+# Creating a destination
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [("run_id",), ("run_date", "run_date"), ("region",)],
+    ids=["run_id is always last", "repeated", "unknown"],
+)
+def test_partition_keys_are_distinct_run_level_facts(keys: Sequence[str]) -> None:
+    with pytest.raises(ValueError, match="partition_by must list distinct keys"):
+        ParquetDataset("failures/", partition_by=keys)  # type: ignore[arg-type]
+
+
+def test_a_dataset_location_is_not_a_file() -> None:
+    with pytest.raises(ValueError, match=r"names a file.*use qa\.export\.Parquet"):
+        ParquetDataset("failures/orders.parquet")
+
+
+def test_max_rows_per_file_is_positive() -> None:
+    with pytest.raises(ValueError, match="must be positive"):
+        ParquetDataset("failures/", max_rows_per_file=0)
+
+
+# Partitions
+
+
+@pytest.mark.parametrize(
+    ("partition_by", "directory"),
+    [
+        (("run_date",), "run_date=2026-10-19/run_id=run-1"),
+        ((), "run_id=run-1"),
+        (
+            ("suite", "dataset", "run_date"),
+            "suite=orders/dataset=orders.csv/run_date=2026-10-19/run_id=run-1",
+        ),
+    ],
+    ids=["default", "run alone", "suite and dataset"],
+)
+def test_each_run_writes_its_own_directory(
+    tmp_path: Path, partition_by: Sequence[PartitionKey], directory: str
+) -> None:
+    destination = ParquetDataset(tmp_path, partition_by=partition_by)
+
+    destination.receive(a_run("run-1"), FAILING)
+
+    assert files_under(tmp_path) == [
+        f"{directory}/_quollara.json",
+        f"{directory}/part-0.parquet",
+    ]
+    assert destination.location == f"{tmp_path}/{directory}"
+
+
+def test_partition_values_are_uri_encoded(tmp_path: Path) -> None:
+    run = a_run("run 1")
+    destination = ParquetDataset(tmp_path, partition_by=("suite",))
+
+    destination.receive(run, FAILING)
+
+    assert (tmp_path / "suite=orders" / "run_id=run%201" / "_quollara.json").exists()
+
+
+def test_earlier_runs_are_never_touched(tmp_path: Path) -> None:
+    destination = ParquetDataset(tmp_path)
+    destination.receive(a_run("run-1"), FAILING)
+
+    destination.receive(a_run("run-2"), FailingRows.none())
+
+    assert {p.parent.name for p in tmp_path.rglob("part-0.parquet")} == {
+        "run_id=run-1",
+        "run_id=run-2",
+    }
+    root = ds.dataset(tmp_path, format="parquet", partitioning="hive").to_table()
+    assert root.column("run_id").to_pylist() == ["run-1", "run-1"]
+    assert set(root.column_names) >= {"order_id", "failed_checks", "run_date", "run_id"}
+
+
+def test_a_run_without_failing_rows_writes_an_empty_part(tmp_path: Path) -> None:
+    destination = ParquetDataset(tmp_path, partition_by=())
+
+    destination.receive(a_run("run-1"), FailingRows.none())
+
+    part = pq.read_table(tmp_path / "run_id=run-1" / "part-0.parquet")
+    assert part.num_rows == 0
+    assert part.column_names == ["failed_checks"]
+
+
+def test_large_outputs_are_split_into_parts(tmp_path: Path) -> None:
+    destination = ParquetDataset(tmp_path, partition_by=(), max_rows_per_file=1)
+
+    destination.receive(a_run("run-1"), FAILING)
+
+    directory = tmp_path / "run_id=run-1"
+    assert sorted(p.name for p in directory.iterdir()) == [
+        "_quollara.json",
+        "part-0.parquet",
+        "part-1.parquet",
+    ]
+    assert destination.all().equals(FAILING.combined())
+
+
+# The manifest
+
+
+def test_the_manifest_records_provenance_files_and_rows(tmp_path: Path) -> None:
+    ParquetDataset(tmp_path, partition_by=()).receive(a_run("run-1"), FAILING)
+
+    manifest = json.loads((tmp_path / "run_id=run-1" / "_quollara.json").read_text())
+
+    assert manifest["run_id"] == "run-1"
+    assert manifest["check_ids"] == ["not_null:sku", "matches:sku"]
+    assert manifest["files"] == ["part-0.parquet"]
+    assert manifest["rows"] == 2
+
+
+def test_the_manifest_is_written_last_and_a_failed_run_leaves_nothing(
+    tmp_path: Path,
+) -> None:
+    destination = ParquetDataset(tmp_path, partition_by=(), max_rows_per_file=1)
+    real = pq.write_table
+    calls = 0
+    manifest_before_failure: list[bool] = []
+
+    def fail_on_the_second_part(table: pa.Table, path: str, **kwargs: object) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            manifest = tmp_path / "run_id=run-1" / "_quollara.json"
+            manifest_before_failure.append(manifest.exists())
+            raise OSError("connection reset")
+        real(table, path, **kwargs)  # type: ignore[arg-type]
+
+    with (
+        patch(
+            "quollara.export.parquet_dataset.pq.write_table",
+            side_effect=fail_on_the_second_part,
+        ),
+        pytest.raises(ExportError, match="connection reset"),
+    ):
+        destination.receive(a_run("run-1"), FAILING)
+
+    # While parts were still being written, no manifest claimed completeness.
+    assert manifest_before_failure == [False]
+    assert files_under(tmp_path) == []
+    assert destination.run_id is None
+
+
+def test_a_partition_without_its_manifest_is_not_read_back(tmp_path: Path) -> None:
+    destination = ParquetDataset(tmp_path, partition_by=())
+    destination.receive(a_run("run-1"), FAILING)
+
+    (tmp_path / "run_id=run-1" / "_quollara.json").unlink()
+
+    with pytest.raises(LookupError, match="cannot be read back, or is incomplete"):
+        destination.all()
+
+
+@pytest.mark.parametrize("column", ["run_date", "run_id"])
+def test_a_column_named_like_a_partition_key_fails(tmp_path: Path, column: str) -> None:
+    failing = FailingRows(rows=pa.table({column: ["x"]}), indices={"c": pa.array([0])})
+
+    with pytest.raises(ExportError, match=f"a column named '{column}'"):
+        ParquetDataset(tmp_path).receive(a_run("run-1"), failing)
+
+
+# Object storage and runs
+
+
+def test_an_s3_dataset_is_written_through_a_uri(s3: LocalS3) -> None:
+    bucket = s3.new_bucket()
+    destination = ParquetDataset(f"s3://{bucket}/quality/orders/", partition_by=())
+
+    destination.receive(a_run("run-1"), FAILING)
+
+    assert destination.location == f"s3://{bucket}/quality/orders/run_id=run-1"
+    listed = s3.filesystem.get_file_info(
+        pafs.FileSelector(f"{bucket}/quality/orders", recursive=True)
+    )
+    assert sorted(info.base_name for info in listed if info.is_file) == [
+        "_quollara.json",
+        "part-0.parquet",
+    ]
+    assert destination.all().equals(FAILING.combined())
+
+
+def test_a_run_records_its_partition_and_the_snapshot(tmp_path: Path) -> None:
+    source = tmp_path / "orders.csv"
+    source.write_bytes(b"order_id,sku\n1,A-1\n2,\n")
+    suite = qa.Suite(
+        "orders",
+        dataset=qa.sources.File(source),
+        checks=[qa.rules.NotNull("sku")],
+    )
+
+    result = qa.run(suite, failing_rows=ParquetDataset(tmp_path / "quality"))
+
+    assert result.exported_to is not None
+    manifest = json.loads((Path(result.exported_to) / "_quollara.json").read_text())
+    assert result.snapshot is not None
+    assert manifest["snapshot"]["sha256"] == result.snapshot.sha256
+    assert f"failing rows in {result.exported_to}" in qa.report.to_text(
+        result, width=300
+    )

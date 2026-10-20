@@ -11,5 +11,6 @@ depend only on ``quollara.core``.
 from quollara.export.destination import Destination
 from quollara.export.memory import Memory
 from quollara.export.parquet import Parquet
+from quollara.export.parquet_dataset import ParquetDataset
 
-__all__ = ["Destination", "Memory", "Parquet"]
+__all__ = ["Destination", "Memory", "Parquet", "ParquetDataset"]

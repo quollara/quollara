@@ -14,7 +14,7 @@ from support.results import a_run
 from support.s3 import LocalS3
 
 from quollara.core.export import FailingRows
-from quollara.export import Destination, Memory, Parquet
+from quollara.export import Destination, Memory, Parquet, ParquetDataset
 from quollara.sources import InMemory
 
 
@@ -31,10 +31,17 @@ def parquet_on_s3(places: Places) -> Destination:
     return Parquet(path, filesystem=places.s3.filesystem)
 
 
+def dataset_on_s3(places: Places) -> Destination:
+    root = f"{places.s3.new_bucket()}/quality/orders"
+    return ParquetDataset(root, filesystem=places.s3.filesystem)
+
+
 DESTINATIONS: dict[str, Callable[[Places], Destination]] = {
     "memory": lambda _: Memory(),
     "parquet_local": lambda p: Parquet(p.directory / "failures" / "orders.parquet"),
     "parquet_s3": parquet_on_s3,
+    "parquet_dataset_local": lambda p: ParquetDataset(p.directory / "quality"),
+    "parquet_dataset_s3": dataset_on_s3,
 }
 
 
