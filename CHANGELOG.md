@@ -21,6 +21,11 @@ The first release.
 - `Satisfies(condition)`: every row satisfies a condition across columns,
   such as `shipped_at ≥ created_at`, skipping the rows it can't decide for
   a missing value.
+- `qa.testing.evaluate(rule, rows)`: try a check on a few example rows
+  before any real data. Each row gets a verdict, fails, passes, skipped
+  and which column was missing, or out of scope, shown as a table. It
+  computes with Quollara's own definition of each expression, with no
+  engine, and returns the failing and skipped rows for assertions.
 - Custom rules: a frozen dataclass that asks for aggregations and decides
   from their values, by a range with `Outcome.within()` or by any condition
   with `Outcome.passed_if()`. A suite checks that a rule hands over

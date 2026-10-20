@@ -372,6 +372,55 @@ value, here `≤ 0`; `Outcome.passed_if()` takes any other condition.
   with `skipped=` and `missing_columns=` on its outcome, and reports show
   them as the built-in rules' are.
 
+## Testing your checks
+
+`qa.testing.evaluate` tries a check on a few rows you write, and shows
+what it does with each one, before any real data:
+
+```python
+paid = ir.col("status").eq("paid")
+tried = qa.testing.evaluate(
+    qa.rules.Satisfies(ir.col("amount").gt(0), where=paid),
+    [
+        {"status": "paid", "amount": 0.0},
+        {"status": "paid", "amount": None},
+        {"status": None, "amount": None},
+        {"status": "paid", "amount": 40.0},
+    ],
+)
+print(tried)
+```
+
+```text
+amount > 0, where status is 'paid'
+
+row  status  amount  verdict
+0    'paid'  0.0     fails
+1    'paid'  —       skipped: amount is missing
+2    —       —       out of scope
+3    'paid'  40.0    passes
+
+The check fails on these rows: 1 of 2 rows do not satisfy it
+```
+
+Row 1 shows that a missing amount is skipped, not failed. If it should
+fail, add `NotNull("amount", where=paid)`, and try that too.
+
+- **Verdicts:** a row is out of scope where `where=` does not select it.
+  Otherwise it fails, is skipped because a value the check needs is
+  missing, or passes. A check on the whole dataset, such as `RowCount`,
+  gives no verdicts; the last line says what it decided.
+- **In tests:** `tried.failing` and `tried.skipped` are row positions,
+  and `tried.passed` the outcome, so `assert tried.failing == (0,)` pins
+  what a check means. In a notebook, the result shows as a table.
+- **Types:** rows are typed as `InMemory` types a dict, so a column of
+  only `None` has no type. Declare types to match your data with
+  `schema={"created_at": pa.date32()}`, or pass a pyarrow `Table`. A
+  check that cannot run on those types raises the error a run reports.
+- **No engine:** it computes with Quollara's definition of each
+  expression, in plain Python, so it shows what every runtime must
+  compute. That suits a few example rows; use `qa.run` for data.
+
 ## Examples
 
 - [`examples/toronto_business_licences.py`](examples/toronto_business_licences.py)

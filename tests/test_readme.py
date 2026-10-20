@@ -58,3 +58,15 @@ def test_the_quickstart_output_is_what_a_real_run_shows() -> None:
     documented = README.read_text().split("```text\n", 1)[1].split("```", 1)[0]
 
     assert normalized(documented) == normalized(qa.report.to_text(result, width=88))
+
+
+def test_the_testing_output_is_what_evaluate_shows() -> None:
+    section = README.read_text().split("## Testing your checks", 1)[1]
+    code = BLOCK.search(section)
+    assert code is not None
+    module = types.ModuleType("readme_testing")
+    exec("import quollara as qa\nfrom quollara.core import ir", module.__dict__)
+    exec(compile(code["code"], str(README), "exec"), module.__dict__)
+    documented = section.split("```text\n", 1)[1].split("```", 1)[0]
+
+    assert documented.rstrip("\n") == str(module.__dict__["tried"])
