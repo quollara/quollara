@@ -24,23 +24,37 @@ class Plan:
             match. Empty unless the user asked for failing rows.
         failing_rows_limit: The most rows to capture per condition, in read
             order; None captures every matching row.
+        scopes: For metrics and conditions computed on a subset of the
+            table, by key: the condition that selects the subset. A scoped
+            metric or condition is computed as if the table held only the
+            rows where its scope is true, so rows where the scope is false
+            or null are left out, even for expressions that depend on other
+            rows, such as ``is_duplicated``. Failing-row positions still
+            refer to the whole table.
     """
 
     metrics: Mapping[str, ir.Agg]
     failing_rows: Mapping[str, ir.Expr] = field(default_factory=dict)
     failing_rows_limit: int | None = None
+    scopes: Mapping[str, ir.Expr] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validates the keys and the limit.
 
         Raises:
-            ValueError: If a key is both a metric and a condition, or the
-                limit is negative.
+            ValueError: If a key is both a metric and a condition, a scope's
+                key is neither, or the limit is negative.
         """
         overlap = self.metrics.keys() & self.failing_rows.keys()
         if overlap:
             raise ValueError(
                 f"keys are both metrics and failing-row conditions: {sorted(overlap)}"
+            )
+        unknown = self.scopes.keys() - self.metrics.keys() - self.failing_rows.keys()
+        if unknown:
+            raise ValueError(
+                f"scopes name keys that are neither metrics nor conditions: "
+                f"{sorted(unknown)}"
             )
         if self.failing_rows_limit is not None and self.failing_rows_limit < 0:
             raise ValueError("failing_rows_limit must not be negative")
@@ -116,6 +130,11 @@ class Runtime(Protocol):
         Failing rows requested by the plan are captured from the same table,
         with its own schema, each row held once. Conditions are type-checked
         with :func:`quollara.core.typecheck.check_predicate`.
+
+        A scoped metric or condition is computed on the rows where its scope
+        is true, as ``Plan.scopes`` describes. Scopes are type-checked with
+        :func:`quollara.core.typecheck.check_scope`; a scope that cannot be
+        computed is the error of every key it limits.
 
         Every metric must first be type-checked against the table's schema
         with :func:`quollara.core.typecheck.check`. A metric that fails,

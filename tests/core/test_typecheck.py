@@ -347,3 +347,20 @@ def test_check_predicate_rejects_non_boolean_conditions(
         typecheck.check_predicate(node, SCHEMA)
 
     assert str(excinfo.value) == message
+
+
+@pytest.mark.parametrize(
+    ("scope", "message"),
+    [
+        (ir.col("quantity"), "where= expects a boolean, but col('quantity') is int64"),
+        (ir.col("nope").is_null(), "where=: column 'nope' not found"),
+    ],
+    ids=["not-boolean", "missing-column"],
+)
+def test_check_scope_names_where_in_every_message(scope: ir.Expr, message: str) -> None:
+    schema = pa.schema([("quantity", pa.int64())])
+
+    with pytest.raises(IRTypeError) as excinfo:
+        typecheck.check_scope(scope, schema)
+
+    assert str(excinfo.value) == message

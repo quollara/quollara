@@ -173,6 +173,29 @@ def check_predicate(node: ir.Expr, schema: pa.Schema) -> None:
     _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "failing_rows", schema)
 
 
+def check_scope(node: ir.Expr, schema: pa.Schema) -> None:
+    """Checks a check's ``where=`` condition: well-typed and boolean.
+
+    Every message names ``where=``, so a problem with the filter is not
+    mistaken for a problem with the check itself.
+
+    Args:
+        node: The condition that limits a check to some rows.
+        schema: The Arrow schema of the dataset it will run against.
+
+    Raises:
+        IRTypeError: If the condition does not type-check, for example
+            ``where=: column 'status' not found``, or is not boolean, for
+            example ``where= expects a boolean, but col('quantity') is
+            int64``.
+    """
+    try:
+        check(node, schema)
+    except IRTypeError as exc:
+        raise IRTypeError(f"where=: {exc}") from exc
+    _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "where=", schema)
+
+
 @singledispatch
 def _infer(node: ir.Node, schema: pa.Schema) -> TypeFamily:
     raise IRTypeError(f"IR node {type(node).__name__!r} has no type rule")

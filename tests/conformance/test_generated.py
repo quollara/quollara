@@ -13,7 +13,7 @@ from quollara.core import arrow, ir, typecheck
 from quollara.core.errors import IRTypeError
 from quollara.core.runtime import Plan, Runtime
 
-from .reference import aggregate, failing_positions
+from .reference import aggregate, evaluate, failing_positions
 from .strategies import aggregations, ill_typed_aggregations, predicates, tables
 from .values import same, same_rows
 
@@ -97,3 +97,46 @@ def test_runtime_captures_the_reference_failing_rows(
     for key, positions in expected.items():
         captured = arrow.take(failing.rows, failing.indices[key]).to_pylist()
         assert same_rows(captured, [rows[p] for p in positions]), str(keys[key])
+
+
+@given(
+    table=tables(),
+    scope=predicates,
+    metrics=st.lists(aggregations, min_size=1, max_size=3),
+    conditions=st.lists(predicates, max_size=2),
+)
+def test_a_scope_computes_as_if_the_table_held_only_its_rows(
+    runtime: Runtime,
+    table: pa.Table,
+    scope: ir.Expr,
+    metrics: list[ir.Agg],
+    conditions: list[ir.Expr],
+) -> None:
+    measured = {f"m{i}": metric for i, metric in enumerate(metrics)}
+    keys = {f"f{i}": condition for i, condition in enumerate(conditions)}
+    plan = Plan(
+        metrics={**measured, "rows": ir.row_count()},
+        failing_rows=keys,
+        scopes=dict.fromkeys([*measured, "rows", *keys], scope),
+    )
+    rows = table.to_pylist()
+    # A row is in scope where the scope is true: false and null leave it out.
+    in_scope = [i for i in range(len(rows)) if evaluate(scope, rows, i) is True]
+    subset = [rows[i] for i in in_scope]
+
+    result = runtime.compute(table, plan)
+
+    assert result.errors == {}
+    assert result.row_count == len(rows)
+    assert result.values["rows"] == len(subset)
+    for key, metric in measured.items():
+        assert same(result.values[key], aggregate(metric, subset)), str(metric)
+    if keys:
+        failing = result.failing_rows
+        assert failing is not None
+        for key, condition in keys.items():
+            positions = [
+                in_scope[p] for p in failing_positions(condition, subset, None)
+            ]
+            captured = arrow.take(failing.rows, failing.indices[key]).to_pylist()
+            assert same_rows(captured, [rows[p] for p in positions]), str(condition)
