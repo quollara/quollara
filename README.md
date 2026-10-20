@@ -1,6 +1,278 @@
 # Quollara
 
-Quollara is a Python SDK for defining and running data-quality checks on any data source.
+Quollara is a Python SDK for checking data quality. You declare checks in
+Python, run them on data from anywhere, and get results you can trust: every
+check either computes exactly what you declared, or reports an `ERROR` that
+says why.
+
+- **A library, not a service.** It runs in notebooks, scripts, and pipelines
+  such as Airflow.
+- **Every run checks a snapshot.** The data is read once, verified complete,
+  and recorded: where it came from, when, and a fingerprint of its bytes.
+- **Nothing is guessed.** CSV columns are text unless you declare their
+  types, and only empty fields are missing values.
+- **Reports for people and machines:** the terminal, HTML, notebooks, and
+  versioned JSON.
+- **Failing rows go where you choose:** memory, a Parquet file, or a
+  partitioned dataset in object storage. Reports never contain your data.
+
+## Install
+
+```sh
+pip install quollara        # or: uv add quollara
+```
+
+Quollara needs Python 3.12 or newer.
+
+## Quickstart
+
+```python
+import quollara as qa
+
+orders = qa.sources.InMemory(
+    {
+        "order_id": [1, 2, 3, None],
+        "quantity": [5, 2, 250, 1],
+        "status": ["new", "paid", "lost", "paid"],
+    },
+    name="orders",
+)
+suite = qa.Suite(
+    "orders",
+    dataset=orders,
+    checks=[
+        qa.rules.NotNull("order_id"),
+        qa.rules.Between("quantity", 1, 100),
+        qa.rules.InSet("status", ["new", "paid", "shipped"]),
+    ],
+)
+
+result = qa.run(suite)
+qa.report.show(result)
+```
+
+```text
+orders: FAILED
+dataset orders · 4 rows · 3 checks: 3 failed · 0.01 s
+snapshot of in-memory dict · taken 2026-10-20T01:44:32+00:00
+run eb1c04b1-4027-447a-8101-1ae8aa752436 · polars · 2026-10-20T01:44:32+00:00 · quollara
+0.1.0
+
+Status   Check                                             Observed   Expected   Failing
+────────────────────────────────────────────────────────────────────────────────────────
+FAILED   not_null:order_id                                     0.75          1         1
+         order_id has no null values
+         1 of 4 rows are null
+FAILED   between:quantity                                      0.75          1         1
+         quantity is between 1 and 100
+         1 of 4 values are outside [1, 100]; values
+         range from 1 to 250
+FAILED   in_set:status                                         0.75          1         1
+         status is one of 'new', 'paid', 'shipped'
+         1 of 4 values are not in the set
+```
+
+## Sources
+
+A source says where data lives. Creating one reads nothing; each run reads it
+as a snapshot, so a run always checks the data as it is then.
+
+### Data in memory
+
+`InMemory` takes a dict of columns, a pyarrow table, or a DataFrame from any
+library that exports Arrow. It converts your object on each run, without
+copying it where the layout allows.
+
+```python
+orders = qa.sources.InMemory({"order_id": [1, 2, 3]}, name="orders")
+```
+
+### Files
+
+`File` reads a local path or an `http(s)` URL, as CSV or Parquet. The format
+comes from the extension, or from `format=`.
+
+```python
+import pyarrow as pa
+
+orders = qa.sources.File("orders.csv", schema={"quantity": pa.int64()})
+```
+
+- **CSV columns are text unless you declare them** in `schema`, so values
+  arrive exactly as written: `01234` stays `01234`. A range check on a text
+  column reports an `ERROR` that names the column to declare.
+- **Only empty fields are missing.** Add markers with `null_values=["NA"]`;
+  what counts as missing is your call.
+- **Other options:** `delimiter=";"` for other separators. Parquet files keep
+  their own types. Compressed files are not supported yet.
+- **Each run copies the file,** checks that it is complete and did not change
+  while it was read, and records its location, modification time, and
+  SHA-256.
+
+### CKAN open-data portals
+
+<!-- skip: needs the network -->
+```python
+portal = qa.sources.Ckan("https://ckan.example.org")
+portal.resources("business-licences")    # what a dataset offers, with IDs
+licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licences")
+```
+
+- **Datastore tables** are read in one request from the portal's dump, with
+  the column types the portal declares. The row count is read before and
+  after; if it changed, the run reports an `ERROR` rather than check a mix of
+  two versions.
+- **File resources** are read like `File`.
+- **The limit:** CKAN offers no snapshot of a table, so a replacement that
+  keeps the same row count during a read cannot be detected. A file resource
+  is a true snapshot.
+
+## Rules
+
+| Rule | Checks that |
+|---|---|
+| `NotNull(column)` | the column has no nulls |
+| `Unique(columns)` | each value, or combination of values, appears once |
+| `Matches(column, pattern)` | values match a regular expression |
+| `InSet(column, values)` | values are among the allowed ones |
+| `Between(column, low=, high=)` | values are within the bounds (either may be omitted) |
+| `RowCount(min=, max=)` | the dataset's size is within the bounds |
+
+- **Tolerance:** `mostly=0.98` passes if at least 98% of values pass.
+- **Nulls:** every rule except `NotNull` ignores nulls; check them with
+  `NotNull`.
+- **Warnings:** `severity=qa.Severity.WARN` reports a violation as `WARNED`,
+  and the run still passes.
+- **Names:** each check gets an ID such as `between:quantity`. Use `name=` to
+  give two checks on the same column distinct IDs.
+- **Patterns** use a regular-expression subset that every engine interprets
+  the same way. They search anywhere in the value, so anchor them with `^…$`.
+  Prefer `[0-9]` to `\d`, which also matches non-ASCII digits.
+
+## Results
+
+```python
+check = result.check("between:quantity")
+check.status          # Status.FAILED
+check.observed        # 0.75: the share of values that passed
+check.failing_count   # 1
+check.message         # '1 of 4 values are outside [1, 100]; values range from 1 to 250'
+
+result.snapshot       # where the data came from, when, and its fingerprint
+result.passed         # False
+```
+
+- **Statuses:** `PASSED`; `WARNED` and `FAILED`, the data broke a rule;
+  `ERROR`, the check could not run, for example on a missing column.
+- **`run()` never raises** for problems with the data or the source: they
+  become results. In a pipeline, `result.raise_for_failures()` raises if any
+  check failed or errored.
+
+## Reports
+
+```python
+qa.report.show(result)              # the terminal, or the HTML report in a notebook
+text = qa.report.to_text(result)    # the same, as plain text for logs
+data = qa.report.to_json(result)    # a versioned JSON document
+page = qa.report.to_html(result)    # one self-contained HTML page
+```
+
+- **In a notebook,** a result alone in a cell shows the HTML report.
+- **The HTML page** loads nothing and runs no JavaScript, so you can attach or
+  archive it.
+- **Links:** the snapshot's source and the failing rows' location are links
+  in terminals and HTML.
+
+## Failing rows
+
+Reports show counts, never data. To act on the rows themselves, pass a
+destination:
+
+```python
+failures = qa.export.Memory(limit=100)
+result = qa.run(suite, failing_rows=failures)
+
+failures.all()                          # every failing row once, with the checks it failed
+failures.for_check("between:quantity")  # one check's failing rows
+```
+
+```python
+qa.run(suite, failing_rows=qa.export.Parquet("failures/orders.parquet"))
+```
+
+<!-- skip: needs object storage -->
+```python
+qa.run(suite, failing_rows=qa.export.ParquetDataset("s3://lake/quality/orders/"))
+```
+
+- **`Parquet`** writes one file, replaced by each run.
+- **`ParquetDataset`** adds a partition per run, such as
+  `run_date=2026-10-20/run_id=…/`, which lake engines read as one table across
+  runs. A `_quollara.json` manifest, written last, marks a run's partition as
+  complete.
+- **Every file** records which run and which snapshot its rows came from.
+- **Locations:** local paths, or `s3://`, `gs://`, and `abfs://` with
+  credentials from the environment; or pass `filesystem=` a configured
+  `pyarrow.fs.FileSystem`.
+- **A failed write is not silent:** the checks that exported rows become
+  `ERROR`, saying why.
+
+## In pipelines
+
+Define suites where your orchestrator imports them: sources read nothing
+until a run. Run inside a task, show the report in the log, and call
+`raise_for_failures()` so failures fail the task. Quollara never retries;
+your orchestrator does. See [`examples/airflow_dag.py`](examples/airflow_dag.py).
+
+## Custom rules
+
+A rule is a frozen dataclass that asks for aggregations and decides from
+their values. Quollara computes them, on any runtime, together with every
+other check:
+
+```python
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, ClassVar
+
+from quollara.core import ir
+from quollara.core.rule import Outcome, Rule
+
+
+@dataclass(frozen=True)
+class Positive(Rule):
+    """Every value of a column is greater than zero; nulls are not judged."""
+
+    rule_type: ClassVar[str] = "positive"
+    column: str
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"not_positive": ir.count_where(ir.col(self.column).le(0))}
+
+    def failing_rows(self) -> ir.Expr:
+        return ir.col(self.column).le(0)
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        bad = values["not_positive"]
+        return Outcome.passed_if(
+            bad == 0, observed=bad, failing_count=bad, message=f"{bad} values are not positive"
+        )
+
+    def describe(self) -> str:
+        return f"{self.column} is greater than zero"
+
+
+result = qa.run(qa.Suite("orders", dataset=orders, checks=[Positive("order_id")]))
+```
+
+## Examples
+
+- [`examples/toronto_business_licences.py`](examples/toronto_business_licences.py)
+  checks the City of Toronto's business licences from its open-data portal,
+  with patterns it defines itself. The
+  [notebook](examples/toronto_business_licences.ipynb) walks through it.
+- [`examples/airflow_dag.py`](examples/airflow_dag.py) runs a suite in an
+  Airflow task.
 
 ## Development
 
