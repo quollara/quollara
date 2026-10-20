@@ -193,6 +193,9 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 - **Read top to bottom:** the suite and its status, then labeled sections:
   Summary, Data, Checks, and Run.
 - **In a notebook,** a result alone in a cell shows the HTML report.
+- **The JSON document** is the record to keep or send on. Each observed and
+  expected value comes with its type, such as `"date"` or `"decimal"`, so
+  values that JSON holds as strings decode the same way everywhere.
 - **The HTML page** loads nothing and runs no JavaScript, so you can attach or
   archive it.
 - **Links:** the snapshot's source and the failing rows' location are links

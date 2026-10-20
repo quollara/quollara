@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any, Protocol, assert_never
+from typing import Any, Literal, Protocol, assert_never
 
 from quollara.core.errors import ChecksFailedError
 
@@ -22,7 +22,8 @@ type Scalar = (
 )
 """A value reported as observed or expected by a check.
 
-``to_dict()`` encodes every such value as valid JSON.
+``to_dict()`` encodes every such value as valid JSON, next to the name of its
+type.
 """
 
 
@@ -136,7 +137,15 @@ class CheckResult:
             raise ValueError("error must be set if and only if status is ERROR")
 
     def to_dict(self) -> dict[str, Any]:
-        """Returns the result as a JSON-compatible dictionary."""
+        """Returns the result as a JSON-compatible dictionary.
+
+        ``observed_type`` and ``expected_type`` name the type of each value,
+        or are None for no value, so a reader can decode values that JSON
+        holds as strings: ``"decimal"``, ``"date"``, ``"datetime"``,
+        ``"time"``, ``"duration"``, and the ``"NaN"`` and infinities of a
+        ``"float"``. The other types are ``"boolean"``, ``"integer"``, and
+        ``"string"``.
+        """
         return {
             "check_id": self.check_id,
             "rule_type": self.rule_type,
@@ -145,7 +154,9 @@ class CheckResult:
             "severity": self.severity.value,
             "status": self.status.value,
             "observed": _json(self.observed),
+            "observed_type": _type_of(self.observed),
             "expected": _json(self.expected),
+            "expected_type": _type_of(self.expected),
             "failing_count": self.failing_count,
             "message": self.message,
             "error": self.error,
@@ -377,3 +388,44 @@ def _iso_duration(duration: timedelta) -> str:
     seconds, fraction = divmod(microseconds, 1_000_000)
     text = f"{seconds}.{fraction:06d}".rstrip("0").rstrip(".")
     return f"{'-' if duration < timedelta(0) else ''}PT{text}S"
+
+
+type _ScalarType = Literal[
+    "boolean",
+    "integer",
+    "float",
+    "decimal",
+    "string",
+    "date",
+    "datetime",
+    "time",
+    "duration",
+]
+
+
+def _type_of(value: Scalar) -> _ScalarType | None:
+    """Names a value's type, so a reader can decode its JSON encoding."""
+    match value:
+        case None:
+            return None
+        case bool():
+            return "boolean"
+        case int():
+            return "integer"
+        case float():
+            return "float"
+        case Decimal():
+            return "decimal"
+        case str():
+            return "string"
+        # datetime is a subclass of date, so it is matched first.
+        case datetime():
+            return "datetime"
+        case date():
+            return "date"
+        case time():
+            return "time"
+        case timedelta():
+            return "duration"
+        case _:
+            assert_never(value)

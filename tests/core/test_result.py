@@ -178,7 +178,9 @@ def test_to_dict_is_the_versioned_json_document() -> None:
                 "severity": "error",
                 "status": "failed",
                 "observed": None,
+                "observed_type": None,
                 "expected": None,
+                "expected_type": None,
                 "failing_count": None,
                 "message": None,
                 "error": None,
@@ -244,26 +246,34 @@ def test_unknown_check_raises_key_error_listing_the_ids() -> None:
 
 
 @pytest.mark.parametrize(
-    ("value", "encoded"),
+    ("value", "encoded", "type_name"),
     [
-        (math.nan, "NaN"),
-        (math.inf, "Infinity"),
-        (-math.inf, "-Infinity"),
-        (1.5, 1.5),
-        (Decimal("1.50"), "1.50"),
-        (date(2026, 10, 19), "2026-10-19"),
-        (datetime(2026, 10, 19, 14, 30, tzinfo=UTC), "2026-10-19T14:30:00+00:00"),
-        (time(14, 30), "14:30:00"),
-        (timedelta(hours=1, minutes=30), "PT5400S"),
-        (timedelta(milliseconds=1500), "PT1.5S"),
-        (-timedelta(seconds=2), "-PT2S"),
-        (True, True),
-        ("text", "text"),
-        (None, None),
+        (math.nan, "NaN", "float"),
+        (math.inf, "Infinity", "float"),
+        (-math.inf, "-Infinity", "float"),
+        (1.5, 1.5, "float"),
+        (7, 7, "integer"),
+        (Decimal("1.50"), "1.50", "decimal"),
+        (date(2026, 10, 19), "2026-10-19", "date"),
+        (
+            datetime(2026, 10, 19, 14, 30, tzinfo=UTC),
+            "2026-10-19T14:30:00+00:00",
+            "datetime",
+        ),
+        (time(14, 30), "14:30:00", "time"),
+        (timedelta(hours=1, minutes=30), "PT5400S", "duration"),
+        (timedelta(milliseconds=1500), "PT1.5S", "duration"),
+        (-timedelta(seconds=2), "-PT2S", "duration"),
+        (True, True, "boolean"),
+        ("text", "text", "string"),
+        ("2026-10-19", "2026-10-19", "string"),
+        (None, None, None),
     ],
     ids=repr,
 )
-def test_observed_values_are_encoded_as_strict_json(value: Any, encoded: Any) -> None:
+def test_values_are_encoded_as_strict_json_with_their_type(
+    value: Any, encoded: Any, type_name: str | None
+) -> None:
     result = run_result(
         CheckResult(
             check_id="c",
@@ -279,8 +289,15 @@ def test_observed_values_are_encoded_as_strict_json(value: Any, encoded: Any) ->
 
     data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
-    assert data["checks"][0]["observed"] == encoded
-    assert data["checks"][0]["expected"] == encoded
+    encoded_check = data["checks"][0]
+    assert (encoded_check["observed"], encoded_check["observed_type"]) == (
+        encoded,
+        type_name,
+    )
+    assert (encoded_check["expected"], encoded_check["expected_type"]) == (
+        encoded,
+        type_name,
+    )
 
 
 SHA256 = "3f9a1c2b4d5e" + "0" * 52
