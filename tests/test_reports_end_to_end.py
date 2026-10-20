@@ -28,3 +28,21 @@ def test_a_real_run_is_reported_as_text_and_json() -> None:
         "not_null:order_id",
         "matches:sku",
     ]
+
+
+def test_a_real_run_is_reported_as_an_html_page() -> None:
+    data = {"order_id": [1, 2, None], "sku": ["ABC-1234", "bad", None]}
+    suite = qa.Suite(
+        "orders",
+        dataset=qa.sources.InMemory(data, name="orders"),
+        checks=[qa.rules.NotNull("order_id"), qa.rules.Unique("order_id")],
+    )
+
+    html = qa.report.to_html(qa.run(suite, failing_rows=qa.export.Memory()))
+
+    assert html.startswith("<!DOCTYPE html>")
+    assert "<title>orders: FAILED · Quollara report</title>" in html
+    assert '<div class="qa-id">not_null:order_id</div>' in html
+    assert '<div class="qa-id">unique:order_id</div>' in html
+    assert "<dt>Snapshot</dt><dd>in-memory dict · taken " in html
+    assert "<dt>Failing rows</dt><dd>memory</dd>" in html

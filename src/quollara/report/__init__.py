@@ -10,9 +10,11 @@ Example::
     qa.report.show(result)                 # a table in the terminal or notebook
     logger.info("%s", qa.report.to_text(result))
     report = qa.report.to_json(result)     # a versioned JSON document
+    page = qa.report.to_html(result)       # a self-contained HTML page
 """
 
 from quollara.report._console import show, to_text
+from quollara.report._html import to_html
 from quollara.report._json import to_json
 
-__all__ = ["show", "to_json", "to_text"]
+__all__ = ["show", "to_html", "to_json", "to_text"]
