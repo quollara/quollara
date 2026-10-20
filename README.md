@@ -274,6 +274,10 @@ result = qa.run(qa.Suite("orders", dataset=orders, checks=[Positive("order_id")]
 - [`examples/airflow_dag.py`](examples/airflow_dag.py) runs a suite in an
   Airflow task.
 
+## License
+
+Quollara is licensed under the [Apache License 2.0](LICENSE).
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/).
