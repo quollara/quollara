@@ -152,6 +152,26 @@ def test_failing_rows_keep_polars_sourced_types(runtime: Runtime) -> None:
     assert failing.rows.to_pylist() == [{"tags": None, "s": None}]
 
 
+def test_failing_rows_match_the_count_where_simplification_would_differ(
+    runtime: Runtime,
+) -> None:
+    # Regression for acceptance finding B6: Polars simplifies x & ~x to false
+    # when it filters on the expression, but it is null where x is null.
+    active = ir.col("Active")
+    condition = (active & ~active).is_null()
+    plan = Plan(
+        metrics={"count": ir.count_where(condition)},
+        failing_rows={"failing": condition},
+    )
+
+    result = runtime.compute(LICENCES, plan)
+
+    # Active is [True, None, False]: only the second row has a null condition.
+    assert result.values == {"count": 1}
+    assert result.failing_rows is not None
+    assert result.failing_rows.rows.column("Ward").to_pylist() == [25]
+
+
 def test_failing_rows_limit_zero_captures_nothing(runtime: Runtime) -> None:
     plan = Plan(
         metrics={},

@@ -6,7 +6,7 @@ import zoneinfo
 
 import pyarrow as pa
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from quollara.core import arrow, ir, typecheck
@@ -78,6 +78,13 @@ def test_rendering_rebuilds_the_same_tree(metric: ir.Agg) -> None:
     table=tables(),
     conditions=st.lists(predicates, min_size=1, max_size=3),
     limit=st.none() | st.integers(0, 2),
+)
+# Acceptance finding B6, found by a thorough run: Polars simplified x & ~x to
+# false in filters, so the rows captured did not match the count.
+@example(
+    table=pa.table({"bool": pa.array([None, True, False], pa.bool_())}),
+    conditions=[(ir.col("bool") & ~ir.col("bool")).is_null()],
+    limit=None,
 )
 def test_runtime_captures_the_reference_failing_rows(
     runtime: Runtime, table: pa.Table, conditions: list[ir.Expr], limit: int | None

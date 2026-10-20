@@ -128,7 +128,7 @@ class PolarsRuntime:
             rows = indexed
             if key in scope_of:
                 rows = _rows_where(indexed, filters[scope_of[key]])
-            matching = rows.filter(predicate).select(position)
+            matching = _rows_where(rows, predicate).select(position)
             if plan.failing_rows_limit is not None:
                 matching = matching.head(plan.failing_rows_limit)
             queries.append(matching)
@@ -158,12 +158,14 @@ class PolarsRuntime:
 
 
 def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
-    """The rows where a scope's condition is true; false and null are left out.
+    """The rows where a condition is true; false and null are left out.
 
-    The condition is computed as a column before filtering on it. Filtering
-    on the condition directly lets Polars' expression simplification rewrite
-    ``x & ~x`` as ``false``, which is wrong where ``x`` is null (acceptance
-    finding B6).
+    Scopes and failing-row conditions both select rows this way. The
+    condition is computed as a column before filtering on it, as metrics
+    compute it. Filtering on the condition directly lets Polars' expression
+    simplification rewrite ``x & ~x`` as ``false``, which is wrong where
+    ``x`` is null, so the rows captured would not match the count
+    (acceptance finding B6).
     """
     keep = _unused_name("_in_scope", frame.collect_schema().names())
     return frame.with_columns(condition.alias(keep)).filter(pl.col(keep)).drop(keep)
