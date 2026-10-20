@@ -92,6 +92,12 @@ source_modules = ["quollara.core"]
 forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
 
 [[tool.importlinter.contracts]]
+name = "Runs never use the reference evaluator"
+type = "forbidden"
+source_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
+forbidden_modules = ["quollara.core.reference"]
+
+[[tool.importlinter.contracts]]
 name = "Reports depend only on the result model"
 type = "forbidden"
 source_modules = ["quollara.report"]

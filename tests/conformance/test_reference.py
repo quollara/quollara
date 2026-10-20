@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from quollara.core import ir
+from quollara.core.reference import aggregate, evaluate, rows_where
 
-from .reference import aggregate, evaluate
 from .values import same
 
 x = ir.col("x")
@@ -64,3 +64,9 @@ def test_null_keys_are_never_duplicates() -> None:
     results = [evaluate(duplicated, rows, i) for i in range(len(rows))]
 
     assert results == [True, True, None, None, False, True, True]
+
+
+def test_a_filter_keeps_the_rows_where_its_condition_is_true() -> None:
+    rows = [{"x": v} for v in [1, None, 3, 0]]
+
+    assert rows_where(x.gt(0), rows) == [0, 2]  # null and false leave a row out

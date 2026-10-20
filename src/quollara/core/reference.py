@@ -2,10 +2,18 @@
 
 This is the executable specification of the IR. Rows are dicts and ``None``
 is null. Where a runtime disagrees with this module, the runtime is wrong.
+The conformance tests compare every runtime with it, and
+``quollara.testing`` uses it to show what a declaration means on example
+rows.
+
+It is never on the path of a run: it is slow, row by row, and meant for a
+few rows at a time. It depends on the IR alone.
 
 Numbers compare in a total order: NaN equals NaN and is greater than every
 other number.
 """
+
+from __future__ import annotations
 
 import math
 import re
@@ -13,7 +21,8 @@ from typing import Any
 
 from quollara.core import ir
 
-Row = dict[str, Any]
+type Row = dict[str, Any]
+"""One row: column names to plain Python values, with None for missing."""
 
 
 def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
@@ -21,6 +30,18 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
 
     All rows are passed because some expressions, such as duplicate
     detection, depend on rows other than the current one.
+
+    Args:
+        node: The row expression.
+        rows: Every row of the table.
+        index: The position of the row to evaluate.
+
+    Returns:
+        The expression's value for that row; None where it is null.
+
+    Raises:
+        NotImplementedError: If the expression has a node with no reference
+            semantics.
     """
     match node:
         case ir.Col(name):
@@ -77,7 +98,19 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
 
 
 def aggregate(node: ir.Agg, rows: list[Row]) -> Any:
-    """Returns the value of an aggregation over all rows."""
+    """Returns the value of an aggregation over all rows.
+
+    Args:
+        node: The aggregation.
+        rows: Every row of the table.
+
+    Returns:
+        The aggregation's value, as a plain Python scalar.
+
+    Raises:
+        NotImplementedError: If the aggregation has a node with no reference
+            semantics.
+    """
     indexes = range(len(rows))
     match node:
         case ir.RowCount():
@@ -122,14 +155,39 @@ def _key(operands: tuple[ir.Expr, ...], rows: list[Row], index: int) -> Any:
     return tuple(_NAN if _is_nan(value) else value for value in values)
 
 
+def rows_where(condition: ir.Expr, rows: list[Row]) -> list[int]:
+    """Returns the positions of the rows where a condition is true.
+
+    This is a filter, as ``where=`` applies it: a row where the condition is
+    false or null is left out. A check limited by ``where=`` is computed on
+    the rows at these positions, as if the table held only them.
+
+    Args:
+        condition: A boolean row expression.
+        rows: Every row of the table.
+
+    Returns:
+        The positions, in order.
+    """
+    return [i for i in range(len(rows)) if evaluate(condition, rows, i) is True]
+
+
 def failing_positions(
     condition: ir.Expr, rows: list[Row], limit: int | None
 ) -> list[int]:
-    """Positions of the rows where ``condition`` is true, first ``limit`` only.
+    """Returns the positions of the rows where ``condition`` is true.
 
     A null condition does not make a row fail.
+
+    Args:
+        condition: A rule's failing-row condition.
+        rows: Every row of the table.
+        limit: The most positions to return, the first ones; None for all.
+
+    Returns:
+        The positions, in order.
     """
-    positions = [i for i in range(len(rows)) if evaluate(condition, rows, i) is True]
+    positions = rows_where(condition, rows)
     return positions if limit is None else positions[:limit]
 
 

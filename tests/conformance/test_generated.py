@@ -11,9 +11,9 @@ from hypothesis import strategies as st
 
 from quollara.core import arrow, ir, typecheck
 from quollara.core.errors import IRTypeError
+from quollara.core.reference import aggregate, failing_positions, rows_where
 from quollara.core.runtime import Plan, Runtime
 
-from .reference import aggregate, evaluate, failing_positions
 from .strategies import aggregations, ill_typed_aggregations, predicates, tables
 from .values import same, same_rows
 
@@ -127,8 +127,7 @@ def test_a_scope_computes_as_if_the_table_held_only_its_rows(
         scopes=dict.fromkeys([*measured, "rows", *keys], scope),
     )
     rows = table.to_pylist()
-    # A row is in scope where the scope is true: false and null leave it out.
-    in_scope = [i for i in range(len(rows)) if evaluate(scope, rows, i) is True]
+    in_scope = rows_where(scope, rows)
     subset = [rows[i] for i in in_scope]
 
     result = runtime.compute(table, plan)
