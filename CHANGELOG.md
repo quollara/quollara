@@ -25,12 +25,17 @@ The first release.
 
 ### Results and reports
 - Results as plain data, with `raise_for_failures()` for pipelines and a
-  versioned JSON document.
+  versioned JSON document, the record to keep or send on. Each observed and
+  expected value comes with the name of its type.
 - Reports: the terminal (with links), plain text, JSON, and a
   self-contained HTML page; in notebooks, a result shows its HTML report.
+  They read top to bottom: the suite and its status, then labeled
+  sections for the summary, the data checked, the checks, and the run.
 
 ### Failing rows
 - Destinations: `Memory`, `Parquet` (one file per run), and
   `ParquetDataset` (a partition per run), locally or in S3, GCS, or Azure.
-  Every file records the run and snapshot its rows came from; a failed write
-  makes the exporting checks `ERROR`.
+  Every file records the run and snapshot its rows came from, with the
+  JSON report's own fields; a dataset partition is complete once its
+  `_manifest.json` exists. A failed write makes the exporting checks
+  `ERROR`.
