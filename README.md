@@ -144,7 +144,7 @@ licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licence
 
 | Rule | Checks that |
 |---|---|
-| `NotNull(column)` | the column has no nulls |
+| `NotNull(column)` | the column has no missing values |
 | `Unique(columns)` | each value, or combination of values, appears once |
 | `Matches(column, pattern)` | values match a regular expression |
 | `InSet(column, values)` | values are among the allowed ones |
@@ -167,6 +167,41 @@ licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licence
 - **Patterns** use a regular-expression subset that every engine interprets
   the same way. They search anywhere in the value, so anchor them with `^…$`.
   Prefer `[0-9]` to `\d`, which also matches non-ASCII digits.
+
+### Checks on some of the rows
+
+`where=` limits any check to the rows a condition selects, like a filter:
+
+```python
+from quollara.core import ir
+
+paid = ir.col("status").eq("paid")
+paid_orders = qa.Suite(
+    "paid orders",
+    dataset=orders,
+    checks=[
+        qa.rules.NotNull("quantity", where=paid),
+        qa.rules.Between("quantity", 1, 100, where=paid),
+    ],
+)
+result = qa.run(paid_orders)
+result.check("between:quantity").applies_to   # 2: the paid orders
+```
+
+- **The same check, on fewer rows:** the check runs as if the data held
+  only the matching rows. `Unique` finds duplicates among them, and
+  `RowCount` counts them.
+- **A row the condition cannot decide,** because a value it needs is
+  missing, is left out, as with any filter. To require that value, add a
+  `NotNull` check.
+- **Reports say so:** the generated sentence ends with the condition in
+  words ("quantity is between 1 and 100, where status is 'paid'"), and a
+  note says "applies to 2 of 4 rows".
+- **Conditions** compare with methods: `.eq()`, `.ne()`, `.lt()`, `.le()`,
+  `.gt()`, `.ge()`, `.is_in()`, `.between()`, `.matches()`, `.is_null()`,
+  and `.is_not_null()`, joined with `&` (and) and `|` (or).
+- The filter does not change the check's ID: the same check with two
+  filters needs `name=`.
 
 ## Results
 

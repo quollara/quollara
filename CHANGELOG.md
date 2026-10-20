@@ -13,6 +13,10 @@ The first release.
   missing, and results and reports say how many and which column
   (`skipped`, `missing_columns`). `NotNull` is the rule that requires a
   value. Rules say "missing", not "null".
+- `where=` on every rule, custom ones included: the check runs on the rows
+  a condition selects, as if the data held only those. Results record how
+  many rows it applied to (`applies_to`), and reports say the condition in
+  words and "applies to 4 of 8 rows".
 - Custom rules: a frozen dataclass that asks for aggregations and decides
   from their values, by a range with `Outcome.within()` or by any condition
   with `Outcome.passed_if()`. A suite checks that a rule hands over
