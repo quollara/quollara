@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import io
+import os
+from pathlib import Path
 from typing import TextIO, assert_never
 
 from rich import box
 from rich.console import Console, Group, RenderableType
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
@@ -24,6 +27,8 @@ def show(
     The report is colored in a terminal, rendered by rich in Jupyter, and
     plain text when written to a file or a pipe. Color follows the usual
     conventions, including the ``NO_COLOR`` and ``FORCE_COLOR`` variables.
+    Where links work, the snapshot's source and the exported rows' location
+    are links.
 
     Example::
 
@@ -84,8 +89,6 @@ def _report(result: RunResult) -> Group:
         parts.append(Text(shared_error, style=_style(Status.ERROR)))
     if result.checks:
         parts += [Text(), _table(result, row_errors=shared_error is None)]
-    if result.exported_to is not None:
-        parts.append(Text(f"Failing rows were exported to {result.exported_to}."))
     return Group(*parts)
 
 
@@ -112,21 +115,39 @@ def _header(result: RunResult) -> list[RenderableType]:
         Text.assemble((result.suite, "bold"), ": ", (status.upper(), _style(status))),
         Text(" · ".join(facts)),
     ]
+    # What was checked, and where its failures went, sit together.
     if result.snapshot is not None:
-        lines.append(Text(_provenance(result.snapshot)))
+        lines.append(_provenance(result.snapshot))
+    if result.exported_to is not None:
+        lines.append(Text.assemble("failing rows in ", _linked(result.exported_to)))
     lines.append(Text(" · ".join(run), style="dim"))
     return lines
 
 
-def _provenance(snapshot: SnapshotInfo) -> str:
+def _provenance(snapshot: SnapshotInfo) -> Text:
     # What was checked, and when: the line users compare with their source.
-    facts = [f"snapshot of {snapshot.source}"]
+    facts = []
     if snapshot.modified_at is not None:
         facts.append(f"modified {snapshot.modified_at.isoformat(timespec='seconds')}")
     facts.append(f"taken {snapshot.taken_at.isoformat(timespec='seconds')}")
     if snapshot.sha256 is not None:
         facts.append(f"sha256 {snapshot.sha256[:12]}")
-    return " · ".join(facts)
+    return Text.assemble(
+        "snapshot of ", _linked(snapshot.source), "".join(f" · {f}" for f in facts)
+    )
+
+
+def _linked(location: str) -> Text:
+    # A path or URI becomes a link where links work: terminals that support
+    # them, and Jupyter. Elsewhere, rich prints the text alone. Locations
+    # such as "memory" are not places to open.
+    if "://" in location:
+        target = location
+    elif os.path.isabs(location):
+        target = Path(location).as_uri()
+    else:
+        return Text(location)
+    return Text(location, style=Style(link=target))
 
 
 def _checks_summary(result: RunResult) -> str:

@@ -22,7 +22,7 @@ def test_a_real_run_is_reported_as_text_and_json() -> None:
     assert lines[1].startswith("dataset orders · 3 rows · 2 checks: 2 failed · ")
     assert "         1 of 3 rows are null" in lines
     assert "         1 of 2 values do not match" in lines
-    assert lines[-1] == "Failing rows were exported to memory."
+    assert "failing rows in memory" in lines[:5]
     assert document["schema_version"] == 1
     assert [check["check_id"] for check in document["checks"]] == [
         "not_null:order_id",

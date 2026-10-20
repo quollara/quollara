@@ -189,7 +189,7 @@ def test_different_errors_are_shown_on_their_rows() -> None:
     assert lines_of(text)[3] == ""
 
 
-def test_exported_rows_get_a_column_and_a_footer() -> None:
+def test_exported_rows_get_a_column_and_a_header_line() -> None:
     result = run_result(
         check("matches:sku", Status.FAILED, failing_count=12, exported_rows=10),
         check("row_count", observed=10000, expected="at least 1", failing_count=None),
@@ -201,14 +201,14 @@ def test_exported_rows_get_a_column_and_a_footer() -> None:
     assert "Exported" in text
     assert row_line(text, "matches:sku").split()[-2:] == ["12", "10"]
     assert row_line(text, "row_count").split()[-2:] == ["—", "—"]
-    assert lines_of(text)[-1] == "Failing rows were exported to memory."
+    assert lines_of(text)[2] == "failing rows in memory"
 
 
 def test_without_export_there_is_no_export_column() -> None:
     text = qa.report.to_text(run_result(SKU_FAILED))
 
     assert "Exported" not in text
-    assert "exported" not in text
+    assert "failing rows in" not in text
 
 
 def test_text_from_results_is_shown_literally() -> None:
@@ -322,3 +322,66 @@ def test_without_a_snapshot_there_is_no_snapshot_line() -> None:
     text = qa.report.to_text(run_result(errored(), row_count=None))
 
     assert "snapshot of" not in text
+
+
+def test_the_export_line_follows_the_snapshot_line() -> None:
+    snapshot = SnapshotInfo(source="https://example.org/orders.csv", taken_at=STARTED)
+    result = run_result(
+        check(exported_rows=0),
+        snapshot=snapshot,
+        exported_to="s3://lake/quality/run_date=2026-10-19/run_id=r1",
+    )
+
+    lines = lines_of(qa.report.to_text(result, width=200))
+
+    assert lines[2].startswith("snapshot of https://example.org/orders.csv · ")
+    assert lines[3] == "failing rows in s3://lake/quality/run_date=2026-10-19/run_id=r1"
+    assert lines[4].startswith(f"run {RUN_ID}")
+
+
+def link(target: str) -> str:
+    # The opening of a terminal hyperlink (OSC 8), as rich writes it.
+    return f";{target}\x1b\\"
+
+
+@pytest.mark.parametrize(
+    ("location", "target"),
+    [
+        ("/data/failures/orders.parquet", "file:///data/failures/orders.parquet"),
+        (
+            "/data/failures/new orders.parquet",
+            "file:///data/failures/new%20orders.parquet",
+        ),
+        ("s3://lake/quality/run_id=r1", "s3://lake/quality/run_id=r1"),
+    ],
+    ids=["local path", "local path with a space", "object storage"],
+)
+def test_locations_are_links_in_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, location: str, target: str
+) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    snapshot = SnapshotInfo(source="https://example.org/orders.csv", taken_at=STARTED)
+    result = run_result(check(exported_rows=0), snapshot=snapshot, exported_to=location)
+    file = io.StringIO()
+
+    qa.report.show(result, file=file, width=200)
+
+    assert link(target) in file.getvalue()
+    assert link("https://example.org/orders.csv") in file.getvalue()
+
+
+def test_memory_is_not_a_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    file = io.StringIO()
+
+    qa.report.show(run_result(check(exported_rows=0), exported_to="memory"), file=file)
+
+    assert "\x1b]8;" not in file.getvalue()
+
+
+def test_text_reports_have_no_links() -> None:
+    result = run_result(
+        check(exported_rows=0), exported_to="/data/failures/orders.parquet"
+    )
+
+    assert "\x1b]8;" not in qa.report.to_text(result)
