@@ -158,6 +158,10 @@ licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licence
   and the run still passes.
 - **Names:** each check gets an ID such as `between:quantity`. Use `name=` to
   give two checks on the same column distinct IDs.
+- **Descriptions:** `description="sku is a catalog code"` says what a check
+  means in your words. Reports show it instead of the generated sentence,
+  which can hold a long pattern; the JSON report keeps that sentence as the
+  check's `definition`.
 - **Patterns** use a regular-expression subset that every engine interprets
   the same way. They search anywhere in the value, so anchor them with `^…$`.
   Prefer `[0-9]` to `\d`, which also matches non-ASCII digits.

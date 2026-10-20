@@ -7,7 +7,8 @@ The first release.
 ### Checks
 - Suites of checks, declared in Python and validated when defined:
   `NotNull`, `Unique`, `Matches`, `InSet`, `Between`, and `RowCount`, with
-  `mostly`, `severity`, and `name=`.
+  `mostly`, `severity`, `name=`, and `description=`, the check in your own
+  words, which reports show instead of the generated sentence.
 - Custom rules: a frozen dataclass that asks for aggregations and decides
   from their values, by a range with `Outcome.within()` or by any condition
   with `Outcome.passed_if()`.
