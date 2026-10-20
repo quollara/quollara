@@ -15,21 +15,36 @@ PROVENANCE_KEY = b"quollara"
 """The Parquet metadata key under which a file's provenance is stored."""
 
 
+PROVENANCE_VERSION = 1
+"""The version of the provenance record; see ``RunResult.to_dict`` for the rules."""
+
+RUN_FIELDS = (
+    "run_id",
+    "suite",
+    "dataset",
+    "runtime",
+    "quollara_version",
+    "started_at",
+    "snapshot",
+)
+"""The fields of the JSON report that tie failing rows to their run and data."""
+
+
 def provenance(result: RunResult, failing: FailingRows, column: str) -> dict[str, Any]:
     """Returns what ties a run's failing rows to the run and its data.
+
+    The run's fields are copied from ``result.to_dict()``, so they read
+    exactly as in the JSON report, and join to it on ``run_id``.
 
     Args:
         result: The run's result.
         failing: The run's failing rows.
         column: The name of the column listing each row's failed checks.
     """
+    report = result.to_dict()
     return {
-        "run_id": result.run_id,
-        "suite": result.suite,
-        "dataset": result.dataset,
-        "quollara_version": result.quollara_version,
-        "started_at": result.started_at.isoformat(),
-        "snapshot": result.snapshot.to_dict() if result.snapshot else None,
+        "schema_version": PROVENANCE_VERSION,
+        **{field: report[field] for field in RUN_FIELDS},
         "check_ids": list(failing.check_ids),
         "failed_checks_column": column,
     }

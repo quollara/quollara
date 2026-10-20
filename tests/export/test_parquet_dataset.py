@@ -1,5 +1,7 @@
 import json
 from collections.abc import Sequence
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +17,7 @@ from support.text_report import section
 import quollara as qa
 from quollara.core.errors import ExportError
 from quollara.core.export import FailingRows
+from quollara.core.result import SnapshotInfo
 from quollara.export import ParquetDataset
 from quollara.export.parquet_dataset import PartitionKey
 
@@ -74,7 +77,7 @@ def test_each_run_writes_its_own_directory(
     destination.receive(a_run("run-1"), FAILING)
 
     assert files_under(tmp_path) == [
-        f"{directory}/_quollara.json",
+        f"{directory}/_manifest.json",
         f"{directory}/part-0.parquet",
     ]
     assert destination.location == f"{tmp_path}/{directory}"
@@ -86,7 +89,7 @@ def test_partition_values_are_uri_encoded(tmp_path: Path) -> None:
 
     destination.receive(run, FAILING)
 
-    assert (tmp_path / "suite=orders" / "run_id=run%201" / "_quollara.json").exists()
+    assert (tmp_path / "suite=orders" / "run_id=run%201" / "_manifest.json").exists()
 
 
 def test_earlier_runs_are_never_touched(tmp_path: Path) -> None:
@@ -121,7 +124,7 @@ def test_large_outputs_are_split_into_parts(tmp_path: Path) -> None:
 
     directory = tmp_path / "run_id=run-1"
     assert sorted(p.name for p in directory.iterdir()) == [
-        "_quollara.json",
+        "_manifest.json",
         "part-0.parquet",
         "part-1.parquet",
     ]
@@ -134,12 +137,44 @@ def test_large_outputs_are_split_into_parts(tmp_path: Path) -> None:
 def test_the_manifest_records_provenance_files_and_rows(tmp_path: Path) -> None:
     ParquetDataset(tmp_path, partition_by=()).receive(a_run("run-1"), FAILING)
 
-    manifest = json.loads((tmp_path / "run_id=run-1" / "_quollara.json").read_text())
+    manifest = json.loads((tmp_path / "run_id=run-1" / "_manifest.json").read_text())
 
+    assert manifest["schema_version"] == 1
     assert manifest["run_id"] == "run-1"
     assert manifest["check_ids"] == ["not_null:sku", "matches:sku"]
     assert manifest["files"] == ["part-0.parquet"]
     assert manifest["rows"] == 2
+
+
+def test_the_run_fields_read_exactly_as_in_the_json_report(tmp_path: Path) -> None:
+    eastern = timezone(timedelta(hours=-4))
+    snapshot = SnapshotInfo(
+        source="https://example.org/orders.csv",
+        taken_at=datetime(2026, 10, 19, 9, 0, 0, 250000, tzinfo=eastern),
+        sha256="0" * 64,
+    )
+    run = replace(
+        a_run("run-1", snapshot=snapshot),
+        started_at=datetime(2026, 10, 19, 8, 59, 59, 1, tzinfo=eastern),
+        finished_at=datetime(2026, 10, 19, 9, 0, 1, tzinfo=eastern),
+    )
+
+    ParquetDataset(tmp_path, partition_by=()).receive(run, FAILING)
+
+    manifest = json.loads((tmp_path / "run_id=run-1" / "_manifest.json").read_text())
+    part = pq.read_schema(tmp_path / "run_id=run-1" / "part-0.parquet")
+    metadata = json.loads((part.metadata or {})[b"quollara"])
+    report = run.to_dict()
+    for field in (
+        "run_id",
+        "suite",
+        "dataset",
+        "runtime",
+        "quollara_version",
+        "started_at",
+        "snapshot",
+    ):
+        assert manifest[field] == metadata[field] == report[field], field
 
 
 def test_the_manifest_is_written_last_and_a_failed_run_leaves_nothing(
@@ -154,7 +189,7 @@ def test_the_manifest_is_written_last_and_a_failed_run_leaves_nothing(
         nonlocal calls
         calls += 1
         if calls == 2:
-            manifest = tmp_path / "run_id=run-1" / "_quollara.json"
+            manifest = tmp_path / "run_id=run-1" / "_manifest.json"
             manifest_before_failure.append(manifest.exists())
             raise OSError("connection reset")
         real(table, path, **kwargs)  # type: ignore[arg-type]
@@ -178,7 +213,7 @@ def test_a_partition_without_its_manifest_is_not_read_back(tmp_path: Path) -> No
     destination = ParquetDataset(tmp_path, partition_by=())
     destination.receive(a_run("run-1"), FAILING)
 
-    (tmp_path / "run_id=run-1" / "_quollara.json").unlink()
+    (tmp_path / "run_id=run-1" / "_manifest.json").unlink()
 
     with pytest.raises(LookupError, match="cannot be read back, or is incomplete"):
         destination.all()
@@ -206,7 +241,7 @@ def test_an_s3_dataset_is_written_through_a_uri(s3: LocalS3) -> None:
         pafs.FileSelector(f"{bucket}/quality/orders", recursive=True)
     )
     assert sorted(info.base_name for info in listed if info.is_file) == [
-        "_quollara.json",
+        "_manifest.json",
         "part-0.parquet",
     ]
     assert destination.all().equals(FAILING.combined())
@@ -224,7 +259,7 @@ def test_a_run_records_its_partition_and_the_snapshot(tmp_path: Path) -> None:
     result = qa.run(suite, failing_rows=ParquetDataset(tmp_path / "quality"))
 
     assert result.exported_to is not None
-    manifest = json.loads((Path(result.exported_to) / "_quollara.json").read_text())
+    manifest = json.loads((Path(result.exported_to) / "_manifest.json").read_text())
     assert result.snapshot is not None
     assert manifest["snapshot"]["sha256"] == result.snapshot.sha256
     summary = section(qa.report.to_text(result, width=300), "Summary")

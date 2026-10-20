@@ -23,7 +23,7 @@ from quollara.export.destination import Destination
 type PartitionKey = Literal["suite", "dataset", "run_date"]
 """A run-level fact a dataset's partitions can be named by."""
 
-MANIFEST = "_quollara.json"
+MANIFEST = "_manifest.json"
 """The file, written last, that marks a run's partition as complete."""
 
 
@@ -41,8 +41,8 @@ class ParquetDataset(Destination):
     ``failed_checks`` column, and the run's provenance in its Parquet
     metadata. Every run writes at least one part, even when nothing failed.
 
-    A ``_quollara.json`` manifest, written last, marks the partition as
-    complete and lists its files. A partition without one is incomplete,
+    A ``_manifest.json``, written last, marks the partition as complete and
+    lists its files, with the same provenance. A partition without one is incomplete,
     for example from a crashed run: Quollara never reads it back, but other
     readers do not know the convention. Earlier partitions are kept;
     removing them is the storage's retention policy.

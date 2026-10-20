@@ -78,7 +78,7 @@ def test_the_script_runs_against_a_ckan_portal(
     assert result.check("row_count").status is qa.Status.PASSED
     assert (tmp_path / "report.html").read_text().startswith("<!DOCTYPE html>")
     assert result.exported_to is not None
-    manifest = json.loads((Path(result.exported_to) / "_quollara.json").read_text())
+    manifest = json.loads((Path(result.exported_to) / "_manifest.json").read_text())
     assert manifest["suite"] == "toronto_business_licences"
 
 

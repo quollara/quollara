@@ -87,9 +87,11 @@ def test_the_file_is_the_all_view_with_provenance(tmp_path: Path) -> None:
 
     assert pq.read_table(path).equals(FAILING.combined())
     assert provenance(path) == {
+        "schema_version": 1,
         "run_id": "run-1",
         "suite": "orders",
         "dataset": "orders.csv",
+        "runtime": "polars",
         "quollara_version": "0.1.0",
         "started_at": "2026-10-19T09:00:00+00:00",
         "snapshot": SNAPSHOT.to_dict(),

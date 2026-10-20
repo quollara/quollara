@@ -226,9 +226,10 @@ qa.run(suite, failing_rows=qa.export.ParquetDataset("s3://lake/quality/orders/")
 - **`Parquet`** writes one file, replaced by each run.
 - **`ParquetDataset`** adds a partition per run, such as
   `run_date=2026-10-20/run_id=…/`, which lake engines read as one table across
-  runs. A `_quollara.json` manifest, written last, marks a run's partition as
+  runs. A `_manifest.json`, written last, marks a run's partition as
   complete.
-- **Every file** records which run and which snapshot its rows came from.
+- **Every file** records which run and which snapshot its rows came from,
+  with the same fields as the JSON report, joined on `run_id`.
 - **Locations:** local paths, or `s3://`, `gs://`, and `abfs://` with
   credentials from the environment; or pass `filesystem=` a configured
   `pyarrow.fs.FileSystem`.
