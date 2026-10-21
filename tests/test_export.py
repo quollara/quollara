@@ -2,7 +2,11 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from html import escape
+from pathlib import Path
 from typing import Any, ClassVar
+from unittest.mock import patch
 
 import pyarrow as pa
 import pytest
@@ -248,3 +252,79 @@ def test_a_failed_write_makes_exporting_checks_errors(error: Exception) -> None:
     assert result.exported_to is None
     with pytest.raises(qa.ChecksFailedError):
         result.raise_for_failures()
+
+
+@pytest.mark.parametrize("with_checks", [False, True])
+def test_a_real_failed_write_is_visible_without_row_level_checks(
+    tmp_path: Path, with_checks: bool
+) -> None:
+    blocked = tmp_path / "<blocked>"
+    blocked.write_text("A file cannot also be an output directory.")
+    suite = qa.Suite(
+        "licences",
+        dataset=LICENCES,
+        checks=[qa.rules.RowCount(min=1)] if with_checks else [],
+    )
+
+    result = qa.run(suite, failing_rows=qa.export.Parquet(blocked / "rows.parquet"))
+
+    assert result.status is qa.Status.ERROR
+    assert not result.passed
+    assert result.exported_to is None
+    assert result.export_error is not None
+    assert "could not write failing rows" in result.export_error
+    assert str(blocked) in result.export_error
+    assert result.status_counts[qa.Status.ERROR] == 0
+    if with_checks:
+        assert result.check("row_count").observed == 5
+        assert result.check("row_count").status is qa.Status.PASSED
+    with pytest.raises(qa.ChecksFailedError, match="could not write failing rows"):
+        result.raise_for_failures()
+
+    # A run-level failure must remain visible in every public reporting format.
+    assert result.to_dict()["export_error"] == result.export_error
+    assert "Export error" in qa.report.to_text(result)
+    assert result.export_error in qa.report.to_text(result, width=2000)
+    assert escape(result.export_error) in qa.report.to_html(result)
+    assert '"status": "error"' in qa.report.to_json(result)
+    assert '"export_error":' in qa.report.to_json(result)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_finish_time_includes_successful_and_failed_destination_writes(
+    fails: bool,
+) -> None:
+    now = datetime(2026, 10, 20, tzinfo=UTC)
+    started = now
+
+    class TimedMemory(qa.export.Memory):
+        def _store(self, result: qa.RunResult, failing: FailingRows) -> None:
+            nonlocal now
+            super()._store(result, failing)
+            now += timedelta(seconds=7)
+            if fails:
+                raise ExportError("disk unavailable")
+
+    with patch("quollara.api._utc_now", autospec=True, side_effect=lambda: now):
+        result = run(qa.rules.RowCount(min=1), failures=TimedMemory())
+
+    assert result.started_at == started
+    assert result.finished_at == now
+    assert result.duration == timedelta(seconds=7)
+    assert result.to_dict()["duration_seconds"] == 7
+    assert result.passed is not fails
+
+
+def test_execution_and_export_errors_are_both_kept() -> None:
+    suite = qa.Suite("unreadable", dataset=FailingDataset(), checks=[])
+
+    result = qa.run(suite, failing_rows=Unwritable(ExportError("disk full")))
+
+    assert result.execution_error is not None
+    assert "disk unavailable" in result.execution_error
+    assert result.export_error is not None
+    assert "disk full" in result.export_error
+    with pytest.raises(qa.ChecksFailedError) as excinfo:
+        result.raise_for_failures()
+    assert "disk unavailable" in str(excinfo.value)
+    assert "disk full" in str(excinfo.value)

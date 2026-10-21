@@ -339,6 +339,25 @@ def test_runtime_failure_makes_every_check_an_error() -> None:
     assert result.runtime == "failing"
 
 
+@pytest.mark.parametrize("stage", ["source", "runtime"])
+def test_execution_failure_is_recorded_even_when_no_checks_are_defined(
+    stage: str,
+) -> None:
+    result = run_checks(
+        dataset=FailingDataset(SourceError("unavailable"))
+        if stage == "source"
+        else LICENCES,
+        runtime=FailingRuntime() if stage == "runtime" else None,
+    )
+
+    assert result.checks == ()
+    assert result.status is Status.ERROR
+    assert not result.passed
+    assert result.execution_error is not None
+    with pytest.raises(ChecksFailedError, match="execution error"):
+        result.raise_for_failures()
+
+
 def test_the_whole_suite_is_computed_in_one_call() -> None:
     runtime = RecordingRuntime()
 

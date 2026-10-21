@@ -34,7 +34,9 @@ def provenance(result: RunResult, failing: FailingRows, column: str) -> dict[str
     """Returns what ties a run's failing rows to the run and its data.
 
     The run's fields are copied from ``result.to_dict()``, so they read
-    exactly as in the JSON report, and join to it on ``run_id``.
+    exactly as in the JSON report, and join to it on ``run_id``. Only stable
+    provenance is included: final timing and export outcome are not known
+    until the destination finishes writing.
 
     Args:
         result: The run's result.

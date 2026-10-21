@@ -40,10 +40,10 @@ class IRTypeError(QuollaraError):
 
 
 class ChecksFailedError(QuollaraError):
-    """A run did not pass: at least one check failed or errored.
+    """A run did not pass: a check or a run operation failed.
 
     Raised by ``RunResult.raise_for_failures()``, which lets a script or an
-    orchestrator task fail when data quality checks do not pass.
+    orchestrator task fail when checks, execution, or a requested export fail.
 
     Attributes:
         result: The run result that did not pass.
@@ -53,7 +53,7 @@ class ChecksFailedError(QuollaraError):
         """Initializes the error.
 
         Args:
-            message: A summary naming the checks that did not pass.
+            message: A summary naming failed checks and run-level errors.
             result: The run result that did not pass.
         """
         super().__init__(message)

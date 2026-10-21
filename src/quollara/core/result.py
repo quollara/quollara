@@ -65,7 +65,7 @@ class Status(StrEnum):
     """The data violated a rule with ``ERROR`` severity."""
 
     ERROR = "error"
-    """The check could not run, for example because a column is missing."""
+    """A check or run operation failed, such as a missing column or failed export."""
 
     @property
     def is_passing(self) -> bool:
@@ -342,7 +342,8 @@ class RunResult:
         runtime: Name of the runtime that computed the metrics.
         quollara_version: Version of Quollara that produced the result.
         started_at: When the run started. Must be timezone-aware.
-        finished_at: When the run finished. Must be timezone-aware.
+        finished_at: When the run finished, including requested failing-row
+            writes. Must be timezone-aware.
         row_count: Number of rows in the dataset, or ``None`` if it could not
             be read.
         checks: The result of every check in the suite, in suite order.
@@ -350,6 +351,10 @@ class RunResult:
             or None if they were not exported.
         snapshot: The snapshot of the dataset that the checks ran on, or
             None if no snapshot could be taken.
+        execution_error: Why reading the dataset or computing the suite
+            failed, or None. Recorded even when the suite has no checks.
+        export_error: Why a requested failing-row write failed, or None.
+            This fails the run even when no check has a row-level condition.
     """
 
     run_id: str
@@ -363,6 +368,8 @@ class RunResult:
     checks: tuple[CheckResult, ...]
     exported_to: str | None = None
     snapshot: SnapshotInfo | None = None
+    execution_error: str | None = None
+    export_error: str | None = None
 
     def __post_init__(self) -> None:
         """Validates the timestamps.
@@ -378,20 +385,24 @@ class RunResult:
 
     @property
     def passed(self) -> bool:
-        """True unless a check failed or errored; warnings still pass."""
-        return all(check.status.is_passing for check in self.checks)
+        """True unless a check or run operation failed; warnings still pass."""
+        return self.status.is_passing
 
     @property
     def status(self) -> Status:
-        """The worst check status, ranked ERROR > FAILED > WARNED > PASSED.
+        """The run's status, ranked ERROR > FAILED > WARNED > PASSED.
 
-        A run with no checks has passed.
+        An execution or export error makes the run ERROR independently of
+        check statuses. Otherwise this is the worst check status; a run with
+        no checks has passed.
         """
+        if self.execution_error is not None or self.export_error is not None:
+            return Status.ERROR
         return Status.worst(check.status for check in self.checks)
 
     @property
     def duration(self) -> timedelta:
-        """How long the run took."""
+        """How long the run took, including requested failing-row writes."""
         return self.finished_at - self.started_at
 
     @property
@@ -429,20 +440,27 @@ class RunResult:
         raise KeyError(f"no check {check_id!r} in this run; checks: {available}")
 
     def raise_for_failures(self) -> None:
-        """Raises if any check failed or errored. Warnings do not raise.
+        """Raises if a check or run operation failed. Warnings do not raise.
 
         Raises:
             ChecksFailedError: If the run did not pass. The message names each
-                check that did not pass and its status.
+                check that did not pass and its status, plus run-level errors.
         """
         if self.passed:
             return
         not_passing = [c for c in self.checks if not c.status.is_passing]
         details = ", ".join(f"{c.check_id} ({c.status.value})" for c in not_passing)
-        message = (
-            f"suite {self.suite!r} did not pass: {len(not_passing)} of "
-            f"{len(self.checks)} checks failed or errored: {details}"
-        )
+        reasons = []
+        if not_passing:
+            reasons.append(
+                f"{len(not_passing)} of {len(self.checks)} checks failed or "
+                f"errored: {details}"
+            )
+        if self.execution_error is not None:
+            reasons.append(f"execution error: {self.execution_error}")
+        if self.export_error is not None:
+            reasons.append(f"export error: {self.export_error}")
+        message = f"suite {self.suite!r} did not pass: {'; '.join(reasons)}"
         raise ChecksFailedError(message, self)
 
     def to_dict(self) -> dict[str, Any]:
@@ -472,6 +490,8 @@ class RunResult:
             "passed": self.passed,
             "status_counts": {s.value: n for s, n in self.status_counts.items()},
             "exported_to": self.exported_to,
+            "execution_error": self.execution_error,
+            "export_error": self.export_error,
             "checks": [check.to_dict() for check in self.checks],
         }
 

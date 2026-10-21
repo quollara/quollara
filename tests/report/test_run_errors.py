@@ -1,9 +1,29 @@
 import json
+from dataclasses import replace
+from html import escape
+
+import pytest
 
 import quollara as qa
 from quollara.core.result import SnapshotInfo
 
 from .results import STARTED, check, run_result
+
+
+@pytest.mark.parametrize("field", ["execution_error", "export_error"])
+def test_run_errors_are_shown_even_with_no_checks(field: str) -> None:
+    reason = "could not write <orders> & requests"
+    result = replace(
+        run_result(),
+        execution_error=reason if field == "execution_error" else None,
+        export_error=reason if field == "export_error" else None,
+    )
+
+    assert reason in qa.report.to_text(result, width=1000)
+    assert escape(reason) in qa.report.to_html(result)
+    document = json.loads(qa.report.to_json(result))
+    assert document[field] == reason
+    assert document["status"] == "error"
 
 
 def test_snapshot_details_are_shown_in_every_format_and_escaped_in_html() -> None:

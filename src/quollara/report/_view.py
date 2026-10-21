@@ -120,6 +120,10 @@ def _summary(result: RunResult) -> Section:
     fields = [Field("Checks", _checks_summary(result)), Field("Rows read", rows)]
     if result.exported_to is not None:
         fields.append(Field("Failing rows saved to", result.exported_to, "location"))
+    if result.execution_error is not None:
+        fields.append(Field("Execution error", result.execution_error))
+    if result.export_error is not None:
+        fields.append(Field("Export error", result.export_error))
     return Section("Summary", tuple(fields))
 
 

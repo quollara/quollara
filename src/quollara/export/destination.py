@@ -68,7 +68,10 @@ class Destination(ABC):
         kept, the destination still holds the earlier run.
 
         Args:
-            result: The run's result, for provenance.
+            result: The provisional result, for provenance. Its finish time
+                precedes this write; the runner finalizes timing and export
+                outcome after this method returns. Persist stable provenance
+                (run ID, start, snapshot), not a final run report.
             failing: The rows, with indices keyed by check ID in suite order.
 
         Raises:

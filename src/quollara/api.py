@@ -113,13 +113,16 @@ def run(
             with a condition exports, whatever its status. Results only
             record how many rows were exported, and where. If the rows
             cannot be written, every check that exported is ``ERROR`` with
-            the reason, keeping what it computed.
+            the reason, keeping what it computed. The run also records an
+            ``export_error``, even when no checks export rows.
 
     Returns:
         The result of every check, in suite order. If no snapshot can be
         taken, or the runtime fails as a whole, every check has status
-        ``ERROR`` with the reason; nothing is raised. A check whose failing
-        rows could not be exported is also ``ERROR``.
+        ``ERROR`` with the reason; nothing is raised. The run records an
+        ``execution_error``, including for a suite without checks. A check
+        whose failing rows could not be exported is also ``ERROR``. The run's
+        finish time includes the requested export, whether it succeeds or fails.
     """
     runtime = runtime if runtime is not None else PolarsRuntime()
     run_id = str(uuid.uuid4())
@@ -128,11 +131,13 @@ def run(
 
     snapshot: Snapshot | None = None
     computed: ComputeResult | None = None
+    execution_error = None
     try:
         snapshot = _snapshot(suite.dataset)
         computed = runtime.compute(snapshot.table, plan)
     except (SourceError, ExecutionError) as exc:
-        checks = tuple(_errored(check, str(exc)) for check in suite.checks)
+        execution_error = str(exc)
+        checks = tuple(_errored(check, execution_error) for check in suite.checks)
     else:
         checks = tuple(
             _check_result(index, check, computed)
@@ -150,10 +155,12 @@ def run(
         row_count=computed.row_count if computed is not None else None,
         checks=checks,
         snapshot=snapshot.info if snapshot is not None else None,
+        execution_error=execution_error,
     )
     if failing_rows is None:
         return result
-    return _export(failing_rows, result, _by_check_id(suite, computed))
+    result = _export(failing_rows, result, _by_check_id(suite, computed))
+    return replace(result, finished_at=_utc_now())
 
 
 def _plan(suite: Suite, failing_rows: FailingRowDestination | None) -> Plan:
@@ -196,7 +203,7 @@ def _export(
     except Exception as exc:
         reason = f"could not write failing rows to {destination.location}: {exc}"
         checks = tuple(_unexported(check, reason) for check in result.checks)
-        return replace(result, checks=checks)
+        return replace(result, checks=checks, export_error=reason)
     return replace(result, exported_to=destination.location)
 
 

@@ -176,6 +176,11 @@ def test_the_run_fields_read_exactly_as_in_the_json_report(tmp_path: Path) -> No
         "snapshot",
     ):
         assert manifest[field] == metadata[field] == report[field], field
+    # Export metadata identifies the run; only the returned run result can
+    # report completion after these artifacts have finished being written.
+    for field in ("finished_at", "duration_seconds", "exported_to", "status"):
+        assert field not in manifest
+        assert field not in metadata
 
 
 def test_the_manifest_is_written_last_and_a_failed_run_leaves_nothing(

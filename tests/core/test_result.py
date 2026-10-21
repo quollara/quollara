@@ -1,6 +1,6 @@
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -171,6 +171,8 @@ def test_to_dict_is_the_versioned_json_document() -> None:
         "passed": False,
         "status_counts": {"passed": 0, "warned": 0, "failed": 1, "error": 0},
         "exported_to": None,
+        "execution_error": None,
+        "export_error": None,
         "checks": [
             {
                 "check_id": "not_null:a",
@@ -394,6 +396,26 @@ def test_snapshot_details_reject_nontext_values(details: dict[Any, Any]) -> None
 def test_snapshot_details_require_nonempty_keys() -> None:
     with pytest.raises(ValueError, match="keys must not be empty"):
         SnapshotInfo(source="orders.csv", taken_at=STARTED, details={"": "value"})
+
+
+@pytest.mark.parametrize("field", ["execution_error", "export_error"])
+@pytest.mark.parametrize("checks", [(), (check(Status.PASSED),)])
+def test_run_errors_fail_even_without_failed_checks(
+    field: str, checks: tuple[CheckResult, ...]
+) -> None:
+    result = replace(
+        run_result(*checks),
+        execution_error="disk unavailable" if field == "execution_error" else None,
+        export_error="disk unavailable" if field == "export_error" else None,
+    )
+
+    assert result.status is Status.ERROR
+    assert not result.passed
+    assert result.status_counts[Status.ERROR] == 0
+    assert result.to_dict()[field] == "disk unavailable"
+    with pytest.raises(ChecksFailedError, match="disk unavailable") as excinfo:
+        result.raise_for_failures()
+    assert excinfo.value.result is result
 
 
 @pytest.mark.parametrize(
