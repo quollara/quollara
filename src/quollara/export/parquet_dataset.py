@@ -45,10 +45,11 @@ class ParquetDataset(Destination):
 
     ``partition_names`` changes metadata column names without changing the
     dataset's columns. The root's ``_quollara_dataset.json`` reserves its
-    layout, which every subsequent write must match. First initialization
-    (including adoption of a legacy root) must have only one writer; Arrow
-    filesystems provide no portable conditional-create operation. The layout
-    reservation remains even if a run fails, and is ignored by dataset readers.
+    layout, which every subsequent write must match. The first write to a
+    new root must have only one writer; Arrow filesystems provide no portable
+    conditional-create operation. The layout reservation remains even if a
+    run fails, and is ignored by dataset readers. A root that already holds
+    files without a layout is refused.
 
     Example::
 

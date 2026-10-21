@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import posixpath
 import re
 import uuid
 from collections.abc import Mapping, Sequence
@@ -22,7 +21,6 @@ type PartitionKey = Literal["suite", "dataset", "run_date"]
 type PartitionField = Literal["suite", "dataset", "run_date", "run_id"]
 
 LAYOUT_FILE = "_quollara_dataset.json"
-_MANIFEST = "_manifest.json"
 
 
 @dataclass(frozen=True)
@@ -116,14 +114,15 @@ class PartitionLayout:
             )
 
     def ensure(self, filesystem: pafs.FileSystem, root: str) -> None:
-        """Validate or reserve a root's immutable layout before writing a run.
+        """Checks or reserves a root's layout before a run writes to it.
 
-        Initial creation and migration must be serialized by the caller. Arrow
-        filesystems do not offer a portable conditional-create operation. The
-        layout reservation remains if the subsequent run fails.
+        A root that holds no files is reserved for this layout. Creating it
+        must be serialized by the caller: Arrow filesystems offer no portable
+        conditional create. The reservation remains if the run then fails.
 
         Raises:
-            ExportError: Existing metadata or legacy contents are incompatible.
+            ExportError: The root has another layout, unreadable layout
+                metadata, or files but no layout.
             OSError: Storage cannot be inspected or written.
         """
         path = join(root, LAYOUT_FILE)
@@ -139,13 +138,11 @@ class PartitionLayout:
         files = filesystem.get_file_info(
             pafs.FileSelector(root, recursive=True, allow_not_found=True)
         )
-        relative = {
-            posixpath.relpath(info.path, root)
-            for info in files
-            if info.type == pafs.FileType.File
-        }
-        if relative:
-            self._validate_legacy(filesystem, root, relative)
+        if any(info.type == pafs.FileType.File for info in files):
+            raise ExportError(
+                f"the export root holds files but no {LAYOUT_FILE}; write to a "
+                "new or empty root"
+            )
         if filesystem.type_name == "local":
             filesystem.create_dir(root, recursive=True)
             temporary = f"{path}.{uuid.uuid4().hex}.tmp"
@@ -157,50 +154,6 @@ class PartitionLayout:
                     filesystem.delete_file(temporary)
         else:
             _write_record(filesystem, path, expected)
-
-    def _validate_legacy(
-        self, filesystem: pafs.FileSystem, root: str, files: set[str]
-    ) -> None:
-        # Inspect small manifests and paths once, never read historical row data.
-        accounted = set()
-        for path in files:
-            if posixpath.basename(path) != _MANIFEST:
-                continue
-            directory = posixpath.dirname(path)
-            segments = directory.split("/")
-            physical = tuple(segment.partition("=")[0] for segment in segments)
-            record = _read_record(filesystem, join(root, path))
-            legacy = {
-                "partition_by": list(physical[:-1]),
-                "partition_names": {name: name for name in physical},
-            }
-            layout = {key: record.get(key, value) for key, value in legacy.items()}
-            parts = record.get("files")
-            if (
-                record.get("schema_version") != 1
-                or physical != self.names
-                or any("=" not in segment for segment in segments)
-                or layout != self.record()
-                or not isinstance(parts, list)
-                or not parts
-                or any(
-                    not isinstance(part, str)
-                    or posixpath.basename(part) != part
-                    or not part.endswith(".parquet")
-                    for part in parts
-                )
-            ):
-                raise ExportError(
-                    "the existing export root has an incompatible or invalid legacy "
-                    "partition layout; keep its original layout or use a new root"
-                )
-            accounted.add(path)
-            accounted.update(join(directory, part) for part in parts)
-        if accounted != files:
-            raise ExportError(
-                "the export root contains unrecognized or incomplete legacy files; "
-                "repair that root or choose a new root before writing"
-            )
 
 
 def _read_record(filesystem: pafs.FileSystem, path: str) -> dict[str, Any]:

@@ -446,12 +446,11 @@ the written data columns.
 
 The root's `_quollara_dataset.json` reserves the effective partition layout;
 every writer to that root must use the same keys, order, and names. The
-mapping is also recorded in each run's manifest and Parquet metadata. Existing
-roots without this file are checked once using their paths and manifests and
-can keep their original layout. To change an established layout, use a new
-root. An incomplete or unrecognized legacy root must be repaired first.
+mapping is also recorded in each run's manifest and Parquet metadata. To
+change an established layout, use a new root. A root that already holds files
+but no `_quollara_dataset.json` is refused: write to a new or empty root.
 
-Serialize the first write to a new or legacy root: Arrow's filesystem API has
+Serialize the first write to a new root: Arrow's filesystem API has
 no portable conditional-create operation to coordinate concurrent setup.
 After setup, the layout is immutable. Its reservation remains even if a run
 fails; the failed run's partial partition is removed as before.

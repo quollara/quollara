@@ -7,7 +7,8 @@
   suggest the portal is not CKAN.
 - Allow `ParquetDataset(partition_names={"run_id": "quollara_run_id"})` to
   preserve business columns that share names with export partitions. Record
-  and validate a stable layout per root, including compatible legacy adoption.
+  and validate a stable layout per root; a root holding files without one is
+  refused.
   Correct collision advice for mandatory `run_id`; first root setup must be
   serialized and reserves metadata even if the following run fails.
 - Read ZIP members and explicitly encoded CSV files through `File` and CKAN file
