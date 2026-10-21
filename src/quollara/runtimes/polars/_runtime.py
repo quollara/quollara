@@ -435,14 +435,25 @@ def _unused_name(name: str, taken: list[str]) -> str:
 def _failing_rows(
     table: pa.Table, positions: Mapping[str, pa.Array[Any]]
 ) -> FailingRows:
-    """Copies each failing row once from the snapshot's table."""
+    """Copies each failing row once from the snapshot's table.
+
+    Each condition's positions are mapped into the copy by binary search in
+    the sorted union of all positions, rather than one hash table per
+    condition.
+    """
     if positions:
         union = pc.unique(pa.concat_arrays(list(positions.values()))).sort()
     else:
         union = pa.array([], pa.uint32())
+    sorted_union = cast(pl.Series, pl.from_arrow(union))
     return FailingRows(
         rows=arrow.take(table, union),
-        indices={key: pc.index_in(p, value_set=union) for key, p in positions.items()},
+        indices={
+            key: sorted_union.search_sorted(
+                cast(pl.Series, pl.from_arrow(p)), side="left"
+            ).to_arrow()
+            for key, p in positions.items()
+        },
     )
 
 
