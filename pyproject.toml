@@ -37,6 +37,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "coverage>=7.16.2",
     "hypothesis>=6.170.2",
     "import-linter>=2.15",
     "moto[server]>=5.2.4",
@@ -73,6 +74,19 @@ pythonpath = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
 markers = ["integration: needs network or external services; deselected by default"]
 xfail_strict = true
+
+# Measured on demand, not on every run:
+#   uv run --locked coverage run -m pytest && uv run --locked coverage report
+[tool.coverage.run]
+branch = true
+source_pkgs = ["quollara"]
+
+[tool.coverage.report]
+# Arms that cannot run by design: exhaustiveness checks and type-only imports.
+exclude_also = ["assert_never\\(", "if TYPE_CHECKING:"]
+fail_under = 95
+show_missing = true
+skip_covered = true
 
 [tool.importlinter]
 root_package = "quollara"
