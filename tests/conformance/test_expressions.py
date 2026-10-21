@@ -4,14 +4,13 @@ from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-import polars as pl
 import pyarrow as pa
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
 from support.runtime import compute
 
-from quollara.core import arrow, ir, reference, typecheck
+from quollara.core import arrow, ir, typecheck
 from quollara.core.reference import aggregate, evaluate
 from quollara.core.runtime import Plan, Runtime
 
@@ -329,11 +328,10 @@ class TestRegexMatch:
         ],
     )
     def test_whitespace_and_hash_match_themselves(
-        self, pattern: str, value: str
+        self, runtime: Runtime, pattern: str, value: str
     ) -> None:
         expression = ir.col("text").matches(pattern)
-        assert reference.evaluate(expression, [{"text": value}], 0) is True
-        assert pl.Series([value]).str.contains(pattern).item() is True
+        assert_predicate(runtime, pa.table({"text": [value]}), expression, [True])
 
     @pytest.mark.parametrize(
         ("pattern", "values", "expected"),

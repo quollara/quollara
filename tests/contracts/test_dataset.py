@@ -118,7 +118,12 @@ DATASET_CASES: dict[str, Callable[[Places], DatasetCase]] = {
 }
 
 
-@pytest.fixture(params=sorted(DATASET_CASES))
+@pytest.fixture(
+    params=[
+        pytest.param(name, marks=pytest.mark.ckan if name.startswith("ckan_") else ())
+        for name in sorted(DATASET_CASES)
+    ]
+)
 def case(
     request: pytest.FixtureRequest, tmp_path: Path, web_server: LocalWebServer
 ) -> DatasetCase:

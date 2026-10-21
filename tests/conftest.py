@@ -1,6 +1,7 @@
 """Shared test configuration."""
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from hypothesis import settings
@@ -18,6 +19,22 @@ settings.register_profile(
     "thorough", max_examples=2000, derandomize=True, database=None, deadline=None
 )
 settings.load_profile("fast")
+
+
+# Each integration's tests carry its marker, so a change to one integration
+# can run just them, as in pytest -m ckan. Tests of an integration outside its
+# folder mark themselves.
+FOLDER_MARKERS = {"sources/ckan": "ckan", "runtimes/polars": "polars"}
+
+
+@pytest.hookimpl(tryfirst=True)  # before -m selects by marker
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    tests = Path(__file__).parent
+    for item in items:
+        folder = item.path.parent.relative_to(tests)
+        for prefix, marker in FOLDER_MARKERS.items():
+            if folder.is_relative_to(prefix):
+                item.add_marker(marker)
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@ import pytest
 
 from quollara.sources import Ckan
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.ckan]
 
 
 PORTAL = "https://ckan0.cf.opendata.inter.prod-toronto.ca"

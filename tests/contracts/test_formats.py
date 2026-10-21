@@ -14,6 +14,9 @@ from quollara.core.format import Format
 from quollara.formats import Csv, Parquet
 from quollara.sources import Ckan, File
 
+# Every test compares a CKAN resource with the same file read directly.
+pytestmark = pytest.mark.ckan
+
 
 def hosted_sources(
     directory: Path,

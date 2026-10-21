@@ -1,7 +1,10 @@
+import pytest
 from support.ckan import FakeCkanPortal
 from support.text_report import section
 
 import quollara as qa
+
+pytestmark = pytest.mark.ckan
 
 
 class TestCkanSource:

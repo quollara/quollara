@@ -72,7 +72,11 @@ testpaths = ["tests"]
 # Shared test helpers live in tests/support and are imported as support.*.
 pythonpath = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
-markers = ["integration: needs network or external services; deselected by default"]
+markers = [
+    "integration: needs network or external services; deselected by default",
+    "ckan: tests of the CKAN source connector",
+    "polars: tests of the Polars runtime",
+]
 xfail_strict = true
 
 # Measured on demand, not on every run:

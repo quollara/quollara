@@ -27,6 +27,7 @@ class TestPackage:
     def test_subpackage_is_importable_and_documented(self, module: str) -> None:
         assert importlib.import_module(module).__doc__
 
+    @pytest.mark.polars
     def test_importing_quollara_does_not_load_polars(self) -> None:
         # A fresh interpreter: this one has already loaded Polars.
         code = "import sys, quollara; print('polars' in sys.modules)"

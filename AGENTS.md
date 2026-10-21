@@ -12,6 +12,18 @@ Use [Google-style docstrings](https://google.github.io/styleguide/pyguide.html#3
 
 Use `pytest` to test observable behavior rather than implementation details. Keep tests focused, fast, deterministic, and independent. Cover meaningful success, boundary, and failure cases, and add regression tests for bug fixes. Use small fixtures, parametrization, and built-in helpers where appropriate. Validate each increment with relevant tests and run affected suites before completing work. Report checks run and any validation gaps.
 
+Mirror the source tree: one test module per source module, and one `Test<Subject>` class per public class or function it tests. Name tests by the behavior they check, without repeating the subject. Share helpers that several modules use in `tests/support`. A test must be able to fail: never compute its expected value with the code under test, or assert only what it set up.
+
+Each integration's tests carry its marker, so a change to one runs just them:
+
+| Change in | Run |
+| --- | --- |
+| `sources/ckan` | `uv run --locked pytest -m "ckan and not integration"` |
+| `runtimes/polars` | `uv run --locked pytest -m "polars and not integration"` |
+| anything else | `uv run --locked pytest` |
+
+Before merging, run the whole suite with coverage (`uv run --locked coverage run -m pytest`, then `uv run --locked coverage report`), the thorough generated-data profile (`uv run --locked pytest --hypothesis-profile=thorough`), and the live integration tests (`uv run --locked pytest -m integration`). A new runtime or source connector registers its marker in `pyproject.toml` and its folder in `tests/conftest.py`.
+
 ## Mocking
 
 Keep the behavior under test real. Mock only boundaries that need isolation or control, such as external services or time; prefer real collaborators or lightweight implementations when practical. Name mock objects and fixtures `mock_<dependency>` and lightweight implementations descriptively, such as `InMemoryRepository`. Patch names where the code under test looks them up, and prefer autospecced mocks with realistic return values. Assert interactions only when they are part of the intended contract. Use separate integration tests to validate real adapters.
