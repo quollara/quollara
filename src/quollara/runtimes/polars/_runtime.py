@@ -281,7 +281,7 @@ def _translated[N: ir.Node](
         except Exception as exc:
             # A value the checks above let through can still fail to
             # convert, such as a zoned datetime that leaves Python's range
-            # in UTC. That is this key's error, not the whole run's (D10).
+            # in UTC. That is this key's error, not the whole run's.
             # The message leaves out the expression, so a check's metrics
             # share it and its report shows it once, under its definition.
             first_line = (str(exc).splitlines() or [""])[0]
