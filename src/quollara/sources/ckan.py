@@ -207,7 +207,10 @@ class CkanResource:
     - **A datastore table** is downloaded in one request from the portal's
       dump, never from the resource's own URL, which may point to an old
       upload. The default reader applies the portal's types and drops
-      ``_id``; an explicit reader uses its own interpretation. The table's
+      ``_id``. A ``numeric`` column is read as ``float64`` only if no value
+      would be rounded; otherwise the snapshot fails, naming the column, so
+      declare its type in ``schema=``. An explicit reader uses its own
+      interpretation. The table's
       row count is read before and after the dump, and must equal the
       number of rows in the parsed table. Otherwise the snapshot
       fails rather than mix two versions. The snapshot records the dump's

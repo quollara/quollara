@@ -3,6 +3,7 @@ import json
 import re
 import urllib.request
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ from support.ckan import FakeCkanPortal
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import SourceError
+from quollara.formats import Csv
 from quollara.sources import Ckan, CkanResource
 
 CSV = b"Licence No.,Ward\nB02-4741962,5\nB02-4728645,\n"
@@ -349,6 +351,99 @@ def test_declared_types_can_be_replaced(portal: Ckan) -> None:
     resource = portal.resource("table-1", schema={"Ward": pa.string()})
 
     assert resource.snapshot().table.column("Ward").to_pylist() == ["5", None]
+
+
+def numeric_table(ckan_portal: FakeCkanPortal, *values: str | None) -> Ckan:
+    """A table whose one column the portal declares numeric, written as given."""
+    ckan_portal.add_table(
+        "amounts",
+        "table-2",
+        name="Amounts",
+        fields=[("amount", "numeric")],
+        rows=[(value,) for value in values],
+    )
+    return Ckan(ckan_portal.url)
+
+
+def test_numeric_values_that_float64_holds_exactly_are_read_as_float64(
+    ckan_portal: FakeCkanPortal,
+) -> None:
+    # 15 digits or fewer always read back; longer ones do when a double
+    # printed them. NaN and infinity are float64 values too.
+    written = ["12.50", "-0", "123456789012345", "0.30000000000000004", "1e5"]
+    portal = numeric_table(ckan_portal, *written, "NaN", "Infinity", None)
+
+    snapshot = portal.resource("table-2").snapshot()
+
+    column = snapshot.table.column("amount")
+    assert column.type == pa.float64()
+    assert column.to_pylist()[:5] == [float(value) for value in written]
+    assert str(column.to_pylist()[5]) == "nan"
+    assert column.to_pylist()[6:] == [float("inf"), None]
+    assert json.loads(snapshot.info.details["schema"]) == {
+        "_id": "int64",
+        "amount": "double",
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["9007199254740993", "0.12345678901234567", "0.30000000000000001", "1e400"],
+)
+def test_a_numeric_value_float64_would_round_fails_the_snapshot(
+    ckan_portal: FakeCkanPortal, value: str
+) -> None:
+    portal = numeric_table(ckan_portal, "9007199254740992", value)
+
+    with pytest.raises(
+        SourceError,
+        match=re.escape(
+            f"column 'amount': {value!r} would change if read as float64, the "
+            "type for CKAN's numeric; declare the column's type in schema=: "
+            "pa.float64() to accept the rounding, a pa.decimal128 with enough "
+            "digits, or pa.string() to keep the text"
+        ),
+    ):
+        portal.resource("table-2").snapshot()
+
+
+@pytest.mark.parametrize(
+    ("declared", "expected"),
+    [
+        (pa.decimal128(20, 0), [Decimal(9007199254740992), Decimal(9007199254740993)]),
+        (pa.string(), ["9007199254740992", "9007199254740993"]),
+        (pa.float64(), [9007199254740992.0, 9007199254740992.0]),
+    ],
+    ids=["decimal", "text", "float64_accepts_the_rounding"],
+)
+def test_a_declared_type_for_a_numeric_column_is_used_as_declared(
+    ckan_portal: FakeCkanPortal, declared: pa.DataType, expected: list[object]
+) -> None:
+    portal = numeric_table(ckan_portal, "9007199254740992", "9007199254740993")
+
+    table = portal.resource("table-2", schema={"amount": declared}).snapshot().table
+
+    assert table.column("amount").type == declared
+    assert table.column("amount").to_pylist() == expected
+
+
+def test_an_explicit_reader_reads_a_numeric_column_its_own_way(
+    ckan_portal: FakeCkanPortal,
+) -> None:
+    portal = numeric_table(ckan_portal, "9007199254740993")
+
+    table = portal.resource("table-2", format=Csv()).snapshot().table
+
+    assert table.column("amount").to_pylist() == ["9007199254740993"]
+
+
+def test_a_numeric_value_that_is_not_a_number_fails_naming_its_column(
+    ckan_portal: FakeCkanPortal,
+) -> None:
+    portal = numeric_table(ckan_portal, "12", "twelve")
+
+    with pytest.raises(SourceError, match=r"^column 'amount': .*'twelve'"):
+        portal.resource("table-2").snapshot()
 
 
 def test_a_table_snapshot_records_its_dump_and_fingerprint_but_no_time(
