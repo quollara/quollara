@@ -1,9 +1,8 @@
-"""The IR's regular-expression dialect.
+"""The patterns expressions accept: constructs every regex engine reads alike.
 
-Patterns are limited to constructs that every regex engine reads the same
-way. :func:`check` enforces that subset when an expression is built, and
-:func:`for_python` gives the reference evaluator a pattern that Python's
-``re`` reads with the IR's meaning.
+:func:`check` refuses the others when an expression is built, and
+:func:`for_python` gives the reference evaluator a pattern with the IR's
+meaning in Python's ``re``.
 """
 
 from __future__ import annotations
@@ -131,20 +130,15 @@ def _non_portable_construct(pattern: str) -> str | None:
 
 
 def for_python(pattern: str) -> str:
-    r"""Returns the pattern that Python's ``re`` reads with the IR's meaning.
-
-    Python's ``$`` also matches before a trailing newline; the IR's does
-    not. Each ``$`` becomes ``(?:\Z|(?=\n^))``: the end of the string, or
-    a newline that ``^`` matches after, which it does only in multiline
-    mode. So ``(?m)`` and scoped flags keep their meaning without being
-    tracked. Escapes and character classes are left as they are.
+    """Returns the pattern that Python's ``re`` reads with the IR's meaning.
 
     Args:
         pattern: A pattern that passed :func:`check`.
-
-    Returns:
-        The pattern to give ``re.search``.
     """
+    # Python's $ also matches before a trailing newline; the IR's does not.
+    # Each $ outside a class becomes (?:\Z|(?=\n^)): the end of the string,
+    # or a newline that ^ matches after, which happens only in multiline
+    # mode, so (?m) and scoped flags keep their meaning without tracking.
     out, index, in_class = [], 0, False
     while index < len(pattern):
         char = pattern[index]

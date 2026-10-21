@@ -125,21 +125,16 @@ class Execution(Protocol):
         ...
 
     def compute(self, plan: Plan) -> ComputeResult:
-        """Computes every metric in the plan, ideally in a single pass.
+        """Computes every metric and failing-row condition in a plan.
 
-        Every metric, condition, and scope in the plan has passed
-        :func:`quollara.core.typecheck.check_plan` for :attr:`schema`, so
-        runtimes do not type-check. A runtime still reports, per key, what
-        it cannot compute faithfully: a node it cannot translate, a pattern
-        its engine rejects, a value it cannot hold, or a failure while
-        computing. Such a key is reported in ``ComputeResult.errors`` and
-        does not affect the others.
-
-        Failing rows requested by the plan are captured from the same read,
-        with the dataset's own schema, each row held once. A scoped metric or
-        condition is computed on the rows where its scope is true, as
-        ``Plan.scopes`` describes; a scope that cannot be computed is the
-        error of every key it limits.
+        The plan has passed :func:`quollara.core.typecheck.check_plan` for
+        :attr:`schema`, so a runtime does not type-check. It computes each
+        key exactly as the IR defines it, or reports that key in
+        ``ComputeResult.errors``, such as a node it cannot translate or a
+        value it cannot hold, without affecting the other keys. A scoped key
+        is computed on its scope's rows alone, and a scope that fails is the
+        error of every key it limits. Failing rows come from the same read,
+        each row once, in the dataset's own schema.
 
         Args:
             plan: The metrics to compute.

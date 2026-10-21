@@ -1,10 +1,9 @@
-"""Arrow helpers shared by core, runtimes, and export destinations.
+"""Arrow helpers shared by core, runtimes, and export destinations."""
 
-Code that builds an Arrow type from another type known only at run time
-lives here, and passes the types concrete values. pyarrow's type stubs make
-parametric types generic, such as a fixed-size list over its size, and a
-type read from a schema leaves those parameters unknown to the checker.
-"""
+# Code that builds an Arrow type from a type known only at run time belongs
+# here, and gives pyarrow concrete values: its type stubs make parametric
+# types generic, such as a fixed-size list over its size, and a type read
+# from a schema leaves those parameters unknown to the type checker.
 
 from __future__ import annotations
 
@@ -18,10 +17,7 @@ import pyarrow as pa
 def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
     """Returns the rows of ``table`` at ``indices``, with its exact schema.
 
-    pyarrow's own ``take`` has no kernel for view types (``string_view`` and
-    ``binary_view``), which some Arrow producers emit, even inside lists and
-    structs. Columns containing them are converted to the equivalent non-view
-    type, taken, and converted back; other columns are taken directly.
+    Any column type works, including view types such as ``string_view``.
 
     Args:
         table: The table to take rows from.
@@ -32,6 +28,8 @@ def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
     """
     columns = []
     for column in table.columns:
+        # pyarrow cannot take view types, so they are taken as their plain
+        # equivalents and converted back.
         plain = _without_views(column.type)
         if plain == column.type:
             columns.append(column.take(indices))

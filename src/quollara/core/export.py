@@ -114,13 +114,9 @@ class FailingRowDestination(Protocol):
         """Keeps a run's failing rows, keyed by check ID.
 
         Args:
-            result: The provisional result, for provenance: its ID, suite,
-                dataset, start, and snapshot. Export has not completed: its
-                ``finished_at`` marks evaluation completion and its
-                ``exported_to`` is not set yet. Do not persist this as a final
-                run report. The runner finalizes timing and export outcome
-                after this method returns; use ``run_id`` to join artifacts
-                to that final result.
+            result: The run's result so far, for provenance. Its finish time
+                and export outcome are final only after this method returns,
+                so keep stable fields, such as ``run_id``, not the report.
             failing: The rows, with indices keyed by check ID in suite order.
 
         Raises:

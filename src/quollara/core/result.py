@@ -1,8 +1,4 @@
-"""The result model: what happened when a suite ran, as plain data.
-
-Results carry no presentation logic. Reporters render them, and they depend on
-this module alone, never on rules, runtimes, or sources.
-"""
+"""What happened when a suite ran, as plain data that reports render."""
 
 from __future__ import annotations
 
@@ -512,13 +508,7 @@ def _require_aware(label: str, moment: datetime) -> None:
 
 
 def _json(value: Scalar) -> Any:
-    """Encodes a value so that strict JSON (``allow_nan=False``) accepts it.
-
-    NaN and infinities become ``"NaN"``, ``"Infinity"`` and ``"-Infinity"``;
-    decimals become strings, to keep their precision; dates and times
-    become ISO-8601 strings; durations become ISO-8601 durations such as
-    ``"PT5400S"``.
-    """
+    """Encodes a value so that strict JSON (``allow_nan=False``) accepts it."""
     match value:
         case float() if math.isnan(value):
             return "NaN"

@@ -1,22 +1,14 @@
-"""Type rules for the IR, checked against a dataset's Arrow schema.
+"""Type rules for expressions, checked against a dataset's Arrow schema.
 
-The runner type-checks every plan with :func:`check_plan`, once, before a
-runtime computes it, so a metric either means exactly what the IR specifies
-or fails with the same message on every runtime. Engines differ in what they
-do with ill-typed input; some, for example, apply ``~`` bitwise to integers
-instead of failing.
+A run checks its whole plan once with :func:`check_plan`, before a runtime
+computes it, so a type error reads the same on every runtime. Rules speak of
+families of Arrow types, such as every kind of string. A column of the Arrow
+``null`` type holds only missing values and is accepted wherever any type
+is.
 
-Rules talk about families of Arrow types rather than exact types, so that
-``string``, ``large_string`` and ``string_view`` behave alike. A column of
-the Arrow ``null`` type has no type of its own, only missing values. It is
-accepted wherever a value of any family is required, and runtimes treat it as
-missing values of the required type.
-
-Comparisons between number families are accepted only when one operand is
-a literal that can be read exactly in the other operand's family. The pure
-:func:`resolve` rewrite gives runtimes and the reference evaluator those same
-values; in particular, floats compared with decimals mean the decimal they
-print as.
+A number written in a comparison is read as a value of the other operand's
+number type, exactly, by :func:`resolve`; a float compared with a decimal
+means the decimal it prints as.
 """
 
 from __future__ import annotations
@@ -244,12 +236,10 @@ class CheckedPlan:
 def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
     """Type-checks every metric, condition, and scope in a plan, once.
 
-    Metrics are checked with :func:`check`, failing-row conditions with
-    :func:`check_predicate`, and each distinct scope once with
-    :func:`check_scope`. A key whose scope fails gets the scope's message,
-    which names ``where=``, in place of its own: a filter that cannot be
-    computed leaves nothing to compute. Anything in a hand-built plan that is
-    not IR is that key's error, not the whole run's (D10).
+    Each key is checked on its own, so one key's error never affects
+    another's. A key whose ``where=`` condition fails gets that condition's
+    error instead of its own. Numbers in the keys kept are read with
+    :func:`resolve`.
 
     Args:
         plan: Everything a run asks a runtime to compute.
@@ -335,11 +325,7 @@ def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
 
 
 def addition_type(node: ir.Add, schema: pa.Schema) -> pa.DataType:
-    """Resolves addition's exact output type, including width and precision.
-
-    Type families alone cannot specify overflow or decimal rounding. This
-    resolver supplies the physical type needed by runtime translations while
-    keeping the type and promotion decisions in core.
+    """Returns the exact Arrow type an addition computes in, as Add defines it.
 
     Args:
         node: The addition expression.

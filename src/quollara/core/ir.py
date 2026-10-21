@@ -1,33 +1,21 @@
-"""Expression IR: the vocabulary rules use to describe what to compute.
+"""Expressions that rules use to say what to compute, on any runtime.
 
-Nodes only describe computations. Runtimes translate them into engine-specific
-expressions, so a rule written once runs on every runtime that supports its
-nodes.
+Build them with :func:`col`, :func:`lit`, and the methods of :class:`Expr`,
+such as ``col("amount").gt(0)``. A row expression (:class:`Expr`) has a
+value for each row; an aggregation (:class:`Agg`) reduces a dataset to one
+value. Quollara defines what each one means, and runtimes compute exactly
+that:
 
-Every node is an immutable dataclass that compares and hashes by value, so
-expression trees can be compared in tests and used as dictionary keys.
-``str(node)`` renders a node as the builder code that creates it, for use in
-messages and reports; ``repr(node)`` shows the dataclass form.
+- A missing value (null) makes an expression missing, except that
+  ``false & missing`` is false, ``true | missing`` is true, and
+  :func:`count_where` counts only the rows where its condition is true.
+- NaN equals NaN, and is greater than every other number.
+- A pattern matches anywhere unless anchored with ``^`` and ``$``, which
+  mean the start and end of the whole string, and uses only constructs
+  every regex engine reads the same way.
 
-There are two kinds of node:
-
-- :class:`Expr` nodes are row expressions, evaluated once per row.
-- :class:`Agg` nodes are aggregations, which reduce a dataset to one value.
-
-Null semantics follow SQL three-valued (Kleene) logic:
-
-- An operation on a null input yields null.
-- ``false & null`` is false, and ``true | null`` is true.
-- :class:`CountWhere` counts only rows where the predicate is true; a null
-  predicate is not counted.
-
-Numbers are compared in a total order: NaN equals NaN and is greater than
-every other number.
-
-Regular expressions match anywhere in a string unless anchored; ``^`` and
-``$`` anchor to the start and end of the whole string, and ``.`` does not
-match a newline. Patterns are limited to a portable subset that regex engines
-interpret the same way, checked when the expression is built.
+Nodes are immutable and compare by value. ``str(node)`` shows the builder
+code that creates a node.
 """
 
 from __future__ import annotations
@@ -56,11 +44,7 @@ class Node:
     """Base class of every IR node."""
 
     def __bool__(self) -> NoReturn:
-        """Refuses truth testing, which would silently build the wrong tree.
-
-        Python's ``and``, ``or``, and ``not`` call ``bool()`` on their operands
-        instead of building an expression, so ``a and b`` would quietly return
-        ``b``.
+        """Refuses ``and``, ``or``, ``not``, and ``if``: use ``&``, ``|``, and ``~``.
 
         Raises:
             TypeError: Always.
@@ -168,16 +152,16 @@ class Expr(Node):
         return StrLen(self)
 
     def is_valid_date(self, *, format: str = "%Y-%m-%d") -> IsValidDate:
-        """Tests a string's calendar date without converting or discarding it.
+        """Returns an expression that is true where a string is a valid date.
 
         Args:
-            format: The explicit date format. Only ``%Y-%m-%d`` is supported:
-                exactly four ASCII year digits, two month digits and two day
-                digits, in the proleptic Gregorian calendar, years 1..9999.
+            format: The date format. Only ``%Y-%m-%d`` is supported: four
+                ASCII year digits, then two for the month and two for the
+                day, a real calendar date in years 1 to 9999.
 
         Returns:
-            True for a valid date, False for any other non-null string, and
-            null for a null input. Whitespace is not stripped.
+            True for a valid date, false for any other text, including text
+            with spaces around a date, and missing where the text is missing.
 
         Raises:
             ValueError: If the format is unsupported.
@@ -485,7 +469,7 @@ class IsValidDate(Expr):
     format: str = "%Y-%m-%d"
 
     def __post_init__(self) -> None:
-        """Rejects formats without specified portable calendar semantics.
+        """Rejects any format but ``%Y-%m-%d``.
 
         Raises:
             ValueError: If ``format`` is not ``%Y-%m-%d``.
@@ -832,12 +816,10 @@ def mean(operand: Expr) -> Mean:
 
 
 def validate(node: object, kind: type[Node] = Node) -> None:
-    """Checks that a tree is made of IR nodes, as its node types declare.
+    """Checks that a tree holds IR nodes wherever its node types require them.
 
-    Nodes built with the builders always are. A tree built from node classes
-    directly, or a rule that returns something else, such as the bool that
-    Python's ``==`` gives for ``col("status") == "paid"``, is not, and would
-    otherwise fail only when a suite runs.
+    A tree built with the builders always does. This catches, for example,
+    the bool that Python's ``==`` gives for ``col("status") == "paid"``.
 
     Args:
         node: The tree to check.
@@ -945,8 +927,8 @@ def walk(node: Node) -> Iterator[Node]:
 def rebuild[N: Node](node: N, transform: Callable[[Node], Node]) -> N:
     """Returns ``node`` with each of its children replaced by ``transform(child)``.
 
-    Children are found as :func:`walk` finds them, including tuples of
-    nodes. The node is rebuilt, so its own validation runs again.
+    Children are found as :func:`walk` finds them. The rebuilt node is
+    validated again.
 
     Args:
         node: The node to rebuild.

@@ -307,10 +307,10 @@ class Rule(ABC):
 
 
 def validate_ir(rule: Rule, metrics: object, condition: object) -> None:
-    """Checks that a rule hands the runtime IR, before anything runs.
+    """Checks that a rule's metrics, condition, and ``where=`` are IR.
 
-    Anything else, such as the bool that Python's ``==`` gives, would
-    otherwise fail only when the check runs.
+    This catches, when a suite is defined, mistakes such as the bool that
+    Python's ``==`` gives.
 
     Args:
         rule: The rule, for its ``where=`` condition.

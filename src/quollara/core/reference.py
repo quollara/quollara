@@ -1,16 +1,9 @@
-"""Reference evaluator: the IR's semantics, written as plain Python.
+"""What every expression means, written as plain Python, row by row.
 
-This is the executable specification of the IR. Rows are dicts and ``None``
-is null. Where a runtime disagrees with this module, the runtime is wrong.
-The conformance tests compare every runtime with it, and
-``quollara.testing`` uses it to show what a declaration means on example
-rows.
-
-It is never on the path of a run: it is slow, row by row, and meant for a
-few rows at a time. It depends on the IR alone.
-
-Numbers compare in a total order: NaN equals NaN and is greater than every
-other number.
+This is the IR's executable definition: where a runtime disagrees with it,
+the runtime is wrong. Rows are dicts, with None for a missing value. It is
+meant for a few rows, as ``qa.testing.evaluate`` and the conformance tests
+use it; runs never do.
 """
 
 from __future__ import annotations
