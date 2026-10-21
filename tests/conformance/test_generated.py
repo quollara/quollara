@@ -45,7 +45,10 @@ def test_runtime_matches_the_reference(
     result = compute(runtime, table, plan)
 
     assert result.errors == {}
-    expected = {key: aggregate(m, rows) for key, m in plan.metrics.items()}
+    expected = {
+        key: aggregate(typecheck.resolve(m, table.schema), rows)
+        for key, m in plan.metrics.items()
+    }
     assert result.values.keys() == expected.keys()
     for key, value in expected.items():
         assert same(result.values[key], value), (str(plan.metrics[key]), value)
@@ -100,7 +103,10 @@ def test_runtime_captures_the_reference_failing_rows(
     failing = result.failing_rows
     assert failing is not None
     assert failing.rows.schema == table.schema
-    expected = {k: failing_positions(c, rows, limit) for k, c in keys.items()}
+    expected = {
+        k: failing_positions(typecheck.resolve(c, table.schema), rows, limit)
+        for k, c in keys.items()
+    }
     assert failing.rows.num_rows == len({p for ps in expected.values() for p in ps})
     for key, positions in expected.items():
         captured = arrow.take(failing.rows, failing.indices[key]).to_pylist()
@@ -128,7 +134,7 @@ def test_a_scope_computes_as_if_the_table_held_only_its_rows(
         scopes=dict.fromkeys([*measured, "rows", *keys], scope),
     )
     rows = table.to_pylist()
-    in_scope = rows_where(scope, rows)
+    in_scope = rows_where(typecheck.resolve(scope, table.schema), rows)
     subset = [rows[i] for i in in_scope]
 
     result = compute(runtime, table, plan)
@@ -137,13 +143,15 @@ def test_a_scope_computes_as_if_the_table_held_only_its_rows(
     assert result.row_count == len(rows)
     assert result.values["rows"] == len(subset)
     for key, metric in measured.items():
-        assert same(result.values[key], aggregate(metric, subset)), str(metric)
+        resolved = typecheck.resolve(metric, table.schema)
+        assert same(result.values[key], aggregate(resolved, subset)), str(metric)
     if keys:
         failing = result.failing_rows
         assert failing is not None
         for key, condition in keys.items():
+            resolved_condition = typecheck.resolve(condition, table.schema)
             positions = [
-                in_scope[p] for p in failing_positions(condition, subset, None)
+                in_scope[p] for p in failing_positions(resolved_condition, subset, None)
             ]
             captured = arrow.take(failing.rows, failing.indices[key]).to_pylist()
             assert same_rows(captured, [rows[p] for p in positions]), str(condition)

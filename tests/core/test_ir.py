@@ -296,7 +296,7 @@ def test_between_leaves_incomparable_bounds_to_the_type_rules() -> None:
         ("(?!M)", "negative lookahead"),
         ("(?<=M)", "lookbehind"),
         ("(?<!M)", "negative lookbehind"),
-        (r"(\w)\1", r"a backreference \1"),
+        (r"([A-Za-z0-9_])\1", r"a backreference \1"),
         ("(?P<x>a)(?P=x)", "a named backreference"),
         (r"^A\Z", r"\Z (use $ for the end of the string)"),
         (r"^A\z", r"\z (use $ for the end of the string)"),
@@ -325,9 +325,9 @@ def test_invalid_pattern_is_rejected() -> None:
 @pytest.mark.parametrize(
     "pattern",
     [
-        r"^M\d[A-Z] \d[A-Z]\d$",
-        "(?i)abc",
-        "(?-i:abc)",
+        r"^M[0-9][A-Z] [0-9][A-Z][0-9]$",
+        "[Aa][Bb][Cc]",
+        "(?-m:abc)",
         "[$]",
         r"\$",
         r"\(?=",

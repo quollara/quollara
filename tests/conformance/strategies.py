@@ -6,6 +6,7 @@ nulls are common, which is where engines tend to disagree.
 
 import math
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -19,7 +20,9 @@ TORONTO = ZoneInfo("America/Toronto")
 
 _finite_floats = st.sampled_from([0.0, -0.0, 1.0, 1.5]) | st.floats(-1e6, 1e6)
 _decimals = st.decimals(min_value=-5, max_value=5, places=2)
-_strings = st.sampled_from(["A", "B", "é", "A\n"]) | st.text(max_size=2)
+_strings = st.sampled_from(
+    ["A", "B", "é", "A\n", "\r", "\u2028", "\x1f", "²", "\u0661", "m²", "A\u0301"]
+) | st.text(max_size=2)
 _dates = st.dates(min_value=date(2020, 1, 1), max_value=date(2020, 1, 5))
 _times = st.sampled_from([time(0), time(12), time(23, 59)]) | st.times()
 _durations = st.sampled_from([timedelta(0), timedelta(days=1), timedelta(hours=-5)])
@@ -38,6 +41,7 @@ COLUMNS: dict[str, tuple[pa.DataType, st.SearchStrategy[Any]]] = {
     "bool": (pa.bool_(), st.booleans()),
     "int": (pa.int64(), st.integers(-3, 3)),
     "float": (pa.float64(), _finite_floats | st.just(math.nan)),  # NaN is a value
+    "float32": (pa.float32(), _finite_floats | st.just(math.nan)),
     "decimal": (pa.decimal128(5, 2), _decimals),
     "str": (pa.string(), _strings),
     "large_str": (pa.large_string(), _strings),
@@ -58,20 +62,26 @@ PATTERNS = [
     "A$",
     "^$",
     "B",
-    "(?i)a",
-    r"\d",
+    "[Aa]",
+    "[0-9]",
     "^.{2}$",
     "[AB]",
     "^(A|B)$",
     "é",
-    r"^\w+$",
+    "^[A-Za-z0-9_]+$",
+    ".",
+    "(?m)^A$",
+    "(?s)^.$",
+    "(?x) A # comment\n B",
 ]
 NON_BOOLEAN_COLUMNS = [name for name in COLUMNS if name not in BOOLEAN_COLUMNS]
 
 # Groups of columns whose values compare with each other, with literals that
 # compare with them. Untyped columns compare with every group.
 GROUPS: list[tuple[list[str], st.SearchStrategy[Any]]] = [
-    (["int", "float", "decimal"], st.integers(-3, 3) | _finite_floats | _decimals),
+    (["int"], st.integers(-3, 3)),
+    (["float", "float32"], _finite_floats),
+    (["decimal"], _decimals),
     (["str", "large_str", "str_view", "dict_str"], _strings),
     (["bool"], st.booleans()),
     (["date"], _dates),
@@ -80,6 +90,20 @@ GROUPS: list[tuple[list[str], st.SearchStrategy[Any]]] = [
     (["ts_tz"], _aware_datetimes),
     (["ts"], _naive_datetimes),
 ]
+
+# Every cross-family pair has its own strategy so targeted tests can exercise
+# all six conversions. Decimal-column floats stay within its precision/scale.
+CROSS_FAMILY_LITERALS: dict[tuple[str, str], st.SearchStrategy[Any]] = {
+    ("int", "float"): st.integers(-3, 3).map(float),
+    ("int", "decimal"): st.integers(-3, 3).map(Decimal),
+    ("float", "int"): st.integers(-3, 3)
+    | st.sampled_from([-(2**53), 2**53, 2**53 + 2]),
+    ("float", "decimal"): st.integers(-12, 12).map(lambda n: Decimal(n) / 4),
+    ("float32", "int"): st.integers(-3, 3) | st.sampled_from([2**24 + 1, 2**53]),
+    ("float32", "decimal"): st.integers(-12, 12).map(lambda n: Decimal(n) / 4),
+    ("decimal", "int"): st.integers(-3, 3),
+    ("decimal", "float"): _decimals.map(float),
+}
 
 
 @st.composite
@@ -122,6 +146,36 @@ def memberships(draw: st.DrawFn) -> ir.Expr:
 
 
 @st.composite
+def cross_family_predicates(
+    draw: st.DrawFn, pair: tuple[str, str] | None = None
+) -> ir.Expr:
+    """Comparisons, bounds, and memberships whose literals can be read exactly.
+
+    Args:
+        draw: Hypothesis's draw function.
+        pair: Optional column/literal families to exercise a specific conversion.
+
+    Returns:
+        A predicate comparing a numeric column with another family's literals.
+    """
+    if pair is None:
+        pair = draw(st.sampled_from(list(CROSS_FAMILY_LITERALS)))
+    operand = ir.col(pair[0])
+    literals = CROSS_FAMILY_LITERALS[pair]
+    kind = draw(st.sampled_from(["compare", "between", "is_in"]))
+    if kind == "is_in":
+        return operand.is_in(draw(st.lists(literals, min_size=1, max_size=3)))
+    if kind == "between":
+        low, high = sorted(draw(st.lists(literals, min_size=2, max_size=2)))
+        return operand.between(low, high)
+    left: ir.Expr = operand
+    right: ir.Expr = ir.lit(draw(literals))
+    if draw(st.booleans()):
+        left, right = right, left
+    return ir.Compare(draw(st.sampled_from(list(ir.CompareOp))), left, right)
+
+
+@st.composite
 def string_predicates(draw: st.DrawFn) -> ir.Expr:
     """A regex match, or a comparison of a string's length."""
     column = ir.col(draw(st.sampled_from([*STRING_COLUMNS, "untyped"])))
@@ -131,7 +185,7 @@ def string_predicates(draw: st.DrawFn) -> ir.Expr:
     return ir.Compare(op, column.str_len(), ir.lit(draw(st.integers(0, 3))))
 
 
-NUMERIC_COLUMNS = ["int", "float", "decimal"]
+NUMERIC_COLUMNS = ["int", "float", "float32", "decimal"]
 NON_NUMERIC_COLUMNS = [c for c in COLUMNS if c not in [*NUMERIC_COLUMNS, "untyped"]]
 
 
@@ -147,6 +201,7 @@ _leaves = st.one_of(
     st.sampled_from(BOOLEAN_COLUMNS).map(ir.col),
     comparisons(),
     memberships(),
+    cross_family_predicates(),
     string_predicates(),
     duplicates(),
 )
@@ -170,7 +225,9 @@ aggregations: st.SearchStrategy[ir.Agg] = st.one_of(
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.n_unique(ir.col(name))),
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.minimum(ir.col(name))),
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.maximum(ir.col(name))),
-    st.sampled_from([*NUMERIC_COLUMNS, "untyped"]).map(
+    # Means retain their existing float64 precision coverage; float32 is added
+    # here to exercise exact comparisons, independently of approximate means.
+    st.sampled_from(["int", "float", "decimal", "untyped"]).map(
         lambda name: ir.mean(ir.col(name))
     ),
 )
@@ -184,7 +241,13 @@ def incomparable(draw: st.DrawFn) -> ir.Expr:
         st.lists(st.sampled_from(GROUPS), min_size=2, max_size=2, unique_by=id)
     )
     left = ir.col(draw(st.sampled_from(first[0])))
-    right = draw(st.sampled_from(second[0]).map(ir.col) | second[1].map(ir.lit))
+    # Number literals may be read as the left column's family. Two numeric
+    # columns of different families are always incomparable.
+    numeric_pair = first[0][0] in NUMERIC_COLUMNS and second[0][0] in NUMERIC_COLUMNS
+    rights = st.sampled_from(second[0]).map(ir.col)
+    if not numeric_pair:
+        rights |= second[1].map(ir.lit)
+    right = draw(rights)
     return ir.Compare(draw(st.sampled_from(list(ir.CompareOp))), left, right)
 
 

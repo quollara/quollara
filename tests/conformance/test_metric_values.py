@@ -200,9 +200,9 @@ CASES = [
     ),
     pytest.param(
         postal_codes,
-        ir.count_where(ir.col("p").matches("(?i)^m5v")),
+        ir.count_where(ir.col("p").matches("^[Mm]5[Vv]")),
         3,
-        id="case_insensitive",
+        id="explicit_letter_cases",
     ),
     pytest.param(
         postal_codes,
