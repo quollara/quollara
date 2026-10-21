@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC
@@ -15,7 +14,7 @@ import pyarrow.fs as pafs
 
 from quollara.core.errors import ExportError
 from quollara.core.result import RunResult
-from quollara.export._storage import join
+from quollara.export._storage import join, write_atomically
 
 type PartitionKey = Literal["suite", "dataset", "run_date"]
 type PartitionField = Literal["suite", "dataset", "run_date", "run_id"]
@@ -143,17 +142,11 @@ class PartitionLayout:
                 f"the export root holds files but no {LAYOUT_FILE}; write to a "
                 "new or empty root"
             )
-        if filesystem.type_name == "local":
-            filesystem.create_dir(root, recursive=True)
-            temporary = f"{path}.{uuid.uuid4().hex}.tmp"
-            try:
-                _write_record(filesystem, temporary, expected)
-                filesystem.move(temporary, path)
-            finally:
-                if filesystem.get_file_info(temporary).type != pafs.FileType.NotFound:
-                    filesystem.delete_file(temporary)
-        else:
-            _write_record(filesystem, path, expected)
+
+        def write(target: str) -> None:
+            _write_record(filesystem, target, expected)
+
+        write_atomically(filesystem, path, write)
 
 
 def _read_record(filesystem: pafs.FileSystem, path: str) -> dict[str, Any]:

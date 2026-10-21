@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 from quollara.core.errors import ExportError
 from quollara.core.export import FailingRows
 from quollara.core.result import RunResult
-from quollara.export._rows import from_table, provenance_of, to_table
+from quollara.export._rows import from_table, provenance, provenance_of, to_table
 from quollara.export._storage import Target, write_file
 from quollara.export.destination import Destination
 
@@ -77,7 +77,7 @@ class Parquet(Destination):
         return self._target.shown
 
     def _store(self, result: RunResult, failing: FailingRows) -> None:
-        table = to_table(result, failing)
+        table = to_table(failing, provenance(result, failing))
         try:
             filesystem, path = self._target.resolve()
             write_file(filesystem, path, table)

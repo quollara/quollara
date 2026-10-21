@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.fs as pafs
@@ -15,8 +16,8 @@ from quollara.core.export import FailingRows
 from quollara.core.result import RunResult
 from quollara.export._partitioning import PartitionField, PartitionLayout
 from quollara.export._partitioning import PartitionKey as PartitionKey
-from quollara.export._rows import PROVENANCE_KEY, from_table, to_table
-from quollara.export._storage import Target, join
+from quollara.export._rows import from_table, provenance, to_table
+from quollara.export._storage import Target, is_local, join
 from quollara.export.destination import Destination
 
 MANIFEST = "_manifest.json"
@@ -121,13 +122,9 @@ class ParquetDataset(Destination):
         return "/".join([self._target.shown.rstrip("/"), *self._partition])
 
     def _store(self, result: RunResult, failing: FailingRows) -> None:
-        table = to_table(result, failing)
+        record = provenance(result, failing, **self._layout.record())
+        table = to_table(failing, record)
         self._layout.validate_columns(table.column_names)
-        metadata = dict(table.schema.metadata or {})
-        record = json.loads(metadata[PROVENANCE_KEY])
-        record.update(self._layout.record())
-        metadata[PROVENANCE_KEY] = json.dumps(record).encode()
-        table = table.replace_schema_metadata(metadata)
         partition = self._layout.partition(result)
         try:
             filesystem, root = self._target.resolve()
@@ -135,7 +132,8 @@ class ParquetDataset(Destination):
             directory = join(root, *partition)
             try:
                 files = self._write_parts(filesystem, directory, table)
-                _write_manifest(filesystem, directory, table, files)
+                manifest = {**record, "files": files, "rows": table.num_rows}
+                _write_manifest(filesystem, directory, manifest)
             except BaseException:
                 _remove_quietly(filesystem, directory)
                 raise
@@ -163,29 +161,24 @@ class ParquetDataset(Destination):
     def _write_parts(
         self, filesystem: pafs.FileSystem, directory: str, table: pa.Table
     ) -> list[str]:
-        if filesystem.type_name == "local":
+        if is_local(filesystem):
             filesystem.create_dir(directory, recursive=True)
         size = self._max_rows_per_file or max(table.num_rows, 1)
         # Always at least one part, so an empty run still records its schema.
         starts = range(0, max(table.num_rows, 1), size)
         files = [f"part-{number}.parquet" for number in range(len(starts))]
         for name, start in zip(files, starts, strict=True):
-            _write_part(table.slice(start, size), join(directory, name), filesystem)
+            part = table.slice(start, size)
+            pq.write_table(part, join(directory, name), filesystem=filesystem)
         return files
 
 
-def _write_part(table: pa.Table, path: str, filesystem: pafs.FileSystem) -> None:
-    pq.write_table(table, path, filesystem=filesystem)
-
-
 def _write_manifest(
-    filesystem: pafs.FileSystem, directory: str, table: pa.Table, files: list[str]
+    filesystem: pafs.FileSystem, directory: str, manifest: Mapping[str, Any]
 ) -> None:
     # Written last: its presence means every part is complete.
-    record = json.loads((table.schema.metadata or {})[b"quollara"])
-    record.update(files=files, rows=table.num_rows)
     with filesystem.open_output_stream(join(directory, MANIFEST)) as stream:
-        stream.write(json.dumps(record, indent=2).encode())
+        stream.write(json.dumps(manifest, indent=2).encode())
 
 
 def _remove_quietly(filesystem: pafs.FileSystem, directory: str) -> None:

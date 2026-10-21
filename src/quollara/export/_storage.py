@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import posixpath
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit, urlunsplit
@@ -93,21 +94,42 @@ def is_local(filesystem: pafs.FileSystem) -> bool:
 def write_file(filesystem: pafs.FileSystem, path: str, table: pa.Table) -> None:
     """Writes one Parquet file, replacing any file at ``path`` all at once.
 
-    Locally, the file is written beside the target, then renamed over it.
-    An object store makes an object visible only once it is complete, so
-    there it is written in place.
-
     Raises:
         OSError: If the file cannot be written.
         pyarrow.ArrowException: If the table cannot be written as Parquet.
     """
+
+    def write(target: str) -> None:
+        pq.write_table(table, target, filesystem=filesystem)
+
+    write_atomically(filesystem, path, write)
+
+
+def write_atomically(
+    filesystem: pafs.FileSystem, path: str, write: Callable[[str], None]
+) -> None:
+    """Writes a file with ``write``, replacing any file at ``path`` all at once.
+
+    Locally, the file is written beside the target, then renamed over it.
+    An object store makes an object visible only once it is complete, so
+    there it is written in place.
+
+    Args:
+        filesystem: Where to write.
+        path: The file's path within ``filesystem``.
+        write: Writes the file at the path it is given.
+
+    Raises:
+        OSError: If the file cannot be written.
+        pyarrow.ArrowException: If ``write`` fails in Arrow.
+    """
     if not is_local(filesystem):
-        pq.write_table(table, path, filesystem=filesystem)
+        write(path)
         return
     filesystem.create_dir(os.path.dirname(path), recursive=True)
     temporary = f"{path}.{uuid.uuid4().hex}.tmp"
     try:
-        pq.write_table(table, temporary, filesystem=filesystem)
+        write(temporary)
         _replace(filesystem, temporary, path)
     except BaseException:
         if filesystem.get_file_info(temporary).type != pafs.FileType.NotFound:

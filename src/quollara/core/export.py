@@ -44,22 +44,29 @@ class FailingRows:
         """The keys that captured rows, in order; check IDs for destinations."""
         return tuple(self.indices)
 
+    @property
+    def failed_checks_column(self) -> str:
+        """The name of the column :meth:`combined` adds.
+
+        ``failed_checks``, with leading underscores added until it differs
+        from the dataset's own columns.
+        """
+        return arrow.unused_name("failed_checks", self.rows.column_names)
+
     def combined(self) -> pa.Table:
         """Returns every failing row once, with the checks it failed.
 
         Returns:
-            The dataset's columns, plus a ``failed_checks`` column listing
-            the keys (check IDs) each row failed, in order. If the dataset
-            already has a ``failed_checks`` column, leading underscores are
-            added to the new column's name until it is unique.
+            The dataset's columns, plus a column listing the keys (check
+            IDs) each row failed, in order, named :attr:`failed_checks_column`.
         """
         reasons: list[list[str]] = [[] for _ in range(self.rows.num_rows)]
         for check_id, indices in self.indices.items():
             for index in indices.to_pylist():
                 if index is not None:  # never null: every captured row is in rows
                     reasons[index].append(check_id)
-        column = arrow.unused_name("failed_checks", self.rows.column_names)
-        return self.rows.append_column(column, pa.array(reasons, pa.list_(pa.string())))
+        checks = pa.array(reasons, pa.list_(pa.string()))
+        return self.rows.append_column(self.failed_checks_column, checks)
 
     def for_check(self, check: str | HasCheckId) -> pa.Table:
         """Returns one check's failing rows, with the dataset's own schema.
