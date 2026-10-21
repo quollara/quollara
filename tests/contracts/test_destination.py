@@ -127,6 +127,8 @@ class TestFailingRowDestination:
     ) -> None:
         with pytest.raises(LookupError, match="pass this destination to"):
             destination.all()
+        with pytest.raises(LookupError, match="pass this destination to"):
+            destination.for_check("not_null:sku")
         assert destination.check_ids == ()
         assert destination.run_id is None
 
