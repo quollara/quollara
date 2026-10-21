@@ -32,25 +32,18 @@ class ParquetDataset(Destination):
 
     ``<root>/run_date=2026-10-19/run_id=3f2a…/part-0.parquet``
 
-    Data lake engines (DuckDB, Spark, Athena, Polars, pyarrow) read the root
-    as one table across runs, with the partition keys as columns. Each part
-    holds failing rows with the dataset's exact schema, plus a
-    ``failed_checks`` column, and the run's provenance in its Parquet
-    metadata. Every run writes at least one part, even when nothing failed.
+    Data lake engines, such as DuckDB, Spark, or Athena, read the root as one
+    table across runs, with the partition keys as columns. Each part holds
+    failing rows in the dataset's exact schema, plus a ``failed_checks``
+    column, with the run's provenance in its metadata. A ``_manifest.json``,
+    written last, marks a partition complete; a partition without one, as
+    from a crashed run, is never read back. Removing old partitions is up to
+    the storage's retention policy.
 
-    A ``_manifest.json``, written last, marks the partition as complete and
-    lists its files, with the same provenance. A partition without one is incomplete,
-    for example from a crashed run: Quollara never reads it back, but other
-    readers do not know the convention. Earlier partitions are kept;
-    removing them is the storage's retention policy.
-
-    ``partition_names`` changes metadata column names without changing the
-    dataset's columns. The root's ``_quollara_dataset.json`` reserves its
-    layout, which every subsequent write must match. The first write to a
-    new root must have only one writer; Arrow filesystems provide no portable
-    conditional-create operation. The layout reservation remains even if a
-    run fails, and is ignored by dataset readers. A root that already holds
-    files without a layout is refused.
+    The root's ``_quollara_dataset.json`` records its partition layout,
+    which every later write must use. The first write to a new root must
+    have a single writer. A root that holds files but no such record is
+    refused.
 
     Example::
 
@@ -79,13 +72,11 @@ class ParquetDataset(Destination):
                 directory, in order: any of ``"suite"``, ``"dataset"``, and
                 ``"run_date"``, the UTC date the run started. ``()`` gives
                 ``run_id=`` alone.
-            partition_names: Optional physical column names for the selected
-                partition keys and mandatory ``run_id``. For example,
-                ``{"run_id": "quollara_run_id"}`` preserves a business column
-                named ``run_id``. Unspecified names retain their logical names.
-                Names must be distinct, start with an ASCII letter, and contain
-                only ASCII letters, digits, or underscores. Every writer to a
-                root must use the same effective layout, including key order.
+            partition_names: Other names for the partition columns, such as
+                ``{"run_id": "quollara_run_id"}`` for a dataset that has its
+                own ``run_id`` column. Names must be distinct, start with an
+                ASCII letter, and hold only ASCII letters, digits, and
+                underscores.
             filesystem: A configured ``pyarrow.fs.FileSystem``.
             max_rows_per_file: The most rows per part file; None writes one
                 part per run.

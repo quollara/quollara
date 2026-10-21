@@ -25,10 +25,9 @@ class Parquet(Destination):
     and the snapshot they came from. Any Parquet reader can read it.
 
     Every run writes the file, even when nothing failed, so it never holds
-    an older run's rows. It is replaced all at once: locally, it is written
-    beside the target and renamed over it; in object storage, an object
-    becomes visible only when complete. To keep every run, give each run its
-    own path, or use a dataset destination.
+    an older run's rows, and replaces it all at once, never half written. To
+    keep every run, give each run its own path, or use
+    :class:`~quollara.export.ParquetDataset`.
 
     Example::
 
