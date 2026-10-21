@@ -23,6 +23,7 @@ import pyarrow as pa
 
 from quollara.core import ir, reference, typecheck
 from quollara.core.errors import IRTypeError
+from quollara.core.planning import CheckKeys, plan_checks
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.words import definition, written
 
@@ -166,21 +167,21 @@ def evaluate(
             (string) with 0.01 (floating)``.
     """
     table = _table(rows, schema)
-    metrics, condition = rule.metrics(), rule.failing_rows()
-    validate_ir(rule, metrics, condition)
-    _type_check(rule, metrics, condition, table.schema)
-    metrics = {
-        name: typecheck.resolve(metric, table.schema)
-        for name, metric in metrics.items()
-    }
-    if condition is not None:
-        condition = typecheck.resolve(condition, table.schema)
+    validate_ir(rule, rule.metrics(), rule.failing_rows())
+    # The rule is planned and type-checked as a run plans and checks it, so
+    # its errors, and how it reads numbers, are a run's.
+    checked = typecheck.check_plan(plan_checks([rule], failing_rows=True), table.schema)
+    if checked.errors:
+        # A run joins a check's distinct errors in the same way.
+        raise IRTypeError("; ".join(dict.fromkeys(checked.errors.values())))
+    plan, keys = checked.plan, CheckKeys(0)
+    metrics = {name: plan.metrics[keys.metric(name)] for name in rule.metrics()}
+    condition = plan.failing_rows.get(keys.failing_rows)
 
     every = table.to_pylist()
     in_scope = list(range(len(every)))
-    if rule.where is not None:
-        resolved_scope = typecheck.resolve(rule.where, table.schema)
-        in_scope = reference.rows_where(resolved_scope, every)
+    if (where := plan.scopes.get(keys.applies_to)) is not None:
+        in_scope = reference.rows_where(where, every)
     subset = [every[i] for i in in_scope]
     outcome = _decide(rule, metrics, subset)
     columns, examples = tuple(table.schema.names), tuple(every)
@@ -257,31 +258,6 @@ def _table(
         return pa.Table.from_pylist(dicts, schema=pa.schema(fields))
     except (pa.ArrowInvalid, pa.ArrowTypeError) as exc:
         raise ValueError(f"the rows don't fit their types: {exc}") from exc
-
-
-def _type_check(
-    rule: Rule,
-    metrics: Mapping[str, ir.Agg],
-    condition: ir.Expr | None,
-    schema: pa.Schema,
-) -> None:
-    """Raises the error a run would report for the rule, if any."""
-    if rule.where is not None:
-        typecheck.check_scope(rule.where, schema)  # limits every key, as in a run
-    errors = []
-    for metric in metrics.values():
-        try:
-            typecheck.check(metric, schema)
-        except IRTypeError as exc:
-            errors.append(str(exc))
-    if condition is not None:
-        try:
-            typecheck.check_predicate(condition, schema)
-        except IRTypeError as exc:
-            errors.append(str(exc))
-    if errors:
-        # A run joins a check's distinct errors in the same way.
-        raise IRTypeError("; ".join(dict.fromkeys(errors)))
 
 
 def _decide(
