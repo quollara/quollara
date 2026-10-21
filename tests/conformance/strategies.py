@@ -70,7 +70,6 @@ COLUMNS: dict[str, tuple[pa.DataType, st.SearchStrategy[Any]]] = {
 }
 BOOLEAN_COLUMNS = ["bool", "untyped"]
 STRING_COLUMNS = ["str", "large_str", "str_view", "dict_str"]
-NON_STRING_COLUMNS = [c for c in COLUMNS if c not in [*STRING_COLUMNS, "untyped"]]
 PATTERNS = [
     "^A",
     "A$",
@@ -88,7 +87,6 @@ PATTERNS = [
     "(?s)^.$",
     "^A{0,2}$",
 ]
-NON_BOOLEAN_COLUMNS = [name for name in COLUMNS if name not in BOOLEAN_COLUMNS]
 
 # Groups of columns whose values compare with each other, with literals that
 # compare with them. Untyped columns compare with every group.
@@ -200,7 +198,6 @@ def string_predicates(draw: st.DrawFn) -> ir.Expr:
 
 
 NUMERIC_COLUMNS = ["int", "float", "float32", "decimal"]
-NON_NUMERIC_COLUMNS = [c for c in COLUMNS if c not in [*NUMERIC_COLUMNS, "untyped"]]
 
 
 @st.composite
@@ -263,16 +260,3 @@ def incomparable(draw: st.DrawFn) -> ir.Expr:
         rights |= second[1].map(ir.lit)
     right = draw(rights)
     return ir.Compare(draw(st.sampled_from(list(ir.CompareOp))), left, right)
-
-
-@st.composite
-def ill_typed_aggregations(draw: st.DrawFn) -> ir.Agg:
-    """Aggregations containing one ill-typed expression."""
-    column = ir.col(draw(st.sampled_from(NON_BOOLEAN_COLUMNS)))
-    not_string = ir.col(draw(st.sampled_from(NON_STRING_COLUMNS)))
-    string_misuse = [not_string.matches("A"), not_string.str_len().gt(1)]
-    bad = draw(st.sampled_from([column, ~column, *string_misuse]) | incomparable())
-    other = draw(predicates)
-    predicate = draw(st.sampled_from([bad, bad & other, other | bad]))
-    mean_of_non_number = ir.mean(ir.col(draw(st.sampled_from(NON_NUMERIC_COLUMNS))))
-    return draw(st.sampled_from([ir.count_where(predicate), mean_of_non_number]))

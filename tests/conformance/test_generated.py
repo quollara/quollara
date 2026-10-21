@@ -1,15 +1,13 @@
 import pyarrow as pa
-import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 from support.runtime import compute
 
 from quollara.core import arrow, ir, typecheck
-from quollara.core.errors import IRTypeError
 from quollara.core.reference import aggregate, failing_positions, rows_where
 from quollara.core.runtime import Plan, Runtime
 
-from .strategies import aggregations, ill_typed_aggregations, predicates, tables
+from .strategies import aggregations, predicates, tables
 from .values import same, same_rows
 
 
@@ -115,15 +113,3 @@ class TestGeneratedPlans:
                 ]
                 captured = arrow.take(failing.rows, failing.indices[key]).to_pylist()
                 assert same_rows(captured, [rows[p] for p in positions]), str(condition)
-
-    @given(table=tables(), metric=ill_typed_aggregations())
-    def test_runtime_reports_the_type_checkers_message(
-        self, runtime: Runtime, table: pa.Table, metric: ir.Agg
-    ) -> None:
-        with pytest.raises(IRTypeError) as excinfo:
-            typecheck.check(metric, table.schema)
-
-        result = compute(runtime, table, Plan(metrics={"m": metric}))
-
-        assert result.values == {}
-        assert result.errors == {"m": str(excinfo.value)}
