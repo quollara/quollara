@@ -1,11 +1,10 @@
-import dataclasses
 import datetime
 import decimal
-import inspect
 from decimal import Decimal
 
 import pyarrow as pa
 import pytest
+from support.nodes import CONCRETE_NODES, UnknownExpr
 
 from quollara.core import ir, typecheck
 from quollara.core.errors import IRTypeError
@@ -30,15 +29,6 @@ SCHEMA = pa.schema(FIELDS)
 
 
 ward, active, untyped = ir.col("Ward"), ir.col("Active"), ir.col("Untyped")
-
-
-CONCRETE_NODES = [
-    node
-    for _, node in inspect.getmembers(ir, inspect.isclass)
-    if issubclass(node, ir.Node)
-    and dataclasses.is_dataclass(node)
-    and node not in (ir.Node, ir.Expr, ir.Agg)
-]
 
 
 UTC_NOON = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
@@ -254,12 +244,8 @@ class TestCheck:
         )
 
     def test_node_without_a_type_rule_raises(self) -> None:
-        @dataclasses.dataclass(frozen=True, slots=True)
-        class Unknown(ir.Expr):
-            pass
-
-        with pytest.raises(IRTypeError, match="IR node 'Unknown' has no type rule"):
-            typecheck.check(ir.count_where(Unknown()), SCHEMA)
+        with pytest.raises(IRTypeError, match="IR node 'UnknownExpr' has no type rule"):
+            typecheck.check(ir.count_where(UnknownExpr()), SCHEMA)
 
     @pytest.mark.parametrize("node_type", CONCRETE_NODES, ids=lambda n: n.__name__)
     def test_every_node_defined_in_the_ir_has_a_type_rule(

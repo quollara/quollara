@@ -12,7 +12,7 @@ import math
 import re
 from datetime import date
 from decimal import Decimal, localcontext
-from typing import Any
+from typing import Any, assert_never
 
 from quollara.core import _patterns, ir
 
@@ -238,3 +238,5 @@ def _compare(op: ir.CompareOp, a: Any, b: Any) -> bool | None:
             return x > y
         case ir.CompareOp.GE:
             return x >= y
+        case _:
+            assert_never(op)

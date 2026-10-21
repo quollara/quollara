@@ -858,10 +858,7 @@ def _operand_fields(node_type: type[Node]) -> _OperandFields:
 
 
 def _declared_operands(node_type: type[Node]) -> _OperandFields:
-    try:
-        hints = typing.get_type_hints(node_type)
-    except Exception:  # a node type whose annotations cannot be resolved
-        return ()
+    hints = typing.get_type_hints(node_type)
     fields: list[tuple[str, type[Node], bool]] = []
     for field in dataclasses.fields(node_type):
         hint = hints.get(field.name)

@@ -20,6 +20,7 @@ from decimal import Decimal
 from enum import StrEnum
 from functools import singledispatch
 from math import ceil, floor, isfinite
+from typing import assert_never
 
 import pyarrow as pa
 
@@ -139,7 +140,8 @@ def literal_family(value: ir.LiteralValue) -> TypeFamily:
             return TypeFamily.TIME
         case timedelta():
             return TypeFamily.DURATION
-    raise TypeError(f"unsupported literal type {type(value).__name__}")
+        case _:
+            assert_never(value)
 
 
 def check(node: ir.Node, schema: pa.Schema) -> TypeFamily:

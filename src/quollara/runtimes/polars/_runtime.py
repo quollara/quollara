@@ -19,7 +19,7 @@ from quollara.core.export import FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
 from quollara.core.words import written
-from quollara.runtimes.polars._translate import can_translate, to_polars, to_predicate
+from quollara.runtimes.polars._translate import to_polars, to_predicate
 
 
 class PolarsRuntime:
@@ -250,13 +250,6 @@ def _supported[N: ir.Node](
     valid: dict[str, N] = {}
     errors: dict[str, str] = {}
     for key, node in nodes.items():
-        unsupported = next(
-            (n for n in ir.walk(node) if not can_translate(type(n))), None
-        )
-        if unsupported is not None:
-            name = type(unsupported).__name__
-            errors[key] = f"polars runtime does not support IR node {name!r}"
-            continue
         if (pattern_error := _pattern_error(node)) is not None:
             errors[key] = pattern_error
             continue

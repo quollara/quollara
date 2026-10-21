@@ -40,11 +40,6 @@ def to_polars(node: ir.Node, schema: pa.Schema) -> pl.Expr:
     )
 
 
-def can_translate(node_type: type[ir.Node]) -> bool:
-    """Reports whether a translation is registered for ``node_type``."""
-    return to_polars.dispatch(node_type) is not to_polars.dispatch(ir.Node)
-
-
 @to_polars.register
 def _(node: ir.Col, schema: pa.Schema) -> pl.Expr:
     return pl.col(node.name)

@@ -1,9 +1,9 @@
-from dataclasses import dataclass
 from decimal import Decimal
 
 import polars as pl
 import pyarrow as pa
 import pytest
+from support.nodes import UnknownExpr
 from support.runtime import compute
 
 from quollara.core import ir
@@ -20,11 +20,6 @@ LICENCES = pa.table(
 
 
 ROWS = ir.row_count()
-
-
-@dataclass(frozen=True, slots=True)
-class Unknown(ir.Expr):
-    """An IR node no runtime translates."""
 
 
 class TestValues:
@@ -93,8 +88,8 @@ class TestErrors:
                 id="matches_on_integer",
             ),
             pytest.param(
-                ir.count_where(Unknown()),
-                "IR node 'Unknown' has no type rule",
+                ir.count_where(UnknownExpr()),
+                "IR node 'UnknownExpr' has no type rule",
                 id="node_without_type_rule",
             ),
         ],
