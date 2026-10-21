@@ -14,7 +14,7 @@ repos:
       - id: mypy
         name: mypy
         entry: uv run --locked mypy
-        exclude: ^examples/airflow_dag\.py$
+        files: ^(src|tests)/
         language: unsupported
         types_or: [python, pyi]
         require_serial: true

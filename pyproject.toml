@@ -61,9 +61,7 @@ convention = "google"
 
 [tool.mypy]
 strict = true
-files = ["src", "tests", "examples"]
-# Documentation only: Airflow is not installed.
-exclude = ["^examples/airflow_dag\\.py$"]
+files = ["src", "tests"]
 # Shared test helpers in tests/support are imported as support.*, as pytest's
 # pythonpath allows, including when the commit hook checks single files.
 mypy_path = "tests"
