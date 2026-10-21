@@ -11,13 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from quollara.core.errors import SourceError
-from quollara.core.format import Format, ReadResult
-from quollara.formats import Csv, Parquet
-from quollara.sources._reading import (
-    format_of,
-    reader,
-    reject_compressed_name,
-)
+from quollara.core.format import ReadResult
+from quollara.sources._reading import Reading, reject_compressed_name
 
 
 @dataclass(frozen=True)
@@ -29,33 +24,25 @@ class Payload:
     details: dict[str, str]
 
 
-def read_file(
-    path: Path,
-    name: str,
-    file_format: Format | None,
-    csv: Csv,
-    member: str | None,
-) -> ReadResult:
-    """Reads one payload through the same pipeline for local files and CKAN.
+def read_file(path: Path, name: str, reading: Reading) -> ReadResult:
+    """Reads one fetched payload, the same way for every file source.
+
+    Args:
+        path: The verified local copy.
+        name: The payload's file name, as the source knows it.
+        reading: How the source interprets its payloads.
 
     Returns:
-        The table and archive/interpretation metadata.
+        The table, with how it was read and which archive member it came
+        from.
 
     Raises:
         SourceError: If the payload cannot be selected or parsed completely.
     """
-    # Quollara's own readers never read a ZIP file, so for them ZIP bytes
-    # under another name are an archive. A custom reader may read a format
-    # that is itself a ZIP file, such as a workbook, so it gets them as is.
-    detect = file_format is None or isinstance(file_format, (Csv, Parquet))
+    member, detect = reading.member, reading.opens_zip_bytes
     with selected_payload(path, name, member, detect=detect) as payload:
         try:
-            chosen = (
-                file_format
-                if file_format is not None
-                else reader(format_of(payload.name), csv)
-            )
-            result = chosen.read(payload.path)
+            result = reading.reader_for(payload.name).read(payload.path)
         except ValueError as exc:
             raise SourceError(str(exc)) from exc
         return ReadResult(

@@ -13,11 +13,7 @@ from quollara.core.format import Format
 from quollara.core.result import SnapshotInfo
 from quollara.sources._fetch import described, fetched, file_name, location_of
 from quollara.sources._payload import read_file
-from quollara.sources._reading import (
-    FormatName,
-    configured_format,
-    reading_options,
-)
+from quollara.sources._reading import FormatName, Reading
 
 
 class File:
@@ -97,11 +93,15 @@ class File:
         """
         self._location = location_of(location)
         base_name = file_name(self._location)
-        choice, self._csv = reading_options(
-            format, schema, null_values, delimiter, encoding
+        self._reading = Reading.of(
+            format,
+            schema=schema,
+            null_values=null_values,
+            delimiter=delimiter,
+            encoding=encoding,
+            member=member,
         )
-        self._reader = configured_format(base_name, choice, self._csv, member)
-        self._member = member
+        self._reader = self._reading.known_reader(base_name)
         self._name = name if name is not None else base_name
         if not self._name:
             raise ValueError("dataset name must be a non-empty string")
@@ -127,13 +127,7 @@ class File:
                 format.
         """
         with fetched(self._location) as copy:
-            parsed = read_file(
-                copy.path,
-                file_name(self._location),
-                self._reader,
-                self._csv,
-                self._member,
-            )
+            parsed = read_file(copy.path, file_name(self._location), self._reading)
         info = SnapshotInfo(
             source=described(self._location),
             taken_at=_utc_now(),
@@ -145,7 +139,8 @@ class File:
 
     def __repr__(self) -> str:
         """Returns the file's location and format."""
-        extra = f", member={self._member!r}" if self._member is not None else ""
+        member = self._reading.member
+        extra = f", member={member!r}" if member is not None else ""
         return f"File({described(self._location)!r}, format={self._reader!r}{extra})"
 
 

@@ -84,6 +84,12 @@ type = "independence"
 modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
 
 [[tool.importlinter.contracts]]
+name = "Source connectors are independent of each other"
+# They share only the sources package's private fetching and reading modules.
+type = "independence"
+modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory"]
+
+[[tool.importlinter.contracts]]
 name = "Core imports no other Quollara package"
 type = "forbidden"
 source_modules = ["quollara.core"]

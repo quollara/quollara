@@ -13,18 +13,11 @@ from quollara.core.dataset import Snapshot
 from quollara.core.errors import SourceError
 from quollara.core.format import Format
 from quollara.core.result import SnapshotInfo
-from quollara.formats import Csv, Parquet
-from quollara.formats._ckan import CkanDatastore
+from quollara.formats import Parquet
 from quollara.sources._fetch import described, fetched, file_name, get
 from quollara.sources._payload import read_file
-from quollara.sources._reading import (
-    FormatName,
-    configured_format,
-    format_named,
-    reader,
-    reading_options,
-    validate_member,
-)
+from quollara.sources._reading import FormatName, Reading
+from quollara.sources.ckan._datastore import CkanDatastore
 
 type ResourceKind = Literal["table", "file"]
 """How a portal holds a resource: as a datastore table, or as a file."""
@@ -139,11 +132,15 @@ class Ckan:
         """
         if not resource_id:
             raise ValueError("resource_id must be a non-empty string")
-        chosen, csv = reading_options(format, schema, null_values, delimiter, encoding)
-        validate_member(member)
-        return CkanResource(
-            self, resource_id, name=name, csv=csv, member=member, read_format=chosen
+        reading = Reading.of(
+            format,
+            schema=schema,
+            null_values=null_values,
+            delimiter=delimiter,
+            encoding=encoding,
+            member=member,
         )
+        return CkanResource(self, resource_id, name=name, reading=reading)
 
     def __repr__(self) -> str:
         """Returns the portal's URL."""
@@ -234,11 +231,9 @@ class CkanResource:
         resource_id: str,
         *,
         name: str | None = None,
-        csv: Csv | None = None,
-        file_format: str | None = None,
+        reading: Reading | None = None,
+        listed_format: str | None = None,
         kind: ResourceKind | None = None,
-        member: str | None = None,
-        read_format: str | Format | None = None,
     ) -> None:
         """Describes a resource; use :meth:`Ckan.resource` instead.
 
@@ -250,11 +245,9 @@ class CkanResource:
         self._name = name if name is not None else resource_id
         if not self._name:
             raise ValueError("dataset name must be a non-empty string")
-        self._csv = csv if csv is not None else Csv()
-        self._format = file_format
+        self._reading = reading if reading is not None else Reading()
+        self._listed_format = listed_format
         self._kind: ResourceKind | None = kind
-        self._member = member
-        self._read_format = read_format
 
     @classmethod
     def _listed(cls, portal: Ckan, metadata: Mapping[str, Any]) -> CkanResource:
@@ -263,7 +256,7 @@ class CkanResource:
             portal,
             resource_id,
             name=str(metadata.get("name") or resource_id),
-            file_format=str(metadata.get("format") or "") or None,
+            listed_format=str(metadata.get("format") or "") or None,
             kind="table" if metadata.get("datastore_active") else "file",
         )
 
@@ -280,7 +273,7 @@ class CkanResource:
     @property
     def format(self) -> str | None:
         """The format the portal gave when the resource was listed, if listed."""
-        return self._format
+        return self._listed_format
 
     @property
     def kind(self) -> ResourceKind | None:
@@ -306,32 +299,29 @@ class CkanResource:
 
     def __repr__(self) -> str:
         """Returns the resource's name and ID, and its format and kind if known."""
-        known = {"format": self._format, "kind": self._kind}
+        known = {"format": self._listed_format, "kind": self._kind}
         extra = "".join(f", {key}={value!r}" for key, value in known.items() if value)
         return f"CkanResource(name={self._name!r}, id={self._id!r}{extra})"
 
     def _table_snapshot(self) -> Snapshot:
-        if self._member is not None:
+        if self._reading.member is not None:
             raise SourceError(
                 "member applies to CKAN file resources only; the datastore "
                 "dump is a CSV file, not a ZIP archive"
             )
         portal = self._portal
         fields, before = portal._table_shape(self._id)
-        parser: Format
-        if self._read_format is None:
-            if self._csv.encoding != "utf-8" or self._csv.delimiter != ",":
+        parser = self._reading.chosen_reader()
+        if parser is None:
+            csv = self._reading.csv
+            if csv.encoding != "utf-8" or csv.delimiter != ",":
                 raise SourceError(
                     "the default CKAN datastore reader requires UTF-8 and comma; "
                     "choose an explicit Csv format to interpret the dump differently"
                 )
             parser = CkanDatastore(
-                fields, schema=self._csv.schema, null_values=self._csv.null_values
+                fields, schema=csv.schema, null_values=csv.null_values
             )
-        elif isinstance(self._read_format, str):
-            parser = reader(format_named(self._read_format), self._csv)
-        else:
-            parser = self._read_format
         if isinstance(parser, Parquet):
             raise SourceError(
                 "a CKAN datastore dump is CSV, so a Parquet reader cannot read it"
@@ -359,25 +349,18 @@ class CkanResource:
         url = str(metadata.get("url") or "")
         if not url.lower().startswith(("http://", "https://")):
             raise SourceError(f"resource {self._id!r} has no URL to download")
-        chosen = self._read_format
-        named = str(metadata.get("format") or "")
+        listed = str(metadata.get("format") or "")
         payload_name = file_name(url)
-        if named.lower() == "zip":
-            named = ""
+        if listed.lower() == "zip":
+            listed = ""
             payload_name += ".zip"
         try:
-            file_format = configured_format(
-                payload_name,
-                chosen if chosen is not None else named or None,
-                self._csv,
-                self._member,
-            )
+            reading = self._reading.with_listed_format(listed or None)
+            reading.known_reader(payload_name)
         except ValueError as exc:
             raise SourceError(f"resource {self._id!r}: {exc}") from exc
         with fetched(url) as copy:
-            parsed = read_file(
-                copy.path, payload_name, file_format, self._csv, self._member
-            )
+            parsed = read_file(copy.path, payload_name, reading)
         info = SnapshotInfo(
             source=described(url),
             taken_at=_utc_now(),

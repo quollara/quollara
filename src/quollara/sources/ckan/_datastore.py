@@ -121,7 +121,9 @@ def _float64(name: str, text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
         pc.filter(values, others).to_pylist(),
         strict=True,
     ):
-        exact = Decimal(str(written))
+        if written is None:  # a missing value cannot change
+            continue
+        exact = Decimal(written)
         if not exact.is_nan() and exact != Decimal(repr(value)):
             raise SourceError(
                 f"column {name!r}: {written!r} would change if read as "
