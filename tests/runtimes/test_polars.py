@@ -89,7 +89,8 @@ def test_pattern_the_engine_rejects_is_an_error_for_that_metric() -> None:
     table = pa.table({"p": ["aaa", None]})
     plan = Plan(
         metrics={
-            "bad": ir.count_where(ir.col("p").matches("a{,3}")),
+            # Portable, but larger than Polars' compiled-pattern size limit.
+            "bad": ir.count_where(ir.col("p").matches("(?:a{1000}){1000}")),
             "rows": ir.row_count(),
         }
     )
@@ -97,7 +98,9 @@ def test_pattern_the_engine_rejects_is_an_error_for_that_metric() -> None:
     result = compute(PolarsRuntime(), table, plan)
 
     assert result.values == {"rows": 2}
-    assert result.errors["bad"].startswith("polars cannot compile pattern 'a{,3}': ")
+    assert result.errors["bad"].startswith(
+        "polars cannot compile pattern '(?:a{1000}){1000}': "
+    )
 
 
 ZONED_YEAR_ONE = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5)))
