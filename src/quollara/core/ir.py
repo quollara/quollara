@@ -399,6 +399,8 @@ class Between(Expr):
         Raises:
             ValueError: If ``low`` is greater than ``high``.
         """
+        if not (isinstance(self.low, Lit) and isinstance(self.high, Lit)):
+            return  # validate() names a bound that is not a literal
         same_type = type(self.low.value) is type(self.high.value)
         if same_type and bounds_reversed(self.low, self.high):
             low, high = _argument(self.low), _argument(self.high)

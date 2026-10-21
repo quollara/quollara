@@ -401,6 +401,12 @@ class TestValidate:
                 ir.Expr,
                 "row_count() is not an IR expression",
             ),
+            (
+                ir.Between(ir.col("a"), 1, 5),  # type: ignore[arg-type]
+                ir.Expr,
+                "the low of col('a').between(1, 5) is 1 (an int), not an IR literal",
+            ),
+            ("paid", ir.Node, "'paid' (a str) is not an IR node"),
         ],
         ids=[
             "bool-operand",
@@ -408,10 +414,12 @@ class TestValidate:
             "tuple-operand",
             "expr-for-agg",
             "agg-for-expr",
+            "bound-for-literal",
+            "not-a-node",
         ],
     )
     def test_names_what_is_not_ir_and_where(
-        self, tree: ir.Node, kind: type[ir.Node], message: str
+        self, tree: object, kind: type[ir.Node], message: str
     ) -> None:
         with pytest.raises(TypeError) as excinfo:
             ir.validate(tree, kind)
