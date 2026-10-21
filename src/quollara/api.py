@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import assert_never
 
 from quollara._version import __version__
-from quollara.core import ir
+from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset
 from quollara.core.errors import (
     ExecutionError,
@@ -161,7 +161,10 @@ def run(
         # bind() reads nothing; entering its context reads the data.
         with runtime.bind(suite.dataset) as execution:
             snapshot = execution.snapshot
-            computed = execution.compute(plan)
+            # Type errors are found once, here, so they read the same on
+            # every runtime; the runtime is handed only well-typed keys.
+            checked = typecheck.check_plan(plan, execution.schema)
+            computed = checked.completed(execution.compute(checked.plan))
             checks = tuple(
                 _check_result(index, check, computed)
                 for index, check in enumerate(suite.checks)

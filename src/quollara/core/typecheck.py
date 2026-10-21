@@ -1,9 +1,10 @@
 """Type rules for the IR, checked against a dataset's Arrow schema.
 
-Every runtime type-checks metrics with :func:`check` before computing them, so
-a metric either means exactly what the IR specifies or fails with the same
-message on every runtime. Engines differ in what they do with ill-typed input;
-some, for example, apply ``~`` bitwise to integers instead of failing.
+The runner type-checks every plan with :func:`check_plan`, once, before a
+runtime computes it, so a metric either means exactly what the IR specifies
+or fails with the same message on every runtime. Engines differ in what they
+do with ill-typed input; some, for example, apply ``~`` bitwise to integers
+instead of failing.
 
 Rules talk about families of Arrow types rather than exact types, so that
 ``string``, ``large_string`` and ``string_view`` behave alike. A column of
@@ -14,7 +15,8 @@ missing values of the required type.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -24,6 +26,7 @@ import pyarrow as pa
 
 from quollara.core import ir
 from quollara.core.errors import IRTypeError
+from quollara.core.runtime import ComputeResult, Plan
 
 
 class TypeFamily(StrEnum):
@@ -297,6 +300,113 @@ def _(node: ir.CountTrue, schema: pa.Schema) -> TypeFamily:
 @_infer.register
 def _(node: ir.Add, schema: pa.Schema) -> TypeFamily:
     return family_of(addition_type(node, schema))
+
+
+@dataclass(frozen=True, slots=True)
+class CheckedPlan:
+    """A plan reduced to its well-typed keys, and why the others were left out.
+
+    Attributes:
+        plan: The metrics, failing-row conditions, and scopes that type-check.
+        errors: For each key left out, the message for its check.
+    """
+
+    plan: Plan
+    errors: Mapping[str, str]
+
+    def completed(self, computed: ComputeResult) -> ComputeResult:
+        """Returns what a runtime computed, with the keys left out as errors.
+
+        Args:
+            computed: The runtime's result for :attr:`plan`.
+
+        Returns:
+            A result with a value or an error for every key of the original
+            plan.
+        """
+        return ComputeResult(
+            row_count=computed.row_count,
+            values=computed.values,
+            errors={**self.errors, **computed.errors},
+            failing_rows=computed.failing_rows,
+        )
+
+
+def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
+    """Type-checks every metric, condition, and scope in a plan, once.
+
+    Metrics are checked with :func:`check`, failing-row conditions with
+    :func:`check_predicate`, and each distinct scope once with
+    :func:`check_scope`. A key whose scope fails gets the scope's message,
+    which names ``where=``, in place of its own: a filter that cannot be
+    computed leaves nothing to compute. Anything in a hand-built plan that is
+    not IR is that key's error, not the whole run's (D10).
+
+    Args:
+        plan: Everything a run asks a runtime to compute.
+        schema: The Arrow schema of what the runtime read.
+
+    Returns:
+        The plan's well-typed keys, with their scopes, and an error for every
+        key left out.
+    """
+    errors: dict[str, str] = {}
+    metrics = _well_typed(plan.metrics, schema, check, errors)
+    conditions = _well_typed(plan.failing_rows, schema, check_predicate, errors)
+    broken: dict[ir.Expr, str] = {}
+    for scope in dict.fromkeys(plan.scopes.values()):
+        problem = _type_error(scope, schema, check_scope)
+        if problem is not None:
+            broken[scope] = _about_where(problem)
+    scopes: dict[str, ir.Expr] = {}
+    for key, scope in plan.scopes.items():
+        if scope in broken:
+            errors[key] = broken[scope]
+            metrics.pop(key, None)
+            conditions.pop(key, None)
+        elif key in metrics or key in conditions:
+            scopes[key] = scope
+    checked = Plan(
+        metrics=metrics,
+        failing_rows=conditions,
+        failing_rows_limit=plan.failing_rows_limit,
+        scopes=scopes,
+    )
+    return CheckedPlan(checked, errors)
+
+
+def _well_typed[N: ir.Node](
+    nodes: Mapping[str, N],
+    schema: pa.Schema,
+    type_check: Callable[[N, pa.Schema], object],
+    errors: dict[str, str],
+) -> dict[str, N]:
+    valid: dict[str, N] = {}
+    for key, node in nodes.items():
+        problem = _type_error(node, schema, type_check)
+        if problem is None:
+            valid[key] = node
+        else:
+            errors[key] = problem
+    return valid
+
+
+def _type_error[N: ir.Node](
+    node: N, schema: pa.Schema, type_check: Callable[[N, pa.Schema], object]
+) -> str | None:
+    try:
+        type_check(node, schema)
+    except IRTypeError as exc:
+        return str(exc)
+    except Exception as exc:
+        # A plan built by hand can hold anything that is not IR.
+        return f"could not type-check: {type(exc).__name__}: {exc}"
+    return None
+
+
+def _about_where(message: str) -> str:
+    # Messages from the type rules already name where=; others don't.
+    return message if message.startswith("where=") else f"where=: {message}"
 
 
 def addition_type(node: ir.Add, schema: pa.Schema) -> pa.DataType:

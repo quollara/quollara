@@ -7,6 +7,8 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import pyarrow as pa
+
 from quollara.core import ir
 from quollara.core.dataset import Dataset
 from quollara.core.export import FailingRows
@@ -112,24 +114,32 @@ class Execution(Protocol):
         """What was read: where the data came from, and when."""
         ...
 
+    @property
+    def schema(self) -> pa.Schema:
+        """The columns of what was read, as Arrow types.
+
+        The runner type-checks the plan against this schema with
+        :func:`quollara.core.typecheck.check_plan` before calling
+        :meth:`compute`, so type errors are identical on every runtime.
+        """
+        ...
+
     def compute(self, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan, ideally in a single pass.
 
+        Every metric, condition, and scope in the plan has passed
+        :func:`quollara.core.typecheck.check_plan` for :attr:`schema`, so
+        runtimes do not type-check. A runtime still reports, per key, what
+        it cannot compute faithfully: a node it cannot translate, a pattern
+        its engine rejects, a value it cannot hold, or a failure while
+        computing. Such a key is reported in ``ComputeResult.errors`` and
+        does not affect the others.
+
         Failing rows requested by the plan are captured from the same read,
-        with the dataset's own schema, each row held once. Conditions are
-        type-checked with :func:`quollara.core.typecheck.check_predicate`.
-
-        A scoped metric or condition is computed on the rows where its scope
-        is true, as ``Plan.scopes`` describes. Scopes are type-checked with
-        :func:`quollara.core.typecheck.check_scope`; a scope that cannot be
-        computed is the error of every key it limits.
-
-        Every metric must first be type-checked against the dataset's schema
-        with :func:`quollara.core.typecheck.check`. A metric that fails,
-        or that cannot be computed for another reason, is reported in
-        ``ComputeResult.errors`` and does not affect the other metrics. Type
-        errors are reported with the checker's message, so they are identical
-        on every runtime.
+        with the dataset's own schema, each row held once. A scoped metric or
+        condition is computed on the rows where its scope is true, as
+        ``Plan.scopes`` describes; a scope that cannot be computed is the
+        error of every key it limits.
 
         Args:
             plan: The metrics to compute.

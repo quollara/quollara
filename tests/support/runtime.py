@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager, contextmanager
 
 import pyarrow as pa
 
+from quollara.core import typecheck
 from quollara.core.dataset import Dataset
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
@@ -15,10 +16,12 @@ from quollara.sources import InMemory
 
 
 def compute(runtime: Runtime, data: pa.Table | Dataset, plan: Plan) -> ComputeResult:
-    """Binds the data, reads it, and computes the plan on it.
+    """Binds the data, reads it, and computes the plan on it, as a run does.
 
-    The result is returned after the binding ends. The runtimes under test
-    keep their failing rows in memory, so they stay readable afterwards.
+    The plan is type-checked against what was read before the runtime sees
+    it, so type errors carry the checker's message, as in a run. The result
+    is returned after the binding ends. The runtimes under test keep their
+    failing rows in memory, so they stay readable afterwards.
 
     Args:
         runtime: The runtime under test.
@@ -27,7 +30,8 @@ def compute(runtime: Runtime, data: pa.Table | Dataset, plan: Plan) -> ComputeRe
     """
     dataset = InMemory(data) if isinstance(data, pa.Table) else data
     with runtime.bind(dataset) as execution:
-        return execution.compute(plan)
+        checked = typecheck.check_plan(plan, execution.schema)
+        return checked.completed(execution.compute(checked.plan))
 
 
 class RecordingRuntime:
@@ -58,6 +62,10 @@ class _Recording:
     @property
     def snapshot(self) -> SnapshotInfo:
         return self._execution.snapshot
+
+    @property
+    def schema(self) -> pa.Schema:
+        return self._execution.schema
 
     def compute(self, plan: Plan) -> ComputeResult:
         self._plans.append(plan)

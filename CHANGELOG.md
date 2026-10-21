@@ -48,6 +48,10 @@
   A dataset the runtime cannot read makes every check `ERROR` with the
   reason, such as `polars cannot read dataset 'orders': it reads a dataset
   by taking a snapshot of it, and OrdersTable has no snapshot()`.
+- Runs type-check every metric, failing-row condition, and `where=` once,
+  with `typecheck.check_plan`, against the new `Execution.schema`, before a
+  runtime computes them. Runtimes receive only well-typed keys and no longer
+  type-check. Type errors and their precedence are unchanged.
 
 ### Removed
 

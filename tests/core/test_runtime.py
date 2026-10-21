@@ -55,6 +55,7 @@ class RowListExecution:
     def __init__(self, rows: list[dict[str, Any]], snapshot: SnapshotInfo) -> None:
         self._rows = rows
         self.snapshot = snapshot
+        self.schema = pa.Table.from_pylist(rows).schema
 
     def compute(self, plan: Plan) -> ComputeResult:
         rows = len(self._rows)

@@ -13,13 +13,13 @@ from support.runtime import RecordingRuntime
 
 from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
 from quollara import __version__ as version
-from quollara.core import ir
+from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
 from quollara.core.errors import ExecutionError, SourceError, UnsupportedDatasetError
 from quollara.core.result import SnapshotInfo
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
-from quollara.rules import NotNull, Satisfies
+from quollara.rules import Between, NotNull, Satisfies
 from quollara.sources import InMemory
 
 LICENCES = InMemory(
@@ -142,7 +142,8 @@ class FailingRuntime:
 
     @contextmanager
     def _read(self, dataset: SnapshotDataset) -> Iterator[Execution]:
-        yield OutOfMemory(take_snapshot(dataset).info)
+        snapshot = take_snapshot(dataset)
+        yield OutOfMemory(snapshot.info, snapshot.table.schema)
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,7 @@ class OutOfMemory:
     """An execution that fails as a whole, after its snapshot was taken."""
 
     snapshot: SnapshotInfo
+    schema: pa.Schema
 
     def compute(self, plan: Plan) -> ComputeResult:
         raise ExecutionError("out of memory")
@@ -401,6 +403,56 @@ def test_execution_failure_is_recorded_even_when_no_checks_are_defined(
     assert result.execution_error is not None
     with pytest.raises(ChecksFailedError, match="execution error"):
         result.raise_for_failures()
+
+
+def test_the_runtime_is_handed_only_well_typed_keys() -> None:
+    runtime = RecordingRuntime()
+    checks = (
+        NotNull("Ward", mostly=0.5),
+        Between("Licence No.", 1, 5),
+        NotNull("Phone"),
+    )
+
+    result = run_checks(*checks, runtime=runtime)
+
+    schema = LICENCES.snapshot().table.schema
+    handed = runtime.plans[0].metrics
+    for metric in handed.values():
+        typecheck.check(metric, schema)  # raises for an ill-typed key
+    assert len(handed) < sum(len(check.metrics()) for check in checks)
+    assert [c.status for c in result.checks] == [
+        Status.PASSED,
+        Status.ERROR,
+        Status.ERROR,
+    ]
+
+
+ORDERS = InMemory({"quantity": [1, 2], "status": ["paid", "lost"]}, name="orders")
+
+
+@pytest.mark.parametrize(
+    ("check", "error"),
+    [
+        (
+            Between("status", 1, 5, where=ir.col("missing").eq("x")),
+            "where=: column 'missing' not found",
+        ),
+        (
+            Between("status", 1, 5),
+            "between cannot compare col('status') (string) with 1 (integer)",
+        ),
+        (
+            Between("quantity", 1, 5, where=ir.col("quantity")),
+            "where= expects a boolean, but col('quantity') is int64",
+        ),
+    ],
+    ids=["broken_where_wins_over_own_error", "own_error", "where_not_boolean"],
+)
+def test_type_errors_read_as_they_always_have(check: Rule, error: str) -> None:
+    result = run_checks(check, NotNull("quantity"), dataset=ORDERS)
+
+    assert result.checks[0].error == error
+    assert result.checks[1].status is Status.PASSED
 
 
 def test_the_whole_suite_is_computed_in_one_call() -> None:

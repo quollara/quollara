@@ -12,9 +12,9 @@ import polars.selectors as cs
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from quollara.core import arrow, ir, typecheck
+from quollara.core import arrow, ir
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
-from quollara.core.errors import ExecutionError, IRTypeError, UnsupportedDatasetError
+from quollara.core.errors import ExecutionError, UnsupportedDatasetError
 from quollara.core.export import FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
@@ -24,10 +24,10 @@ from quollara.runtimes.polars._translate import can_translate, to_polars, to_pre
 class PolarsRuntime:
     """Computes metrics in memory with Polars.
 
-    Reads a dataset by taking one snapshot of it per run. Type-checks every
-    metric against the snapshot's schema before any data is loaded, loads the
-    table into Polars without copying it, and computes all valid metrics in a
-    single pass, together with any failing rows the plan asks for.
+    Reads a dataset by taking one snapshot of it per run. Loads the table
+    into Polars without copying it, and computes every metric of the
+    type-checked plan in a single pass, together with any failing rows the
+    plan asks for.
     """
 
     @property
@@ -78,6 +78,11 @@ class _SnapshotExecution:
         """Where the snapshot came from, and when it was taken."""
         return self._snapshot.info
 
+    @property
+    def schema(self) -> pa.Schema:
+        """The snapshot table's schema."""
+        return self._snapshot.table.schema
+
     def compute(self, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan on the snapshot, in one pass.
 
@@ -92,22 +97,19 @@ class _SnapshotExecution:
 def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
     """Computes every metric in the plan in a single pass.
 
-    Before any data is loaded, each metric is type-checked against the
-    table's schema with :func:`quollara.core.typecheck.check`, and
-    each failing-row condition with
-    :func:`quollara.core.typecheck.check_predicate`; both are also checked
-    for nodes this runtime cannot translate, and for literals Polars
-    cannot hold, such as an integer beyond 128 bits. One that fails, or
-    that cannot be translated, is reported in ``ComputeResult.errors``,
-    and the others are still computed.
+    The runner has type-checked the plan against the table's schema. Before
+    any data is loaded, each metric, condition, and scope is checked for
+    nodes this runtime cannot translate, patterns Polars rejects, and
+    literals Polars cannot hold, such as an integer beyond 128 bits. One
+    that fails, or that cannot be translated, is reported in
+    ``ComputeResult.errors``, and the others are still computed.
 
     A scoped metric is computed on the table filtered by its scope, in the
     same ``collect_all`` as the others, one filtered frame per distinct
     scope. A scoped condition is evaluated on its filtered rows too, so
     expressions that depend on other rows, such as ``is_duplicated``, see
-    only the rows in scope. Each scope is checked with
-    :func:`quollara.core.typecheck.check_scope`; a scope that fails is the
-    error of every key it limits.
+    only the rows in scope. A scope that cannot be computed is the error of
+    every key it limits.
 
     If execution of the shared queries fails (for example on integer
     overflow), entries are retried independently so one data-dependent
@@ -134,15 +136,9 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
     names = {
         scope: f"_s{i}" for i, scope in enumerate(dict.fromkeys(plan.scopes.values()))
     }
-    scopes, scope_errors = _checked(
-        {name: scope for scope, name in names.items()},
-        table.schema,
-        typecheck.check_scope,
-    )
-    metrics, errors = _checked(plan.metrics, table.schema, typecheck.check)
-    conditions, condition_errors = _checked(
-        plan.failing_rows, table.schema, typecheck.check_predicate
-    )
+    scopes, scope_errors = _supported({name: scope for scope, name in names.items()})
+    metrics, errors = _supported(plan.metrics)
+    conditions, condition_errors = _supported(plan.failing_rows)
     errors.update(condition_errors)
     frame = _load(table)
 
@@ -313,24 +309,18 @@ def _about_where(message: str) -> str:
     return message if message.startswith("where=") else f"where=: {message}"
 
 
-def _checked[N: ir.Node](
+def _supported[N: ir.Node](
     nodes: Mapping[str, N],
-    schema: pa.Schema,
-    type_check: Callable[[N, pa.Schema], object],
 ) -> tuple[dict[str, N], dict[str, str]]:
+    """Leaves out what Polars cannot compute faithfully, with the reason.
+
+    The runner has already type-checked every node. What remains are Polars'
+    own limits: a node with no translation, a pattern its regex engine
+    rejects, and a literal it cannot hold.
+    """
     valid: dict[str, N] = {}
     errors: dict[str, str] = {}
     for key, node in nodes.items():
-        try:
-            type_check(node, schema)
-        except IRTypeError as exc:
-            errors[key] = str(exc)
-            continue
-        except Exception as exc:
-            # A plan built by hand can hold anything that is not IR; that is
-            # this key's error, not the whole run's (D10).
-            errors[key] = f"could not type-check: {type(exc).__name__}: {exc}"
-            continue
         unsupported = next(
             (n for n in ir.walk(node) if not can_translate(type(n))), None
         )

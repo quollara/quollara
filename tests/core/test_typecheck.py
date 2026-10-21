@@ -8,6 +8,7 @@ import pytest
 
 from quollara.core import ir, typecheck
 from quollara.core.errors import IRTypeError
+from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.typecheck import TypeFamily
 
 FIELDS: list[tuple[str, pa.DataType]] = [
@@ -364,3 +365,88 @@ def test_check_scope_names_where_in_every_message(scope: ir.Expr, message: str) 
         typecheck.check_scope(scope, schema)
 
     assert str(excinfo.value) == message
+
+
+ORDER_FIELDS: list[tuple[str, pa.DataType]] = [
+    ("quantity", pa.int64()),
+    ("status", pa.string()),
+]
+ORDERS = pa.schema(ORDER_FIELDS)
+QUANTITY, STATUS = ir.col("quantity"), ir.col("status")
+PAID = STATUS.eq("paid")
+
+
+def test_check_plan_keeps_a_well_typed_plan_whole() -> None:
+    plan = Plan(
+        metrics={"rows": ir.row_count(), "big": ir.count_where(QUANTITY.gt(9))},
+        failing_rows={"cond": QUANTITY.gt(9)},
+        failing_rows_limit=5,
+        scopes={"big": PAID, "cond": PAID},
+    )
+
+    checked = typecheck.check_plan(plan, ORDERS)
+
+    assert checked.plan == plan
+    assert checked.errors == {}
+
+
+def test_check_plan_leaves_out_ill_typed_metrics_and_conditions() -> None:
+    plan = Plan(
+        metrics={"ok": ir.row_count(), "bad": ir.count_where(STATUS.gt(1))},
+        failing_rows={"bad_cond": QUANTITY, "gone": ir.col("nope").is_null()},
+        scopes={"bad": PAID},
+    )
+
+    checked = typecheck.check_plan(plan, ORDERS)
+
+    assert checked.plan == Plan(metrics={"ok": ir.row_count()})
+    assert checked.errors == {
+        "bad": "gt cannot compare col('status') (string) with 1 (integer)",
+        "bad_cond": "failing_rows expects a boolean, but col('quantity') is int64",
+        "gone": "column 'nope' not found",
+    }
+
+
+def test_a_broken_scope_is_the_error_of_every_key_it_limits() -> None:
+    broken = ir.col("nope").eq("x")
+    plan = Plan(
+        metrics={
+            "own_ok": ir.row_count(),
+            "own_broken": ir.count_where(STATUS.gt(1)),
+            "unscoped": ir.row_count(),
+        },
+        failing_rows={"cond": QUANTITY.gt(9)},
+        scopes={"own_ok": broken, "own_broken": broken, "cond": broken},
+    )
+
+    checked = typecheck.check_plan(plan, ORDERS)
+
+    # The filter's message replaces the key's own: a filter that cannot be
+    # computed leaves nothing to compute.
+    message = "where=: column 'nope' not found"
+    assert checked.errors == {"own_ok": message, "own_broken": message, "cond": message}
+    assert checked.plan == Plan(metrics={"unscoped": ir.row_count()})
+
+
+def test_check_plan_isolates_what_is_not_ir_in_a_hand_built_plan() -> None:
+    plan = Plan(
+        metrics={"odd": "not IR", "rows": ir.row_count()},  # type: ignore[dict-item]
+        scopes={"rows": "not IR either"},  # type: ignore[dict-item]
+    )
+
+    checked = typecheck.check_plan(plan, ORDERS)
+
+    assert checked.plan == Plan(metrics={})
+    assert checked.errors["odd"].startswith("could not type-check: ")
+    assert checked.errors["rows"].startswith("where=: could not type-check: ")
+
+
+def test_completed_adds_the_keys_left_out_to_what_was_computed() -> None:
+    plan = Plan(metrics={"ok": ir.row_count(), "bad": ir.count(ir.col("nope"))})
+    checked = typecheck.check_plan(plan, ORDERS)
+
+    result = checked.completed(ComputeResult(row_count=3, values={"ok": 3}))
+
+    assert result == ComputeResult(
+        row_count=3, values={"ok": 3}, errors={"bad": "column 'nope' not found"}
+    )
