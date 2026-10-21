@@ -90,6 +90,9 @@ Run
 A source says where data lives. Creating one reads nothing; each run reads it
 as a snapshot, so a run always checks the data as it is then.
 
+Formats say how the acquired bytes become a table. `qa.formats.Csv` and
+`qa.formats.Parquet` are reusable readers shared by file and CKAN sources.
+
 ### Data in memory
 
 `InMemory` takes a dict of columns, a pyarrow table, or a DataFrame from any
@@ -111,16 +114,80 @@ import pyarrow as pa
 orders = qa.sources.File("orders.csv", schema={"quantity": pa.int64()})
 ```
 
+The same settings can be packaged in a reusable format reader:
+
+```python
+csv = qa.formats.Csv(schema={"quantity": pa.int64()}, null_values=["NA"])
+orders = qa.sources.File("orders.csv", format=csv)
+parquet = qa.sources.File("orders.parquet", format=qa.formats.Parquet())
+```
+
+Existing CSV keywords remain shorthand for a reader. When passing a reader
+object, put all parsing settings on that object; mixing it with source-level
+`schema`, `null_values`, `delimiter`, or `encoding` raises an error.
+
 - **CSV columns are text unless you declare them** in `schema`, so values
   arrive exactly as written: `01234` stays `01234`. A range check on a text
   column reports an `ERROR` that names the column to declare.
 - **Only empty fields are missing.** Add markers with `null_values=["NA"]`;
   what counts as missing is your call.
-- **Other options:** `delimiter=";"` for other separators. Parquet files keep
-  their own types. Compressed files are not supported yet.
+- **Other options:** `delimiter=";"` for other separators and an explicit
+  `encoding="cp1252"` when a CSV uses that encoding. UTF-8 is the default;
+  decoding errors are reported rather than replaced with guessed characters.
+  Parquet files keep their own types.
+- **ZIP archives:** use `member="requests.csv"` to select a file inside an
+  archive. A ZIP containing exactly one file can select it automatically;
+  multiple files require an explicit member. Other compression formats remain
+  unsupported.
 - **Each run copies the file,** checks that it is complete and did not change
   while it was read, and records its location, modification time, and
   SHA-256.
+
+```python
+archived = qa.sources.File(
+    "requests.zip", member="requests.csv", encoding="cp1252"
+)
+```
+
+ZIP provenance identifies the archive and selected member. Its fingerprint is
+the original archive's SHA-256; snapshot details retain the member fingerprint
+and the decoding/parsing options used.
+
+### Inspecting malformed CSV records
+
+CSV table reading is strict: an unreadable CSV produces a source error.
+`Csv(mode="records")` selects structural diagnostics through the same sources.
+It retains the header and every recoverable record, including records
+with the wrong number of fields, as an Arrow table with raw text, cells, source
+line numbers, field counts and a parse status. It does not repair or discard
+records. Invalid decoding and ambiguous/broken CSV quoting remain source errors.
+
+```python
+from quollara.core import ir
+
+diagnostic_csv = qa.formats.Csv(mode="records", encoding="cp1252")
+records = qa.sources.File(
+    "requests.zip", member="requests.csv", format=diagnostic_csv
+)
+structure = qa.Suite(
+    "CSV structure",
+    dataset=records,
+    checks=[
+        qa.rules.Satisfies(
+            ir.col("parse_status").eq("ok"),
+            where=~ir.col("is_header"),
+            name="well_formed_records",
+        ),
+    ],
+)
+```
+
+The diagnostic table's row count includes its header record. Scope data-record
+checks with `where=~ir.col("is_header")`; failing-row exports retain the original
+record evidence. ZIP and CSV encoding options also apply to CKAN file resources.
+Record mode preserves cells exactly after decoding, so it rejects typed schemas
+and null-marker conversions. No automatic fallback switches table reading into
+diagnostic mode.
 
 ### CKAN open-data portals
 
@@ -131,14 +198,28 @@ portal.resources("business-licences")    # what a dataset offers, with IDs
 licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licences")
 ```
 
-- **Datastore tables** are read in one request from the portal's dump, with
-  the column types the portal declares. The row count is read before and
-  after; if it changed, the run reports an `ERROR` rather than check a mix of
-  two versions.
-- **File resources** are read like `File`.
+- **Datastore tables** default to a CKAN reader that applies the portal's
+  declared types and removes its synthetic `_id` column. It composes the same
+  CSV reader used for files. The source checks counts before and after the
+  dump against the reader's data-record count, excluding a diagnostic header.
+- **An explicit reader** controls interpretation of that same dump. For example,
+  `format=qa.formats.Csv()` preserves `_id` and reads text unless types are
+  explicitly supplied. It does not switch to the original uploaded file.
+- **File resources** use the same format readers as `File`: identical payload
+  bytes and resolved options produce identical tables and parsing outcomes.
 - **The limit:** CKAN offers no snapshot of a table, so a replacement that
   keeps the same row count during a read cannot be detected. A file resource
   is a true snapshot.
+
+<!-- skip: needs the network -->
+```python
+remote_records = portal.resource("resource-id", format=diagnostic_csv)
+downloaded_records = qa.sources.File("downloaded.csv", format=diagnostic_csv)
+```
+
+CKAN's existing default maps `numeric` to Float64, which can round exact large
+values. Declare an appropriate decimal type with `schema=` when exact numeric
+precision is required, or use an explicit `Csv()` reader to preserve the text.
 
 ## Rules
 
@@ -232,6 +313,47 @@ shipped.check(shipped_after).skipped         # 1: order 3 has not shipped yet
   created_at", or shows it as code when it is not simple.
 - **`where=` and `mostly=`** work as for every rule.
 
+### Calendar dates and arithmetic
+
+Calendar validity checks more than a regular expression's shape. An invalid
+non-null date is a failure; an actual null is skipped and can be checked with
+`NotNull`. The initial format is strict `%Y-%m-%d`, including leap-year rules.
+
+```python
+dates = qa.sources.InMemory(
+    {"evaluated_on": ["2024-02-29", "2025-02-30", None]}
+)
+valid_date = qa.rules.Satisfies(ir.col("evaluated_on").is_valid_date())
+date_result = qa.run(qa.Suite("dates", dataset=dates, checks=[valid_date]))
+assert date_result.check(valid_date).failing_count == 1
+assert date_result.check(valid_date).skipped == 1
+```
+
+Addition stays in the portable expression plan, so a row-level reconciliation
+can be checked without adding a derived column to the source:
+
+```python
+scores = qa.sources.InMemory(
+    {"current": [85, 91], "proactive": [64, 91], "reactive": [0, 0]}
+)
+reconciles = qa.rules.Satisfies(
+    ir.col("current").eq(ir.col("proactive") + ir.col("reactive"))
+)
+score_result = qa.run(qa.Suite("scores", dataset=scores, checks=[reconciles]))
+assert score_result.check(reconciles).failing_count == 1
+```
+
+`+` and `.add()` accept compatible signed integer, floating-point or decimal operands;
+mixed numeric families are rejected. Integer addition is checked for signed
+64-bit overflow. Decimal128 addition requires matching non-negative scales and
+enough precision for an additional carry digit. Floating-point operands widen
+to Float64 and follow IEEE arithmetic. Null operands produce null.
+
+`ir.count_true(predicate1, predicate2, ...)` counts true predicates across the
+current row; false and null predicates contribute zero. This is distinct from
+`ir.count_where(predicate)`, which aggregates across rows. Use completeness
+checks separately when an unknown predicate must not be ignored.
+
 ## Results
 
 ```python
@@ -250,7 +372,14 @@ result.passed         # False
   `ERROR`, the check could not run, for example on a missing column.
 - **`run()` never raises** for problems with the data or the source: they
   become results. In a pipeline, `result.raise_for_failures()` raises if any
-  check failed or errored.
+  check failed or errored, or a run-level operation failed.
+- **Run-level errors:** `execution_error` records a source/runtime failure;
+  `export_error` records a requested destination write failure. Either makes
+  the run `ERROR`, including an empty suite or a suite with only aggregate
+  checks. Correct aggregate metrics remain available; `status_counts` continues
+  to count check outcomes only.
+- **Completion timing:** `finished_at` and `duration` include the requested
+  destination write, whether that write succeeds or fails.
 
 ## Reports
 
@@ -435,6 +564,31 @@ fail, add `NotNull("amount", where=paid)`, and try that too.
 Quollara is licensed under the [Apache License 2.0](LICENSE).
 
 ## Development
+
+The modules follow the acquisition and interpretation boundary:
+
+```text
+quollara/
+  core/format.py         Format protocol and ReadResult (table, count, details)
+  core/dataset.py        Dataset and Snapshot contracts
+  formats/
+    csv.py              CSV table and record-mode settings and reading
+    _csv_records.py      Diagnostic record parsing
+    parquet.py          Parquet reading
+    _ckan.py            CKAN's default datastore interpretation
+  sources/
+    file.py             Local/HTTP file acquisition
+    ckan.py             CKAN discovery, acquisition, and consistency checks
+    _fetch.py           Verified byte retrieval
+    _payload.py         Archive selection and shared read pipeline
+    _reading.py         Format selection and shorthand option resolution
+```
+
+Sources depend on formats and core. Formats depend on core and never contact
+source systems. Rules and runtimes remain independent of both. Import-linter
+checks these boundaries. Custom readers implement `core.format.Format`; their
+`ReadResult.data_record_count` describes input data records independently of
+output table shape, so source completeness checks remain meaningful.
 
 Requires [uv](https://docs.astral.sh/uv/).
 
