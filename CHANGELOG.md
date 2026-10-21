@@ -67,6 +67,10 @@
 - Comparisons between columns or expressions of different number types
   now produce `ERROR`; declare one type for both, for example with
   `schema=`. When comparing two literals, write both as one number type.
+- Bounds of different number types, such as `Between("x", 10, 5.0)`, are
+  ordered as values of the column's type, so reversed bounds of that kind
+  are the check's `ERROR` when the suite runs, rather than an error when it
+  is defined. Bounds of one number type are still checked when defined.
 - Runtimes choose how a dataset is read. `Runtime.bind(dataset)` replaces
   `Runtime.compute(table, plan)` and `Runtime.supports()`: it refuses a
   dataset it cannot read before reading anything, and returns a context

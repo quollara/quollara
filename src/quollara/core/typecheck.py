@@ -631,12 +631,18 @@ def _expect_comparable(
         if a is b:
             return left, right
         if isinstance(left, ir.Lit) == isinstance(right, ir.Lit):
-            reason = (
-                "values of different number types; write both as one type"
-                if isinstance(left, ir.Lit)
-                else "columns of different number types; declare one type for "
-                "both, such as with schema="
-            )
+            if isinstance(left, ir.Lit):
+                reason = "values of different number types; write both as one type"
+            elif isinstance(left, ir.Col) and isinstance(right, ir.Col):
+                reason = (
+                    "columns of different number types; declare one type for "
+                    "both, such as with schema="
+                )
+            else:
+                reason = (
+                    "values of different number types; declare one number type "
+                    "for their columns, such as with schema="
+                )
             raise IRTypeError(f"{operator} cannot compare {described}: {reason}")
         try:
             if isinstance(left, ir.Lit):

@@ -145,8 +145,8 @@ def test_float_overflow_and_underflow_are_type_errors(
         (
             ir.col("i").eq(ir.col("f").add(1.0)),
             "eq cannot compare col('i') (int64) with col('f').add(1.0) "
-            "(floating): columns of different number types; declare one type "
-            "for both, such as with schema=",
+            "(floating): values of different number types; declare one number "
+            "type for their columns, such as with schema=",
         ),
         (
             ir.lit(1).eq(1.0),
