@@ -54,13 +54,13 @@ class TestNodes:
         with pytest.raises(TypeError, match="no truth value"):
             misuse(ir.col("a").is_null(), ir.row_count())
 
-    def test_nodes_are_immutable(self) -> None:
+    def test_are_immutable(self) -> None:
         a = ir.col("a")
 
         with pytest.raises(dataclasses.FrozenInstanceError):
             a.name = "b"  # type: ignore[misc]
 
-    def test_nodes_compare_and_hash_by_value(self) -> None:
+    def test_compare_and_hash_by_value(self) -> None:
         def build() -> ir.CountWhere:
             return ir.count_where(ir.col("a").is_null() & ir.col("b").is_not_null())
 
@@ -72,7 +72,7 @@ class TestNodes:
         assert len({first, second}) == 1
         assert first != ir.count_where(ir.col("a").is_null())
 
-    def test_nodes_of_different_types_with_equal_fields_are_not_equal(self) -> None:
+    def test_differ_by_type_even_with_equal_fields(self) -> None:
         a = ir.col("a")
         nodes: list[ir.Node] = [ir.IsNull(a), ir.Not(a), ir.Count(a), ir.CountWhere(a)]
 
@@ -239,7 +239,7 @@ class TestBuilders:
         ],
         ids=lambda builder: builder.__name__,
     )
-    def test_builders_reject_what_is_not_an_expression(
+    def test_reject_what_is_not_an_expression(
         self,
         builder: Callable[[object], ir.Node],
     ) -> None:
@@ -308,20 +308,20 @@ class TestLit:
 
 
 class TestBetween:
-    def test_between_rejects_reversed_bounds(self) -> None:
+    def test_rejects_reversed_bounds(self) -> None:
         with pytest.raises(
             ValueError, match="between bounds are reversed: 25 is greater than 1"
         ):
             ir.col("Ward").between(25, 1)
 
-    def test_between_leaves_incomparable_bounds_to_the_type_rules(self) -> None:
+    def test_leaves_incomparable_bounds_to_the_type_rules(self) -> None:
         assert ir.col("Ward").between(1, "z") == ir.Between(
             ir.col("Ward"), ir.Lit(1), ir.Lit("z")
         )
 
 
 class TestWalk:
-    def test_walk_yields_nodes_in_pre_order(self) -> None:
+    def test_yields_nodes_in_pre_order(self) -> None:
         a, b = ir.col("a"), ir.col("b")
         tree = ir.count_where(a.is_null() | ~b.is_null())
 
@@ -335,7 +335,7 @@ class TestWalk:
             b,
         ]
 
-    def test_walk_finds_children_in_tuple_fields(self) -> None:
+    def test_finds_children_in_tuple_fields(self) -> None:
         @dataclass(frozen=True, slots=True)
         class AnyOf(ir.Expr):
             operands: tuple[ir.Expr, ...]
@@ -346,7 +346,7 @@ class TestWalk:
 
 
 class TestReferencedColumns:
-    def test_referenced_columns_are_unique_in_first_appearance_order(self) -> None:
+    def test_lists_each_column_once_in_order_of_appearance(self) -> None:
         a, b = ir.col("a"), ir.col("b")
 
         columns = ir.referenced_columns(
@@ -361,7 +361,7 @@ class TestReferencedColumns:
 
 
 class TestValidate:
-    def test_validate_accepts_trees_made_by_the_builders(self) -> None:
+    def test_accepts_trees_made_by_the_builders(self) -> None:
         status = ir.col("status")
         tree = ir.count_where(
             status.is_in(["paid", "shipped"])
@@ -410,7 +410,7 @@ class TestValidate:
             "agg-for-expr",
         ],
     )
-    def test_validate_names_what_is_not_ir_and_where(
+    def test_names_what_is_not_ir_and_where(
         self, tree: ir.Node, kind: type[ir.Node], message: str
     ) -> None:
         with pytest.raises(TypeError) as excinfo:

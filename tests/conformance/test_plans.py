@@ -200,7 +200,7 @@ class TestErrors:
 
 
 class TestFailingRows:
-    def test_failing_rows_are_captured_once_with_the_source_schema(
+    def test_are_captured_once_with_the_source_schema(
         self,
         runtime: Runtime,
     ) -> None:
@@ -229,7 +229,7 @@ class TestFailingRows:
         }
         assert result.values == {"rows": 3}
 
-    def test_failing_rows_keep_polars_sourced_types(self, runtime: Runtime) -> None:
+    def test_keep_view_types_from_the_source(self, runtime: Runtime) -> None:
         # Arrow exported by Polars uses view types that pyarrow cannot take from.
         frame = pl.DataFrame({"tags": [["a"], None], "s": ["a", None]})
         table = InMemory(frame).snapshot().table
@@ -241,12 +241,12 @@ class TestFailingRows:
         assert failing.rows.schema == table.schema
         assert failing.rows.to_pylist() == [{"tags": None, "s": None}]
 
-    def test_failing_rows_match_the_count_where_simplification_would_differ(
+    def test_match_the_count_where_simplification_would_differ(
         self,
         runtime: Runtime,
     ) -> None:
-        # Regression for acceptance finding B6: Polars simplifies x & ~x to false
-        # when it filters on the expression, but it is null where x is null.
+        # Polars simplifies x & ~x to false when it filters on the expression,
+        # but it is null where x is null.
         active = ir.col("Active")
         condition = (active & ~active).is_null()
         plan = Plan(
@@ -261,7 +261,7 @@ class TestFailingRows:
         assert result.failing_rows is not None
         assert result.failing_rows.rows.column("Ward").to_pylist() == [25]
 
-    def test_failing_rows_limit_zero_captures_nothing(self, runtime: Runtime) -> None:
+    def test_a_limit_of_zero_captures_nothing(self, runtime: Runtime) -> None:
         plan = Plan(
             metrics={},
             failing_rows={"licence": ir.col("Licence No.").is_null()},
@@ -412,8 +412,8 @@ class TestScopes:
         self,
         runtime: Runtime,
     ) -> None:
-        # Regression for acceptance finding B6: Polars simplifies x & ~x to false
-        # when it filters on the expression, but it is null where x is null. A
+        # Polars simplifies x & ~x to false when it filters on the expression,
+        # but it is null where x is null. A
         # row count alone would not show it: Polars turns filter-then-count into
         # a sum of the condition, so a column is counted too.
         active = ir.col("Active")
@@ -431,7 +431,7 @@ class TestScopes:
         assert result.failing_rows is not None
         assert result.failing_rows.rows.column("Ward").to_pylist() == [25]
 
-    def test_scopes_and_evidence_read_the_same_decimal_literal(
+    def test_a_scope_and_its_failing_rows_read_the_same_decimal_literal(
         self, runtime: Runtime
     ) -> None:
         table = pa.table(

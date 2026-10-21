@@ -11,7 +11,7 @@ from quollara.formats import Csv, Parquet
 
 
 class TestParquet:
-    def test_parquet_preserves_types_values_and_metadata(self, tmp_path: Path) -> None:
+    def test_preserves_types_values_and_metadata(self, tmp_path: Path) -> None:
         table = pa.table(
             {"id": [1, None], "date": [date(2026, 10, 20), None]}
         ).replace_schema_metadata({b"source": b"example"})

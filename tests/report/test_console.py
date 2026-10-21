@@ -76,7 +76,7 @@ def no_forced_color(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class TestShow:
     @pytest.mark.usefixtures("no_forced_color")
-    def test_show_writes_the_text_report_to_a_file(self) -> None:
+    def test_writes_the_text_report_to_a_file(self) -> None:
         result = run_result(SKU_FAILED, errored())
         file = io.StringIO()
 
@@ -86,7 +86,7 @@ class TestShow:
         assert file.getvalue() == qa.report.to_text(result)
         assert all(line == line.rstrip() for line in file.getvalue().splitlines())
 
-    def test_show_honours_force_color(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_honours_force_color(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("FORCE_COLOR", "1")
         file = io.StringIO()
 
@@ -95,7 +95,7 @@ class TestShow:
         assert "\x1b[" in file.getvalue()
 
     @pytest.mark.usefixtures("no_forced_color")
-    def test_show_uses_100_columns_without_a_terminal(self) -> None:
+    def test_uses_100_columns_without_a_terminal(self) -> None:
         location = "s3://lake/q/run_date=2026-10-19/run_id=" + RUN_ID
         result = run_result(check(exported_rows=0), SKU_FAILED, exported_to=location)
         line = f"  {'Failing rows saved to'}  {location}"
@@ -151,7 +151,7 @@ class TestShow:
 
         assert "\x1b]8;" not in file.getvalue()
 
-    def test_show_in_a_notebook_displays_the_html_report(
+    def test_displays_the_html_report_in_a_notebook(
         self, notebook: list[str], capsys: pytest.CaptureFixture[str]
     ) -> None:
         quollara.report.show(RESULT)
@@ -160,7 +160,7 @@ class TestShow:
         assert '<div class="quollara-report">' in notebook[0]
         assert capsys.readouterr().out == ""
 
-    def test_show_to_a_file_writes_text_even_in_a_notebook(
+    def test_writes_text_to_a_file_even_in_a_notebook(
         self, notebook: list[str]
     ) -> None:
         file = io.StringIO()
@@ -577,9 +577,7 @@ class TestToText:
         assert "…" not in text
         assert pattern in "".join(line.strip() for line in lines_of(text))
 
-    def test_to_text_never_has_color_codes(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_never_has_color_codes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("FORCE_COLOR", "1")
 
         assert "\x1b" not in qa.report.to_text(run_result(SKU_FAILED, errored()))

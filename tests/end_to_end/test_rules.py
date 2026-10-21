@@ -171,7 +171,7 @@ class TestBuiltInRules:
 
         assert result.check(rule).message == "2 of 4 rows have a duplicate"
 
-    def test_matches_the_real_toronto_shapes(self) -> None:
+    def test_matches_real_world_identifier_shapes(self) -> None:
         phone = qa.rules.Matches("Business Phone", PHONE)
         postal = qa.rules.Matches("Licence Address Line 3", POSTAL_CODE)
 

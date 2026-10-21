@@ -27,7 +27,7 @@ class TestTake:
         ],
         ids=lambda a: str(a.type),
     )
-    def test_take_keeps_the_exact_type(self, array: pa.Array) -> None:  # type: ignore[type-arg]
+    def test_keeps_the_exact_type(self, array: pa.Array) -> None:  # type: ignore[type-arg]
         table = pa.table({"c": array})
 
         taken = arrow.take(table, INDICES)
@@ -35,7 +35,7 @@ class TestTake:
         assert taken.schema == table.schema
         assert taken.column("c").to_pylist() == [array[2].as_py(), array[0].as_py()]
 
-    def test_take_works_on_polars_output_across_batches(self) -> None:
+    def test_works_on_polars_output_across_batches(self) -> None:
         frame = pl.DataFrame({"tags": [["a"], None, ["b"]], "s": ["a", None, "c"]})
         table = pa.Table.from_batches(pa.table(frame).to_batches(max_chunksize=1))
 
@@ -47,7 +47,7 @@ class TestTake:
             {"tags": ["a"], "s": "a"},
         ]
 
-    def test_take_with_no_indices_keeps_the_schema(self) -> None:
+    def test_keeps_the_schema_with_no_indices(self) -> None:
         table = pa.table({"s": pa.array(["a"], pa.string_view())})
 
         taken = arrow.take(table, pa.array([], pa.uint32()))

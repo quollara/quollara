@@ -12,7 +12,7 @@ from quollara.formats import Csv
 
 
 class TestCsv:
-    def test_csv_defaults_preserve_text_and_report_interpretation(
+    def test_defaults_preserve_text_and_report_interpretation(
         self, tmp_path: Path
     ) -> None:
         path = tmp_path / "payload"

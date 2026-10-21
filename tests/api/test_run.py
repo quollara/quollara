@@ -637,7 +637,7 @@ class TestRun:
         assert len(runtime.plans[0].metrics) == 4
         assert result.runtime == "recording"
 
-    def test_run_records_where_and_when_it_ran(self, mock_clock: MagicMock) -> None:
+    def test_records_where_and_when_it_ran(self, mock_clock: MagicMock) -> None:
         result = run_checks(NotNull("Ward", mostly=0.5))
 
         assert uuid.UUID(result.run_id)

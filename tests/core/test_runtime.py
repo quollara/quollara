@@ -61,13 +61,13 @@ class RowListExecution:
 
 
 class TestPlan:
-    def test_plan_rejects_a_key_that_is_both_a_metric_and_a_condition(self) -> None:
+    def test_rejects_a_key_that_is_both_a_metric_and_a_condition(self) -> None:
         with pytest.raises(ValueError, match="'k'"):
             Plan(
                 metrics={"k": ir.row_count()}, failing_rows={"k": ir.col("a").is_null()}
             )
 
-    def test_plan_rejects_a_negative_failing_rows_limit(self) -> None:
+    def test_rejects_a_negative_failing_rows_limit(self) -> None:
         with pytest.raises(ValueError, match="must not be negative"):
             Plan(metrics={}, failing_rows_limit=-1)
 
@@ -77,13 +77,13 @@ class TestPlan:
 
 
 class TestComputeResult:
-    def test_compute_result_rejects_key_in_both_values_and_errors(self) -> None:
+    def test_rejects_key_in_both_values_and_errors(self) -> None:
         with pytest.raises(ValueError, match="'m1'"):
             ComputeResult(
                 row_count=0, values={"m1": 0}, errors={"m1": "missing column"}
             )
 
-    def test_compute_result_rejects_a_condition_both_captured_and_failed(self) -> None:
+    def test_rejects_a_condition_both_captured_and_failed(self) -> None:
         failing = FailingRows(rows=pa.table({"a": [1]}), indices={"c": pa.array([0])})
 
         with pytest.raises(ValueError, match="'c'"):

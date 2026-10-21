@@ -54,7 +54,7 @@ class TestReports:
         assert "<dt>Source</dt><dd>in-memory dict</dd>" in html
         assert "<dt>Failing rows saved to</dt><dd>memory</dd>" in html
 
-    def test_reports_show_the_authors_description_and_json_keeps_the_rule(self) -> None:
+    def test_show_the_authors_description_and_json_keeps_the_rule(self) -> None:
         pattern = r"^[A-Z]{3}-[0-9]{4}$"
         suite = qa.Suite(
             "orders",

@@ -115,7 +115,7 @@ class PerRowAverage(Rule):
 class TestEvaluate:
     @pytest.mark.parametrize("where", [None, PAID], ids=["all rows", "where"])
     @pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.check_id)
-    def test_evaluate_agrees_with_a_run_on_the_same_rows(
+    def test_agrees_with_a_run_on_the_same_rows(
         self, rule: Rule, where: ir.Expr | None
     ) -> None:
         rule = dataclasses.replace(rule, where=where)
@@ -478,7 +478,7 @@ class TestEvaluate:
             "explicit-whitespace",
         ],
     )
-    def test_evaluate_and_runs_agree_on_explicit_meanings(
+    def test_agrees_with_runs_on_explicit_meanings(
         self, rule: Rule, table: pa.Table, verdicts: tuple[str, ...]
     ) -> None:
         failures = qa.export.Memory()
@@ -532,7 +532,7 @@ class TestEvaluate:
             "scope",
         ],
     )
-    def test_evaluate_raises_the_same_numeric_error_as_a_run(
+    def test_raises_the_same_numeric_error_as_a_run(
         self, rule: Rule, table: pa.Table
     ) -> None:
         result = qa.run(

@@ -36,8 +36,8 @@ class TestGeneratedPlans:
         conditions=st.lists(predicates, min_size=1, max_size=3),
         limit=st.none() | st.integers(0, 2),
     )
-    # Acceptance finding B6, found by a thorough run: Polars simplified x & ~x to
-    # false in filters, so the rows captured did not match the count.
+    # Polars simplifies x & ~x to false in filters, which once made the rows
+    # captured differ from the count.
     @example(
         table=pa.table({"bool": pa.array([None, True, False], pa.bool_())}),
         conditions=[(ir.col("bool") & ~ir.col("bool")).is_null()],

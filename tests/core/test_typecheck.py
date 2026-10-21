@@ -88,7 +88,7 @@ class TestFamilyOf:
         ],
         ids=str,
     )
-    def test_family_of_arrow_types(
+    def test_maps_each_arrow_type_to_its_family(
         self, arrow_type: pa.DataType, family: TypeFamily
     ) -> None:
         assert typecheck.family_of(arrow_type) is family
@@ -110,7 +110,9 @@ class TestLiteralFamily:
         ],
         ids=repr,
     )
-    def test_literal_families(self, value: object, family: TypeFamily) -> None:
+    def test_maps_each_literal_to_its_family(
+        self, value: object, family: TypeFamily
+    ) -> None:
         assert typecheck.literal_family(value) is family  # type: ignore[arg-type]
 
 
@@ -432,9 +434,7 @@ class TestCheckPredicate:
         ],
         ids=str,
     )
-    def test_check_predicate_rejects_non_boolean_conditions(
-        self, node: ir.Expr, message: str
-    ) -> None:
+    def test_rejects_non_boolean_conditions(self, node: ir.Expr, message: str) -> None:
         with pytest.raises(IRTypeError) as excinfo:
             typecheck.check_predicate(node, SCHEMA)
 
@@ -453,9 +453,7 @@ class TestCheckScope:
         ],
         ids=["not-boolean", "missing-column"],
     )
-    def test_check_scope_names_where_in_every_message(
-        self, scope: ir.Expr, message: str
-    ) -> None:
+    def test_names_where_in_every_message(self, scope: ir.Expr, message: str) -> None:
         schema = pa.schema([("quantity", pa.int64())])
 
         with pytest.raises(IRTypeError) as excinfo:
@@ -465,7 +463,7 @@ class TestCheckScope:
 
 
 class TestCheckPlan:
-    def test_check_plan_resolves_metrics_conditions_and_scopes_and_keeps_errors(
+    def test_resolves_metrics_conditions_and_scopes_and_keeps_errors(
         self,
     ) -> None:
         fields: list[tuple[str, pa.DataType]] = [
@@ -511,7 +509,7 @@ class TestCheckPlan:
             "than 0.1"
         }
 
-    def test_check_plan_keeps_a_well_typed_plan_whole(self) -> None:
+    def test_keeps_a_well_typed_plan_whole(self) -> None:
         plan = Plan(
             metrics={"rows": ir.row_count(), "big": ir.count_where(QUANTITY.gt(9))},
             failing_rows={"cond": QUANTITY.gt(9)},
@@ -524,7 +522,7 @@ class TestCheckPlan:
         assert checked.plan == plan
         assert checked.errors == {}
 
-    def test_check_plan_leaves_out_ill_typed_metrics_and_conditions(self) -> None:
+    def test_leaves_out_ill_typed_metrics_and_conditions(self) -> None:
         plan = Plan(
             metrics={"ok": ir.row_count(), "bad": ir.count_where(STATUS.gt(1))},
             failing_rows={"bad_cond": QUANTITY, "gone": ir.col("nope").is_null()},
@@ -564,7 +562,7 @@ class TestCheckPlan:
         }
         assert checked.plan == Plan(metrics={"unscoped": ir.row_count()})
 
-    def test_check_plan_isolates_what_is_not_ir_in_a_hand_built_plan(self) -> None:
+    def test_isolates_what_is_not_ir_in_a_hand_built_plan(self) -> None:
         plan = Plan(
             metrics={"odd": "not IR", "rows": ir.row_count()},  # type: ignore[dict-item]
             scopes={"rows": "not IR either"},  # type: ignore[dict-item]

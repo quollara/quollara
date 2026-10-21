@@ -9,7 +9,7 @@ from quollara.formats import Csv, Parquet
 
 
 class TestReadResult:
-    def test_read_result_preserves_the_table_and_copies_metadata(self) -> None:
+    def test_preserves_the_table_and_copies_metadata(self) -> None:
         table = pa.table({"value": [1, 2]})
         details = {"reader": "custom"}
         result = ReadResult(table, details)
@@ -32,7 +32,7 @@ class TestReadResult:
 
 
 class TestFormat:
-    def test_format_protocol_accepts_independent_custom_readers(self) -> None:
+    def test_accepts_independent_custom_readers(self) -> None:
         class CustomFormat:
             def read(self, path: Path) -> ReadResult:
                 table = pa.table({"payload": [path.read_text()]})

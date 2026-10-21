@@ -262,7 +262,7 @@ class TestRule:
         assert rule == NoNulls("a")
         assert hash(rule) == hash(NoNulls("a"))
 
-    def test_rule_without_all_abstract_methods_cannot_be_instantiated(self) -> None:
+    def test_without_all_abstract_methods_cannot_be_instantiated(self) -> None:
         @dataclass(frozen=True)
         class Incomplete(Rule):
             def metrics(self) -> Mapping[str, ir.Agg]:
@@ -283,7 +283,7 @@ class TestRule:
         )
         assert not rule.evaluate({"nulls": 3}).passed
 
-    def test_rule_without_rule_type_cannot_be_instantiated(self) -> None:
+    def test_without_rule_type_cannot_be_instantiated(self) -> None:
         @dataclass(frozen=True)
         class Untyped(Rule):
             def metrics(self) -> Mapping[str, ir.Agg]:

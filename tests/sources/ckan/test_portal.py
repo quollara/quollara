@@ -114,7 +114,7 @@ class TestCkan:
         "error",
         ["Permission denied", {"message": "Permission denied", "__type": "Denied"}],
     )
-    def test_ckan_error_details_are_preserved(
+    def test_keeps_ckan_error_details(
         self, web_server: LocalWebServer, status: int, error: object
     ) -> None:
         endpoint = web_server.serve(
@@ -623,7 +623,7 @@ class TestCkanResource:
 
         assert snapshot.table.to_pylist() == [{"code": "007"}, {"code": "008"}]
 
-    def test_legacy_keywords_cannot_be_ignored_beside_a_format_object(
+    def test_csv_options_cannot_be_ignored_beside_a_format_object(
         self,
         table_portal: Ckan,
     ) -> None:

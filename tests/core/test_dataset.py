@@ -22,7 +22,7 @@ class TestTakeSnapshot:
         ],
         ids=["unexpected", "source_error"],
     )
-    def test_take_snapshot_names_the_dataset_in_any_failure(
+    def test_names_the_dataset_in_any_failure(
         self, error: Exception, message: str
     ) -> None:
         class Failing:

@@ -36,7 +36,7 @@ class TestPublicApi:
         }
         assert not hasattr(qa.rules, "RowCount")
 
-    def test_milestone_a_walking_skeleton(self) -> None:
+    def test_a_suite_runs_with_the_defaults_and_raises_for_failures(self) -> None:
         data = {
             "Licence No.": ["B02-4741962", None, "B02-4807677"],
             "Ward": [5, 25, None],

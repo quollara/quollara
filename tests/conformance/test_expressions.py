@@ -660,9 +660,7 @@ class TestAdd:
 
 
 class TestCountTrue:
-    def test_count_true_counts_fifty_categories_and_ignores_nulls(
-        self, runtime: Runtime
-    ) -> None:
+    def test_counts_fifty_categories_and_ignores_nulls(self, runtime: Runtime) -> None:
         table = pa.table({f"c{i}": [True, i % 2 == 0, None, False] for i in range(50)})
         expr = ir.count_true(*(ir.col(c) for c in table.column_names))
         assert_expression(runtime, table, expr, [50, 25, 0, 0])
@@ -706,9 +704,7 @@ class TestConstantExpressions:
         assert result.failing_rows.indices["all"].to_pylist() == list(range(rows))
 
     @pytest.mark.parametrize("applies_to", [0, 1, 2])
-    def test_constant_expressions_use_the_scoped_row_count(
-        self, runtime: Runtime, applies_to: int
-    ) -> None:
+    def test_use_the_scoped_row_count(self, runtime: Runtime, applies_to: int) -> None:
         table = pa.table({"id": [0, 1, 2]})
         scope = ir.col("id").lt(applies_to)
         metrics = {
