@@ -34,12 +34,12 @@ from __future__ import annotations
 
 import dataclasses
 import typing
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from quollara.core import _patterns
 
@@ -407,32 +407,16 @@ class Between(Expr):
     high: Lit
 
     def __post_init__(self) -> None:
-        """Rejects reversed bounds.
+        """Rejects reversed bounds of one type.
 
-        Bounds that Python cannot compare, or that use different number
-        families, are left to the type rules. Their ordering depends on how
-        they are read as values of the operand's type.
+        Bounds of different types, such as ``1`` and ``2.5``, are ordered by
+        the type rules, once both are read as values of the operand's type.
 
         Raises:
             ValueError: If ``low`` is greater than ``high``.
         """
-        families = [
-            next(
-                (kind for kind in (bool, int, float, Decimal) if isinstance(v, kind)),
-                None,
-            )
-            for v in (self.low.value, self.high.value)
-        ]
-        if (
-            all(family in (int, float, Decimal) for family in families)
-            and families[0] is not families[1]
-        ):
-            return
-        try:
-            reversed_bounds = self.low.value > self.high.value  # type: ignore[operator]
-        except TypeError:
-            return
-        if reversed_bounds:
+        same_type = type(self.low.value) is type(self.high.value)
+        if same_type and bounds_reversed(self.low, self.high):
             low, high = _argument(self.low), _argument(self.high)
             raise ValueError(
                 f"between bounds are reversed: {low} is greater than {high}"
@@ -956,6 +940,50 @@ def walk(node: Node) -> Iterator[Node]:
         for child in children:
             if isinstance(child, Node):
                 yield from walk(child)
+
+
+def rebuild[N: Node](node: N, transform: Callable[[Node], Node]) -> N:
+    """Returns ``node`` with each of its children replaced by ``transform(child)``.
+
+    Children are found as :func:`walk` finds them, including tuples of
+    nodes. The node is rebuilt, so its own validation runs again.
+
+    Args:
+        node: The node to rebuild.
+        transform: Maps each child to its replacement, of the same kind.
+
+    Returns:
+        A node of the same type with the transformed children.
+    """
+    changes: dict[str, object] = {}
+    for field in dataclasses.fields(node):
+        value = getattr(node, field.name)
+        if isinstance(value, Node):
+            changes[field.name] = transform(value)
+        elif isinstance(value, tuple):
+            changes[field.name] = tuple(
+                transform(item) if isinstance(item, Node) else item for item in value
+            )
+    return dataclasses.replace(node, **changes) if changes else node
+
+
+def bounds_reversed(low: Lit, high: Lit) -> bool:
+    """Reports whether a lower bound is greater than an upper bound.
+
+    Args:
+        low: The lower bound.
+        high: The upper bound.
+
+    Returns:
+        True if ``low`` is greater than ``high``. Values that do not order
+        with each other, such as a date and a number, are not reversed: the
+        type rules refuse them.
+    """
+    first: Any = low.value  # literal values order only with their own kind
+    try:
+        return bool(first > high.value)
+    except TypeError:
+        return False
 
 
 def referenced_columns(*nodes: Node) -> tuple[str, ...]:

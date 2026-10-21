@@ -22,13 +22,12 @@ print as.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from functools import singledispatch
 from math import ceil, floor, isfinite
-from typing import cast
 
 import pyarrow as pa
 
@@ -89,7 +88,10 @@ _FAMILIES: list[tuple[Callable[[pa.DataType], bool], TypeFamily]] = [
     (pa.types.is_nested, TypeFamily.NESTED),
 ]
 
+
 _NUMERIC = frozenset({TypeFamily.INTEGER, TypeFamily.FLOATING, TypeFamily.DECIMAL})
+
+
 # Families whose values compare only with values of the same family.
 _SELF_COMPARABLE = frozenset(
     {
@@ -101,6 +103,8 @@ _SELF_COMPARABLE = frozenset(
         TypeFamily.DURATION,
     }
 )
+
+
 _ORDERABLE = _NUMERIC | _SELF_COMPARABLE
 
 
@@ -168,55 +172,6 @@ def check(node: ir.Node, schema: pa.Schema) -> TypeFamily:
     return _infer(node, schema)
 
 
-def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
-    """Reads comparison literals in the other operand's number family.
-
-    The original tree is never changed. Comparisons nested in expressions,
-    aggregations, and tuples of operands are resolved in the same way.
-
-    Args:
-        node: A well-typed expression or aggregation to resolve.
-        schema: The Arrow schema of the dataset it will run against.
-
-    Returns:
-        The tree with cross-family numeric literals replaced by their exact
-        read values. Literals of the same family remain unchanged.
-
-    Raises:
-        IRTypeError: If a comparison's numeric literal cannot be read exactly
-            in the other operand's family.
-    """
-    changes: dict[str, object] = {}
-    for field in fields(node):
-        value = getattr(node, field.name)
-        if isinstance(value, ir.Node):
-            changes[field.name] = resolve(value, schema)
-        elif isinstance(value, tuple):
-            changes[field.name] = tuple(
-                resolve(item, schema) if isinstance(item, ir.Node) else item
-                for item in value
-            )
-    resolved = replace(node, **changes) if changes else node
-    if isinstance(resolved, ir.Compare):
-        left, right = _expect_comparable(
-            resolved.left, resolved.right, str(resolved.op), schema
-        )
-        return cast(N, replace(resolved, left=left, right=right))
-    if isinstance(resolved, ir.Between):
-        low, high = _between_bounds(resolved, schema)
-        return cast(N, replace(resolved, low=low, high=high))
-    if isinstance(resolved, ir.IsIn):
-        values = tuple(
-            cast(
-                ir.Lit,
-                _expect_comparable(resolved.operand, value, "is_in", schema)[1],
-            )
-            for value in resolved.values
-        )
-        return cast(N, replace(resolved, values=values))
-    return resolved
-
-
 def check_predicate(node: ir.Expr, schema: pa.Schema) -> None:
     """Checks that a row-level condition is well-typed and boolean.
 
@@ -254,108 +209,6 @@ def check_scope(node: ir.Expr, schema: pa.Schema) -> None:
     except IRTypeError as exc:
         raise IRTypeError(f"where=: {exc}") from exc
     _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "where=", schema)
-
-
-@singledispatch
-def _infer(node: ir.Node, schema: pa.Schema) -> TypeFamily:
-    raise IRTypeError(f"IR node {type(node).__name__!r} has no type rule")
-
-
-def has_rule(node_type: type[ir.Node]) -> bool:
-    """Reports whether a type rule is registered for ``node_type``."""
-    return _infer.dispatch(node_type) is not _infer.dispatch(ir.Node)
-
-
-@_infer.register
-def _(node: ir.Col, schema: pa.Schema) -> TypeFamily:
-    matches = schema.names.count(node.name)
-    if matches > 1:
-        raise IRTypeError(
-            f"column {node.name!r} is ambiguous: the dataset has {matches} "
-            "columns with that name"
-        )
-    return family_of(schema.field(node.name).type)
-
-
-@_infer.register
-def _(node: ir.Lit, schema: pa.Schema) -> TypeFamily:
-    return literal_family(node.value)
-
-
-@_infer.register
-def _(node: ir.IsNull, schema: pa.Schema) -> TypeFamily:
-    _infer(node.operand, schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.Not, schema: pa.Schema) -> TypeFamily:
-    _expect_boolean(node.operand, "~", schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.And, schema: pa.Schema) -> TypeFamily:
-    _expect_boolean(node.left, "&", schema)
-    _expect_boolean(node.right, "&", schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.Or, schema: pa.Schema) -> TypeFamily:
-    _expect_boolean(node.left, "|", schema)
-    _expect_boolean(node.right, "|", schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.Compare, schema: pa.Schema) -> TypeFamily:
-    _expect_comparable(node.left, node.right, str(node.op), schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.IsIn, schema: pa.Schema) -> TypeFamily:
-    _infer(node.operand, schema)
-    for value in node.values:
-        _expect_comparable(node.operand, value, "is_in", schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.Between, schema: pa.Schema) -> TypeFamily:
-    _between_bounds(node, schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.RegexMatch, schema: pa.Schema) -> TypeFamily:
-    _expect(node.operand, {TypeFamily.STRING}, "a string", "matches", schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.StrLen, schema: pa.Schema) -> TypeFamily:
-    _expect(node.operand, {TypeFamily.STRING}, "a string", "str_len", schema)
-    return TypeFamily.INTEGER
-
-
-@_infer.register
-def _(node: ir.IsValidDate, schema: pa.Schema) -> TypeFamily:
-    _expect(node.operand, {TypeFamily.STRING}, "a string", "is_valid_date", schema)
-    return TypeFamily.BOOLEAN
-
-
-@_infer.register
-def _(node: ir.CountTrue, schema: pa.Schema) -> TypeFamily:
-    for predicate in node.predicates:
-        _expect_boolean(predicate, "count_true", schema)
-    return TypeFamily.INTEGER
-
-
-@_infer.register
-def _(node: ir.Add, schema: pa.Schema) -> TypeFamily:
-    return family_of(addition_type(node, schema))
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,7 +267,7 @@ def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
     for scope in dict.fromkeys(plan.scopes.values()):
         problem = _type_error(scope, schema, check_scope)
         if problem is not None:
-            broken[scope] = _about_where(problem)
+            broken[scope] = about_where(problem)
         else:
             resolved_scopes[scope] = resolve(scope, schema)
     scopes: dict[str, ir.Expr] = {}
@@ -434,38 +287,51 @@ def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
     return CheckedPlan(checked, errors)
 
 
-def _well_typed[N: ir.Node](
-    nodes: Mapping[str, N],
-    schema: pa.Schema,
-    type_check: Callable[[N, pa.Schema], object],
-    errors: dict[str, str],
-) -> dict[str, N]:
-    valid: dict[str, N] = {}
-    for key, node in nodes.items():
-        problem = _type_error(node, schema, type_check)
-        if problem is None:
-            valid[key] = resolve(node, schema)
-        else:
-            errors[key] = problem
-    return valid
+def about_where(message: str) -> str:
+    """Returns a message about a ``where=`` condition, naming it once.
 
+    Args:
+        message: A problem with the condition that limits a check to some rows.
 
-def _type_error[N: ir.Node](
-    node: N, schema: pa.Schema, type_check: Callable[[N, pa.Schema], object]
-) -> str | None:
-    try:
-        type_check(node, schema)
-    except IRTypeError as exc:
-        return str(exc)
-    except Exception as exc:
-        # A plan built by hand can hold anything that is not IR.
-        return f"could not type-check: {type(exc).__name__}: {exc}"
-    return None
-
-
-def _about_where(message: str) -> str:
-    # Messages from the type rules already name where=; others don't.
+    Returns:
+        The message, starting with ``where=``.
+    """
     return message if message.startswith("where=") else f"where=: {message}"
+
+
+def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
+    """Reads comparison literals in the other operand's number family.
+
+    The original tree is never changed. Comparisons nested in expressions,
+    aggregations, and tuples of operands are resolved in the same way.
+
+    Args:
+        node: A well-typed expression or aggregation to resolve.
+        schema: The Arrow schema of the dataset it will run against.
+
+    Returns:
+        The tree with cross-family numeric literals replaced by their exact
+        read values. Literals of the same family remain unchanged.
+
+    Raises:
+        IRTypeError: If a comparison's numeric literal cannot be read exactly
+            in the other operand's family.
+    """
+    resolved = ir.rebuild(node, lambda child: resolve(child, schema))
+    if isinstance(resolved, ir.Compare):
+        operator = str(resolved.op)
+        left, right = _comparable(resolved.left, resolved.right, operator, schema)
+        return replace(resolved, left=left, right=right)
+    if isinstance(resolved, ir.Between):
+        low, high = _between_bounds(resolved, schema)
+        return replace(resolved, low=low, high=high)
+    if isinstance(resolved, ir.IsIn):
+        operand = resolved.operand
+        values = tuple(
+            _comparable(operand, value, "is_in", schema)[1] for value in resolved.values
+        )
+        return replace(resolved, values=values)
+    return resolved
 
 
 def addition_type(node: ir.Add, schema: pa.Schema) -> pa.DataType:
@@ -519,29 +385,106 @@ def addition_type(node: ir.Add, schema: pa.Schema) -> pa.DataType:
     )
 
 
-def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
-    family = _expect(node, _NUMERIC, "a number", "add", schema)
-    if family is TypeFamily.NULL:
-        return pa.null()
-    if isinstance(node, ir.Col):
-        return arrow.value_type(schema.field(node.name).type)
-    if isinstance(node, ir.Lit):
-        if isinstance(node.value, int):
-            if not -(2**63) <= node.value < 2**63:
-                raise IRTypeError("add integer literals must fit signed Int64")
-            return pa.int64()
-        if isinstance(node.value, float):
-            return pa.float64()
-        if isinstance(node.value, Decimal):
-            decimal = arrow.decimal_type(node.value)
-            if decimal is None:
-                raise IRTypeError("add decimal literals must fit decimal128")
-            return decimal
-    if isinstance(node, ir.Add):
-        return addition_type(node, schema)
-    if isinstance(node, (ir.StrLen, ir.CountTrue)):
-        return pa.int64()
-    raise IRTypeError(f"add cannot determine the exact numeric type of {node}")
+def has_rule(node_type: type[ir.Node]) -> bool:
+    """Reports whether a type rule is registered for ``node_type``."""
+    return _infer.dispatch(node_type) is not _infer.dispatch(ir.Node)
+
+
+@singledispatch
+def _infer(node: ir.Node, schema: pa.Schema) -> TypeFamily:
+    raise IRTypeError(f"IR node {type(node).__name__!r} has no type rule")
+
+
+@_infer.register
+def _(node: ir.Col, schema: pa.Schema) -> TypeFamily:
+    matches = schema.names.count(node.name)
+    if matches > 1:
+        raise IRTypeError(
+            f"column {node.name!r} is ambiguous: the dataset has {matches} "
+            "columns with that name"
+        )
+    return family_of(schema.field(node.name).type)
+
+
+@_infer.register
+def _(node: ir.Lit, schema: pa.Schema) -> TypeFamily:
+    return literal_family(node.value)
+
+
+@_infer.register
+def _(node: ir.IsNull, schema: pa.Schema) -> TypeFamily:
+    _infer(node.operand, schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.Not, schema: pa.Schema) -> TypeFamily:
+    _expect_boolean(node.operand, "~", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.And, schema: pa.Schema) -> TypeFamily:
+    _expect_boolean(node.left, "&", schema)
+    _expect_boolean(node.right, "&", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.Or, schema: pa.Schema) -> TypeFamily:
+    _expect_boolean(node.left, "|", schema)
+    _expect_boolean(node.right, "|", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.Compare, schema: pa.Schema) -> TypeFamily:
+    _comparable(node.left, node.right, str(node.op), schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.IsIn, schema: pa.Schema) -> TypeFamily:
+    _infer(node.operand, schema)
+    for value in node.values:
+        _comparable(node.operand, value, "is_in", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.Between, schema: pa.Schema) -> TypeFamily:
+    _between_bounds(node, schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.RegexMatch, schema: pa.Schema) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "matches", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.StrLen, schema: pa.Schema) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "str_len", schema)
+    return TypeFamily.INTEGER
+
+
+@_infer.register
+def _(node: ir.IsValidDate, schema: pa.Schema) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "is_valid_date", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.CountTrue, schema: pa.Schema) -> TypeFamily:
+    for predicate in node.predicates:
+        _expect_boolean(predicate, "count_true", schema)
+    return TypeFamily.INTEGER
+
+
+@_infer.register
+def _(node: ir.Add, schema: pa.Schema) -> TypeFamily:
+    return family_of(addition_type(node, schema))
 
 
 @_infer.register
@@ -590,6 +533,60 @@ def _(node: ir.Mean, schema: pa.Schema) -> TypeFamily:
     return TypeFamily.FLOATING
 
 
+def _well_typed[N: ir.Node](
+    nodes: Mapping[str, N],
+    schema: pa.Schema,
+    type_check: Callable[[N, pa.Schema], object],
+    errors: dict[str, str],
+) -> dict[str, N]:
+    valid: dict[str, N] = {}
+    for key, node in nodes.items():
+        problem = _type_error(node, schema, type_check)
+        if problem is None:
+            valid[key] = resolve(node, schema)
+        else:
+            errors[key] = problem
+    return valid
+
+
+def _type_error[N: ir.Node](
+    node: N, schema: pa.Schema, type_check: Callable[[N, pa.Schema], object]
+) -> str | None:
+    try:
+        type_check(node, schema)
+    except IRTypeError as exc:
+        return str(exc)
+    except Exception as exc:
+        # A plan built by hand can hold anything that is not IR.
+        return f"could not type-check: {type(exc).__name__}: {exc}"
+    return None
+
+
+def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
+    family = _expect(node, _NUMERIC, "a number", "add", schema)
+    if family is TypeFamily.NULL:
+        return pa.null()
+    if isinstance(node, ir.Col):
+        return arrow.value_type(schema.field(node.name).type)
+    if isinstance(node, ir.Lit):
+        if isinstance(node.value, int):
+            if not -(2**63) <= node.value < 2**63:
+                raise IRTypeError("add integer literals must fit signed Int64")
+            return pa.int64()
+        if isinstance(node.value, float):
+            return pa.float64()
+        if isinstance(node.value, Decimal):
+            decimal = arrow.decimal_type(node.value)
+            if decimal is None:
+                raise IRTypeError("add decimal literals must fit decimal128")
+            return decimal
+    if isinstance(node, ir.Add):
+        return addition_type(node, schema)
+    if isinstance(node, (ir.StrLen, ir.CountTrue)):
+        return pa.int64()
+    raise IRTypeError(f"add cannot determine the exact numeric type of {node}")
+
+
 def _expect_boolean(operand: ir.Expr, operator: str, schema: pa.Schema) -> None:
     _expect(operand, {TypeFamily.BOOLEAN}, "a boolean", operator, schema)
 
@@ -609,9 +606,14 @@ def _expect(
     raise IRTypeError(f"{operator} expects {expected}, but {operand} is {actual}")
 
 
-def _expect_comparable(
-    left: ir.Expr, right: ir.Expr, operator: str, schema: pa.Schema
-) -> tuple[ir.Expr, ir.Expr]:
+def _comparable[L: ir.Expr, R: ir.Expr](
+    left: L, right: R, operator: str, schema: pa.Schema
+) -> tuple[L | ir.Lit, R | ir.Lit]:
+    """Checks that two operands compare, and returns them as they are computed.
+
+    A number literal compared with an operand of another number type is read
+    as a value of that type; every other operand is returned as it is.
+    """
     a, b = _infer(left, schema), _infer(right, schema)
     if TypeFamily.NULL in (a, b):
         return left, right
@@ -619,44 +621,55 @@ def _expect_comparable(
         f"{_shown(left)} ({_type_of(left, a, schema)}) with "
         f"{_shown(right)} ({_type_of(right, b, schema)})"
     )
+    cannot = f"{operator} cannot compare {described}"
     if a in _NUMERIC and b in _NUMERIC:
         if a is b:
             return left, right
-        if isinstance(left, ir.Lit) == isinstance(right, ir.Lit):
-            if isinstance(left, ir.Lit):
-                reason = "values of different number types; write both as one type"
-            elif isinstance(left, ir.Col) and isinstance(right, ir.Col):
-                reason = (
-                    "columns of different number types; declare one type for "
-                    "both, such as with schema="
-                )
-            else:
-                reason = (
-                    "values of different number types; declare one number type "
-                    "for their columns, such as with schema="
-                )
-            raise IRTypeError(f"{operator} cannot compare {described}: {reason}")
-        try:
-            if isinstance(left, ir.Lit):
-                return ir.Lit(_read_number(left.value, b)), right
-            assert isinstance(right, ir.Lit)
-            return left, ir.Lit(_read_number(right.value, a))
-        except ValueError as exc:
-            raise IRTypeError(f"{operator} cannot compare {described}: {exc}") from exc
+        if isinstance(right, ir.Lit) and not isinstance(left, ir.Lit):
+            return left, _read_literal(right, a, cannot)
+        if isinstance(left, ir.Lit) and not isinstance(right, ir.Lit):
+            return _read_literal(left, b, cannot), right
+        if isinstance(left, ir.Lit):
+            reason = "values of different number types; write both as one type"
+        elif isinstance(left, ir.Col) and isinstance(right, ir.Col):
+            reason = (
+                "columns of different number types; declare one type for "
+                "both, such as with schema="
+            )
+        else:
+            reason = (
+                "values of different number types; declare one number type "
+                "for their columns, such as with schema="
+            )
+        raise IRTypeError(f"{cannot}: {reason}")
     if a is not b or a not in _SELF_COMPARABLE:
-        raise IRTypeError(f"{operator} cannot compare {described}")
+        raise IRTypeError(cannot)
     if a is TypeFamily.TIMESTAMP and _has_time_zone(left, schema) != _has_time_zone(
         right, schema
     ):
-        raise IRTypeError(
-            f"{operator} cannot compare {described}: only one of them has a time zone"
-        )
+        raise IRTypeError(f"{cannot}: only one of them has a time zone")
     return left, right
 
 
-def _read_number(value: ir.LiteralValue, family: TypeFamily) -> int | float | Decimal:
+def _read_literal(literal: ir.Lit, family: TypeFamily, cannot: str) -> ir.Lit:
+    """Reads a number literal exactly as a value of another number family.
+
+    Raises:
+        IRTypeError: If it cannot be read exactly; the message starts with
+            ``cannot`` and says why.
+    """
+    value = literal.value
+    assert isinstance(value, int | float | Decimal)  # a number family's literal
+    try:
+        return ir.Lit(_read_number(value, family))
+    except ValueError as exc:
+        raise IRTypeError(f"{cannot}: {exc}") from exc
+
+
+def _read_number(
+    value: int | float | Decimal, family: TypeFamily
+) -> int | float | Decimal:
     """Reads a cross-family number exactly, or explains why it cannot be read."""
-    assert isinstance(value, int | float | Decimal)
     if isinstance(value, float) and not isfinite(value):
         raise ValueError("it is not finite; write a finite number")
     if family is TypeFamily.INTEGER:
@@ -687,17 +700,10 @@ def _read_number(value: ir.LiteralValue, family: TypeFamily) -> int | float | De
 
 
 def _between_bounds(node: ir.Between, schema: pa.Schema) -> tuple[ir.Lit, ir.Lit]:
-    """Checks ordering only after reading bounds in the operand's family."""
-    _, low = _expect_comparable(node.operand, node.low, "between", schema)
-    _, high = _expect_comparable(node.operand, node.high, "between", schema)
-    assert isinstance(low, ir.Lit)
-    assert isinstance(high, ir.Lit)
-    try:
-        reversed_bounds = low.value > high.value  # type: ignore[operator]
-    except TypeError:
-        # Untyped operands still permit bounds from unrelated families.
-        return low, high
-    if reversed_bounds:
+    """Reads both bounds as values of the operand's type, then checks their order."""
+    _, low = _comparable(node.operand, node.low, "between", schema)
+    _, high = _comparable(node.operand, node.high, "between", schema)
+    if ir.bounds_reversed(low, high):
         raise IRTypeError(
             f"between bounds are reversed: {_shown(low)} is greater than {_shown(high)}"
         )
