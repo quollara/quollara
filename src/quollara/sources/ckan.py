@@ -122,7 +122,10 @@ class Ckan:
                 member/URL extension, and datastore tables use CKAN metadata
                 types with ``_id`` removed. An explicit CSV reader reads the
                 same datastore dump using only its own options, preserving
-                ``_id``; it never selects the original upload instead.
+                ``_id``; it never selects the original upload instead. A
+                custom reader gets a file resource's bytes as they are, even
+                when they are a ZIP file, unless the portal names the format
+                ZIP, the URL ends in ``.zip``, or ``member=`` is given.
 
         Returns:
             The resource, read as a snapshot on each run.

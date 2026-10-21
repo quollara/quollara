@@ -3,14 +3,17 @@ import io
 import warnings
 import zipfile
 from pathlib import Path
+from typing import Literal
 
 import pyarrow as pa
+import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 import pytest
 from support.ckan import FakeCkanPortal
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import SourceError
+from quollara.core.format import ReadResult
 from quollara.formats import Csv
 from quollara.sources import Ckan, File
 
@@ -126,6 +129,76 @@ def test_a_member_option_for_plain_file_fails(tmp_path: Path) -> None:
     path.write_text("id\n1\n")
     with pytest.raises(SourceError, match="not a ZIP archive"):
         File(path, member="orders.csv").snapshot()
+
+
+class Bundle:
+    """A format whose files are ZIP containers, as workbooks are.
+
+    A bundle holds its rows in ``rows.csv``, beside other parts.
+    """
+
+    def read(self, path: Path) -> ReadResult:
+        with zipfile.ZipFile(path) as bundle:
+            rows = pacsv.read_csv(io.BytesIO(bundle.read("rows.csv")))
+        return ReadResult(rows, {"format": "bundle"})
+
+
+BUNDLE = archive_bytes({"rows.csv": b"id\n1\n2\n", "styles.xml": b"<styles/>"})
+
+
+def test_a_custom_reader_gets_a_zip_container_as_is(tmp_path: Path) -> None:
+    path = tmp_path / "orders.bundle"
+    path.write_bytes(BUNDLE)
+
+    snapshot = File(path, format=Bundle()).snapshot()
+
+    assert snapshot.table.to_pylist() == [{"id": 1}, {"id": 2}]
+    assert snapshot.info.details == {"format": "bundle"}
+
+
+def test_a_custom_reader_gets_a_ckan_zip_container_as_is(
+    ckan_portal: FakeCkanPortal,
+) -> None:
+    ckan_portal.add_file(
+        "orders",
+        "orders-1",
+        BUNDLE,
+        name="Orders",
+        file_format="BUNDLE",
+        file_name="orders.bundle",
+    )
+
+    resource = Ckan(ckan_portal.url).resource("orders-1", format=Bundle())
+
+    assert resource.snapshot().table.to_pylist() == [{"id": 1}, {"id": 2}]
+
+
+@pytest.mark.parametrize("name", ["orders.zip", "orders.download"])
+def test_a_custom_reader_reads_the_member_an_archive_holds(
+    tmp_path: Path, name: str
+) -> None:
+    # A .zip name, or member=, means the bundle is inside an archive.
+    path = tmp_path / name
+    path.write_bytes(archive_bytes({"orders.bundle": BUNDLE}))
+    member = None if name.endswith(".zip") else "orders.bundle"
+
+    snapshot = File(path, format=Bundle(), member=member).snapshot()
+
+    assert snapshot.table.to_pylist() == [{"id": 1}, {"id": 2}]
+    assert snapshot.info.details["member"] == "orders.bundle"
+
+
+@pytest.mark.parametrize("reader", ["csv", Csv()], ids=["named", "object"])
+def test_quollaras_readers_open_zip_bytes_under_another_name(
+    tmp_path: Path, reader: Literal["csv"] | Csv
+) -> None:
+    path = tmp_path / "orders.download"
+    path.write_bytes(archive_bytes({"orders.csv": b"id\n1\n"}))
+
+    snapshot = File(path, format=reader).snapshot()
+
+    assert snapshot.table.to_pylist() == [{"id": "1"}]
+    assert snapshot.info.details["member"] == "orders.csv"
 
 
 @pytest.mark.parametrize("encoding", ["cp1252", "utf-16", "utf-8"])

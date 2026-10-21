@@ -67,7 +67,10 @@ class File:
             format: ``"csv"``, ``"parquet"``, or a reusable format reader such
                 as ``qa.formats.Csv(encoding="cp1252")``. Inferred from the
                 extension when omitted. An explicit reader owns its parsing
-                settings; do not also supply source-level CSV options.
+                settings; do not also supply source-level CSV options. A
+                custom reader gets the file's bytes as they are, even when
+                they are a ZIP file, as a workbook is, unless the name ends
+                in ``.zip`` or ``member=`` selects a member for it.
             schema: CSV only: the type of each listed column, as a pyarrow
                 type such as ``pa.int64()``. Other columns are text.
             null_values: CSV only: markers, besides an empty field, that mean

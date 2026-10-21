@@ -12,7 +12,7 @@ from pathlib import Path, PurePath
 
 from quollara.core.errors import SourceError
 from quollara.core.format import Format, ReadResult
-from quollara.formats import Csv
+from quollara.formats import Csv, Parquet
 from quollara.sources._reading import (
     format_of,
     reader,
@@ -44,7 +44,11 @@ def read_file(
     Raises:
         SourceError: If the payload cannot be selected or parsed completely.
     """
-    with selected_payload(path, name, member) as payload:
+    # Quollara's own readers never read a ZIP file, so for them ZIP bytes
+    # under another name are an archive. A custom reader may read a format
+    # that is itself a ZIP file, such as a workbook, so it gets them as is.
+    detect = file_format is None or isinstance(file_format, (Csv, Parquet))
+    with selected_payload(path, name, member, detect=detect) as payload:
         try:
             chosen = (
                 file_format
@@ -61,12 +65,23 @@ def read_file(
 
 
 @contextmanager
-def selected_payload(path: Path, name: str, member: str | None) -> Generator[Payload]:
+def selected_payload(
+    path: Path, name: str, member: str | None, *, detect: bool = True
+) -> Generator[Payload]:
     """Selects a ZIP member, or yields an uncompressed file unchanged.
 
-    Member paths are labels only: bytes are streamed into a generated
+    The payload is an archive when its name ends in ``.zip``, or when its
+    bytes are a ZIP file and either ``detect`` is true or ``member`` is
+    given. Member paths are labels only: bytes are streamed into a generated
     temporary filename, never extracted to paths controlled by the archive.
     Reading to EOF verifies the selected member's ZIP CRC.
+
+    Args:
+        path: The verified local copy.
+        name: The payload's file name, as the source knows it.
+        member: The archive member to select, if the caller chose one.
+        detect: Whether ZIP bytes under another name are an archive even
+            without ``member``.
 
     Yields:
         The payload and its selected-member provenance, valid in the context.
@@ -75,7 +90,8 @@ def selected_payload(path: Path, name: str, member: str | None) -> Generator[Pay
         SourceError: If the archive is corrupt, ambiguous, empty, or missing
             the requested member, or a member was requested for a plain file.
     """
-    archive = _zip_name(name) or zipfile.is_zipfile(path)
+    opens = detect or member is not None
+    archive = _zip_name(name) or (opens and zipfile.is_zipfile(path))
     if not archive:
         if member is not None:
             raise SourceError(
