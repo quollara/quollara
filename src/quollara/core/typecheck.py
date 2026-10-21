@@ -282,6 +282,107 @@ def _(node: ir.StrLen, schema: pa.Schema) -> TypeFamily:
 
 
 @_infer.register
+def _(node: ir.IsValidDate, schema: pa.Schema) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "is_valid_date", schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.CountTrue, schema: pa.Schema) -> TypeFamily:
+    for predicate in node.predicates:
+        _expect_boolean(predicate, "count_true", schema)
+    return TypeFamily.INTEGER
+
+
+@_infer.register
+def _(node: ir.Add, schema: pa.Schema) -> TypeFamily:
+    return family_of(addition_type(node, schema))
+
+
+def addition_type(node: ir.Add, schema: pa.Schema) -> pa.DataType:
+    """Resolves addition's exact output type, including width and precision.
+
+    Type families alone cannot specify overflow or decimal rounding. This
+    resolver supplies the physical type needed by runtime translations while
+    keeping the type and promotion decisions in core.
+
+    Args:
+        node: The addition expression.
+        schema: The Arrow schema of its input columns.
+
+    Returns:
+        Int64, Float64, or Decimal128 with the precision and scale specified
+        by :class:`quollara.core.ir.Add`.
+
+    Raises:
+        IRTypeError: If the operands cannot be added without an unsupported
+            conversion, or the decimal result could exceed precision 38.
+    """
+    a = _addition_operand_type(node.left, schema)
+    b = _addition_operand_type(node.right, schema)
+    if pa.types.is_null(a):
+        a = b
+    if pa.types.is_null(b):
+        b = a
+    if pa.types.is_null(a):
+        return pa.int64()
+    if pa.types.is_signed_integer(a) and pa.types.is_signed_integer(b):
+        return pa.int64()
+    if a in (pa.float32(), pa.float64()) and b in (pa.float32(), pa.float64()):
+        return pa.float64()
+    if pa.types.is_decimal128(a) and pa.types.is_decimal128(b):
+        if a.scale != b.scale or a.scale < 0:
+            raise IRTypeError(
+                f"add requires decimal128 operands with the same nonnegative "
+                f"scale, but got {a} and {b}"
+            )
+        precision = max(a.precision, b.precision) + 1
+        if precision > 38:
+            raise IRTypeError(
+                f"add requires decimal precision {precision}, exceeding the "
+                "portable maximum 38"
+            )
+        return pa.decimal128(precision, a.scale)
+    raise IRTypeError(
+        f"add requires two signed integers, two Float32/Float64 values, or two "
+        f"same-scale decimal128 values, but got {a} and {b}; implicit mixed "
+        "numeric conversions are not supported"
+    )
+
+
+def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
+    family = _expect(node, _NUMERIC, "a number", "add", schema)
+    if family is TypeFamily.NULL:
+        return pa.null()
+    if isinstance(node, ir.Col):
+        dtype: pa.DataType = schema.field(node.name).type
+        while pa.types.is_dictionary(dtype):
+            dtype = dtype.value_type
+        return dtype
+    if isinstance(node, ir.Lit):
+        if isinstance(node.value, int):
+            if not -(2**63) <= node.value < 2**63:
+                raise IRTypeError("add integer literals must fit signed Int64")
+            return pa.int64()
+        if isinstance(node.value, float):
+            return pa.float64()
+        if isinstance(node.value, Decimal):
+            _, digits, exponent = node.value.as_tuple()
+            # Lit already rejects non-finite Decimals, whose exponent is text.
+            assert isinstance(exponent, int)
+            scale = max(-exponent, 0)
+            precision = max(len(digits) + max(exponent, 0), scale)
+            if precision > 38:
+                raise IRTypeError("add decimal literals must fit decimal128")
+            return pa.decimal128(precision, scale)
+    if isinstance(node, ir.Add):
+        return addition_type(node, schema)
+    if isinstance(node, (ir.StrLen, ir.CountTrue)):
+        return pa.int64()
+    raise IRTypeError(f"add cannot determine the exact numeric type of {node}")
+
+
+@_infer.register
 def _(node: ir.IsDuplicated, schema: pa.Schema) -> TypeFamily:
     for operand in node.operands:
         _expect(operand, _ORDERABLE, "comparable values", "is_duplicated", schema)

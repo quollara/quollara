@@ -12,8 +12,9 @@ from datetime import UTC, datetime
 from functools import singledispatch
 
 import polars as pl
+import pyarrow as pa
 
-from quollara.core import ir
+from quollara.core import ir, typecheck
 from quollara.core.errors import QuollaraError
 
 
@@ -22,11 +23,12 @@ class UnsupportedNodeError(QuollaraError):
 
 
 @singledispatch
-def to_polars(node: ir.Node) -> pl.Expr:
+def to_polars(node: ir.Node, schema: pa.Schema) -> pl.Expr:
     """Translates an IR node into an equivalent Polars expression.
 
     Args:
         node: The node to translate, with all of its descendants.
+        schema: The source schema, for exact arithmetic type resolution.
 
     Returns:
         The Polars expression.
@@ -45,55 +47,74 @@ def can_translate(node_type: type[ir.Node]) -> bool:
 
 
 @to_polars.register
-def _(node: ir.Col) -> pl.Expr:
+def _(node: ir.Col, schema: pa.Schema) -> pl.Expr:
     return pl.col(node.name)
 
 
 @to_polars.register
-def _(node: ir.IsNull) -> pl.Expr:
-    return to_polars(node.operand).is_null()
+def _(node: ir.IsNull, schema: pa.Schema) -> pl.Expr:
+    return to_polars(node.operand, schema).is_null()
 
 
-def to_predicate(node: ir.Expr) -> pl.Expr:
+def to_predicate(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
     """Translates a type-checked condition into a Polars boolean expression.
 
     Args:
         node: A condition that passed ``typecheck.check_predicate``.
+        schema: The source schema.
 
     Returns:
         A Boolean expression, true where the condition holds.
     """
-    return _boolean(node)
+    return _row_expression(node, schema).cast(pl.Boolean)
 
 
-def _boolean(node: ir.Expr) -> pl.Expr:
+def _is_scalar(node: ir.Expr) -> bool:
+    # Most operators preserve scalar operands. Duplicate detection depends on
+    # row cardinality even with constant keys, and Add deliberately computes
+    # once per row so checked arithmetic never executes on an empty input.
+    return not any(
+        isinstance(n, (ir.Col, ir.IsDuplicated, ir.Add)) for n in ir.walk(node)
+    )
+
+
+def _row_expression(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+    """Broadcasts only a wholly scalar expression to the table's row count."""
+    expr = to_polars(node, schema)
+    return pl.repeat(expr, pl.len()) if _is_scalar(node) else expr
+
+
+def _boolean(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
     # The core type rules only let boolean or untyped (null) operands reach a
     # boolean position, so this cast never turns a number into a boolean. It
     # turns untyped nulls into boolean nulls, which Polars' ~, & and | accept.
-    return to_polars(node).cast(pl.Boolean)
+    return to_polars(node, schema).cast(pl.Boolean)
 
 
 @to_polars.register
-def _(node: ir.Not) -> pl.Expr:
-    return ~_boolean(node.operand)
+def _(node: ir.Not, schema: pa.Schema) -> pl.Expr:
+    return ~_boolean(node.operand, schema)
 
 
 @to_polars.register
-def _(node: ir.And) -> pl.Expr:
-    return _boolean(node.left) & _boolean(node.right)
+def _(node: ir.And, schema: pa.Schema) -> pl.Expr:
+    return _boolean(node.left, schema) & _boolean(node.right, schema)
 
 
 @to_polars.register
-def _(node: ir.Or) -> pl.Expr:
-    return _boolean(node.left) | _boolean(node.right)
+def _(node: ir.Or, schema: pa.Schema) -> pl.Expr:
+    return _boolean(node.left, schema) | _boolean(node.right, schema)
 
 
 @to_polars.register
-def _(node: ir.Lit) -> pl.Expr:
+def _(node: ir.Lit, schema: pa.Schema) -> pl.Expr:
     value = node.value
     if isinstance(value, datetime) and value.utcoffset() is not None:
         # Columns with a time zone are converted to UTC when loaded.
         value = value.astimezone(UTC)
+    # Beside a column, Polars broadcasts this scalar without allocating an
+    # array for each literal. _row_expression handles wholly constant trees
+    # at aggregation/predicate boundaries, where cardinality matters.
     return pl.lit(value)
 
 
@@ -110,48 +131,98 @@ _COMPARISONS: dict[ir.CompareOp, Callable[[pl.Expr, pl.Expr], pl.Expr]] = {
 
 
 @to_polars.register
-def _(node: ir.Compare) -> pl.Expr:
-    return _COMPARISONS[node.op](to_polars(node.left), to_polars(node.right))
+def _(node: ir.Compare, schema: pa.Schema) -> pl.Expr:
+    return _COMPARISONS[node.op](
+        to_polars(node.left, schema), to_polars(node.right, schema)
+    )
 
 
 @to_polars.register
-def _(node: ir.IsIn) -> pl.Expr:
-    operand = to_polars(node.operand)
+def _(node: ir.IsIn, schema: pa.Schema) -> pl.Expr:
+    operand = to_polars(node.operand, schema)
     if not node.values:
         return pl.when(operand.is_null()).then(None).otherwise(pl.lit(False))
     # An OR of equality comparisons rather than Polars' is_in, which requires
     # the values to match the column's type exactly (an integer column
     # checked against [1.0, 3] fails). any_horizontal uses Kleene logic.
-    return pl.any_horizontal([operand.eq(to_polars(value)) for value in node.values])
+    return pl.any_horizontal(
+        [operand.eq(to_polars(value, schema)) for value in node.values]
+    )
 
 
 @to_polars.register
-def _(node: ir.Between) -> pl.Expr:
-    low, high = to_polars(node.low), to_polars(node.high)
-    return to_polars(node.operand).is_between(low, high, closed="both")
+def _(node: ir.Between, schema: pa.Schema) -> pl.Expr:
+    low, high = to_polars(node.low, schema), to_polars(node.high, schema)
+    return to_polars(node.operand, schema).is_between(low, high, closed="both")
 
 
-def _string(node: ir.Expr) -> pl.Expr:
+def _string(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
     # The core type rules only let string or untyped (null) operands reach a
     # string position. The cast turns dictionary-encoded strings (Polars
     # Categorical) and untyped nulls into String, which str functions need.
-    return to_polars(node).cast(pl.String)
+    return to_polars(node, schema).cast(pl.String)
 
 
 @to_polars.register
-def _(node: ir.RegexMatch) -> pl.Expr:
-    return _string(node.operand).str.contains(node.pattern)
+def _(node: ir.RegexMatch, schema: pa.Schema) -> pl.Expr:
+    return _string(node.operand, schema).str.contains(node.pattern)
 
 
 @to_polars.register
-def _(node: ir.StrLen) -> pl.Expr:
-    return _string(node.operand).str.len_chars()
+def _(node: ir.StrLen, schema: pa.Schema) -> pl.Expr:
+    return _string(node.operand, schema).str.len_chars()
 
 
 @to_polars.register
-def _(node: ir.IsDuplicated) -> pl.Expr:
+def _(node: ir.IsValidDate, schema: pa.Schema) -> pl.Expr:
+    value = _string(node.operand, schema)
+    # Parsing alone accepts unpadded fields and year zero in some engines.
+    # Constrain the lexical form and Python's calendar range explicitly.
+    shape = value.str.contains(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    parsed = value.str.strptime(pl.Date, node.format, strict=False, exact=True)
+    valid = shape & value.str.slice(0, 4).ne("0000") & parsed.is_not_null()
+    return pl.when(value.is_null()).then(None).otherwise(valid)
+
+
+@to_polars.register
+def _(node: ir.Add, schema: pa.Schema) -> pl.Expr:
+    dtype = typecheck.addition_type(node, schema)
+    # Broadcast before checked arithmetic, not after it: on an empty table
+    # even an overflowing constant sum must have no row on which to fail.
+    translate = (
+        _row_expression
+        if _is_scalar(node.left) and _is_scalar(node.right)
+        else to_polars
+    )
+    left, right = translate(node.left, schema), translate(node.right, schema)
+    if pa.types.is_integer(dtype):
+        # Int64 addition wraps in Polars. A wide intermediate plus a strict
+        # narrowing cast makes overflow visible instead of corrupting values.
+        return (left.cast(pl.Int128) + right.cast(pl.Int128)).cast(pl.Int64)
+    if pa.types.is_floating(dtype):
+        return left.cast(pl.Float64) + right.cast(pl.Float64)
+    assert isinstance(dtype, pa.Decimal128Type)
+    decimal = pl.Decimal(dtype.precision, dtype.scale)
+    return (left.cast(decimal) + right.cast(decimal)).cast(decimal)
+
+
+@to_polars.register
+def _(node: ir.CountTrue, schema: pa.Schema) -> pl.Expr:
+    if not node.predicates:
+        return pl.lit(0, dtype=pl.Int64)
+    return pl.sum_horizontal(
+        [_boolean(p, schema).fill_null(False).cast(pl.Int64) for p in node.predicates]
+    )
+
+
+@to_polars.register
+def _(node: ir.IsDuplicated, schema: pa.Schema) -> pl.Expr:
+    translate = (
+        _row_expression if all(_is_scalar(o) for o in node.operands) else to_polars
+    )
     keys = [
-        to_polars(operand).alias(f"k{i}") for i, operand in enumerate(node.operands)
+        translate(operand, schema).alias(f"k{i}")
+        for i, operand in enumerate(node.operands)
     ]
     # Polars counts two nulls as duplicates of each other; the IR says a row
     # with a null key is never a duplicate, so those rows become null.
@@ -161,41 +232,41 @@ def _(node: ir.IsDuplicated) -> pl.Expr:
 
 
 @to_polars.register
-def _(node: ir.RowCount) -> pl.Expr:
+def _(node: ir.RowCount, schema: pa.Schema) -> pl.Expr:
     return pl.len()
 
 
 @to_polars.register
-def _(node: ir.Count) -> pl.Expr:
-    return to_polars(node.operand).count()
+def _(node: ir.Count, schema: pa.Schema) -> pl.Expr:
+    return _row_expression(node.operand, schema).count()
 
 
 @to_polars.register
-def _(node: ir.CountWhere) -> pl.Expr:
+def _(node: ir.CountWhere, schema: pa.Schema) -> pl.Expr:
     # Summing booleans counts true values; nulls are skipped, as the IR requires.
-    return _boolean(node.predicate).sum()
+    return _row_expression(node.predicate, schema).cast(pl.Boolean).sum()
 
 
 @to_polars.register
-def _(node: ir.NUnique) -> pl.Expr:
+def _(node: ir.NUnique, schema: pa.Schema) -> pl.Expr:
     # Polars' n_unique counts null as a value; the IR counts non-null values.
-    return to_polars(node.operand).drop_nulls().n_unique()
+    return _row_expression(node.operand, schema).drop_nulls().n_unique()
 
 
 @to_polars.register
-def _(node: ir.Minimum) -> pl.Expr:
+def _(node: ir.Minimum, schema: pa.Schema) -> pl.Expr:
     # Polars' min skips NaN unless every value is NaN, which matches the total
     # order: NaN is the largest number.
-    return to_polars(node.operand).min()
+    return _row_expression(node.operand, schema).min()
 
 
 @to_polars.register
-def _(node: ir.Maximum) -> pl.Expr:
+def _(node: ir.Maximum, schema: pa.Schema) -> pl.Expr:
     # Polars' max skips NaN; under the total order NaN is the largest number,
     # so nan_max, which returns NaN when one is present, is used instead.
-    return to_polars(node.operand).nan_max()
+    return _row_expression(node.operand, schema).nan_max()
 
 
 @to_polars.register
-def _(node: ir.Mean) -> pl.Expr:
-    return to_polars(node.operand).mean()
+def _(node: ir.Mean, schema: pa.Schema) -> pl.Expr:
+    return _row_expression(node.operand, schema).mean()

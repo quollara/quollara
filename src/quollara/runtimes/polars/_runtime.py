@@ -60,6 +60,11 @@ class PolarsRuntime:
         :func:`quollara.core.typecheck.check_scope`; a scope that fails is the
         error of every key it limits.
 
+        If execution of the shared queries fails (for example on integer
+        overflow), entries are retried independently so one data-dependent
+        error cannot discard unrelated results. This slower path is used
+        only after a failed batch.
+
         Failing rows are found by position in Polars, then copied from the
         Arrow table, so they keep its exact schema and values. Polars' own
         output would change types, for example ``string`` to
@@ -74,8 +79,7 @@ class PolarsRuntime:
             failing rows or an error for every condition key.
 
         Raises:
-            ExecutionError: If Polars cannot load the data or compute the
-                checked metrics.
+            ExecutionError: If Polars cannot load the data.
         """
         # Each distinct scope is checked once, under a name of its own.
         names = {
@@ -94,7 +98,7 @@ class PolarsRuntime:
         errors.update(condition_errors)
         frame = _load(table)
 
-        filters = _translated(scopes, to_predicate, frame, scope_errors)
+        filters = _translated(scopes, to_predicate, table.schema, frame, scope_errors)
         scope_of: dict[str, str] = {}
         for key, scope in plan.scopes.items():
             name = names[scope]
@@ -105,8 +109,8 @@ class PolarsRuntime:
                 conditions.pop(key, None)
             else:
                 scope_of[key] = name
-        exprs = _translated(metrics, to_polars, frame, errors)
-        predicates = _translated(conditions, to_predicate, frame, errors)
+        exprs = _translated(metrics, to_polars, table.schema, frame, errors)
+        predicates = _translated(conditions, to_predicate, table.schema, frame, errors)
 
         # One query per distinct scope; the unscoped one comes first and also
         # counts the table's rows. Results are read back by position, and the
@@ -128,14 +132,15 @@ class PolarsRuntime:
             rows = indexed
             if key in scope_of:
                 rows = _rows_where(indexed, filters[scope_of[key]])
-            matching = _rows_where(rows, predicate).select(position)
-            if plan.failing_rows_limit is not None:
-                matching = matching.head(plan.failing_rows_limit)
-            queries.append(matching)
+            queries.append(
+                _evidence_query(rows, predicate, position, plan.failing_rows_limit)
+            )
         try:
             computed = pl.collect_all(queries)
-        except pl.exceptions.PolarsError as exc:
-            raise ExecutionError(f"polars could not compute the plan: {exc}") from exc
+        except pl.exceptions.PolarsError:
+            return _retry_individually(
+                table, plan, frame, exprs, predicates, filters, scope_of, errors
+            )
 
         aggregated, matches = computed[: len(groups)], computed[len(groups) :]
         row_count, *_ = aggregated[0].row(0)
@@ -146,7 +151,7 @@ class PolarsRuntime:
             row = result.row(0)[1:] if group_scope is None else result.row(0)
             values.update(zip(group, row, strict=True))
         positions = {
-            key: match[position].to_arrow()
+            key: _evidence_positions(match, position, plan.failing_rows_limit)
             for key, match in zip(predicates, matches, strict=True)
         }
         return ComputeResult(
@@ -155,6 +160,92 @@ class PolarsRuntime:
             errors=errors,
             failing_rows=_failing_rows(table, positions) if plan.failing_rows else None,
         )
+
+
+def _retry_individually(
+    table: pa.Table,
+    plan: Plan,
+    frame: pl.LazyFrame,
+    exprs: Mapping[str, pl.Expr],
+    predicates: Mapping[str, pl.Expr],
+    filters: Mapping[str, pl.Expr],
+    scope_of: Mapping[str, str],
+    errors: dict[str, str],
+) -> ComputeResult:
+    """Isolates data-dependent failures after the batched query failed."""
+    values: dict[str, Any] = {}
+    positions: dict[str, pa.Array[Any]] = {}
+    position = _unused_name("_position", table.column_names)
+    indexed = frame.with_row_index(position)
+    # Compute scopes separately so an invalid scope cannot be optimized away
+    # by, for example, a zero-row evidence limit or a constant aggregation.
+    scoped_frames: dict[str, pl.LazyFrame] = {}
+    scoped_indexed: dict[str, pl.LazyFrame] = {}
+    scope_errors: dict[str, str] = {}
+    for name, condition in filters.items():
+        try:
+            subset = _rows_where(indexed, condition).collect()
+        except pl.exceptions.PolarsError as exc:
+            scope_errors[name] = _execution_error(exc, scope=True)
+        else:
+            scoped_indexed[name] = subset.lazy()
+            scoped_frames[name] = subset.drop(position).lazy()
+    for key in [*exprs, *predicates]:
+        scope = scope_of.get(key)
+        if scope in scope_errors:
+            errors[key] = scope_errors[scope]
+            continue
+        try:
+            if key in exprs:
+                source = scoped_frames[scope] if scope is not None else frame
+                values[key] = source.select(exprs[key]).collect().item()
+            else:
+                source = scoped_indexed[scope] if scope is not None else indexed
+                matching = _evidence_query(
+                    source, predicates[key], position, plan.failing_rows_limit
+                )
+                positions[key] = _evidence_positions(
+                    matching.collect(), position, plan.failing_rows_limit
+                )
+        except pl.exceptions.PolarsError as exc:
+            errors[key] = _execution_error(exc)
+    return ComputeResult(
+        row_count=table.num_rows,
+        values=values,
+        errors=errors,
+        failing_rows=_failing_rows(table, positions) if plan.failing_rows else None,
+    )
+
+
+def _evidence_query(
+    rows: pl.LazyFrame, predicate: pl.Expr, position: str, limit: int | None
+) -> pl.LazyFrame:
+    """Selects positions, or validates a zero-limit request without capturing."""
+    if limit == 0:
+        # head(0) lets the optimizer remove both the scope and predicate,
+        # hiding their execution errors. Row count forces the scope to run;
+        # summing the predicate forces it to run too. Discard these scalar
+        # results only after execution, in _evidence_positions.
+        return rows.select(
+            pl.len().alias("_rows"), predicate.cast(pl.UInt32).sum().alias(position)
+        )
+    matching = _rows_where(rows, predicate).select(position)
+    return matching if limit is None else matching.head(limit)
+
+
+def _evidence_positions(
+    result: pl.DataFrame, position: str, limit: int | None
+) -> pa.Array[Any]:
+    values = result[position].to_arrow()
+    return values.slice(0, 0) if limit == 0 else values
+
+
+def _execution_error(exc: pl.exceptions.PolarsError, *, scope: bool = False) -> str:
+    reason = str(exc).splitlines()[0]
+    if "conversion from `i128` to `i64` failed" in reason:
+        reason = "add result does not fit signed Int64"
+    message = f"polars could not compute expression: {reason}"
+    return _about_where(message) if scope else message
 
 
 def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
@@ -210,13 +301,14 @@ def _checked[N: ir.Node](
 
 def _translated[N: ir.Node](
     nodes: Mapping[str, N],
-    translate: Callable[[N], pl.Expr],
+    translate: Callable[[N, pa.Schema], pl.Expr],
+    schema: pa.Schema,
     frame: pl.LazyFrame,
     errors: dict[str, str],
 ) -> dict[str, pl.Expr]:
     exprs: dict[str, pl.Expr] = {}
     for key, node in nodes.items():
-        expr = translate(node)
+        expr = translate(node, schema)
         try:
             frame.select(expr.alias("_")).collect_schema()
         except pl.exceptions.PolarsError as exc:

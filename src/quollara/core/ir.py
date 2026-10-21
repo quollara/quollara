@@ -162,6 +162,42 @@ class Expr(Node):
         """Returns the length of a string in Unicode code points."""
         return StrLen(self)
 
+    def is_valid_date(self, *, format: str = "%Y-%m-%d") -> IsValidDate:
+        """Tests a string's calendar date without converting or discarding it.
+
+        Args:
+            format: The explicit date format. Only ``%Y-%m-%d`` is supported:
+                exactly four ASCII year digits, two month digits and two day
+                digits, in the proleptic Gregorian calendar, years 1..9999.
+
+        Returns:
+            True for a valid date, False for any other non-null string, and
+            null for a null input. Whitespace is not stripped.
+
+        Raises:
+            ValueError: If the format is unsupported.
+        """
+        return IsValidDate(self, format)
+
+    def add(self, other: Expr | LiteralValue) -> Add:
+        """Adds numeric row values with the portable semantics of :class:`Add`.
+
+        Args:
+            other: A numeric expression or literal of the same numeric family.
+
+        Returns:
+            An addition expression, null if either operand is null.
+        """
+        return Add(self, _as_expr(other))
+
+    def __add__(self, other: Expr | LiteralValue) -> Add:
+        """Returns ``self.add(other)``, written ``a + b``."""
+        return self.add(other)
+
+    def __radd__(self, other: LiteralValue) -> Add:
+        """Returns ``lit(other).add(self)``, written ``value + expression``."""
+        return Add(_as_expr(other), self)
+
 
 @dataclass(frozen=True, slots=True)
 class Col(Expr):
@@ -428,6 +464,85 @@ class StrLen(Expr):
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
         return f"{_receiver(self.operand)}.str_len()"
+
+
+@dataclass(frozen=True, slots=True)
+class IsValidDate(Expr):
+    """Calendar validity of an exact ISO date string; null where it is null.
+
+    Malformed or impossible non-null dates are False, including empty strings,
+    surrounding whitespace, non-ASCII digits, year zero, and timestamp strings.
+
+    Attributes:
+        operand: A string expression whose original value remains unchanged.
+        format: ``%Y-%m-%d``; other formats are rejected when constructed.
+    """
+
+    operand: Expr
+    format: str = "%Y-%m-%d"
+
+    def __post_init__(self) -> None:
+        """Rejects formats without specified portable calendar semantics.
+
+        Raises:
+            ValueError: If ``format`` is not ``%Y-%m-%d``.
+        """
+        if self.format != "%Y-%m-%d":
+            raise ValueError("is_valid_date supports only format='%Y-%m-%d'")
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.operand)}.is_valid_date(format={self.format!r})"
+
+
+@dataclass(frozen=True, slots=True)
+class Add(Expr):
+    """Adds two numbers of the same family; null if either operand is null.
+
+    Signed integers of up to 64 bits widen to Int64. Their exact sum must fit
+    Int64; overflow is an execution error, never a wrapped or missing value.
+    Float32 and Float64 widen to Float64 before addition, using IEEE 754
+    arithmetic (including NaN, infinities and overflow to infinity).
+    Decimal128 operands must have the same nonnegative scale. The result has
+    that scale and precision ``max(left.precision, right.precision) + 1``;
+    precision above 38 is rejected before execution. Decimal arithmetic is
+    exact, with no rounding. Integer literals must fit Int64, and decimal
+    literal precision and scale follow their exact value and written scale.
+
+    Mixed numeric families, unsigned integers, other floating types, and
+    other decimal types are rejected rather than implicitly losing precision.
+    Untyped nulls adopt the other operand's type; two untyped nulls use Int64.
+
+    Attributes:
+        left: The left numeric expression.
+        right: The right numeric expression.
+    """
+
+    left: Expr
+    right: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.left)}.add({_argument(self.right)})"
+
+
+@dataclass(frozen=True, slots=True)
+class CountTrue(Expr):
+    """Counts true predicates within a row, producing a non-null Int64.
+
+    False and null predicates contribute zero, like ``count_where`` across
+    rows. With no predicates the count is zero. Use separate completeness
+    checks if null predicates are not acceptable.
+
+    Attributes:
+        predicates: Boolean expressions evaluated for the same row.
+    """
+
+    predicates: tuple[Expr, ...]
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"count_true({', '.join(str(p) for p in self.predicates)})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -720,6 +835,22 @@ def count_where(predicate: Expr) -> CountWhere:
             that Python's ``==`` returns.
     """
     return CountWhere(_expression(predicate, "count_where"))
+
+
+def count_true(*predicates: Expr) -> CountTrue:
+    """Counts true predicates across columns within each row.
+
+    Args:
+        *predicates: Boolean expressions. False and null contribute zero;
+            no predicates yields zero.
+
+    Returns:
+        A non-null Int64 row expression, not an aggregation across rows.
+
+    Raises:
+        TypeError: If a predicate is not an IR expression.
+    """
+    return CountTrue(tuple(_expression(p, "count_true") for p in predicates))
 
 
 def is_duplicated(*operands: Expr) -> IsDuplicated:

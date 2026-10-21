@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import date
+from decimal import Decimal, localcontext
 from typing import Any
 
 from quollara.core import ir
@@ -88,6 +90,34 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
         case ir.StrLen(operand):
             value = evaluate(operand, rows, index)
             return None if value is None else len(value)
+        case ir.IsValidDate(operand):
+            value = evaluate(operand, rows, index)
+            if value is None:
+                return None
+            if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None:
+                return False
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                return False
+            return True
+        case ir.Add(left, right):
+            a, b = evaluate(left, rows, index), evaluate(right, rows, index)
+            if a is None or b is None:
+                return None
+            if isinstance(a, Decimal) and isinstance(b, Decimal):
+                # Exact independent arithmetic, unaffected by a caller's
+                # global Decimal context. Core rejects impossible precision
+                # combinations using the input schema before runtime execution.
+                with localcontext() as context:
+                    context.prec = 39
+                    return a + b
+            value = a + b
+            if isinstance(value, int) and not -(2**63) <= value < 2**63:
+                raise OverflowError("add result does not fit signed Int64")
+            return value
+        case ir.CountTrue(predicates):
+            return sum(evaluate(p, rows, index) is True for p in predicates)
         case ir.IsDuplicated(operands):
             key = _key(operands, rows, index)
             if key is None:

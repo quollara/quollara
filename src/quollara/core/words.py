@@ -78,6 +78,8 @@ def in_words(condition: ir.Expr) -> str:
             return f"{name} is between {written(low)} and {written(high)}"
         case ir.RegexMatch(ir.Col(name), pattern):
             return f"{name} matches {written(pattern)}"
+        case ir.IsValidDate(ir.Col(name), format):
+            return f"{name} is a valid calendar date in {written(format)} format"
         case ir.IsNull(ir.Col(name)):
             return f"{name} is missing"
         case ir.Not(ir.IsNull(ir.Col(name))):
