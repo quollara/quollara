@@ -1,5 +1,4 @@
 import importlib
-import io
 import subprocess
 import sys
 import types
@@ -54,76 +53,44 @@ def shell(monkeypatch: pytest.MonkeyPatch) -> FakeShell:
     return fake
 
 
-def test_a_result_alone_in_a_notebook_cell_shows_the_html_report(
-    shell: FakeShell,
-) -> None:
-    html = shell.display_formatter.formatters["text/html"].functions[RunResult]
+class TestRegisterDisplay:
+    def test_a_result_alone_in_a_notebook_cell_shows_the_html_report(
+        self,
+        shell: FakeShell,
+    ) -> None:
+        html = shell.display_formatter.formatters["text/html"].functions[RunResult]
 
-    shown = html(RESULT)
+        shown = html(RESULT)
 
-    assert '<div class="quollara-report">' in shown
-    assert shown.startswith("<style>")
-    assert "not_null:order_id" in shown
+        assert '<div class="quollara-report">' in shown
+        assert shown.startswith("<style>")
+        assert "not_null:order_id" in shown
 
+    def test_the_ipython_shell_shows_the_text_report(self, shell: FakeShell) -> None:
+        pretty = shell.display_formatter.formatters["text/plain"].functions[RunResult]
+        printer = FakePrinter()
 
-def test_the_ipython_shell_shows_the_text_report(shell: FakeShell) -> None:
-    pretty = shell.display_formatter.formatters["text/plain"].functions[RunResult]
-    printer = FakePrinter()
+        pretty(RESULT, printer, False)
 
-    pretty(RESULT, printer, False)
+        assert printer.written == [quollara.report.to_text(RESULT).rstrip("\n")]
 
-    assert printer.written == [quollara.report.to_text(RESULT).rstrip("\n")]
+    def test_outside_ipython_nothing_is_registered_or_imported(self) -> None:
+        probe = "import sys, quollara; print('IPython' in sys.modules)"
 
+        output = subprocess.run(
+            [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+        )
 
-def test_outside_ipython_nothing_is_registered_or_imported() -> None:
-    probe = "import sys, quollara; print('IPython' in sys.modules)"
+        assert output.stdout.strip() == "False"
 
-    output = subprocess.run(
-        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
-    )
+    def test_results_from_a_run_render_the_same_html_everywhere(
+        self, shell: FakeShell
+    ) -> None:
+        html = shell.display_formatter.formatters["text/html"].functions[RunResult]
+        result: RunResult = run_result(check(), check("unique:order_id"))
 
-    assert output.stdout.strip() == "False"
+        shown = html(result)
 
-
-@pytest.fixture
-def notebook(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """A notebook session: what show() displays there is collected."""
-    displayed: list[str] = []
-    display = types.ModuleType("IPython.display")
-    display.HTML = lambda markup: markup  # type: ignore[attr-defined]
-    display.display = displayed.append  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "IPython.display", display)
-    monkeypatch.setattr(
-        "quollara.report._notebook.in_notebook", lambda: True, raising=True
-    )
-    return displayed
-
-
-def test_show_in_a_notebook_displays_the_html_report(
-    notebook: list[str], capsys: pytest.CaptureFixture[str]
-) -> None:
-    quollara.report.show(RESULT)
-
-    assert len(notebook) == 1
-    assert '<div class="quollara-report">' in notebook[0]
-    assert capsys.readouterr().out == ""
-
-
-def test_show_to_a_file_writes_text_even_in_a_notebook(notebook: list[str]) -> None:
-    file = io.StringIO()
-
-    quollara.report.show(RESULT, file=file)
-
-    assert notebook == []
-    assert "not_null:order_id" in file.getvalue()
-
-
-def test_results_from_a_run_render_the_same_html_everywhere(shell: FakeShell) -> None:
-    html = shell.display_formatter.formatters["text/html"].functions[RunResult]
-    result: RunResult = run_result(check(), check("unique:order_id"))
-
-    shown = html(result)
-
-    assert quollara.report.to_html(result).count("<tr class=") == shown.count(
-        "<tr class="
-    )
+        assert quollara.report.to_html(result).count("<tr class=") == shown.count(
+            "<tr class="
+        )

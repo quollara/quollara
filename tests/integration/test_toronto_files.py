@@ -1,11 +1,10 @@
-"""Files from the reference portal, Toronto Open Data, read over HTTPS."""
-
 import pyarrow as pa
 import pytest
 
 from quollara.sources import File
 
 pytestmark = pytest.mark.integration
+
 
 # The business licences CSV export, regenerated after each daily refresh.
 BUSINESS_LICENCES_CSV = (
@@ -15,14 +14,15 @@ BUSINESS_LICENCES_CSV = (
 )
 
 
-def test_the_business_licences_export_is_a_complete_typed_snapshot() -> None:
-    dataset = File(BUSINESS_LICENCES_CSV, schema={"Ward": pa.int64()})
+class TestFile:
+    def test_the_business_licences_export_is_a_complete_typed_snapshot(self) -> None:
+        dataset = File(BUSINESS_LICENCES_CSV, schema={"Ward": pa.int64()})
 
-    snapshot = dataset.snapshot()
+        snapshot = dataset.snapshot()
 
-    assert snapshot.table.num_rows > 100_000
-    assert snapshot.table.schema.field("Ward").type == pa.int64()
-    assert snapshot.table.schema.field("Licence No.").type == pa.string()
-    assert snapshot.info.source == BUSINESS_LICENCES_CSV
-    assert snapshot.info.modified_at is not None
-    assert snapshot.info.sha256 is not None
+        assert snapshot.table.num_rows > 100_000
+        assert snapshot.table.schema.field("Ward").type == pa.int64()
+        assert snapshot.table.schema.field("Licence No.").type == pa.string()
+        assert snapshot.info.source == BUSINESS_LICENCES_CSV
+        assert snapshot.info.modified_at is not None
+        assert snapshot.info.sha256 is not None

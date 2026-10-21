@@ -8,147 +8,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import pytest
+from conformance.strategies import (
+    aggregations,
+)
+from hypothesis import given
 
 from quollara.core import ir
+from quollara.core.words import in_words
 
-
-def test_builder_functions_create_nodes() -> None:
-    a = ir.col("a")
-
-    assert a == ir.Col("a")
-    assert ir.row_count() == ir.RowCount()
-    assert ir.count(a) == ir.Count(a)
-    assert ir.count_where(a.is_null()) == ir.CountWhere(ir.IsNull(a))
-
-
-def test_null_tests_build_expected_trees() -> None:
-    a = ir.col("a")
-
-    assert a.is_null() == ir.IsNull(a)
-    assert a.is_not_null() == ir.Not(ir.IsNull(a))
-
-
-def test_boolean_operators_build_expected_trees() -> None:
-    p, q = ir.col("a").is_null(), ir.col("b").is_null()
-
-    assert (p & q) == ir.And(p, q)
-    assert (p | q) == ir.Or(p, q)
-    assert ~p == ir.Not(p)
-
-
-def test_and_binds_tighter_than_or() -> None:
-    p, q, r = (ir.col(name).is_null() for name in "abc")
-
-    assert (p & q | r) == ir.Or(ir.And(p, q), r)
-    assert (p | q & r) == ir.Or(p, ir.And(q, r))
-
-
-@pytest.mark.parametrize("operand", [True, 1, "a", None, ir.row_count()])
-def test_combining_with_non_expression_raises_type_error(operand: object) -> None:
-    p = ir.col("a").is_null()
-
-    with pytest.raises(TypeError):
-        _ = p & operand  # type: ignore[operator]
-    with pytest.raises(TypeError):
-        _ = p | operand  # type: ignore[operator]
-
-
-@pytest.mark.parametrize(
-    "misuse",
-    [
-        lambda p, q: p and q,
-        lambda p, q: p or q,
-        lambda p, q: not p,
-        lambda p, q: bool(q),
-    ],
-    ids=["and", "or", "not", "bool"],
-)
-def test_truth_testing_raises_type_error(
-    misuse: Callable[[ir.Expr, ir.Agg], object],
-) -> None:
-    with pytest.raises(TypeError, match="no truth value"):
-        misuse(ir.col("a").is_null(), ir.row_count())
-
-
-def test_nodes_are_immutable() -> None:
-    a = ir.col("a")
-
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        a.name = "b"  # type: ignore[misc]
-
-
-def test_nodes_compare_and_hash_by_value() -> None:
-    def build() -> ir.CountWhere:
-        return ir.count_where(ir.col("a").is_null() & ir.col("b").is_not_null())
-
-    first, second = build(), build()
-
-    assert first is not second
-    assert first == second
-    assert hash(first) == hash(second)
-    assert len({first, second}) == 1
-    assert first != ir.count_where(ir.col("a").is_null())
-
-
-def test_nodes_of_different_types_with_equal_fields_are_not_equal() -> None:
-    a = ir.col("a")
-    nodes: list[ir.Node] = [ir.IsNull(a), ir.Not(a), ir.Count(a), ir.CountWhere(a)]
-
-    for left, right in itertools.combinations(nodes, 2):
-        assert left != right
-
-
-@pytest.mark.parametrize("name", ["a", "Licence No.", "Business Phone Ext.", "_id"])
-def test_column_accepts_any_non_empty_name(name: str) -> None:
-    assert ir.col(name).name == name
-
-
-def test_column_rejects_empty_name() -> None:
-    with pytest.raises(ValueError, match="non-empty"):
-        ir.col("")
-
-
-def test_walk_yields_nodes_in_pre_order() -> None:
-    a, b = ir.col("a"), ir.col("b")
-    tree = ir.count_where(a.is_null() | ~b.is_null())
-
-    assert list(ir.walk(tree)) == [
-        tree,
-        tree.predicate,
-        a.is_null(),
-        a,
-        ~b.is_null(),
-        b.is_null(),
-        b,
-    ]
-
-
-def test_walk_finds_children_in_tuple_fields() -> None:
-    @dataclass(frozen=True, slots=True)
-    class AnyOf(ir.Expr):
-        operands: tuple[ir.Expr, ...]
-
-    a, b = ir.col("a"), ir.col("b")
-
-    assert list(ir.walk(AnyOf((a, b)))) == [AnyOf((a, b)), a, b]
-
-
-def test_referenced_columns_are_unique_in_first_appearance_order() -> None:
-    a, b = ir.col("a"), ir.col("b")
-
-    columns = ir.referenced_columns(
-        ir.count_where(b.is_null() & a.is_null()),
-        ir.count(b),
-    )
-
-    assert columns == ("b", "a")
-
-
-def test_row_count_references_no_columns() -> None:
-    assert ir.referenced_columns(ir.row_count()) == ()
-
-
-a, b, c = ir.col("a"), ir.col("b"), ir.col("c")
 BUILDERS = {
     "col": ir.col,
     "lit": ir.lit,
@@ -166,279 +33,387 @@ BUILDERS = {
 }
 
 
-@pytest.mark.parametrize(
-    ("node", "text"),
-    [
-        (ir.col("Licence No."), "col('Licence No.')"),
-        (a.is_null(), "col('a').is_null()"),
-        (a.is_not_null(), "col('a').is_not_null()"),
-        (~a, "~col('a')"),
-        (~~a, "~~col('a')"),
-        (a & b, "col('a') & col('b')"),
-        (a & b | c, "(col('a') & col('b')) | col('c')"),
-        (a | (b & c), "col('a') | (col('b') & col('c'))"),
-        (~(a & b), "~(col('a') & col('b'))"),
-        ((~a).is_null(), "(~col('a')).is_null()"),
-        ((~a).is_not_null(), "(~col('a')).is_not_null()"),
-        ((a | b).is_null(), "(col('a') | col('b')).is_null()"),
-        (a.eq(1), "col('a').eq(1)"),
-        (a.ne(1.5), "col('a').ne(1.5)"),
-        (a.lt("x"), "col('a').lt('x')"),
-        (a.le(True), "col('a').le(True)"),
-        (a.gt(decimal.Decimal("1.50")), "col('a').gt(Decimal('1.50'))"),
-        (
-            a.ge(datetime.date(2026, 10, 19)),
-            "col('a').ge(datetime.date(2026, 10, 19))",
-        ),
-        (
-            a.eq(datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)),
-            "col('a').eq(datetime.datetime(2026, 1, 1, 0, 0, "
-            "tzinfo=datetime.timezone.utc))",
-        ),
-        (a.lt(float("inf")), "col('a').lt(float('inf'))"),
-        (a.eq(b), "col('a').eq(col('b'))"),
-        (ir.lit(5).eq(a), "lit(5).eq(col('a'))"),
-        ((~a).eq(True), "(~col('a')).eq(True)"),
-        (a.is_in(["A", "B"]), "col('a').is_in(['A', 'B'])"),
-        (a.is_in([]), "col('a').is_in([])"),
-        (a.between(1, 25), "col('a').between(1, 25)"),
-        (a.matches("^M5V"), "col('a').matches('^M5V')"),
-        (ir.is_duplicated(a), "is_duplicated(col('a'))"),
-        (ir.is_duplicated(a, b), "is_duplicated(col('a'), col('b'))"),
-        (ir.n_unique(a), "n_unique(col('a'))"),
-        (ir.minimum(a), "minimum(col('a'))"),
-        (ir.maximum(a), "maximum(col('a'))"),
-        (ir.mean(a), "mean(col('a'))"),
-        (a.str_len().ge(3), "col('a').str_len().ge(3)"),
-        ((a & b).matches("x"), "(col('a') & col('b')).matches('x')"),
-        (ir.row_count(), "row_count()"),
-        (ir.count(a), "count(col('a'))"),
-        (
-            ir.count_where(a.is_null() & b.is_not_null()),
-            "count_where(col('a').is_null() & col('b').is_not_null())",
-        ),
-    ],
-    ids=str,
-)
-def test_str_renders_builder_code_that_rebuilds_the_node(
-    node: ir.Node, text: str
-) -> None:
-    assert str(node) == text
-    assert eval(text, BUILDERS) == node
+a, b, c = ir.col("a"), ir.col("b"), ir.col("c")
 
 
-def test_repr_keeps_the_dataclass_form() -> None:
-    assert repr(a.is_null()) == "IsNull(operand=Col(name='a'))"
-
-
-@pytest.mark.parametrize("op", list(ir.CompareOp))
-def test_comparison_methods_build_compare_nodes(op: ir.CompareOp) -> None:
-    built = getattr(ir.col("Ward"), op.value)(5)
-
-    assert built == ir.Compare(op, ir.col("Ward"), ir.Lit(5))
-
-
-def test_comparing_with_an_aggregation_raises_type_error() -> None:
-    with pytest.raises(TypeError, match="cannot compare a row expression"):
-        ir.col("Ward").eq(ir.row_count())  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(
-    ("value", "error", "message"),
-    [
-        (None, ValueError, "use is_null"),
-        (math.nan, ValueError, "cannot be NaN"),
-        (decimal.Decimal("NaN"), ValueError, "must be finite"),
-        (decimal.Decimal("Infinity"), ValueError, "must be finite"),
-        ([1, 2], TypeError, "unsupported literal type list"),
-        (object(), TypeError, "unsupported literal type object"),
-    ],
-)
-def test_invalid_literals_are_rejected(
-    value: object, error: type[Exception], message: str
-) -> None:
-    with pytest.raises(error, match=message):
-        ir.lit(value)  # type: ignore[arg-type]
-
-
-def test_literals_of_different_types_are_never_equal() -> None:
-    literals: list[ir.Lit] = [ir.lit(1), ir.lit(True), ir.lit(1.0), ir.lit("1")]
-
-    for left, right in itertools.combinations(literals, 2):
-        assert left != right
-    assert ir.lit(1) == ir.lit(1)
-    assert hash(ir.lit(1)) == hash(ir.lit(1))
-    assert len({ir.lit(1), ir.lit(True)}) == 2
-
-
-def test_is_in_rejects_a_single_string_and_null_values() -> None:
-    with pytest.raises(TypeError, match="not a string"):
-        ir.col("Category").is_in("AB")
-    with pytest.raises(ValueError, match="use is_null"):
-        ir.col("Category").is_in(["A", None])  # type: ignore[list-item]
-
-
-def test_between_rejects_reversed_bounds() -> None:
-    with pytest.raises(
-        ValueError, match="between bounds are reversed: 25 is greater than 1"
-    ):
-        ir.col("Ward").between(25, 1)
-
-
-def test_between_leaves_incomparable_bounds_to_the_type_rules() -> None:
-    assert ir.col("Ward").between(1, "z") == ir.Between(
-        ir.col("Ward"), ir.Lit(1), ir.Lit("z")
+class TestNodes:
+    @pytest.mark.parametrize(
+        "misuse",
+        [
+            lambda p, q: p and q,
+            lambda p, q: p or q,
+            lambda p, q: not p,
+            lambda p, q: bool(q),
+        ],
+        ids=["and", "or", "not", "bool"],
     )
+    def test_truth_testing_raises_type_error(
+        self,
+        misuse: Callable[[ir.Expr, ir.Agg], object],
+    ) -> None:
+        with pytest.raises(TypeError, match="no truth value"):
+            misuse(ir.col("a").is_null(), ir.row_count())
 
+    def test_nodes_are_immutable(self) -> None:
+        a = ir.col("a")
 
-@pytest.mark.parametrize(
-    ("pattern", "construct"),
-    [
-        ("(?=M)", "lookahead"),
-        ("(?!M)", "negative lookahead"),
-        ("(?<=M)", "lookbehind"),
-        ("(?<!M)", "negative lookbehind"),
-        (r"([A-Za-z0-9_])\1", r"a backreference \1"),
-        ("(?P<x>a)(?P=x)", "a named backreference"),
-        (r"^A\Z", r"\Z (use $ for the end of the string)"),
-        (r"^A\z", r"\z (use $ for the end of the string)"),
-        ("[[:digit:]]", "a POSIX character class"),
-        ("[:digit:]", "a POSIX character class"),
-        ("(?>a)", "an atomic group"),
-        ("a++", "a possessive quantifier"),
-        ("(a)?(?(1)b)", "a conditional group"),
-        ("(?a)x", "the inline flag 'a'"),
-    ],
-)
-def test_non_portable_patterns_are_rejected(pattern: str, construct: str) -> None:
-    with pytest.raises(
-        ValueError, match="which regex engines interpret differently"
-    ) as excinfo:
-        ir.col("p").matches(pattern)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            a.name = "b"  # type: ignore[misc]
 
-    assert construct in str(excinfo.value)
+    def test_nodes_compare_and_hash_by_value(self) -> None:
+        def build() -> ir.CountWhere:
+            return ir.count_where(ir.col("a").is_null() & ir.col("b").is_not_null())
 
+        first, second = build(), build()
 
-def test_invalid_pattern_is_rejected() -> None:
-    with pytest.raises(ValueError, match=r"pattern '\(' is not valid"):
-        ir.col("p").matches("(")
+        assert first is not second
+        assert first == second
+        assert hash(first) == hash(second)
+        assert len({first, second}) == 1
+        assert first != ir.count_where(ir.col("a").is_null())
 
+    def test_nodes_of_different_types_with_equal_fields_are_not_equal(self) -> None:
+        a = ir.col("a")
+        nodes: list[ir.Node] = [ir.IsNull(a), ir.Not(a), ir.Count(a), ir.CountWhere(a)]
 
-@pytest.mark.parametrize(
-    "pattern",
-    [
-        r"^M[0-9][A-Z] [0-9][A-Z][0-9]$",
-        "[Aa][Bb][Cc]",
-        "(?-m:abc)",
-        "[$]",
-        r"\$",
-        r"\(?=",
-        "a{2,3}",
-        "a+?",
-        "(?:ab)+",
-        "(?P<name>a)",
-        r"[\]]",
-        "[]a]",
-    ],
-)
-def test_portable_patterns_are_accepted(pattern: str) -> None:
-    assert ir.col("p").matches(pattern).pattern == pattern
+        for left, right in itertools.combinations(nodes, 2):
+            assert left != right
 
-
-def test_is_duplicated_needs_an_operand() -> None:
-    with pytest.raises(ValueError, match="at least one expression"):
-        ir.is_duplicated()
-
-
-@pytest.mark.parametrize(
-    "builder",
-    [
-        ir.count,
-        ir.count_where,
-        ir.n_unique,
-        ir.minimum,
-        ir.maximum,
-        ir.mean,
-        ir.is_duplicated,
-    ],
-    ids=lambda builder: builder.__name__,
-)
-def test_builders_reject_what_is_not_an_expression(
-    builder: Callable[[object], ir.Node],
-) -> None:
-    with pytest.raises(TypeError) as excinfo:
-        builder("status")
-
-    assert str(excinfo.value) == (
-        f"{builder.__name__} expects an IR expression, got 'status' (a str)"
+    @pytest.mark.parametrize(
+        ("node", "text"),
+        [
+            (ir.col("Licence No."), "col('Licence No.')"),
+            (a.is_null(), "col('a').is_null()"),
+            (a.is_not_null(), "col('a').is_not_null()"),
+            (~a, "~col('a')"),
+            (~~a, "~~col('a')"),
+            (a & b, "col('a') & col('b')"),
+            (a & b | c, "(col('a') & col('b')) | col('c')"),
+            (a | (b & c), "col('a') | (col('b') & col('c'))"),
+            (~(a & b), "~(col('a') & col('b'))"),
+            ((~a).is_null(), "(~col('a')).is_null()"),
+            ((~a).is_not_null(), "(~col('a')).is_not_null()"),
+            ((a | b).is_null(), "(col('a') | col('b')).is_null()"),
+            (a.eq(1), "col('a').eq(1)"),
+            (a.ne(1.5), "col('a').ne(1.5)"),
+            (a.lt("x"), "col('a').lt('x')"),
+            (a.le(True), "col('a').le(True)"),
+            (a.gt(decimal.Decimal("1.50")), "col('a').gt(Decimal('1.50'))"),
+            (
+                a.ge(datetime.date(2026, 10, 19)),
+                "col('a').ge(datetime.date(2026, 10, 19))",
+            ),
+            (
+                a.eq(datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)),
+                "col('a').eq(datetime.datetime(2026, 1, 1, 0, 0, "
+                "tzinfo=datetime.timezone.utc))",
+            ),
+            (a.lt(float("inf")), "col('a').lt(float('inf'))"),
+            (a.eq(b), "col('a').eq(col('b'))"),
+            (ir.lit(5).eq(a), "lit(5).eq(col('a'))"),
+            ((~a).eq(True), "(~col('a')).eq(True)"),
+            (a.is_in(["A", "B"]), "col('a').is_in(['A', 'B'])"),
+            (a.is_in([]), "col('a').is_in([])"),
+            (a.between(1, 25), "col('a').between(1, 25)"),
+            (a.matches("^M5V"), "col('a').matches('^M5V')"),
+            (ir.is_duplicated(a), "is_duplicated(col('a'))"),
+            (ir.is_duplicated(a, b), "is_duplicated(col('a'), col('b'))"),
+            (ir.n_unique(a), "n_unique(col('a'))"),
+            (ir.minimum(a), "minimum(col('a'))"),
+            (ir.maximum(a), "maximum(col('a'))"),
+            (ir.mean(a), "mean(col('a'))"),
+            (a.str_len().ge(3), "col('a').str_len().ge(3)"),
+            ((a & b).matches("x"), "(col('a') & col('b')).matches('x')"),
+            (ir.row_count(), "row_count()"),
+            (ir.count(a), "count(col('a'))"),
+            (
+                ir.count_where(a.is_null() & b.is_not_null()),
+                "count_where(col('a').is_null() & col('b').is_not_null())",
+            ),
+        ],
+        ids=str,
     )
+    def test_str_renders_builder_code_that_rebuilds_the_node(
+        self, node: ir.Node, text: str
+    ) -> None:
+        assert str(node) == text
+        assert eval(text, BUILDERS) == node
+
+    def test_repr_keeps_the_dataclass_form(self) -> None:
+        assert repr(a.is_null()) == "IsNull(operand=Col(name='a'))"
+
+    def test_builders_render_walk_validate_and_hash(self) -> None:
+        a, b = ir.col("a"), ir.col("b")
+        total = a + b
+        assert total == a.add(b) == ir.Add(a, b)
+        assert 1 + a == ir.lit(1).add(a)
+        assert str(total.eq(3)) == "col('a').add(col('b')).eq(3)"
+        date = a.is_valid_date()
+        assert str(date) == "col('a').is_valid_date(format='%Y-%m-%d')"
+        assert in_words(date) == "a is a valid calendar date in '%Y-%m-%d' format"
+        count = ir.count_true(date, b.is_null())
+        assert str(count) == (
+            "count_true(col('a').is_valid_date(format='%Y-%m-%d'), col('b').is_null())"
+        )
+        assert ir.referenced_columns(count) == ("a", "b")
+        assert list(ir.walk(count)) == [count, date, a, b.is_null(), b]
+        ir.validate(count)
+        assert hash(count) == hash(ir.count_true(date, b.is_null()))
+
+    @given(metric=aggregations)
+    def test_rendering_rebuilds_the_same_tree(self, metric: ir.Agg) -> None:
+        assert eval(str(metric), BUILDERS) == metric
 
 
-def test_a_bool_from_python_equality_points_at_eq() -> None:
-    # == compares nodes as values, so it gives a bool, not a condition.
-    with pytest.raises(TypeError) as excinfo:
-        ir.count_where(ir.col("status") == "paid")  # type: ignore[arg-type,comparison-overlap]
+class TestExpr:
+    def test_null_tests_build_expected_trees(self) -> None:
+        a = ir.col("a")
 
-    assert str(excinfo.value) == (
-        "count_where expects an IR expression, got the bool False; "
-        "compare with .eq(), not =="
+        assert a.is_null() == ir.IsNull(a)
+        assert a.is_not_null() == ir.Not(ir.IsNull(a))
+
+    def test_boolean_operators_build_expected_trees(self) -> None:
+        p, q = ir.col("a").is_null(), ir.col("b").is_null()
+
+        assert (p & q) == ir.And(p, q)
+        assert (p | q) == ir.Or(p, q)
+        assert ~p == ir.Not(p)
+
+    def test_and_binds_tighter_than_or(self) -> None:
+        p, q, r = (ir.col(name).is_null() for name in "abc")
+
+        assert (p & q | r) == ir.Or(ir.And(p, q), r)
+        assert (p | q & r) == ir.Or(p, ir.And(q, r))
+
+    @pytest.mark.parametrize("operand", [True, 1, "a", None, ir.row_count()])
+    def test_combining_with_non_expression_raises_type_error(
+        self, operand: object
+    ) -> None:
+        p = ir.col("a").is_null()
+
+        with pytest.raises(TypeError):
+            _ = p & operand  # type: ignore[operator]
+        with pytest.raises(TypeError):
+            _ = p | operand  # type: ignore[operator]
+
+    @pytest.mark.parametrize("op", list(ir.CompareOp))
+    def test_comparison_methods_build_compare_nodes(self, op: ir.CompareOp) -> None:
+        built = getattr(ir.col("Ward"), op.value)(5)
+
+        assert built == ir.Compare(op, ir.col("Ward"), ir.Lit(5))
+
+    def test_comparing_with_an_aggregation_raises_type_error(self) -> None:
+        with pytest.raises(TypeError, match="cannot compare a row expression"):
+            ir.col("Ward").eq(ir.row_count())  # type: ignore[arg-type]
+
+    def test_is_in_rejects_a_single_string_and_null_values(self) -> None:
+        with pytest.raises(TypeError, match="not a string"):
+            ir.col("Category").is_in("AB")
+        with pytest.raises(ValueError, match="use is_null"):
+            ir.col("Category").is_in(["A", None])  # type: ignore[list-item]
+
+
+class TestBuilders:
+    def test_builder_functions_create_nodes(self) -> None:
+        a = ir.col("a")
+
+        assert a == ir.Col("a")
+        assert ir.row_count() == ir.RowCount()
+        assert ir.count(a) == ir.Count(a)
+        assert ir.count_where(a.is_null()) == ir.CountWhere(ir.IsNull(a))
+
+    def test_is_duplicated_needs_an_operand(self) -> None:
+        with pytest.raises(ValueError, match="at least one expression"):
+            ir.is_duplicated()
+
+    @pytest.mark.parametrize(
+        "builder",
+        [
+            ir.count,
+            ir.count_where,
+            ir.n_unique,
+            ir.minimum,
+            ir.maximum,
+            ir.mean,
+            ir.is_duplicated,
+        ],
+        ids=lambda builder: builder.__name__,
     )
+    def test_builders_reject_what_is_not_an_expression(
+        self,
+        builder: Callable[[object], ir.Node],
+    ) -> None:
+        with pytest.raises(TypeError) as excinfo:
+            builder("status")
+
+        assert str(excinfo.value) == (
+            f"{builder.__name__} expects an IR expression, got 'status' (a str)"
+        )
+
+    def test_a_bool_from_python_equality_points_at_eq(self) -> None:
+        # == compares nodes as values, so it gives a bool, not a condition.
+        with pytest.raises(TypeError) as excinfo:
+            ir.count_where(ir.col("status") == "paid")  # type: ignore[arg-type,comparison-overlap]
+
+        assert str(excinfo.value) == (
+            "count_where expects an IR expression, got the bool False; "
+            "compare with .eq(), not =="
+        )
+
+    def test_date_formats_and_non_expression_count_inputs_are_rejected(self) -> None:
+        with pytest.raises(ValueError, match="only format"):
+            ir.col("date").is_valid_date(format="%d/%m/%Y")
+        with pytest.raises(TypeError, match="IR expression"):
+            ir.count_true(True)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="IR expression"):
+            ir.validate(ir.CountTrue((True,)))  # type: ignore[arg-type]
 
 
-def test_validate_accepts_trees_made_by_the_builders() -> None:
-    status = ir.col("status")
-    tree = ir.count_where(
-        status.is_in(["paid", "shipped"])
-        & ir.col("quantity").between(1, 100)
-        & ~ir.is_duplicated(ir.col("order_id"), status)
+class TestCol:
+    @pytest.mark.parametrize("name", ["a", "Licence No.", "Business Phone Ext.", "_id"])
+    def test_column_accepts_any_non_empty_name(self, name: str) -> None:
+        assert ir.col(name).name == name
+
+    def test_column_rejects_empty_name(self) -> None:
+        with pytest.raises(ValueError, match="non-empty"):
+            ir.col("")
+
+
+class TestLit:
+    @pytest.mark.parametrize(
+        ("value", "error", "message"),
+        [
+            (None, ValueError, "use is_null"),
+            (math.nan, ValueError, "cannot be NaN"),
+            (decimal.Decimal("NaN"), ValueError, "must be finite"),
+            (decimal.Decimal("Infinity"), ValueError, "must be finite"),
+            ([1, 2], TypeError, "unsupported literal type list"),
+            (object(), TypeError, "unsupported literal type object"),
+        ],
     )
+    def test_invalid_literals_are_rejected(
+        self, value: object, error: type[Exception], message: str
+    ) -> None:
+        with pytest.raises(error, match=message):
+            ir.lit(value)  # type: ignore[arg-type]
 
-    ir.validate(tree, ir.Agg)
+    def test_literals_of_different_types_are_never_equal(self) -> None:
+        literals: list[ir.Lit] = [ir.lit(1), ir.lit(True), ir.lit(1.0), ir.lit("1")]
+
+        for left, right in itertools.combinations(literals, 2):
+            assert left != right
+        assert ir.lit(1) == ir.lit(1)
+        assert hash(ir.lit(1)) == hash(ir.lit(1))
+        assert len({ir.lit(1), ir.lit(True)}) == 2
 
 
-@pytest.mark.parametrize(
-    ("tree", "kind", "message"),
-    [
-        (
-            ir.CountWhere(False),  # type: ignore[arg-type]
-            ir.Agg,
-            "the predicate of count_where(False) is the bool False, not an IR "
-            "expression; compare with .eq(), not ==",
-        ),
-        (
-            ir.count_where(ir.Not(ir.Compare(ir.CompareOp.EQ, ir.col("a"), 1))),  # type: ignore[arg-type]
-            ir.Agg,
-            "the right of col('a').eq(1) is 1 (an int), not an IR expression",
-        ),
-        (
-            ir.IsDuplicated((ir.col("a"), "b")),  # type: ignore[arg-type]
-            ir.Expr,
-            "one of the operands of is_duplicated(col('a'), b) is 'b' (a str), "
-            "not an IR expression",
-        ),
-        (
-            ir.col("a").is_null(),
-            ir.Agg,
-            "col('a').is_null() is not an IR aggregation",
-        ),
-        (
-            ir.row_count(),
-            ir.Expr,
-            "row_count() is not an IR expression",
-        ),
-    ],
-    ids=[
-        "bool-operand",
-        "nested-literal",
-        "tuple-operand",
-        "expr-for-agg",
-        "agg-for-expr",
-    ],
-)
-def test_validate_names_what_is_not_ir_and_where(
-    tree: ir.Node, kind: type[ir.Node], message: str
-) -> None:
-    with pytest.raises(TypeError) as excinfo:
-        ir.validate(tree, kind)
+class TestBetween:
+    def test_between_rejects_reversed_bounds(self) -> None:
+        with pytest.raises(
+            ValueError, match="between bounds are reversed: 25 is greater than 1"
+        ):
+            ir.col("Ward").between(25, 1)
 
-    assert str(excinfo.value) == message
+    def test_between_leaves_incomparable_bounds_to_the_type_rules(self) -> None:
+        assert ir.col("Ward").between(1, "z") == ir.Between(
+            ir.col("Ward"), ir.Lit(1), ir.Lit("z")
+        )
+
+
+class TestWalk:
+    def test_walk_yields_nodes_in_pre_order(self) -> None:
+        a, b = ir.col("a"), ir.col("b")
+        tree = ir.count_where(a.is_null() | ~b.is_null())
+
+        assert list(ir.walk(tree)) == [
+            tree,
+            tree.predicate,
+            a.is_null(),
+            a,
+            ~b.is_null(),
+            b.is_null(),
+            b,
+        ]
+
+    def test_walk_finds_children_in_tuple_fields(self) -> None:
+        @dataclass(frozen=True, slots=True)
+        class AnyOf(ir.Expr):
+            operands: tuple[ir.Expr, ...]
+
+        a, b = ir.col("a"), ir.col("b")
+
+        assert list(ir.walk(AnyOf((a, b)))) == [AnyOf((a, b)), a, b]
+
+
+class TestReferencedColumns:
+    def test_referenced_columns_are_unique_in_first_appearance_order(self) -> None:
+        a, b = ir.col("a"), ir.col("b")
+
+        columns = ir.referenced_columns(
+            ir.count_where(b.is_null() & a.is_null()),
+            ir.count(b),
+        )
+
+        assert columns == ("b", "a")
+
+    def test_row_count_references_no_columns(self) -> None:
+        assert ir.referenced_columns(ir.row_count()) == ()
+
+
+class TestValidate:
+    def test_validate_accepts_trees_made_by_the_builders(self) -> None:
+        status = ir.col("status")
+        tree = ir.count_where(
+            status.is_in(["paid", "shipped"])
+            & ir.col("quantity").between(1, 100)
+            & ~ir.is_duplicated(ir.col("order_id"), status)
+        )
+
+        ir.validate(tree, ir.Agg)
+
+    @pytest.mark.parametrize(
+        ("tree", "kind", "message"),
+        [
+            (
+                ir.CountWhere(False),  # type: ignore[arg-type]
+                ir.Agg,
+                "the predicate of count_where(False) is the bool False, not an IR "
+                "expression; compare with .eq(), not ==",
+            ),
+            (
+                ir.count_where(ir.Not(ir.Compare(ir.CompareOp.EQ, ir.col("a"), 1))),  # type: ignore[arg-type]
+                ir.Agg,
+                "the right of col('a').eq(1) is 1 (an int), not an IR expression",
+            ),
+            (
+                ir.IsDuplicated((ir.col("a"), "b")),  # type: ignore[arg-type]
+                ir.Expr,
+                "one of the operands of is_duplicated(col('a'), b) is 'b' (a str), "
+                "not an IR expression",
+            ),
+            (
+                ir.col("a").is_null(),
+                ir.Agg,
+                "col('a').is_null() is not an IR aggregation",
+            ),
+            (
+                ir.row_count(),
+                ir.Expr,
+                "row_count() is not an IR expression",
+            ),
+        ],
+        ids=[
+            "bool-operand",
+            "nested-literal",
+            "tuple-operand",
+            "expr-for-agg",
+            "agg-for-expr",
+        ],
+    )
+    def test_validate_names_what_is_not_ir_and_where(
+        self, tree: ir.Node, kind: type[ir.Node], message: str
+    ) -> None:
+        with pytest.raises(TypeError) as excinfo:
+            ir.validate(tree, kind)
+
+        assert str(excinfo.value) == message

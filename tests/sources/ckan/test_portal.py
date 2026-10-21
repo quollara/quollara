@@ -1,0 +1,631 @@
+import hashlib
+import json
+import re
+import urllib.request
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from support.archives import BUNDLE, Bundle, archive_bytes
+from support.ckan import LICENCES_CSV, FakeCkanPortal
+from support.web import LocalWebServer, Response
+
+from quollara.core.errors import SourceError
+from quollara.core.format import Format, ReadResult
+from quollara.formats import Csv, Parquet
+from quollara.sources import Ckan, CkanResource, File
+
+
+@pytest.fixture
+def table_portal(ckan_portal: FakeCkanPortal) -> Ckan:
+    ckan_portal.add_table(
+        "orders",
+        "orders-1",
+        name="Orders",
+        fields=[("code", "text"), ("quantity", "int4")],
+        rows=[["007", 2], ["008", None]],
+    )
+    return Ckan(ckan_portal.url)
+
+
+class CodesCsv:
+    def read(self, path: Path) -> ReadResult:
+        parsed = Csv().read(path)
+        return ReadResult(parsed.table.select(["code"]), parsed.details)
+
+
+class TestCkan:
+    def test_creating_a_portal_or_a_resource_contacts_nothing(self) -> None:
+        resource = Ckan("http://127.0.0.1:9/").resource("file-1")
+
+        with pytest.raises(SourceError, match="could not reach the server"):
+            resource.snapshot()
+
+    def test_a_portal_url_is_http_or_https(self) -> None:
+        with pytest.raises(ValueError, match="starts with http:// or https://"):
+            Ckan("ckan.example.org")
+
+    def test_resources_lists_names_formats_and_kinds(self, portal: Ckan) -> None:
+        resources = portal.resources("licences")
+
+        assert [(r.id, r.name, r.format, r.kind) for r in resources] == [
+            ("table-1", "Licences data", "CSV", "table"),
+            ("file-1", "Licences data.csv", "CSV", "file"),
+        ]
+        assert repr(resources[1]) == (
+            "CkanResource(name='Licences data.csv', id='file-1', format='CSV', "
+            "kind='file')"
+        )
+
+    def test_listing_an_unknown_dataset_fails(
+        self, portal: Ckan, ckan_portal: FakeCkanPortal
+    ) -> None:
+        with pytest.raises(SourceError) as failure:
+            portal.resources("nope")
+
+        assert str(failure.value) == (
+            f"{ckan_portal.url}/api/3/action/package_show: HTTP 404 "
+            "while requesting dataset 'nope': Not found: Dataset was not found.; "
+            "check the requested ID and API endpoint"
+        )
+
+    @pytest.mark.parametrize("subject", ["dataset", "resource"])
+    @pytest.mark.parametrize(
+        ("status", "reason"),
+        [
+            (401, "Unauthorized"),
+            (403, "Forbidden"),
+            (404, "Not Found"),
+            (500, "Internal Server Error"),
+        ],
+    )
+    def test_http_errors_without_ckan_json_name_the_status_subject_and_endpoint(
+        self, web_server: LocalWebServer, subject: str, status: int, reason: str
+    ) -> None:
+        action = "package_show" if subject == "dataset" else "resource_show"
+        endpoint = web_server.serve(
+            f"/api/3/action/{action}",
+            Response(b"<html>request failed</html>", status=status),
+        )
+        portal = Ckan(web_server.url(""))
+        read = (
+            partial(portal.resources, "nope")
+            if subject == "dataset"
+            else portal.resource("nope").snapshot
+        )
+
+        with pytest.raises(SourceError) as failure:
+            read()
+
+        expected = (
+            f"{endpoint}: HTTP {status} while requesting {subject} 'nope': {reason}"
+        )
+        if status == 404:
+            expected += "; check the requested ID and API endpoint"
+        assert str(failure.value) == expected
+
+    @pytest.mark.parametrize("status", [200, 400, 403, 500])
+    @pytest.mark.parametrize(
+        "error",
+        ["Permission denied", {"message": "Permission denied", "__type": "Denied"}],
+    )
+    def test_ckan_error_details_are_preserved(
+        self, web_server: LocalWebServer, status: int, error: object
+    ) -> None:
+        endpoint = web_server.serve(
+            "/api/3/action/package_show",
+            Response(
+                json.dumps({"success": False, "error": error}).encode(), status=status
+            ),
+        )
+
+        with pytest.raises(SourceError) as failure:
+            Ckan(web_server.url("")).resources("licences")
+
+        assert str(failure.value) == (
+            f"{endpoint}: HTTP {status} while requesting dataset 'licences': "
+            "Permission denied"
+        )
+
+    def test_http_failure_cannot_be_overridden_by_a_success_envelope(
+        self,
+        web_server: LocalWebServer,
+    ) -> None:
+        web_server.serve(
+            "/api/3/action/package_show",
+            Response(b'{"success": true, "result": {"resources": []}}', status=500),
+        )
+
+        with pytest.raises(SourceError, match=r"HTTP 500.*Internal Server Error"):
+            Ckan(web_server.url("")).resources("licences")
+
+    def test_a_server_that_is_not_ckan_fails_clearly(
+        self, web_server: LocalWebServer
+    ) -> None:
+        web_server.serve("/api/3/action/package_show", Response(b"<html>hello</html>"))
+
+        with pytest.raises(SourceError, match=r"not a CKAN API response; is .* a CKAN"):
+            Ckan(web_server.url("")).resources("licences")
+
+
+class TestCkanResource:
+    def test_a_custom_reader_gets_a_ckan_zip_container_as_is(
+        self,
+        ckan_portal: FakeCkanPortal,
+    ) -> None:
+        ckan_portal.add_file(
+            "orders",
+            "orders-1",
+            BUNDLE,
+            name="Orders",
+            file_format="BUNDLE",
+            file_name="orders.bundle",
+        )
+
+        resource = Ckan(ckan_portal.url).resource("orders-1", format=Bundle())
+
+        assert resource.snapshot().table.to_pylist() == [{"id": 1}, {"id": 2}]
+
+    @pytest.mark.parametrize("metadata_format", ["ZIP", "CSV", ""])
+    def test_ckan_file_zip_uses_shared_selection_and_decoding(
+        self, ckan_portal: FakeCkanPortal, metadata_format: str
+    ) -> None:
+        payload = b"name\ncaf\xe9\n"
+        body = archive_bytes({"records.csv": payload, "readme.txt": b"read me"})
+        url = ckan_portal.add_file(
+            "orders",
+            "orders-1",
+            body,
+            name="Orders",
+            file_format=metadata_format,
+            file_name="orders.zip",
+        )
+
+        snapshot = (
+            Ckan(ckan_portal.url)
+            .resource("orders-1", member="records.csv", encoding="cp1252")
+            .snapshot()
+        )
+
+        assert snapshot.table.to_pylist() == [{"name": "café"}]
+        assert snapshot.info.source == url
+        assert snapshot.info.sha256 == hashlib.sha256(body).hexdigest()
+        assert (
+            snapshot.info.details["member_sha256"]
+            == hashlib.sha256(payload).hexdigest()
+        )
+
+    def test_ckan_zip_metadata_without_url_extension(
+        self, ckan_portal: FakeCkanPortal
+    ) -> None:
+        ckan_portal.add_file(
+            "orders",
+            "orders-1",
+            archive_bytes({"records.csv": b"id\n1\n"}),
+            name="Orders",
+            file_format="ZIP",
+            file_name="download",
+        )
+
+        assert Ckan(ckan_portal.url).resource("orders-1").snapshot().table.num_rows == 1
+
+    def test_ckan_explicit_format_for_extensionless_member(
+        self,
+        ckan_portal: FakeCkanPortal,
+    ) -> None:
+        ckan_portal.add_file(
+            "orders",
+            "orders-1",
+            archive_bytes({"records": b"id\n1\n"}),
+            name="Orders",
+            file_format="ZIP",
+            file_name="orders.zip",
+        )
+
+        assert (
+            Ckan(ckan_portal.url)
+            .resource("orders-1", member="records", format="csv")
+            .snapshot()
+            .table.num_rows
+            == 1
+        )
+
+    @pytest.mark.parametrize(
+        ("member", "encoding", "message"),
+        [
+            ("records.csv", "utf-8", "file resources only"),
+            (None, "cp1252", "requires UTF-8 and comma"),
+        ],
+    )
+    def test_ckan_table_rejects_file_only_interpretation_options(
+        self,
+        ckan_portal: FakeCkanPortal,
+        member: str | None,
+        encoding: str,
+        message: str,
+    ) -> None:
+        ckan_portal.add_table(
+            "orders", "orders-1", name="Orders", fields=[("id", "text")], rows=[["1"]]
+        )
+        resource = Ckan(ckan_portal.url).resource(
+            "orders-1", member=member, encoding=encoding
+        )
+
+        with pytest.raises(SourceError, match=message):
+            resource.snapshot()
+
+    def test_ckan_table_rejects_file_format_override(
+        self, ckan_portal: FakeCkanPortal
+    ) -> None:
+        ckan_portal.add_table(
+            "orders", "orders-1", name="Orders", fields=[("id", "text")], rows=[["1"]]
+        )
+
+        with pytest.raises(SourceError, match="datastore dump is CSV"):
+            Ckan(ckan_portal.url).resource("orders-1", format="parquet").snapshot()
+
+    def test_csv_options_are_checked_when_a_resource_is_created(
+        self, portal: Ckan
+    ) -> None:
+        with pytest.raises(ValueError, match="single character"):
+            portal.resource("file-1", delimiter=";;")
+
+    def test_a_resource_is_named_by_its_id_unless_named(self, portal: Ckan) -> None:
+        assert portal.resource("file-1").name == "file-1"
+        assert portal.resource("file-1", name="licences").name == "licences"
+
+    def test_an_empty_resource_id_is_rejected(self, portal: Ckan) -> None:
+        with pytest.raises(ValueError, match="non-empty"):
+            portal.resource("")
+
+    def test_a_resource_created_by_id_does_not_know_its_format_or_kind(
+        self,
+        portal: Ckan,
+    ) -> None:
+        resource = portal.resource("file-1")
+
+        assert (resource.format, resource.kind) == (None, None)
+        assert repr(resource) == "CkanResource(name='file-1', id='file-1')"
+
+    def test_listed_resources_are_ready_to_check(self, portal: Ckan) -> None:
+        listed = portal.resources("licences")[1]
+
+        assert isinstance(listed, CkanResource)
+        assert listed.snapshot().table.num_rows == 2
+
+    def test_a_file_resource_is_read_like_a_file(self, portal: Ckan) -> None:
+        resource = portal.resource("file-1", schema={"Ward": pa.int64()})
+
+        table = resource.snapshot().table
+
+        expected: dict[str, pa.DataType] = {
+            "Licence No.": pa.string(),
+            "Ward": pa.int64(),
+        }
+        assert table.schema == pa.schema(expected)
+        assert table.to_pylist() == [
+            {"Licence No.": "B02-4741962", "Ward": 5},
+            {"Licence No.": "B02-4728645", "Ward": None},
+        ]
+
+    def test_a_file_snapshot_records_its_url_time_and_fingerprint(
+        self, portal: Ckan, ckan_portal: FakeCkanPortal
+    ) -> None:
+        info = portal.resource("file-1").snapshot().info
+
+        assert info.source == ckan_portal.resources["file-1"]["url"]
+        assert info.modified_at == datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
+        assert info.sha256 == hashlib.sha256(LICENCES_CSV).hexdigest()
+
+    def test_the_resource_format_wins_over_the_url(
+        self, ckan_portal: FakeCkanPortal
+    ) -> None:
+        sink = pa.BufferOutputStream()
+        pq.write_table(pa.table({"Ward": [5]}), sink)
+        ckan_portal.add_file(
+            "licences",
+            "file-2",
+            sink.getvalue().to_pybytes(),
+            name="Licences",
+            file_format="Parquet",
+            file_name="download",
+        )
+
+        table = Ckan(ckan_portal.url).resource("file-2").snapshot().table
+
+        assert table.to_pylist() == [{"Ward": 5}]
+
+    def test_without_a_resource_format_the_url_decides(
+        self, ckan_portal: FakeCkanPortal
+    ) -> None:
+        ckan_portal.add_file(
+            "licences",
+            "file-3",
+            LICENCES_CSV,
+            name="Licences",
+            file_format="",
+            file_name="a.csv",
+        )
+
+        assert Ckan(ckan_portal.url).resource("file-3").snapshot().table.num_rows == 2
+
+    @pytest.mark.parametrize(
+        ("file_format", "file_name", "message"),
+        [
+            (
+                "XLSX",
+                "licences.xlsx",
+                "unknown format 'xlsx'; expected 'csv' or 'parquet'",
+            ),
+            ("CSV", "licences.csv.gz", "unsupported compression"),
+            ("", "licences", "cannot tell the format of 'licences'"),
+        ],
+        ids=["unsupported", "compressed", "unknown"],
+    )
+    def test_file_resources_that_cannot_be_read_fail_naming_the_resource(
+        self,
+        ckan_portal: FakeCkanPortal,
+        file_format: str,
+        file_name: str,
+        message: str,
+    ) -> None:
+        ckan_portal.add_file(
+            "licences",
+            "file-9",
+            LICENCES_CSV,
+            name="Licences",
+            file_format=file_format,
+            file_name=file_name,
+        )
+
+        with pytest.raises(
+            SourceError, match=f"resource 'file-9': .*{re.escape(message)}"
+        ):
+            Ckan(ckan_portal.url).resource("file-9").snapshot()
+
+    def test_a_missing_resource_fails(
+        self, portal: Ckan, ckan_portal: FakeCkanPortal
+    ) -> None:
+        with pytest.raises(SourceError) as failure:
+            portal.resource("nope").snapshot()
+
+        assert str(failure.value) == (
+            f"{ckan_portal.url}/api/3/action/resource_show: HTTP 404 "
+            "while requesting resource 'nope': Not found: Resource was not found.; "
+            "check the requested ID and API endpoint"
+        )
+
+    def test_each_snapshot_asks_the_portal_what_the_resource_is(
+        self, portal: Ckan, ckan_portal: FakeCkanPortal
+    ) -> None:
+        resource = portal.resource("file-1")
+        resource.snapshot()
+        resource.snapshot()
+
+        shows = [r for r in ckan_portal.web.requests if "resource_show" in r]
+        assert len(shows) == 2
+
+    def test_a_table_is_read_from_its_dump_with_the_declared_types(
+        self, portal: Ckan
+    ) -> None:
+        table = portal.resource("table-1").snapshot().table
+
+        expected: dict[str, pa.DataType] = {
+            "Licence No.": pa.string(),
+            "Ward": pa.int64(),
+        }
+        assert table.schema == pa.schema(expected)
+        assert table.to_pylist() == [
+            {"Licence No.": "B02-4741962", "Ward": 5},
+            {"Licence No.": "B02-4728645", "Ward": None},
+        ]
+
+    def test_a_table_is_never_read_from_its_own_url(
+        self, portal: Ckan, ckan_portal: FakeCkanPortal
+    ) -> None:
+        stale = urlsplit(ckan_portal.resources["table-1"]["url"]).path
+
+        portal.resource("table-1").snapshot()
+
+        assert "/datastore/dump/table-1" in ckan_portal.web.requests
+        assert stale not in ckan_portal.web.requests
+
+    def test_a_table_snapshot_records_its_dump_and_fingerprint_but_no_time(
+        self, portal: Ckan, ckan_portal: FakeCkanPortal
+    ) -> None:
+        info = portal.resource("table-1").snapshot().info
+
+        assert info.source == f"{ckan_portal.url}/datastore/dump/table-1"
+        assert info.modified_at is None
+        with urllib.request.urlopen(info.source) as response:
+            assert info.sha256 == hashlib.sha256(response.read()).hexdigest()
+
+    def test_a_table_that_changes_while_it_is_read_fails(
+        self, portal: Ckan, ckan_portal: FakeCkanPortal
+    ) -> None:
+        table = ckan_portal.tables["table-1"]
+        ckan_portal.during_dump = lambda: table.rows.append(("B02-4810001", 6))
+
+        with pytest.raises(
+            SourceError,
+            match=re.escape(
+                "the table changed while it was read (2 rows before, 3 after, "
+                "2 received); the publisher may be updating it, so run again later"
+            ),
+        ):
+            portal.resource("table-1").snapshot()
+
+    def test_an_estimated_row_count_cannot_verify_a_table(
+        self, portal: Ckan, ckan_portal: FakeCkanPortal
+    ) -> None:
+        ckan_portal.estimated_totals = True
+
+        with pytest.raises(SourceError, match="only estimated how many rows"):
+            portal.resource("table-1").snapshot()
+
+    def test_datastore_default_and_explicit_csv_have_distinct_declared_interpretations(
+        self,
+        table_portal: Ckan,
+    ) -> None:
+        default = table_portal.resource("orders-1").snapshot()
+        explicit = table_portal.resource("orders-1", format=Csv()).snapshot()
+
+        assert default.table.to_pylist() == [
+            {"code": "007", "quantity": 2},
+            {"code": "008", "quantity": None},
+        ]
+        assert explicit.table.to_pylist() == [
+            {"_id": "1", "code": "007", "quantity": "2"},
+            {"_id": "2", "code": "008", "quantity": None},
+        ]
+        assert default.info.details["reader"] == "ckan_datastore"
+        assert "reader" not in explicit.info.details
+        assert default.info.source == explicit.info.source
+        assert default.info.sha256 == explicit.info.sha256
+
+    def test_explicit_csv_shorthand_does_not_inherit_datastore_types(
+        self,
+        table_portal: Ckan,
+    ) -> None:
+        snapshot = table_portal.resource(
+            "orders-1", format="csv", schema={"_id": pa.int64()}
+        ).snapshot()
+
+        expected: dict[str, pa.DataType] = {
+            "_id": pa.int64(),
+            "code": pa.string(),
+            "quantity": pa.string(),
+        }
+        assert snapshot.table.schema == pa.schema(expected)
+        assert snapshot.table["quantity"].to_pylist() == ["2", None]
+
+    def test_same_reader_means_same_dump_interpretation_for_file_and_ckan(
+        self,
+        table_portal: Ckan,
+    ) -> None:
+        csv = Csv()
+        through_ckan = table_portal.resource("orders-1", format=csv).snapshot()
+        through_file = File(through_ckan.info.source, format=csv).snapshot()
+
+        assert through_ckan.table.equals(through_file.table)
+        assert through_ckan.info.details == through_file.info.details
+        assert through_ckan.info.sha256 == through_file.info.sha256
+
+    def test_malformed_datastore_dump_fails_for_default_and_explicit_csv(
+        self,
+        table_portal: Ckan,
+        ckan_portal: FakeCkanPortal,
+    ) -> None:
+        raw = b"_id,code,quantity\n1,007,extra,2\n2,008,\n"
+        ckan_portal.web.serve("/datastore/dump/orders-1", Response(raw))
+
+        for reader in (None, Csv()):
+            with pytest.raises(SourceError, match="Expected 3 columns, got 4"):
+                table_portal.resource("orders-1", format=reader).snapshot()
+
+    def test_explicit_csv_still_verifies_complete_data_record_count(
+        self,
+        table_portal: Ckan,
+        ckan_portal: FakeCkanPortal,
+    ) -> None:
+        ckan_portal.web.serve(
+            "/datastore/dump/orders-1", Response(b"_id,code,quantity\n1,007,2\n")
+        )
+
+        with pytest.raises(SourceError, match="2 rows before, 2 after, 1 received"):
+            table_portal.resource("orders-1", format=Csv()).snapshot()
+
+    def test_explicit_reader_does_not_bypass_before_after_count_verification(
+        self,
+        table_portal: Ckan,
+        ckan_portal: FakeCkanPortal,
+    ) -> None:
+        table = ckan_portal.tables["orders-1"]
+        ckan_portal.during_dump = lambda: table.rows.append(("009", 7))
+
+        with pytest.raises(SourceError, match="2 rows before, 3 after, 2 received"):
+            table_portal.resource("orders-1", format=Csv()).snapshot()
+
+    def test_reader_override_never_selects_the_stale_upload(
+        self,
+        table_portal: Ckan,
+        ckan_portal: FakeCkanPortal,
+    ) -> None:
+        snapshot = table_portal.resource("orders-1", format=Csv()).snapshot()
+
+        assert snapshot.info.source.endswith("/datastore/dump/orders-1")
+        assert not any("old-upload" in request for request in ckan_portal.web.requests)
+
+    def test_explicit_csv_can_check_values_the_declared_type_cannot_parse(
+        self,
+        table_portal: Ckan,
+        ckan_portal: FakeCkanPortal,
+    ) -> None:
+        ckan_portal.tables["orders-1"].rows[0] = ("007", "invalid")
+
+        with pytest.raises(SourceError, match="not a valid int64"):
+            table_portal.resource("orders-1").snapshot()
+        table = table_portal.resource("orders-1", format=Csv()).snapshot().table
+        assert table["quantity"].to_pylist() == ["invalid", None]
+
+    @pytest.mark.parametrize("format", [Parquet(), "parquet"])
+    def test_datastore_rejects_a_parquet_reader(
+        self,
+        table_portal: Ckan,
+        format: Format | Literal["parquet"],
+    ) -> None:
+        with pytest.raises(SourceError, match="datastore dump is CSV"):
+            table_portal.resource("orders-1", format=format).snapshot()
+
+    def test_datastore_rejects_archive_selection(self, table_portal: Ckan) -> None:
+        with pytest.raises(SourceError, match="not a ZIP archive"):
+            table_portal.resource("orders-1", member="orders.csv").snapshot()
+
+    @pytest.mark.parametrize(("encoding", "delimiter"), [("cp1252", None), (None, ";")])
+    def test_datastore_default_cannot_silently_ignore_read_options(
+        self,
+        table_portal: Ckan,
+        encoding: str | None,
+        delimiter: str | None,
+    ) -> None:
+        with pytest.raises(SourceError, match="choose an explicit Csv format"):
+            table_portal.resource(
+                "orders-1", encoding=encoding, delimiter=delimiter
+            ).snapshot()
+
+    def test_explicit_csv_options_are_used_for_the_datastore_dump(
+        self,
+        table_portal: Ckan,
+        ckan_portal: FakeCkanPortal,
+    ) -> None:
+        body = b"_id;code;quantity\n1;caf\xe9;2\n2;008;\n"
+        ckan_portal.web.serve("/datastore/dump/orders-1", Response(body))
+        csv = Csv(delimiter=";", encoding="cp1252", schema={"quantity": pa.int64()})
+
+        snapshot = table_portal.resource("orders-1", format=csv).snapshot()
+
+        assert snapshot.table.to_pylist() == [
+            {"_id": "1", "code": "café", "quantity": 2},
+            {"_id": "2", "code": "008", "quantity": None},
+        ]
+        assert snapshot.info.details["encoding"] == "cp1252"
+        assert snapshot.info.details["delimiter"] == ";"
+
+    def test_a_custom_format_can_interpret_the_datastore_dump(
+        self, table_portal: Ckan
+    ) -> None:
+        snapshot = table_portal.resource("orders-1", format=CodesCsv()).snapshot()
+
+        assert snapshot.table.to_pylist() == [{"code": "007"}, {"code": "008"}]
+
+    def test_legacy_keywords_cannot_be_ignored_beside_a_format_object(
+        self,
+        table_portal: Ckan,
+    ) -> None:
+        with pytest.raises(ValueError, match="format"):
+            table_portal.resource("orders-1", format=Csv(), encoding="utf-8")

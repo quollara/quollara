@@ -2,6 +2,7 @@ import contextlib
 import gzip
 import hashlib
 import os
+import re
 import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from support.web import LocalWebServer, Response
 
 from quollara.core.errors import SourceError
 from quollara.sources import File
@@ -28,311 +30,472 @@ def rows(dataset: File) -> list[dict[str, Any]]:
     return dataset.snapshot().table.to_pylist()
 
 
-# Creating a file dataset
+CSV = b"code,quantity\n01234,5\n"
 
 
-def test_creating_a_file_reads_nothing(tmp_path: Path) -> None:
-    dataset = File(tmp_path / "not-yet-written.csv")
-
-    with pytest.raises(SourceError, match="No such file"):
-        dataset.snapshot()
+LAST_MODIFIED = "Sat, 17 Oct 2026 06:11:21 GMT"
 
 
-def test_an_explicit_format_overrides_the_extension(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.txt", "order_id\n7\n")
-
-    assert rows(File(path, format="csv")) == [{"order_id": "7"}]
-
-
-def test_the_format_is_inferred_from_the_extension_in_any_case(
-    tmp_path: Path,
-) -> None:
-    write(tmp_path / "orders.CSV", "order_id\n7\n")
-    pq.write_table(pa.table({"order_id": [7]}), tmp_path / "orders.pq")
-
-    assert rows(File(tmp_path / "orders.CSV")) == [{"order_id": "7"}]
-    assert rows(File(tmp_path / "orders.pq")) == [{"order_id": 7}]
+def parquet_bytes(table: pa.Table) -> bytes:
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    return sink.getvalue().to_pybytes()
 
 
-def test_an_unknown_extension_needs_an_explicit_format() -> None:
-    with pytest.raises(ValueError, match="pass format='csv' or format='parquet'"):
-        File("orders.txt")
+class TestFile:
+    def test_creating_a_file_reads_nothing(self, tmp_path: Path) -> None:
+        dataset = File(tmp_path / "not-yet-written.csv")
 
+        with pytest.raises(SourceError, match="No such file"):
+            dataset.snapshot()
 
-def test_an_unknown_format_is_rejected() -> None:
-    with pytest.raises(ValueError, match="unknown format 'xlsx'"):
-        File("orders.xlsx", format="xlsx")  # type: ignore[arg-type]
+    def test_an_explicit_format_overrides_the_extension(self, tmp_path: Path) -> None:
+        path = write(tmp_path / "orders.txt", "order_id\n7\n")
 
+        assert rows(File(path, format="csv")) == [{"order_id": "7"}]
 
-@pytest.mark.parametrize(
-    "options",
-    [{"schema": {"a": pa.int64()}}, {"null_values": ["NA"]}, {"delimiter": ";"}],
-    ids=["schema", "null_values", "delimiter"],
-)
-def test_csv_options_are_rejected_for_parquet(options: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match="apply to CSV files only"):
-        File("orders.parquet", **options)
+    def test_the_format_is_inferred_from_the_extension_in_any_case(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        write(tmp_path / "orders.CSV", "order_id\n7\n")
+        pq.write_table(pa.table({"order_id": [7]}), tmp_path / "orders.pq")
 
+        assert rows(File(tmp_path / "orders.CSV")) == [{"order_id": "7"}]
+        assert rows(File(tmp_path / "orders.pq")) == [{"order_id": 7}]
 
-def test_the_delimiter_is_one_character() -> None:
-    with pytest.raises(ValueError, match="single character"):
-        File("orders.csv", delimiter=";;")
+    def test_an_unknown_extension_needs_an_explicit_format(self) -> None:
+        with pytest.raises(ValueError, match="pass format='csv' or format='parquet'"):
+            File("orders.txt")
 
+    def test_an_unknown_format_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="unknown format 'xlsx'"):
+            File("orders.xlsx", format="xlsx")  # type: ignore[arg-type]
 
-def test_null_values_are_a_sequence_not_a_string() -> None:
-    with pytest.raises(TypeError, match="such as \\['NA'\\]"):
-        File("orders.csv", null_values="NA")
-
-
-def test_schema_types_are_pyarrow_types() -> None:
-    with pytest.raises(TypeError, match=r"schema\['quantity'\] is a type"):
-        File("orders.csv", schema={"quantity": int})  # type: ignore[dict-item]
-
-
-@pytest.mark.parametrize("location", ["sftp://host/orders.csv", "s3://bucket/a.csv"])
-def test_only_local_paths_and_http_urls_are_read(location: str) -> None:
-    scheme = location.split(":")[0]
-
-    with pytest.raises(ValueError, match=f"cannot read {scheme}:// locations"):
-        File(location)
-
-
-def test_the_name_defaults_to_the_file_name(tmp_path: Path) -> None:
-    assert File(tmp_path / "orders.csv").name == "orders.csv"
-    assert File(tmp_path / "orders.csv", name="orders").name == "orders"
-
-
-def test_an_empty_name_is_rejected() -> None:
-    with pytest.raises(ValueError, match="non-empty"):
-        File("orders.csv", name="")
-
-
-@pytest.mark.parametrize(
-    ("location", "options"),
-    [
-        ("orders.csv.gz", {}),
-        ("orders.csv.gz", {"format": "csv"}),
-        ("orders.csv.bz2", {"format": "csv"}),
-        ("https://example.org/orders.csv.gz?version=7", {"format": "csv"}),
-    ],
-    ids=["gz", "gz as csv", "bz2", "url"],
-)
-def test_compressed_files_are_rejected_when_created(
-    location: str, options: dict[str, Any]
-) -> None:
-    with pytest.raises(ValueError, match="unsupported compression"):
-        File(location, **options)
-
-
-@pytest.mark.parametrize("name", ["orders.csv", "orders.parquet"])
-def test_gzip_content_is_rejected_whatever_the_name(tmp_path: Path, name: str) -> None:
-    path = write(tmp_path / name, gzip.compress(b"code\nA\n"))
-
-    with pytest.raises(SourceError, match="the file is gzip-compressed"):
-        File(path).snapshot()
-
-
-# CSV: text unless declared
-
-
-def test_csv_columns_are_text_exactly_as_written(tmp_path: Path) -> None:
-    dataset = File(write(tmp_path / "orders.csv", "code,quantity,note\n01234,5,NA\n"))
-
-    table = dataset.snapshot().table
-
-    assert table.schema == pa.schema(
-        [("code", pa.string()), ("quantity", pa.string()), ("note", pa.string())]
+    @pytest.mark.parametrize(
+        "options",
+        [{"schema": {"a": pa.int64()}}, {"null_values": ["NA"]}, {"delimiter": ";"}],
+        ids=["schema", "null_values", "delimiter"],
     )
-    assert table.to_pylist() == [{"code": "01234", "quantity": "5", "note": "NA"}]
+    def test_csv_options_are_rejected_for_parquet(
+        self, options: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="apply to CSV files only"):
+            File("orders.parquet", **options)
 
+    def test_the_delimiter_is_one_character(self) -> None:
+        with pytest.raises(ValueError, match="single character"):
+            File("orders.csv", delimiter=";;")
 
-def test_only_an_empty_field_is_missing_by_default(tmp_path: Path) -> None:
-    dataset = File(write(tmp_path / "orders.csv", 'a,b,c\n,"",NA\n'))
+    def test_null_values_are_a_sequence_not_a_string(self) -> None:
+        with pytest.raises(TypeError, match="such as \\['NA'\\]"):
+            File("orders.csv", null_values="NA")
 
-    assert rows(dataset) == [{"a": None, "b": None, "c": "NA"}]
+    def test_schema_types_are_pyarrow_types(self) -> None:
+        with pytest.raises(TypeError, match=r"schema\['quantity'\] is a type"):
+            File("orders.csv", schema={"quantity": int})  # type: ignore[dict-item]
 
-
-def test_null_values_add_markers_for_missing_values(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.csv", "a,b,c\nNA,-,x\n")
-
-    assert rows(File(path, null_values=["NA", "-"])) == [
-        {"a": None, "b": None, "c": "x"}
-    ]
-
-
-def test_declared_columns_are_parsed_as_their_type(tmp_path: Path) -> None:
-    path = write(
-        tmp_path / "orders.csv",
-        "code,quantity,shipped,paid\n01234,5,2026-10-17,true\n00501,,,false\n",
+    @pytest.mark.parametrize(
+        "location", ["sftp://host/orders.csv", "s3://bucket/a.csv"]
     )
-    schema: dict[str, pa.DataType] = {
-        "quantity": pa.int64(),
-        "shipped": pa.date32(),
-        "paid": pa.bool_(),
-    }
+    def test_only_local_paths_and_http_urls_are_read(self, location: str) -> None:
+        scheme = location.split(":")[0]
 
-    table = File(path, schema=schema).snapshot().table
+        with pytest.raises(ValueError, match=f"cannot read {scheme}:// locations"):
+            File(location)
 
-    assert table.schema == pa.schema([("code", pa.string()), *schema.items()])
-    assert table.to_pylist() == [
-        {"code": "01234", "quantity": 5, "shipped": date(2026, 10, 17), "paid": True},
-        {"code": "00501", "quantity": None, "shipped": None, "paid": False},
-    ]
+    def test_the_name_defaults_to_the_file_name(self, tmp_path: Path) -> None:
+        assert File(tmp_path / "orders.csv").name == "orders.csv"
+        assert File(tmp_path / "orders.csv", name="orders").name == "orders"
 
+    def test_an_empty_name_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="non-empty"):
+            File("orders.csv", name="")
 
-def test_a_value_that_does_not_fit_its_declared_type_fails(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.csv", "code,quantity\nA,5\nB,12A\n")
+    @pytest.mark.parametrize(
+        ("location", "options"),
+        [
+            ("orders.csv.gz", {}),
+            ("orders.csv.gz", {"format": "csv"}),
+            ("orders.csv.bz2", {"format": "csv"}),
+            ("https://example.org/orders.csv.gz?version=7", {"format": "csv"}),
+        ],
+        ids=["gz", "gz as csv", "bz2", "url"],
+    )
+    def test_compressed_files_are_rejected_when_created(
+        self, location: str, options: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="unsupported compression"):
+            File(location, **options)
 
-    with pytest.raises(
-        SourceError, match="column 'quantity': '12A' is not a valid int64"
-    ):
-        File(path, schema={"quantity": pa.int64()}).snapshot()
+    @pytest.mark.parametrize("name", ["orders.csv", "orders.parquet"])
+    def test_gzip_content_is_rejected_whatever_the_name(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        path = write(tmp_path / name, gzip.compress(b"code\nA\n"))
 
+        with pytest.raises(SourceError, match="the file is gzip-compressed"):
+            File(path).snapshot()
 
-def test_a_declared_column_the_file_lacks_fails(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.csv", "code,quantity\nA,5\n")
+    def test_csv_columns_are_text_exactly_as_written(self, tmp_path: Path) -> None:
+        dataset = File(
+            write(tmp_path / "orders.csv", "code,quantity,note\n01234,5,NA\n")
+        )
 
-    with pytest.raises(
-        SourceError,
-        match="schema names column 'Quantity', which the file does not have; "
-        "its columns: code, quantity",
-    ):
-        File(path, schema={"Quantity": pa.int64()}).snapshot()
+        table = dataset.snapshot().table
 
+        assert table.schema == pa.schema(
+            [("code", pa.string()), ("quantity", pa.string()), ("note", pa.string())]
+        )
+        assert table.to_pylist() == [{"code": "01234", "quantity": "5", "note": "NA"}]
 
-def test_another_delimiter(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.csv", "code;quantity\nA;5\n")
+    def test_only_an_empty_field_is_missing_by_default(self, tmp_path: Path) -> None:
+        dataset = File(write(tmp_path / "orders.csv", 'a,b,c\n,"",NA\n'))
 
-    assert rows(File(path, delimiter=";")) == [{"code": "A", "quantity": "5"}]
+        assert rows(dataset) == [{"a": None, "b": None, "c": "NA"}]
 
+    def test_null_values_add_markers_for_missing_values(self, tmp_path: Path) -> None:
+        path = write(tmp_path / "orders.csv", "a,b,c\nNA,-,x\n")
 
-def test_quoted_fields_keep_delimiters_and_newlines(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.csv", 'address,note\n"1 King St, #2","a\nb"\n')
+        assert rows(File(path, null_values=["NA", "-"])) == [
+            {"a": None, "b": None, "c": "x"}
+        ]
 
-    assert rows(File(path)) == [{"address": "1 King St, #2", "note": "a\nb"}]
-
-
-def test_a_byte_order_mark_is_not_part_of_the_first_name(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.csv", b"\xef\xbb\xbfcode\nA\n")
-
-    assert rows(File(path)) == [{"code": "A"}]
-
-
-def test_a_header_without_rows_is_an_empty_table(tmp_path: Path) -> None:
-    table = File(write(tmp_path / "orders.csv", "code,quantity\n")).snapshot().table
-
-    assert table.num_rows == 0
-    assert table.schema.names == ["code", "quantity"]
-
-
-def test_an_empty_file_fails(tmp_path: Path) -> None:
-    with pytest.raises(SourceError, match="could not read the CSV: Empty CSV file"):
-        File(write(tmp_path / "orders.csv", "")).snapshot()
-
-
-# Parquet
-
-
-def test_parquet_keeps_its_own_types(tmp_path: Path) -> None:
-    written = pa.table(
-        {
-            "quantity": pa.array([5, None], pa.int32()),
-            "shipped": pa.array([date(2026, 10, 17), None], pa.date32()),
-            "tags": pa.array([["a"], None], pa.list_(pa.string())),
+    def test_declared_columns_are_parsed_as_their_type(self, tmp_path: Path) -> None:
+        path = write(
+            tmp_path / "orders.csv",
+            "code,quantity,shipped,paid\n01234,5,2026-10-17,true\n00501,,,false\n",
+        )
+        schema: dict[str, pa.DataType] = {
+            "quantity": pa.int64(),
+            "shipped": pa.date32(),
+            "paid": pa.bool_(),
         }
+
+        table = File(path, schema=schema).snapshot().table
+
+        assert table.schema == pa.schema([("code", pa.string()), *schema.items()])
+        assert table.to_pylist() == [
+            {
+                "code": "01234",
+                "quantity": 5,
+                "shipped": date(2026, 10, 17),
+                "paid": True,
+            },
+            {"code": "00501", "quantity": None, "shipped": None, "paid": False},
+        ]
+
+    def test_a_value_that_does_not_fit_its_declared_type_fails(
+        self, tmp_path: Path
+    ) -> None:
+        path = write(tmp_path / "orders.csv", "code,quantity\nA,5\nB,12A\n")
+
+        with pytest.raises(
+            SourceError, match="column 'quantity': '12A' is not a valid int64"
+        ):
+            File(path, schema={"quantity": pa.int64()}).snapshot()
+
+    def test_a_declared_column_the_file_lacks_fails(self, tmp_path: Path) -> None:
+        path = write(tmp_path / "orders.csv", "code,quantity\nA,5\n")
+
+        with pytest.raises(
+            SourceError,
+            match="schema names column 'Quantity', which the file does not have; "
+            "its columns: code, quantity",
+        ):
+            File(path, schema={"Quantity": pa.int64()}).snapshot()
+
+    def test_another_delimiter(self, tmp_path: Path) -> None:
+        path = write(tmp_path / "orders.csv", "code;quantity\nA;5\n")
+
+        assert rows(File(path, delimiter=";")) == [{"code": "A", "quantity": "5"}]
+
+    def test_quoted_fields_keep_delimiters_and_newlines(self, tmp_path: Path) -> None:
+        path = write(tmp_path / "orders.csv", 'address,note\n"1 King St, #2","a\nb"\n')
+
+        assert rows(File(path)) == [{"address": "1 King St, #2", "note": "a\nb"}]
+
+    def test_a_byte_order_mark_is_not_part_of_the_first_name(
+        self, tmp_path: Path
+    ) -> None:
+        path = write(tmp_path / "orders.csv", b"\xef\xbb\xbfcode\nA\n")
+
+        assert rows(File(path)) == [{"code": "A"}]
+
+    def test_a_header_without_rows_is_an_empty_table(self, tmp_path: Path) -> None:
+        table = File(write(tmp_path / "orders.csv", "code,quantity\n")).snapshot().table
+
+        assert table.num_rows == 0
+        assert table.schema.names == ["code", "quantity"]
+
+    def test_an_empty_file_fails(self, tmp_path: Path) -> None:
+        with pytest.raises(SourceError, match="could not read the CSV: Empty CSV file"):
+            File(write(tmp_path / "orders.csv", "")).snapshot()
+
+    def test_parquet_keeps_its_own_types(self, tmp_path: Path) -> None:
+        written = pa.table(
+            {
+                "quantity": pa.array([5, None], pa.int32()),
+                "shipped": pa.array([date(2026, 10, 17), None], pa.date32()),
+                "tags": pa.array([["a"], None], pa.list_(pa.string())),
+            }
+        )
+        pq.write_table(written, tmp_path / "orders.parquet")
+
+        table = File(tmp_path / "orders.parquet").snapshot().table
+
+        assert table.schema.remove_metadata() == written.schema
+        assert table.equals(written)
+
+    def test_a_file_that_is_not_parquet_fails(self, tmp_path: Path) -> None:
+        path = write(tmp_path / "orders.parquet", "order_id\n7\n")
+
+        with pytest.raises(SourceError, match="could not read the Parquet file"):
+            File(path).snapshot()
+
+    def test_the_snapshot_records_path_modification_time_and_fingerprint(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        content = b"code\n01234\n"
+        path = write(tmp_path / "orders.csv", content)
+
+        info = File(path).snapshot().info
+
+        assert info.source == str(path)
+        assert info.modified_at == MODIFIED
+        assert info.sha256 == hashlib.sha256(content).hexdigest()
+
+    def test_a_relative_path_is_recorded_as_absolute(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write(tmp_path / "orders.csv", "code\nA\n")
+        monkeypatch.chdir(tmp_path)
+
+        assert File("orders.csv").snapshot().info.source == str(tmp_path / "orders.csv")
+
+    @pytest.mark.parametrize(
+        "content", ["code\nA\n", ""], ids=["after a snapshot", "after a failure"]
     )
-    pq.write_table(written, tmp_path / "orders.parquet")
+    def test_the_temporary_copy_is_removed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+    ) -> None:
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+        dataset = File(write(tmp_path / "orders.csv", content))
 
-    table = File(tmp_path / "orders.parquet").snapshot().table
+        with contextlib.suppress(SourceError):
+            dataset.snapshot()
 
-    assert table.schema.remove_metadata() == written.schema
-    assert table.equals(written)
+        assert list(scratch.iterdir()) == []
 
+    def test_a_missing_file_fails_naming_it(self, tmp_path: Path) -> None:
+        path = tmp_path / "orders.csv"
 
-def test_a_file_that_is_not_parquet_fails(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.parquet", "order_id\n7\n")
+        with pytest.raises(SourceError, match=f"{path}: No such file or directory"):
+            File(path).snapshot()
 
-    with pytest.raises(SourceError, match="could not read the Parquet file"):
-        File(path).snapshot()
+    def test_a_directory_fails(self, tmp_path: Path) -> None:
+        (tmp_path / "orders.csv").mkdir()
 
+        with pytest.raises(SourceError, match="Is a directory"):
+            File(tmp_path / "orders.csv").snapshot()
 
-# What the snapshot records
+    def test_a_file_that_changes_while_it_is_read_fails(self, tmp_path: Path) -> None:
+        path = write(tmp_path / "orders.csv", "code\nA\n")
+        calls = 0
 
+        def stat_then_append(target: Path) -> os.stat_result:
+            # The second status check comes after the copy: append a row first,
+            # as a process still writing the file would.
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                with target.open("ab") as file:
+                    file.write(b"B\n")
+            return target.stat()
 
-def test_the_snapshot_records_path_modification_time_and_fingerprint(
-    tmp_path: Path,
-) -> None:
-    content = b"code\n01234\n"
-    path = write(tmp_path / "orders.csv", content)
+        with (
+            patch(
+                "quollara.sources._fetch._stat",
+                autospec=True,
+                side_effect=stat_then_append,
+            ),
+            pytest.raises(SourceError, match="the file changed while it was read"),
+        ):
+            File(path).snapshot()
 
-    info = File(path).snapshot().info
+    def test_a_csv_url_is_downloaded_and_parsed(
+        self, web_server: LocalWebServer
+    ) -> None:
+        url = web_server.serve("/exports/orders.csv", Response(CSV))
 
-    assert info.source == str(path)
-    assert info.modified_at == MODIFIED
-    assert info.sha256 == hashlib.sha256(content).hexdigest()
+        dataset = File(url, schema={"quantity": pa.int64()})
 
+        assert dataset.snapshot().table.to_pylist() == [
+            {"code": "01234", "quantity": 5}
+        ]
 
-def test_a_relative_path_is_recorded_as_absolute(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write(tmp_path / "orders.csv", "code\nA\n")
-    monkeypatch.chdir(tmp_path)
+    def test_a_parquet_url_is_downloaded_and_parsed(
+        self, web_server: LocalWebServer
+    ) -> None:
+        written = pa.table({"quantity": pa.array([5, None], pa.int32())})
+        url = web_server.serve("/orders.parquet", Response(parquet_bytes(written)))
 
-    assert File("orders.csv").snapshot().info.source == str(tmp_path / "orders.csv")
+        assert File(url).snapshot().table.equals(written)
 
+    def test_the_snapshot_records_url_last_modified_and_fingerprint(
+        self,
+        web_server: LocalWebServer,
+    ) -> None:
+        headers = {"Last-Modified": LAST_MODIFIED}
+        url = web_server.serve("/orders.csv", Response(CSV, headers=headers))
 
-@pytest.mark.parametrize(
-    "content", ["code\nA\n", ""], ids=["after a snapshot", "after a failure"]
-)
-def test_the_temporary_copy_is_removed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
-) -> None:
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
-    dataset = File(write(tmp_path / "orders.csv", content))
+        info = File(url).snapshot().info
 
-    with contextlib.suppress(SourceError):
-        dataset.snapshot()
+        assert info.source == url
+        assert info.modified_at == datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
+        assert info.sha256 == hashlib.sha256(CSV).hexdigest()
 
-    assert list(scratch.iterdir()) == []
+    @pytest.mark.parametrize(
+        "headers", [{}, {"Last-Modified": "yesterday"}], ids=["absent", "unreadable"]
+    )
+    def test_an_unknown_modification_time_is_left_empty(
+        self, web_server: LocalWebServer, headers: dict[str, str]
+    ) -> None:
+        url = web_server.serve("/orders.csv", Response(CSV, headers=headers))
 
+        assert File(url).snapshot().info.modified_at is None
 
-# Files that cannot be snapshotted
+    def test_name_and_format_come_from_the_url_path_without_its_query(
+        self,
+        web_server: LocalWebServer,
+    ) -> None:
+        url = web_server.serve("/exports/orders%202026.csv", Response(CSV))
 
+        dataset = File(f"{url}?version=7")
 
-def test_a_missing_file_fails_naming_it(tmp_path: Path) -> None:
-    path = tmp_path / "orders.csv"
+        assert dataset.name == "orders 2026.csv"
+        assert dataset.snapshot().table.num_rows == 1
 
-    with pytest.raises(SourceError, match=f"{path}: No such file or directory"):
-        File(path).snapshot()
+    def test_each_snapshot_downloads_the_file_as_it_is_then(
+        self,
+        web_server: LocalWebServer,
+    ) -> None:
+        url = web_server.serve("/orders.csv", Response(CSV))
+        dataset = File(url)
+        first = dataset.snapshot()
 
+        web_server.serve("/orders.csv", Response(CSV + b"00501,7\n"))
 
-def test_a_directory_fails(tmp_path: Path) -> None:
-    (tmp_path / "orders.csv").mkdir()
+        assert first.table.num_rows == 1
+        assert dataset.snapshot().table.num_rows == 2
+        assert web_server.requests == ["/orders.csv", "/orders.csv"]
 
-    with pytest.raises(SourceError, match="Is a directory"):
-        File(tmp_path / "orders.csv").snapshot()
+    def test_redirects_are_followed_and_the_requested_url_is_recorded(
+        self,
+        web_server: LocalWebServer,
+    ) -> None:
+        moved = web_server.serve("/v2/orders.csv", Response(CSV))
+        url = web_server.serve(
+            "/orders.csv", Response(status=302, headers={"Location": moved})
+        )
 
+        snapshot = File(url).snapshot()
 
-def test_a_file_that_changes_while_it_is_read_fails(tmp_path: Path) -> None:
-    path = write(tmp_path / "orders.csv", "code\nA\n")
-    calls = 0
+        assert snapshot.table.num_rows == 1
+        assert snapshot.info.source == url
 
-    def stat_then_append(target: Path) -> os.stat_result:
-        # The second status check comes after the copy: append a row first,
-        # as a process still writing the file would.
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            with target.open("ab") as file:
-                file.write(b"B\n")
-        return target.stat()
+    def test_an_http_error_fails_naming_the_url_and_status(
+        self,
+        web_server: LocalWebServer,
+    ) -> None:
+        url = web_server.url("/missing.csv")
 
-    with (
-        patch(
-            "quollara.sources._fetch._stat", autospec=True, side_effect=stat_then_append
-        ),
-        pytest.raises(SourceError, match="the file changed while it was read"),
-    ):
-        File(path).snapshot()
+        with pytest.raises(
+            SourceError, match=f"^{re.escape(url)}: HTTP 404 Not Found$"
+        ):
+            File(url).snapshot()
+
+    def test_a_download_cut_short_fails(self, web_server: LocalWebServer) -> None:
+        url = web_server.serve("/orders.csv", Response(CSV, cut_after=10))
+
+        with pytest.raises(
+            SourceError,
+            match=f"download incomplete: {len(CSV)} bytes expected, 10 received",
+        ):
+            File(url).snapshot()
+
+    def test_an_unreachable_server_fails(self, web_server: LocalWebServer) -> None:
+        url = web_server.url("/orders.csv")
+        web_server.close()
+
+        with pytest.raises(SourceError, match=f"{re.escape(url)}: could not download"):
+            File(url).snapshot()
+
+    def test_a_password_in_the_url_is_never_recorded(
+        self, web_server: LocalWebServer
+    ) -> None:
+        served = web_server.serve("/orders.csv", Response(CSV))
+        url = served.replace("http://", "http://reader:s3cret@")
+        dataset = File(url)
+
+        info = dataset.snapshot().info
+
+        assert info.source == served.replace("http://", "http://reader:***@")
+        assert "s3cret" not in repr(dataset)
+
+    def test_a_password_never_appears_in_errors(
+        self, web_server: LocalWebServer
+    ) -> None:
+        url = web_server.url("/missing.csv").replace("http://", "http://reader:s3cret@")
+
+        with pytest.raises(SourceError) as excinfo:
+            File(url).snapshot()
+
+        assert "s3cret" not in str(excinfo.value)
+        assert "reader:***@" in str(excinfo.value)
+
+    @pytest.mark.parametrize("encoding", ["cp1252", "utf-16", "utf-8"])
+    def test_explicit_csv_encoding_applies_to_headers_and_values(
+        self, tmp_path: Path, encoding: str
+    ) -> None:
+        path = tmp_path / "orders.csv"
+        path.write_bytes("numéro;name;qty\n001;café;2\n".encode(encoding))
+
+        snapshot = File(
+            path, encoding=encoding, delimiter=";", schema={"qty": pa.int64()}
+        ).snapshot()
+
+        assert snapshot.table.to_pylist() == [
+            {"numéro": "001", "name": "café", "qty": 2}
+        ]
+        assert snapshot.info.details["encoding"] == encoding
+
+    @pytest.mark.parametrize("body", [b"name\ncaf\xe9\n", b"nam\xffe\n1\n"])
+    def test_utf8_does_not_replace_invalid_bytes(
+        self, tmp_path: Path, body: bytes
+    ) -> None:
+        path = tmp_path / "orders.csv"
+        path.write_bytes(body)
+        with pytest.raises(SourceError):
+            File(path).snapshot()
+
+    @pytest.mark.parametrize("encoding", ["not-an-encoding", "base64_codec", "rot_13"])
+    def test_encoding_is_validated_before_io(self, encoding: str) -> None:
+        with pytest.raises(ValueError, match="not a text encoding"):
+            File("absent.csv", encoding=encoding)
+
+    def test_encoding_cannot_be_supplied_for_parquet(self) -> None:
+        with pytest.raises(ValueError, match="apply to CSV files only"):
+            File("absent.parquet", encoding="cp1252")
+
+    def test_explicit_encoding_never_replaces_undecodable_bytes(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "orders.csv"
+        path.write_bytes(b"id\n\x81\n")
+
+        with pytest.raises(SourceError):
+            File(path, encoding="cp1252").snapshot()

@@ -19,6 +19,8 @@ from quollara.core.result import (
 )
 
 STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
+
+
 FINISHED = STARTED + timedelta(seconds=1.5)
 
 
@@ -52,508 +54,524 @@ def run_result(
     )
 
 
-def test_statuses_are_declared_from_best_to_worst() -> None:
-    assert list(Status) == [Status.PASSED, Status.WARNED, Status.FAILED, Status.ERROR]
-
-
-@pytest.mark.parametrize(
-    ("status", "passing"),
-    [
-        (Status.PASSED, True),
-        (Status.WARNED, True),
-        (Status.FAILED, False),
-        (Status.ERROR, False),
-    ],
-)
-def test_only_failed_and_error_statuses_fail_a_run(
-    status: Status, passing: bool
-) -> None:
-    assert status.is_passing is passing
-
-
-@pytest.mark.parametrize(
-    ("statuses", "worst"),
-    [
-        ([], Status.PASSED),
-        ([Status.PASSED, Status.WARNED], Status.WARNED),
-        ([Status.ERROR, Status.WARNED, Status.PASSED], Status.ERROR),
-        ([Status.FAILED, Status.WARNED], Status.FAILED),
-    ],
-)
-def test_worst_uses_declaration_order_not_string_order(
-    statuses: list[Status], worst: Status
-) -> None:
-    assert Status.worst(statuses) is worst
-
-
-@pytest.mark.parametrize(
-    ("statuses", "passed", "overall"),
-    [
-        ((), True, Status.PASSED),
-        ((Status.PASSED,), True, Status.PASSED),
-        ((Status.PASSED, Status.WARNED), True, Status.WARNED),
-        ((Status.WARNED, Status.FAILED), False, Status.FAILED),
-        ((Status.FAILED, Status.ERROR), False, Status.ERROR),
-        ((Status.ERROR, Status.PASSED), False, Status.ERROR),
-    ],
-)
-def test_passed_and_overall_status_follow_worst_check(
-    statuses: tuple[Status, ...], passed: bool, overall: Status
-) -> None:
-    result = run_result(*(check(s, f"check_{i}") for i, s in enumerate(statuses)))
-
-    assert result.passed is passed
-    assert result.status is overall
-
-
-@pytest.mark.parametrize("status", [Status.FAILED, Status.ERROR])
-def test_raise_for_failures_names_checks_that_did_not_pass(status: Status) -> None:
-    result = run_result(check(Status.PASSED, "ok"), check(status, "bad"))
-
-    with pytest.raises(ChecksFailedError) as excinfo:
-        result.raise_for_failures()
-
-    assert excinfo.value.result is result
-    assert str(excinfo.value) == (
-        "suite 'business_licences' did not pass: 1 of 2 checks failed or "
-        f"errored: bad ({status.value})"
-    )
-
-
-def test_raise_for_failures_ignores_passes_and_warnings() -> None:
-    run_result(
-        check(Status.PASSED, "ok"), check(Status.WARNED, "meh")
-    ).raise_for_failures()
-
-
-def test_status_counts_include_every_status() -> None:
-    result = run_result(
-        check(Status.PASSED, "a"), check(Status.PASSED, "b"), check(Status.FAILED, "c")
-    )
-
-    assert result.status_counts == {
-        Status.PASSED: 2,
-        Status.WARNED: 0,
-        Status.FAILED: 1,
-        Status.ERROR: 0,
-    }
-
-
-def test_duration_is_time_between_start_and_finish() -> None:
-    assert run_result().duration == timedelta(seconds=1.5)
-
-
-def test_to_dict_is_the_versioned_json_document() -> None:
-    # Pins the whole shape: a change here must also decide whether
-    # schema_version changes (see RunResult.to_dict).
-    eastern = timezone(timedelta(hours=-4))
-    result = run_result(
-        check(Status.FAILED),
-        started_at=STARTED.astimezone(eastern),
-        finished_at=FINISHED.astimezone(eastern),
-    )
-
-    data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
-
-    assert data == {
-        "schema_version": 1,
-        "run_id": "run-1",
-        "suite": "business_licences",
-        "dataset": "licences",
-        "runtime": "polars",
-        "quollara_version": "0.1.0",
-        "started_at": "2026-10-19T10:00:00-04:00",
-        "finished_at": "2026-10-19T10:00:01.500000-04:00",
-        "duration_seconds": 1.5,
-        "row_count": 160039,
-        "snapshot": None,
-        "status": "failed",
-        "passed": False,
-        "status_counts": {"passed": 0, "warned": 0, "failed": 1, "error": 0},
-        "exported_to": None,
-        "execution_error": None,
-        "export_error": None,
-        "checks": [
-            {
-                "check_id": "not_null:a",
-                "rule_type": "not_null",
-                "description": "a has no null values",
-                "definition": "a has no null values",
-                "columns": ["a"],
-                "severity": "error",
-                "status": "failed",
-                "observed": None,
-                "observed_type": None,
-                "unit": None,
-                "required": None,
-                "failing_count": None,
-                "skipped": None,
-                "missing_columns": [],
-                "applies_to": None,
-                "message": None,
-                "error": None,
-                "exported_rows": None,
-            }
-        ],
-    }
-    assert next(iter(data)) == "schema_version"
-
-
-@pytest.mark.parametrize(
-    ("definition", "kept"),
-    [("", "a has no null values"), ("a matches '^x$'", "a matches '^x$'")],
-    ids=["defaults to the description", "kept"],
-)
-def test_a_result_always_has_a_definition(definition: str, kept: str) -> None:
-    result = CheckResult(
-        check_id="not_null:a",
-        rule_type="not_null",
-        description="a has no null values",
-        columns=("a",),
-        severity=Severity.ERROR,
-        status=Status.PASSED,
-        definition=definition,
-    )
-
-    assert result.definition == kept
-    assert result.to_dict()["definition"] == kept
-
-
-@pytest.mark.parametrize("naive", ["started_at", "finished_at"])
-def test_naive_timestamps_are_rejected(naive: str) -> None:
-    timestamps = {"started_at": STARTED, "finished_at": FINISHED}
-    timestamps[naive] = timestamps[naive].replace(tzinfo=None)
-
-    with pytest.raises(ValueError, match=f"{naive} must be timezone-aware"):
-        run_result(**timestamps)
-
-
-def test_finish_before_start_is_rejected() -> None:
-    with pytest.raises(ValueError, match="earlier than started_at"):
-        run_result(started_at=FINISHED, finished_at=STARTED)
-
-
-@pytest.mark.parametrize(
-    ("status", "error"),
-    [(Status.ERROR, None), (Status.FAILED, "unexpected error message")],
-)
-def test_error_is_set_exactly_when_status_is_error(
-    status: Status, error: str | None
-) -> None:
-    with pytest.raises(ValueError, match="if and only if"):
-        CheckResult(
-            check_id="c",
-            rule_type="k",
-            description="d",
-            columns=(),
-            severity=Severity.ERROR,
-            status=status,
-            error=error,
-        )
-
-
 @dataclass(frozen=True)
 class RuleLike:
     check_id: str
 
 
-def test_check_is_found_by_id_or_by_anything_with_a_check_id() -> None:
-    result = run_result(check(Status.PASSED, "licence_present"), check(Status.FAILED))
-
-    assert result.check("not_null:a").status is Status.FAILED
-    assert result.check(RuleLike("licence_present")).status is Status.PASSED
-
-
-def test_unknown_check_raises_key_error_listing_the_ids() -> None:
-    result = run_result(check(Status.PASSED, "licence_present"), check(Status.FAILED))
-
-    with pytest.raises(KeyError, match="no check 'phone' in this run") as excinfo:
-        result.check("phone")
-
-    assert "checks: 'licence_present', 'not_null:a'" in str(excinfo.value)
-
-
-@pytest.mark.parametrize(
-    ("value", "encoded", "type_name"),
-    [
-        (math.nan, "NaN", "float"),
-        (math.inf, "Infinity", "float"),
-        (-math.inf, "-Infinity", "float"),
-        (1.5, 1.5, "float"),
-        (7, 7, "integer"),
-        (Decimal("1.50"), "1.50", "decimal"),
-        (date(2026, 10, 19), "2026-10-19", "date"),
-        (
-            datetime(2026, 10, 19, 14, 30, tzinfo=UTC),
-            "2026-10-19T14:30:00+00:00",
-            "datetime",
-        ),
-        (time(14, 30), "14:30:00", "time"),
-        (timedelta(hours=1, minutes=30), "PT5400S", "duration"),
-        (timedelta(milliseconds=1500), "PT1.5S", "duration"),
-        (-timedelta(seconds=2), "-PT2S", "duration"),
-        (True, True, "boolean"),
-        ("text", "text", "string"),
-        ("2026-10-19", "2026-10-19", "string"),
-        (None, None, None),
-    ],
-    ids=repr,
-)
-def test_values_are_encoded_as_strict_json_with_their_type(
-    value: Any, encoded: Any, type_name: str | None
-) -> None:
-    result = run_result(
-        CheckResult(
-            check_id="c",
-            rule_type="custom",
-            description="d",
-            columns=(),
-            severity=Severity.ERROR,
-            status=Status.PASSED,
-            observed=value,
-            # A range's ends are encoded as observed values are; NaN and
-            # None cannot be an end.
-            required=None if value is None or value != value else Requirement(value),
-        )
-    )
-
-    data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
-
-    encoded_check = data["checks"][0]
-    assert (encoded_check["observed"], encoded_check["observed_type"]) == (
-        encoded,
-        type_name,
-    )
-    if encoded_check["required"] is not None:
-        required = encoded_check["required"]
-        assert (required["minimum"], required["minimum_type"]) == (encoded, type_name)
-
-
 SHA256 = "3f9a1c2b4d5e" + "0" * 52
 
 
-def test_snapshot_is_recorded_as_json() -> None:
-    snapshot = SnapshotInfo(
-        source="https://example.org/licences.csv",
-        taken_at=STARTED,
-        modified_at=STARTED.astimezone(timezone(timedelta(hours=-4))),
-        sha256=SHA256,
+class TestStatus:
+    def test_statuses_are_declared_from_best_to_worst(self) -> None:
+        assert list(Status) == [
+            Status.PASSED,
+            Status.WARNED,
+            Status.FAILED,
+            Status.ERROR,
+        ]
+
+    @pytest.mark.parametrize(
+        ("status", "passing"),
+        [
+            (Status.PASSED, True),
+            (Status.WARNED, True),
+            (Status.FAILED, False),
+            (Status.ERROR, False),
+        ],
     )
-    result = RunResult(
-        run_id="run-1",
-        suite="licences",
-        dataset="licences",
-        runtime="polars",
-        quollara_version="0.1.0",
-        started_at=STARTED,
-        finished_at=FINISHED,
-        row_count=3,
-        checks=(),
-        snapshot=snapshot,
+    def test_only_failed_and_error_statuses_fail_a_run(
+        self, status: Status, passing: bool
+    ) -> None:
+        assert status.is_passing is passing
+
+    @pytest.mark.parametrize(
+        ("statuses", "worst"),
+        [
+            ([], Status.PASSED),
+            ([Status.PASSED, Status.WARNED], Status.WARNED),
+            ([Status.ERROR, Status.WARNED, Status.PASSED], Status.ERROR),
+            ([Status.FAILED, Status.WARNED], Status.FAILED),
+        ],
     )
-
-    data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
-
-    assert data["snapshot"] == {
-        "source": "https://example.org/licences.csv",
-        "taken_at": "2026-10-19T14:00:00+00:00",
-        "modified_at": "2026-10-19T10:00:00-04:00",
-        "sha256": SHA256,
-    }
+    def test_worst_uses_declaration_order_not_string_order(
+        self, statuses: list[Status], worst: Status
+    ) -> None:
+        assert Status.worst(statuses) is worst
 
 
-def test_snapshot_needs_only_a_source_and_when_it_was_taken() -> None:
-    snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
-
-    assert snapshot.to_dict() == {
-        "source": "in-memory DataFrame",
-        "taken_at": "2026-10-19T14:00:00+00:00",
-        "modified_at": None,
-        "sha256": None,
-    }
-
-
-def test_snapshot_details_are_immutable_and_json_serializable() -> None:
-    details = {"member": "requests.csv", "encoding": "cp1252"}
-    snapshot = SnapshotInfo(source="requests.zip", taken_at=STARTED, details=details)
-    details["encoding"] = "utf-8"
-
-    with pytest.raises(TypeError):
-        snapshot.details["encoding"] = "utf-8"  # type: ignore[index]
-
-    assert json.loads(json.dumps(snapshot.to_dict()))["details"] == {
-        "member": "requests.csv",
-        "encoding": "cp1252",
-    }
-
-
-@pytest.mark.parametrize("details", [{1: "value"}, {"key": 1}])
-def test_snapshot_details_reject_nontext_values(details: dict[Any, Any]) -> None:
-    with pytest.raises(TypeError, match="strings to strings"):
-        SnapshotInfo(source="orders.csv", taken_at=STARTED, details=details)
-
-
-def test_snapshot_details_require_nonempty_keys() -> None:
-    with pytest.raises(ValueError, match="keys must not be empty"):
-        SnapshotInfo(source="orders.csv", taken_at=STARTED, details={"": "value"})
-
-
-@pytest.mark.parametrize("field", ["execution_error", "export_error"])
-@pytest.mark.parametrize("checks", [(), (check(Status.PASSED),)])
-def test_run_errors_fail_even_without_failed_checks(
-    field: str, checks: tuple[CheckResult, ...]
-) -> None:
-    result = replace(
-        run_result(*checks),
-        execution_error="disk unavailable" if field == "execution_error" else None,
-        export_error="disk unavailable" if field == "export_error" else None,
+class TestRequirement:
+    @pytest.mark.parametrize(
+        ("requirement", "admitted", "refused"),
+        [
+            (Requirement(minimum=0.98), [0.98, 0.99, 1.0], [0.9799, math.nan, None]),
+            (Requirement(maximum=5), [0, 5], [6, None]),
+            (Requirement(1, 25), [1, 13, 25], [0, 26]),
+            (Requirement(3, 3), [3], [2, 4]),
+            (
+                Requirement(minimum=date(2026, 10, 13)),
+                [date(2026, 10, 13), date(2026, 10, 20)],
+                [date(2026, 10, 12)],
+            ),
+        ],
+        ids=["minimum", "maximum", "both ends", "equal ends", "dates"],
     )
+    def test_a_requirement_admits_the_values_in_its_inclusive_range(
+        self, requirement: Requirement, admitted: list[Any], refused: list[Any]
+    ) -> None:
+        assert [requirement.admits(value) for value in admitted] == [True] * len(
+            admitted
+        )
+        assert [requirement.admits(value) for value in refused] == [False] * len(
+            refused
+        )
 
-    assert result.status is Status.ERROR
-    assert not result.passed
-    assert result.status_counts[Status.ERROR] == 0
-    assert result.to_dict()[field] == "disk unavailable"
-    with pytest.raises(ChecksFailedError, match="disk unavailable") as excinfo:
-        result.raise_for_failures()
-    assert excinfo.value.result is result
+    @pytest.mark.parametrize(
+        ("minimum", "maximum", "message"),
+        [
+            (None, None, "needs a minimum, a maximum, or both"),
+            (math.nan, None, "must not be NaN"),
+            (None, Decimal("NaN"), "must not be NaN"),
+            (26, 1, "minimum 26 is greater than its maximum 1"),
+        ],
+        ids=["no ends", "NaN minimum", "NaN maximum", "reversed"],
+    )
+    def test_invalid_requirements_are_rejected(
+        self, minimum: Any, maximum: Any, message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            Requirement(minimum, maximum)
 
-
-@pytest.mark.parametrize(
-    ("changes", "message"),
-    [
-        ({"source": ""}, "source must be a non-empty string"),
-        ({"taken_at": STARTED.replace(tzinfo=None)}, "taken_at must be timezone-aware"),
-        (
-            {"modified_at": STARTED.replace(tzinfo=None)},
-            "modified_at must be timezone-aware",
-        ),
-        ({"sha256": "3f9a1c"}, "sha256 must be 64 lowercase hexadecimal"),
-        ({"sha256": SHA256.upper()}, "sha256 must be 64 lowercase hexadecimal"),
-    ],
-    ids=["empty source", "naive taken_at", "naive modified_at", "short", "uppercase"],
-)
-def test_invalid_snapshot_records_are_rejected(
-    changes: dict[str, Any], message: str
-) -> None:
-    fields: dict[str, Any] = {"source": "orders.csv", "taken_at": STARTED} | changes
-
-    with pytest.raises(ValueError, match=message):
-        SnapshotInfo(**fields)
-
-
-# Requirements
+    def test_ends_and_values_that_cannot_be_compared_raise_type_error(self) -> None:
+        with pytest.raises(TypeError):
+            Requirement(date(2026, 10, 13), 25)
+        with pytest.raises(TypeError):
+            Requirement(minimum=1).admits("text")
 
 
-@pytest.mark.parametrize(
-    ("requirement", "admitted", "refused"),
-    [
-        (Requirement(minimum=0.98), [0.98, 0.99, 1.0], [0.9799, math.nan, None]),
-        (Requirement(maximum=5), [0, 5], [6, None]),
-        (Requirement(1, 25), [1, 13, 25], [0, 26]),
-        (Requirement(3, 3), [3], [2, 4]),
-        (
-            Requirement(minimum=date(2026, 10, 13)),
-            [date(2026, 10, 13), date(2026, 10, 20)],
-            [date(2026, 10, 12)],
-        ),
-    ],
-    ids=["minimum", "maximum", "both ends", "equal ends", "dates"],
-)
-def test_a_requirement_admits_the_values_in_its_inclusive_range(
-    requirement: Requirement, admitted: list[Any], refused: list[Any]
-) -> None:
-    assert [requirement.admits(value) for value in admitted] == [True] * len(admitted)
-    assert [requirement.admits(value) for value in refused] == [False] * len(refused)
-
-
-@pytest.mark.parametrize(
-    ("minimum", "maximum", "message"),
-    [
-        (None, None, "needs a minimum, a maximum, or both"),
-        (math.nan, None, "must not be NaN"),
-        (None, Decimal("NaN"), "must not be NaN"),
-        (26, 1, "minimum 26 is greater than its maximum 1"),
-    ],
-    ids=["no ends", "NaN minimum", "NaN maximum", "reversed"],
-)
-def test_invalid_requirements_are_rejected(
-    minimum: Any, maximum: Any, message: str
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        Requirement(minimum, maximum)
-
-
-def test_ends_and_values_that_cannot_be_compared_raise_type_error() -> None:
-    with pytest.raises(TypeError):
-        Requirement(date(2026, 10, 13), 25)
-    with pytest.raises(TypeError):
-        Requirement(minimum=1).admits("text")
-
-
-def test_the_unit_and_range_are_recorded_with_the_type_of_each_end() -> None:
-    result = run_result(
-        CheckResult(
-            check_id="updated_since:a",
-            rule_type="updated_since",
-            description="a has a value on or after 2026-10-13",
+class TestCheckResult:
+    @pytest.mark.parametrize(
+        ("definition", "kept"),
+        [("", "a has no null values"), ("a matches '^x$'", "a matches '^x$'")],
+        ids=["defaults to the description", "kept"],
+    )
+    def test_a_result_always_has_a_definition(self, definition: str, kept: str) -> None:
+        result = CheckResult(
+            check_id="not_null:a",
+            rule_type="not_null",
+            description="a has no null values",
             columns=("a",),
             severity=Severity.ERROR,
             status=Status.PASSED,
-            observed=0.99,
-            unit=Unit.SHARE,
-            required=Requirement(Decimal("0.98"), 1.0),
-        ),
-        CheckResult(
-            check_id="updated_since:b",
-            rule_type="updated_since",
-            description="b has a value on or after 2026-10-13",
-            columns=("b",),
-            severity=Severity.ERROR,
-            status=Status.PASSED,
-            observed=date(2026, 10, 20),
-            required=Requirement(minimum=date(2026, 10, 13)),
-        ),
-    )
-
-    share, latest = json.loads(json.dumps(result.to_dict(), allow_nan=False))["checks"]
-
-    assert (share["unit"], share["required"]) == (
-        "share",
-        {
-            "minimum": "0.98",
-            "minimum_type": "decimal",
-            "maximum": 1.0,
-            "maximum_type": "float",
-        },
-    )
-    assert (latest["unit"], latest["required"]) == (
-        None,
-        {
-            "minimum": "2026-10-13",
-            "minimum_type": "date",
-            "maximum": None,
-            "maximum_type": None,
-        },
-    )
-
-
-def test_skipped_rows_and_their_missing_columns_are_in_the_json() -> None:
-    result = run_result(
-        CheckResult(
-            check_id="unique:order_id,sku",
-            rule_type="unique",
-            description="the combination of order_id and sku is unique",
-            columns=("order_id", "sku"),
-            severity=Severity.ERROR,
-            status=Status.PASSED,
-            observed=1.0,
-            unit=Unit.SHARE,
-            failing_count=0,
-            skipped=3,
-            missing_columns=("order_id", "sku"),
+            definition=definition,
         )
+
+        assert result.definition == kept
+        assert result.to_dict()["definition"] == kept
+
+    @pytest.mark.parametrize(
+        ("status", "error"),
+        [(Status.ERROR, None), (Status.FAILED, "unexpected error message")],
     )
+    def test_error_is_set_exactly_when_status_is_error(
+        self, status: Status, error: str | None
+    ) -> None:
+        with pytest.raises(ValueError, match="if and only if"):
+            CheckResult(
+                check_id="c",
+                rule_type="k",
+                description="d",
+                columns=(),
+                severity=Severity.ERROR,
+                status=status,
+                error=error,
+            )
 
-    (entry,) = json.loads(json.dumps(result.to_dict()))["checks"]
+    @pytest.mark.parametrize(
+        ("value", "encoded", "type_name"),
+        [
+            (math.nan, "NaN", "float"),
+            (math.inf, "Infinity", "float"),
+            (-math.inf, "-Infinity", "float"),
+            (1.5, 1.5, "float"),
+            (7, 7, "integer"),
+            (Decimal("1.50"), "1.50", "decimal"),
+            (date(2026, 10, 19), "2026-10-19", "date"),
+            (
+                datetime(2026, 10, 19, 14, 30, tzinfo=UTC),
+                "2026-10-19T14:30:00+00:00",
+                "datetime",
+            ),
+            (time(14, 30), "14:30:00", "time"),
+            (timedelta(hours=1, minutes=30), "PT5400S", "duration"),
+            (timedelta(milliseconds=1500), "PT1.5S", "duration"),
+            (-timedelta(seconds=2), "-PT2S", "duration"),
+            (True, True, "boolean"),
+            ("text", "text", "string"),
+            ("2026-10-19", "2026-10-19", "string"),
+            (None, None, None),
+        ],
+        ids=repr,
+    )
+    def test_values_are_encoded_as_strict_json_with_their_type(
+        self, value: Any, encoded: Any, type_name: str | None
+    ) -> None:
+        result = run_result(
+            CheckResult(
+                check_id="c",
+                rule_type="custom",
+                description="d",
+                columns=(),
+                severity=Severity.ERROR,
+                status=Status.PASSED,
+                observed=value,
+                # A range's ends are encoded as observed values are; NaN and
+                # None cannot be an end.
+                required=None
+                if value is None or value != value
+                else Requirement(value),
+            )
+        )
 
-    assert (entry["skipped"], entry["missing_columns"]) == (3, ["order_id", "sku"])
+        data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
+
+        encoded_check = data["checks"][0]
+        assert (encoded_check["observed"], encoded_check["observed_type"]) == (
+            encoded,
+            type_name,
+        )
+        if encoded_check["required"] is not None:
+            required = encoded_check["required"]
+            assert (required["minimum"], required["minimum_type"]) == (
+                encoded,
+                type_name,
+            )
+
+    def test_the_unit_and_range_are_recorded_with_the_type_of_each_end(self) -> None:
+        result = run_result(
+            CheckResult(
+                check_id="updated_since:a",
+                rule_type="updated_since",
+                description="a has a value on or after 2026-10-13",
+                columns=("a",),
+                severity=Severity.ERROR,
+                status=Status.PASSED,
+                observed=0.99,
+                unit=Unit.SHARE,
+                required=Requirement(Decimal("0.98"), 1.0),
+            ),
+            CheckResult(
+                check_id="updated_since:b",
+                rule_type="updated_since",
+                description="b has a value on or after 2026-10-13",
+                columns=("b",),
+                severity=Severity.ERROR,
+                status=Status.PASSED,
+                observed=date(2026, 10, 20),
+                required=Requirement(minimum=date(2026, 10, 13)),
+            ),
+        )
+
+        share, latest = json.loads(json.dumps(result.to_dict(), allow_nan=False))[
+            "checks"
+        ]
+
+        assert (share["unit"], share["required"]) == (
+            "share",
+            {
+                "minimum": "0.98",
+                "minimum_type": "decimal",
+                "maximum": 1.0,
+                "maximum_type": "float",
+            },
+        )
+        assert (latest["unit"], latest["required"]) == (
+            None,
+            {
+                "minimum": "2026-10-13",
+                "minimum_type": "date",
+                "maximum": None,
+                "maximum_type": None,
+            },
+        )
+
+    def test_skipped_rows_and_their_missing_columns_are_in_the_json(self) -> None:
+        result = run_result(
+            CheckResult(
+                check_id="unique:order_id,sku",
+                rule_type="unique",
+                description="the combination of order_id and sku is unique",
+                columns=("order_id", "sku"),
+                severity=Severity.ERROR,
+                status=Status.PASSED,
+                observed=1.0,
+                unit=Unit.SHARE,
+                failing_count=0,
+                skipped=3,
+                missing_columns=("order_id", "sku"),
+            )
+        )
+
+        (entry,) = json.loads(json.dumps(result.to_dict()))["checks"]
+
+        assert (entry["skipped"], entry["missing_columns"]) == (3, ["order_id", "sku"])
+
+
+class TestSnapshotInfo:
+    def test_snapshot_is_recorded_as_json(self) -> None:
+        snapshot = SnapshotInfo(
+            source="https://example.org/licences.csv",
+            taken_at=STARTED,
+            modified_at=STARTED.astimezone(timezone(timedelta(hours=-4))),
+            sha256=SHA256,
+        )
+        result = RunResult(
+            run_id="run-1",
+            suite="licences",
+            dataset="licences",
+            runtime="polars",
+            quollara_version="0.1.0",
+            started_at=STARTED,
+            finished_at=FINISHED,
+            row_count=3,
+            checks=(),
+            snapshot=snapshot,
+        )
+
+        data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
+
+        assert data["snapshot"] == {
+            "source": "https://example.org/licences.csv",
+            "taken_at": "2026-10-19T14:00:00+00:00",
+            "modified_at": "2026-10-19T10:00:00-04:00",
+            "sha256": SHA256,
+        }
+
+    def test_snapshot_needs_only_a_source_and_when_it_was_taken(self) -> None:
+        snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
+
+        assert snapshot.to_dict() == {
+            "source": "in-memory DataFrame",
+            "taken_at": "2026-10-19T14:00:00+00:00",
+            "modified_at": None,
+            "sha256": None,
+        }
+
+    def test_snapshot_details_are_immutable_and_json_serializable(self) -> None:
+        details = {"member": "requests.csv", "encoding": "cp1252"}
+        snapshot = SnapshotInfo(
+            source="requests.zip", taken_at=STARTED, details=details
+        )
+        details["encoding"] = "utf-8"
+
+        with pytest.raises(TypeError):
+            snapshot.details["encoding"] = "utf-8"  # type: ignore[index]
+
+        assert json.loads(json.dumps(snapshot.to_dict()))["details"] == {
+            "member": "requests.csv",
+            "encoding": "cp1252",
+        }
+
+    @pytest.mark.parametrize("details", [{1: "value"}, {"key": 1}])
+    def test_snapshot_details_reject_nontext_values(
+        self, details: dict[Any, Any]
+    ) -> None:
+        with pytest.raises(TypeError, match="strings to strings"):
+            SnapshotInfo(source="orders.csv", taken_at=STARTED, details=details)
+
+    def test_snapshot_details_require_nonempty_keys(self) -> None:
+        with pytest.raises(ValueError, match="keys must not be empty"):
+            SnapshotInfo(source="orders.csv", taken_at=STARTED, details={"": "value"})
+
+    @pytest.mark.parametrize(
+        ("changes", "message"),
+        [
+            ({"source": ""}, "source must be a non-empty string"),
+            (
+                {"taken_at": STARTED.replace(tzinfo=None)},
+                "taken_at must be timezone-aware",
+            ),
+            (
+                {"modified_at": STARTED.replace(tzinfo=None)},
+                "modified_at must be timezone-aware",
+            ),
+            ({"sha256": "3f9a1c"}, "sha256 must be 64 lowercase hexadecimal"),
+            ({"sha256": SHA256.upper()}, "sha256 must be 64 lowercase hexadecimal"),
+        ],
+        ids=[
+            "empty source",
+            "naive taken_at",
+            "naive modified_at",
+            "short",
+            "uppercase",
+        ],
+    )
+    def test_invalid_snapshot_records_are_rejected(
+        self, changes: dict[str, Any], message: str
+    ) -> None:
+        fields: dict[str, Any] = {"source": "orders.csv", "taken_at": STARTED} | changes
+
+        with pytest.raises(ValueError, match=message):
+            SnapshotInfo(**fields)
+
+
+class TestRunResult:
+    @pytest.mark.parametrize(
+        ("statuses", "passed", "overall"),
+        [
+            ((), True, Status.PASSED),
+            ((Status.PASSED,), True, Status.PASSED),
+            ((Status.PASSED, Status.WARNED), True, Status.WARNED),
+            ((Status.WARNED, Status.FAILED), False, Status.FAILED),
+            ((Status.FAILED, Status.ERROR), False, Status.ERROR),
+            ((Status.ERROR, Status.PASSED), False, Status.ERROR),
+        ],
+    )
+    def test_passed_and_overall_status_follow_worst_check(
+        self, statuses: tuple[Status, ...], passed: bool, overall: Status
+    ) -> None:
+        result = run_result(*(check(s, f"check_{i}") for i, s in enumerate(statuses)))
+
+        assert result.passed is passed
+        assert result.status is overall
+
+    @pytest.mark.parametrize("status", [Status.FAILED, Status.ERROR])
+    def test_raise_for_failures_names_checks_that_did_not_pass(
+        self, status: Status
+    ) -> None:
+        result = run_result(check(Status.PASSED, "ok"), check(status, "bad"))
+
+        with pytest.raises(ChecksFailedError) as excinfo:
+            result.raise_for_failures()
+
+        assert excinfo.value.result is result
+        assert str(excinfo.value) == (
+            "suite 'business_licences' did not pass: 1 of 2 checks failed or "
+            f"errored: bad ({status.value})"
+        )
+
+    def test_raise_for_failures_ignores_passes_and_warnings(self) -> None:
+        run_result(
+            check(Status.PASSED, "ok"), check(Status.WARNED, "meh")
+        ).raise_for_failures()
+
+    def test_status_counts_include_every_status(self) -> None:
+        result = run_result(
+            check(Status.PASSED, "a"),
+            check(Status.PASSED, "b"),
+            check(Status.FAILED, "c"),
+        )
+
+        assert result.status_counts == {
+            Status.PASSED: 2,
+            Status.WARNED: 0,
+            Status.FAILED: 1,
+            Status.ERROR: 0,
+        }
+
+    def test_duration_is_time_between_start_and_finish(self) -> None:
+        assert run_result().duration == timedelta(seconds=1.5)
+
+    def test_to_dict_is_the_versioned_json_document(self) -> None:
+        # Pins the whole shape: a change here must also decide whether
+        # schema_version changes (see RunResult.to_dict).
+        eastern = timezone(timedelta(hours=-4))
+        result = run_result(
+            check(Status.FAILED),
+            started_at=STARTED.astimezone(eastern),
+            finished_at=FINISHED.astimezone(eastern),
+        )
+
+        data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
+
+        assert data == {
+            "schema_version": 1,
+            "run_id": "run-1",
+            "suite": "business_licences",
+            "dataset": "licences",
+            "runtime": "polars",
+            "quollara_version": "0.1.0",
+            "started_at": "2026-10-19T10:00:00-04:00",
+            "finished_at": "2026-10-19T10:00:01.500000-04:00",
+            "duration_seconds": 1.5,
+            "row_count": 160039,
+            "snapshot": None,
+            "status": "failed",
+            "passed": False,
+            "status_counts": {"passed": 0, "warned": 0, "failed": 1, "error": 0},
+            "exported_to": None,
+            "execution_error": None,
+            "export_error": None,
+            "checks": [
+                {
+                    "check_id": "not_null:a",
+                    "rule_type": "not_null",
+                    "description": "a has no null values",
+                    "definition": "a has no null values",
+                    "columns": ["a"],
+                    "severity": "error",
+                    "status": "failed",
+                    "observed": None,
+                    "observed_type": None,
+                    "unit": None,
+                    "required": None,
+                    "failing_count": None,
+                    "skipped": None,
+                    "missing_columns": [],
+                    "applies_to": None,
+                    "message": None,
+                    "error": None,
+                    "exported_rows": None,
+                }
+            ],
+        }
+        assert next(iter(data)) == "schema_version"
+
+    @pytest.mark.parametrize("naive", ["started_at", "finished_at"])
+    def test_naive_timestamps_are_rejected(self, naive: str) -> None:
+        timestamps = {"started_at": STARTED, "finished_at": FINISHED}
+        timestamps[naive] = timestamps[naive].replace(tzinfo=None)
+
+        with pytest.raises(ValueError, match=f"{naive} must be timezone-aware"):
+            run_result(**timestamps)
+
+    def test_finish_before_start_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="earlier than started_at"):
+            run_result(started_at=FINISHED, finished_at=STARTED)
+
+    def test_check_is_found_by_id_or_by_anything_with_a_check_id(self) -> None:
+        result = run_result(
+            check(Status.PASSED, "licence_present"), check(Status.FAILED)
+        )
+
+        assert result.check("not_null:a").status is Status.FAILED
+        assert result.check(RuleLike("licence_present")).status is Status.PASSED
+
+    def test_unknown_check_raises_key_error_listing_the_ids(self) -> None:
+        result = run_result(
+            check(Status.PASSED, "licence_present"), check(Status.FAILED)
+        )
+
+        with pytest.raises(KeyError, match="no check 'phone' in this run") as excinfo:
+            result.check("phone")
+
+        assert "checks: 'licence_present', 'not_null:a'" in str(excinfo.value)
+
+    @pytest.mark.parametrize("field", ["execution_error", "export_error"])
+    @pytest.mark.parametrize("checks", [(), (check(Status.PASSED),)])
+    def test_run_errors_fail_even_without_failed_checks(
+        self, field: str, checks: tuple[CheckResult, ...]
+    ) -> None:
+        result = replace(
+            run_result(*checks),
+            execution_error="disk unavailable" if field == "execution_error" else None,
+            export_error="disk unavailable" if field == "export_error" else None,
+        )
+
+        assert result.status is Status.ERROR
+        assert not result.passed
+        assert result.status_counts[Status.ERROR] == 0
+        assert result.to_dict()[field] == "disk unavailable"
+        with pytest.raises(ChecksFailedError, match="disk unavailable") as excinfo:
+            result.raise_for_failures()
+        assert excinfo.value.result is result

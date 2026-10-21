@@ -3,59 +3,61 @@ import pytest
 import quollara as qa
 
 
-def test_public_names() -> None:
-    assert set(qa.__all__) == {
-        "CheckResult",
-        "ChecksFailedError",
-        "QuollaraError",
-        "RunResult",
-        "Severity",
-        "SnapshotInfo",
-        "Status",
-        "Suite",
-        "SuiteDefinitionError",
-        "__version__",
-        "export",
-        "formats",
-        "report",
-        "rules",
-        "run",
-        "sources",
-        "testing",
-    }
+class TestPublicApi:
+    def test_public_names(self) -> None:
+        assert set(qa.__all__) == {
+            "CheckResult",
+            "ChecksFailedError",
+            "QuollaraError",
+            "RunResult",
+            "Severity",
+            "SnapshotInfo",
+            "Status",
+            "Suite",
+            "SuiteDefinitionError",
+            "__version__",
+            "export",
+            "formats",
+            "report",
+            "rules",
+            "run",
+            "sources",
+            "testing",
+        }
 
+    def test_builtin_rules_check_data_values(self) -> None:
+        assert set(qa.rules.__all__) == {
+            "Between",
+            "InSet",
+            "Matches",
+            "NotNull",
+            "Satisfies",
+            "Unique",
+        }
+        assert not hasattr(qa.rules, "RowCount")
 
-def test_builtin_rules_check_data_values() -> None:
-    assert set(qa.rules.__all__) == {
-        "Between",
-        "InSet",
-        "Matches",
-        "NotNull",
-        "Satisfies",
-        "Unique",
-    }
-    assert not hasattr(qa.rules, "RowCount")
+    def test_milestone_a_walking_skeleton(self) -> None:
+        data = {
+            "Licence No.": ["B02-4741962", None, "B02-4807677"],
+            "Ward": [5, 25, None],
+        }
+        suite = qa.Suite(
+            "business_licences",
+            dataset=qa.sources.InMemory(data, name="licences"),
+            checks=[
+                qa.rules.NotNull("Licence No."),
+                qa.rules.NotNull("Ward", mostly=0.5, severity=qa.Severity.WARN),
+            ],
+        )
 
+        result = qa.run(suite)
 
-def test_milestone_a_walking_skeleton() -> None:
-    data = {"Licence No.": ["B02-4741962", None, "B02-4807677"], "Ward": [5, 25, None]}
-    suite = qa.Suite(
-        "business_licences",
-        dataset=qa.sources.InMemory(data, name="licences"),
-        checks=[
-            qa.rules.NotNull("Licence No."),
-            qa.rules.NotNull("Ward", mostly=0.5, severity=qa.Severity.WARN),
-        ],
-    )
-
-    result = qa.run(suite)
-
-    assert result.status is qa.Status.FAILED
-    assert result.check("not_null:Licence No.").status is qa.Status.FAILED
-    assert result.check("not_null:Ward").status is qa.Status.PASSED
-    with pytest.raises(qa.ChecksFailedError) as excinfo:
-        result.raise_for_failures()
-    assert str(excinfo.value) == (
-        "suite 'business_licences' did not pass: 1 of 2 checks failed or errored: "
-        "not_null:Licence No. (failed)"
-    )
+        assert result.status is qa.Status.FAILED
+        assert result.check("not_null:Licence No.").status is qa.Status.FAILED
+        assert result.check("not_null:Ward").status is qa.Status.PASSED
+        with pytest.raises(qa.ChecksFailedError) as excinfo:
+            result.raise_for_failures()
+        assert str(excinfo.value) == (
+            "suite 'business_licences' did not pass: 1 of 2 checks failed or errored: "
+            "not_null:Licence No. (failed)"
+        )

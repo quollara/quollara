@@ -2,6 +2,7 @@ import dataclasses
 import datetime
 import decimal
 import inspect
+from decimal import Decimal
 
 import pyarrow as pa
 import pytest
@@ -23,8 +24,14 @@ FIELDS: list[tuple[str, pa.DataType]] = [
     ("Created", pa.timestamp("us")),
     ("Tags", pa.list_(pa.string())),
 ]
+
+
 SCHEMA = pa.schema(FIELDS)
+
+
 ward, active, untyped = ir.col("Ward"), ir.col("Active"), ir.col("Untyped")
+
+
 CONCRETE_NODES = [
     node
     for _, node in inspect.getmembers(ir, inspect.isclass)
@@ -34,419 +41,761 @@ CONCRETE_NODES = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("arrow_type", "family"),
-    [
-        (pa.bool_(), TypeFamily.BOOLEAN),
-        (pa.int8(), TypeFamily.INTEGER),
-        (pa.uint64(), TypeFamily.INTEGER),
-        (pa.float32(), TypeFamily.FLOATING),
-        (pa.decimal128(5, 2), TypeFamily.DECIMAL),
-        (pa.string(), TypeFamily.STRING),
-        (pa.large_string(), TypeFamily.STRING),
-        (pa.string_view(), TypeFamily.STRING),
-        (pa.dictionary(pa.int32(), pa.string()), TypeFamily.STRING),
-        (pa.binary(), TypeFamily.BINARY),
-        (pa.binary_view(), TypeFamily.BINARY),
-        (pa.date32(), TypeFamily.DATE),
-        (pa.timestamp("us", tz="America/Toronto"), TypeFamily.TIMESTAMP),
-        (pa.time64("us"), TypeFamily.TIME),
-        (pa.duration("s"), TypeFamily.DURATION),
-        (pa.list_(pa.int64()), TypeFamily.NESTED),
-        (pa.struct([("a", pa.int64())]), TypeFamily.NESTED),
-        (pa.null(), TypeFamily.NULL),
-        (pa.month_day_nano_interval(), TypeFamily.OTHER),
-    ],
-    ids=str,
-)
-def test_family_of_arrow_types(arrow_type: pa.DataType, family: TypeFamily) -> None:
-    assert typecheck.family_of(arrow_type) is family
-
-
-@pytest.mark.parametrize(
-    ("node", "family"),
-    [
-        (ward, TypeFamily.INTEGER),
-        (ir.col("Cancel Date"), TypeFamily.DATE),
-        (ward.is_null(), TypeFamily.BOOLEAN),
-        (ward.is_not_null() & ~active, TypeFamily.BOOLEAN),
-        (ir.row_count(), TypeFamily.INTEGER),
-        (ir.count(ir.col("Licence No.")), TypeFamily.INTEGER),
-        (ir.count_where(active | ward.is_null()), TypeFamily.INTEGER),
-    ],
-    ids=str,
-)
-def test_well_typed_nodes_return_their_family(
-    node: ir.Node, family: TypeFamily
-) -> None:
-    assert typecheck.check(node, SCHEMA) is family
-
-
-@pytest.mark.parametrize(
-    "node",
-    [
-        ir.count_where(untyped),
-        ir.count_where(~untyped),
-        ir.count_where(untyped & active),
-        ir.count_where(~(active.is_null() | untyped)),
-    ],
-    ids=str,
-)
-def test_untyped_columns_are_accepted_where_booleans_are_required(
-    node: ir.Node,
-) -> None:
-    assert typecheck.check(node, SCHEMA) is TypeFamily.INTEGER
-
-
-@pytest.mark.parametrize(
-    ("node", "message"),
-    [
-        (
-            ir.count_where(ir.col("Cancel Date").is_null() & ward),
-            "& expects a boolean, but col('Ward') is int64",
-        ),
-        (ir.count_where(~ward), "~ expects a boolean, but col('Ward') is int64"),
-        (
-            ir.count_where(ward),
-            "count_where expects a boolean, but col('Ward') is int64",
-        ),
-        (
-            ir.count_where(active | ir.col("Licence No.")),
-            "| expects a boolean, but col('Licence No.') is string",
-        ),
-        (ir.count(ir.col("Phone")), "column 'Phone' not found"),
-        (
-            ir.count_where(ir.col("Phone").is_null() & ir.col("Fax").is_null()),
-            "columns 'Phone', 'Fax' not found",
-        ),
-    ],
-    ids=str,
-)
-def test_ill_typed_nodes_raise_with_the_users_expression(
-    node: ir.Node, message: str
-) -> None:
-    with pytest.raises(IRTypeError) as excinfo:
-        typecheck.check(node, SCHEMA)
-
-    assert str(excinfo.value) == message
-
-
-def test_duplicate_column_names_are_ambiguous() -> None:
-    schema = pa.schema([("Licence No.", pa.string()), ("Licence No.", pa.string())])
-
-    with pytest.raises(IRTypeError) as excinfo:
-        typecheck.check(ir.count(ir.col("Licence No.")), schema)
-
-    assert str(excinfo.value) == (
-        "column 'Licence No.' is ambiguous: the dataset has 2 columns with that name"
-    )
-
-
-def test_node_without_a_type_rule_raises() -> None:
-    @dataclasses.dataclass(frozen=True, slots=True)
-    class Unknown(ir.Expr):
-        pass
-
-    with pytest.raises(IRTypeError, match="IR node 'Unknown' has no type rule"):
-        typecheck.check(ir.count_where(Unknown()), SCHEMA)
-
-
-@pytest.mark.parametrize("node_type", CONCRETE_NODES, ids=lambda n: n.__name__)
-def test_every_node_defined_in_the_ir_has_a_type_rule(
-    node_type: type[ir.Node],
-) -> None:
-    assert typecheck.has_rule(node_type)
-
-
 UTC_NOON = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+
+
 NAIVE_NOON = datetime.datetime(2026, 1, 1, 12)
-
-
-@pytest.mark.parametrize(
-    ("value", "family"),
-    [
-        (True, TypeFamily.BOOLEAN),
-        (1, TypeFamily.INTEGER),
-        (1.5, TypeFamily.FLOATING),
-        (decimal.Decimal("1.50"), TypeFamily.DECIMAL),
-        ("A", TypeFamily.STRING),
-        (datetime.date(2026, 1, 1), TypeFamily.DATE),
-        (NAIVE_NOON, TypeFamily.TIMESTAMP),
-        (datetime.time(12), TypeFamily.TIME),
-        (datetime.timedelta(days=1), TypeFamily.DURATION),
-    ],
-    ids=repr,
-)
-def test_literal_families(value: object, family: TypeFamily) -> None:
-    assert typecheck.literal_family(value) is family  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(
-    "node",
-    [
-        ward.ge(1),
-        ward.ge(1.0),
-        ward.eq(ir.col("Ward")),
-        ir.col("Fee").lt(10),
-        ir.col("Score").gt(decimal.Decimal("2.5")),
-        ir.col("Licence No.").lt("B"),
-        active.eq(False),
-        ir.col("Cancel Date").ge(datetime.date(2026, 1, 1)),
-        ir.col("Issued").gt(UTC_NOON),
-        ir.col("Created").gt(NAIVE_NOON),
-        untyped.eq("anything"),
-        ward.is_in([1, 2.0, decimal.Decimal("3")]),
-        ward.is_in([]),
-        ir.col("Licence No.").between("A", "C"),
-    ],
-    ids=str,
-)
-def test_comparable_operands_are_accepted(node: ir.Expr) -> None:
-    assert typecheck.check(node, SCHEMA) is TypeFamily.BOOLEAN
-
-
-@pytest.mark.parametrize(
-    ("node", "message"),
-    [
-        (ward.ge("1"), "ge cannot compare col('Ward') (int64) with '1' (string)"),
-        (ward.eq(True), "eq cannot compare col('Ward') (int64) with True (boolean)"),
-        (
-            ward.eq(ir.col("Licence No.")),
-            "eq cannot compare col('Ward') (int64) with col('Licence No.') (string)",
-        ),
-        (
-            ir.col("Licence No.").is_in(["A", 5]),
-            "is_in cannot compare col('Licence No.') (string) with 5 (integer)",
-        ),
-        (
-            ward.between("a", "z"),
-            "between cannot compare col('Ward') (int64) with 'a' (string)",
-        ),
-        (
-            ir.col("Issued").gt(NAIVE_NOON),
-            "gt cannot compare col('Issued') (timestamp[us, tz=America/Toronto]) with "
-            "2026-01-01 12:00:00 (timestamp without a time zone): "
-            "only one of them has a time zone",
-        ),
-        (
-            ir.col("Cancel Date").eq(NAIVE_NOON),
-            "eq cannot compare col('Cancel Date') (date32[day]) with "
-            "2026-01-01 12:00:00 (timestamp without a time zone)",
-        ),
-    ],
-    ids=str,
-)
-def test_incomparable_operands_raise_with_both_types(
-    node: ir.Expr, message: str
-) -> None:
-    with pytest.raises(IRTypeError) as excinfo:
-        typecheck.check(node, SCHEMA)
-
-    assert str(excinfo.value) == message
-
-
-@pytest.mark.parametrize(
-    ("node", "family"),
-    [
-        (ir.col("Licence No.").matches("^B02"), TypeFamily.BOOLEAN),
-        (ir.col("Licence No.").str_len(), TypeFamily.INTEGER),
-        (untyped.matches("A"), TypeFamily.BOOLEAN),
-        (untyped.str_len(), TypeFamily.INTEGER),
-    ],
-    ids=str,
-)
-def test_string_functions_accept_strings(node: ir.Expr, family: TypeFamily) -> None:
-    assert typecheck.check(node, SCHEMA) is family
-
-
-@pytest.mark.parametrize(
-    ("node", "message"),
-    [
-        (ward.matches("^5"), "matches expects a string, but col('Ward') is int64"),
-        (ward.str_len(), "str_len expects a string, but col('Ward') is int64"),
-        (ir.lit(5).matches("5"), "matches expects a string, but lit(5) is integer"),
-    ],
-    ids=str,
-)
-def test_string_functions_reject_other_types(node: ir.Expr, message: str) -> None:
-    with pytest.raises(IRTypeError) as excinfo:
-        typecheck.check(node, SCHEMA)
-
-    assert str(excinfo.value) == message
-
-
-@pytest.mark.parametrize(
-    ("node", "family"),
-    [
-        (ir.is_duplicated(ir.col("Licence No."), ward), TypeFamily.BOOLEAN),
-        (ir.n_unique(ir.col("Licence No.")), TypeFamily.INTEGER),
-        (ir.minimum(ward), TypeFamily.INTEGER),
-        (ir.minimum(ir.col("Cancel Date")), TypeFamily.DATE),
-        (ir.maximum(ir.col("Issued")), TypeFamily.TIMESTAMP),
-        (ir.maximum(untyped), TypeFamily.NULL),
-        (ir.mean(ward), TypeFamily.FLOATING),
-        (ir.mean(ir.col("Fee")), TypeFamily.FLOATING),
-        (ir.mean(untyped), TypeFamily.FLOATING),
-    ],
-    ids=str,
-)
-def test_aggregation_families(node: ir.Node, family: TypeFamily) -> None:
-    assert typecheck.check(node, SCHEMA) is family
-
-
-@pytest.mark.parametrize(
-    ("node", "message"),
-    [
-        (
-            ir.mean(ir.col("Licence No.")),
-            "mean expects a number, but col('Licence No.') is string",
-        ),
-        (ir.mean(active), "mean expects a number, but col('Active') is bool"),
-        (
-            ir.minimum(ir.col("Tags")),
-            "minimum expects an orderable value, but col('Tags') is list<item: string>",
-        ),
-        (
-            ir.n_unique(ir.col("Tags")),
-            "n_unique expects comparable values, but col('Tags') is list<item: string>",
-        ),
-        (
-            ir.is_duplicated(ward, ir.col("Tags")),
-            "is_duplicated expects comparable values, "
-            "but col('Tags') is list<item: string>",
-        ),
-    ],
-    ids=str,
-)
-def test_aggregation_type_errors(node: ir.Node, message: str) -> None:
-    with pytest.raises(IRTypeError) as excinfo:
-        typecheck.check(node, SCHEMA)
-
-    assert str(excinfo.value) == message
-
-
-@pytest.mark.parametrize(
-    "node", [ward.is_null(), active, untyped, ward.gt(1) & active], ids=str
-)
-def test_boolean_conditions_pass_check_predicate(node: ir.Expr) -> None:
-    typecheck.check_predicate(node, SCHEMA)
-
-
-@pytest.mark.parametrize(
-    ("node", "message"),
-    [
-        (ward, "failing_rows expects a boolean, but col('Ward') is int64"),
-        (ir.col("Phone").is_null(), "column 'Phone' not found"),
-        (~ward, "~ expects a boolean, but col('Ward') is int64"),
-    ],
-    ids=str,
-)
-def test_check_predicate_rejects_non_boolean_conditions(
-    node: ir.Expr, message: str
-) -> None:
-    with pytest.raises(IRTypeError) as excinfo:
-        typecheck.check_predicate(node, SCHEMA)
-
-    assert str(excinfo.value) == message
-
-
-@pytest.mark.parametrize(
-    ("scope", "message"),
-    [
-        (ir.col("quantity"), "where= expects a boolean, but col('quantity') is int64"),
-        (ir.col("nope").is_null(), "where=: column 'nope' not found"),
-    ],
-    ids=["not-boolean", "missing-column"],
-)
-def test_check_scope_names_where_in_every_message(scope: ir.Expr, message: str) -> None:
-    schema = pa.schema([("quantity", pa.int64())])
-
-    with pytest.raises(IRTypeError) as excinfo:
-        typecheck.check_scope(scope, schema)
-
-    assert str(excinfo.value) == message
 
 
 ORDER_FIELDS: list[tuple[str, pa.DataType]] = [
     ("quantity", pa.int64()),
     ("status", pa.string()),
 ]
+
+
 ORDERS = pa.schema(ORDER_FIELDS)
+
+
 QUANTITY, STATUS = ir.col("quantity"), ir.col("status")
+
+
 PAID = STATUS.eq("paid")
 
 
-def test_check_plan_keeps_a_well_typed_plan_whole() -> None:
-    plan = Plan(
-        metrics={"rows": ir.row_count(), "big": ir.count_where(QUANTITY.gt(9))},
-        failing_rows={"cond": QUANTITY.gt(9)},
-        failing_rows_limit=5,
-        scopes={"big": PAID, "cond": PAID},
+class TestFamilyOf:
+    @pytest.mark.parametrize(
+        ("arrow_type", "family"),
+        [
+            (pa.bool_(), TypeFamily.BOOLEAN),
+            (pa.int8(), TypeFamily.INTEGER),
+            (pa.uint64(), TypeFamily.INTEGER),
+            (pa.float32(), TypeFamily.FLOATING),
+            (pa.decimal128(5, 2), TypeFamily.DECIMAL),
+            (pa.string(), TypeFamily.STRING),
+            (pa.large_string(), TypeFamily.STRING),
+            (pa.string_view(), TypeFamily.STRING),
+            (pa.dictionary(pa.int32(), pa.string()), TypeFamily.STRING),
+            (pa.binary(), TypeFamily.BINARY),
+            (pa.binary_view(), TypeFamily.BINARY),
+            (pa.date32(), TypeFamily.DATE),
+            (pa.timestamp("us", tz="America/Toronto"), TypeFamily.TIMESTAMP),
+            (pa.time64("us"), TypeFamily.TIME),
+            (pa.duration("s"), TypeFamily.DURATION),
+            (pa.list_(pa.int64()), TypeFamily.NESTED),
+            (pa.struct([("a", pa.int64())]), TypeFamily.NESTED),
+            (pa.null(), TypeFamily.NULL),
+            (pa.month_day_nano_interval(), TypeFamily.OTHER),
+        ],
+        ids=str,
     )
+    def test_family_of_arrow_types(
+        self, arrow_type: pa.DataType, family: TypeFamily
+    ) -> None:
+        assert typecheck.family_of(arrow_type) is family
 
-    checked = typecheck.check_plan(plan, ORDERS)
 
-    assert checked.plan == plan
-    assert checked.errors == {}
-
-
-def test_check_plan_leaves_out_ill_typed_metrics_and_conditions() -> None:
-    plan = Plan(
-        metrics={"ok": ir.row_count(), "bad": ir.count_where(STATUS.gt(1))},
-        failing_rows={"bad_cond": QUANTITY, "gone": ir.col("nope").is_null()},
-        scopes={"bad": PAID},
+class TestLiteralFamily:
+    @pytest.mark.parametrize(
+        ("value", "family"),
+        [
+            (True, TypeFamily.BOOLEAN),
+            (1, TypeFamily.INTEGER),
+            (1.5, TypeFamily.FLOATING),
+            (decimal.Decimal("1.50"), TypeFamily.DECIMAL),
+            ("A", TypeFamily.STRING),
+            (datetime.date(2026, 1, 1), TypeFamily.DATE),
+            (NAIVE_NOON, TypeFamily.TIMESTAMP),
+            (datetime.time(12), TypeFamily.TIME),
+            (datetime.timedelta(days=1), TypeFamily.DURATION),
+        ],
+        ids=repr,
     )
-
-    checked = typecheck.check_plan(plan, ORDERS)
-
-    assert checked.plan == Plan(metrics={"ok": ir.row_count()})
-    assert checked.errors == {
-        "bad": "gt cannot compare col('status') (string) with 1 (integer)",
-        "bad_cond": "failing_rows expects a boolean, but col('quantity') is int64",
-        "gone": "column 'nope' not found",
-    }
+    def test_literal_families(self, value: object, family: TypeFamily) -> None:
+        assert typecheck.literal_family(value) is family  # type: ignore[arg-type]
 
 
-def test_a_broken_scope_is_the_error_of_every_key_it_limits() -> None:
-    broken = ir.col("nope").eq("x")
-    plan = Plan(
-        metrics={
-            "own_ok": ir.row_count(),
-            "own_broken": ir.count_where(STATUS.gt(1)),
-            "unscoped": ir.row_count(),
-        },
-        failing_rows={"cond": QUANTITY.gt(9)},
-        scopes={"own_ok": broken, "own_broken": broken, "cond": broken},
+class TestCheck:
+    @pytest.mark.parametrize(
+        ("node", "message"),
+        [
+            (
+                ir.col("i").ge(ir.col("f")),
+                "ge cannot compare col('i') (int64) with col('f') (double): "
+                "columns of different number types; declare one type for both, "
+                "such as with schema=",
+            ),
+            (
+                ir.col("i").eq(ir.col("f").add(1.0)),
+                "eq cannot compare col('i') (int64) with col('f').add(1.0) "
+                "(floating): values of different number types; declare one number "
+                "type for their columns, such as with schema=",
+            ),
+            (
+                ir.lit(1).eq(1.0),
+                "eq cannot compare 1 (integer) with 1.0 (floating): "
+                "values of different number types; write both as one type",
+            ),
+            (
+                ir.lit(Decimal("1")).is_in([1]),
+                "is_in cannot compare 1 (decimal) with 1 (integer): "
+                "values of different number types; write both as one type",
+            ),
+            (
+                ir.lit(1).between(0, 2.0),
+                "between cannot compare 1 (integer) with 2.0 (floating): "
+                "values of different number types; write both as one type",
+            ),
+        ],
+        ids=str,
     )
+    def test_two_numeric_operands_of_different_families_are_refused(
+        self, node: ir.Expr, message: str
+    ) -> None:
+        fields: list[tuple[str, pa.DataType]] = [("i", pa.int64()), ("f", pa.float64())]
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(node, pa.schema(fields))
 
-    checked = typecheck.check_plan(plan, ORDERS)
+        assert str(excinfo.value) == message
 
-    # The filter's message replaces the key's own: a filter that cannot be
-    # computed leaves nothing to compute.
-    message = "where=: column 'nope' not found"
-    assert checked.errors == {"own_ok": message, "own_broken": message, "cond": message}
-    assert checked.plan == Plan(metrics={"unscoped": ir.row_count()})
+    def test_between_checks_bound_order_in_the_declared_number_family(self) -> None:
+        schema = pa.schema([("x", pa.decimal128(20, 18))])
+        upper = Decimal("0.100000000000000001")
+        node = ir.col("x").between(0.1, upper)
 
+        assert typecheck.check(node, schema) is TypeFamily.BOOLEAN
+        assert typecheck.resolve(node, schema) == ir.col("x").between(
+            Decimal("0.1"), upper
+        )
 
-def test_check_plan_isolates_what_is_not_ir_in_a_hand_built_plan() -> None:
-    plan = Plan(
-        metrics={"odd": "not IR", "rows": ir.row_count()},  # type: ignore[dict-item]
-        scopes={"rows": "not IR either"},  # type: ignore[dict-item]
+    def test_string_and_boolean_type_requirements(self) -> None:
+        schema = pa.schema([("a", pa.int64())])
+        with pytest.raises(IRTypeError, match="is_valid_date expects a string"):
+            typecheck.check(ir.col("a").is_valid_date(), schema)
+        with pytest.raises(IRTypeError, match="count_true expects a boolean"):
+            typecheck.check(ir.count_true(ir.col("a")), schema)
+
+    @pytest.mark.parametrize(
+        ("node", "family"),
+        [
+            (ward, TypeFamily.INTEGER),
+            (ir.col("Cancel Date"), TypeFamily.DATE),
+            (ward.is_null(), TypeFamily.BOOLEAN),
+            (ward.is_not_null() & ~active, TypeFamily.BOOLEAN),
+            (ir.row_count(), TypeFamily.INTEGER),
+            (ir.count(ir.col("Licence No.")), TypeFamily.INTEGER),
+            (ir.count_where(active | ward.is_null()), TypeFamily.INTEGER),
+        ],
+        ids=str,
     )
+    def test_well_typed_nodes_return_their_family(
+        self, node: ir.Node, family: TypeFamily
+    ) -> None:
+        assert typecheck.check(node, SCHEMA) is family
 
-    checked = typecheck.check_plan(plan, ORDERS)
-
-    assert checked.plan == Plan(metrics={})
-    assert checked.errors["odd"].startswith("could not type-check: ")
-    assert checked.errors["rows"].startswith("where=: could not type-check: ")
-
-
-def test_completed_adds_the_keys_left_out_to_what_was_computed() -> None:
-    plan = Plan(metrics={"ok": ir.row_count(), "bad": ir.count(ir.col("nope"))})
-    checked = typecheck.check_plan(plan, ORDERS)
-
-    result = checked.completed(ComputeResult(row_count=3, values={"ok": 3}))
-
-    assert result == ComputeResult(
-        row_count=3, values={"ok": 3}, errors={"bad": "column 'nope' not found"}
+    @pytest.mark.parametrize(
+        "node",
+        [
+            ir.count_where(untyped),
+            ir.count_where(~untyped),
+            ir.count_where(untyped & active),
+            ir.count_where(~(active.is_null() | untyped)),
+        ],
+        ids=str,
     )
+    def test_untyped_columns_are_accepted_where_booleans_are_required(
+        self,
+        node: ir.Node,
+    ) -> None:
+        assert typecheck.check(node, SCHEMA) is TypeFamily.INTEGER
+
+    @pytest.mark.parametrize(
+        ("node", "message"),
+        [
+            (
+                ir.count_where(ir.col("Cancel Date").is_null() & ward),
+                "& expects a boolean, but col('Ward') is int64",
+            ),
+            (ir.count_where(~ward), "~ expects a boolean, but col('Ward') is int64"),
+            (
+                ir.count_where(ward),
+                "count_where expects a boolean, but col('Ward') is int64",
+            ),
+            (
+                ir.count_where(active | ir.col("Licence No.")),
+                "| expects a boolean, but col('Licence No.') is string",
+            ),
+            (ir.count(ir.col("Phone")), "column 'Phone' not found"),
+            (
+                ir.count_where(ir.col("Phone").is_null() & ir.col("Fax").is_null()),
+                "columns 'Phone', 'Fax' not found",
+            ),
+        ],
+        ids=str,
+    )
+    def test_ill_typed_nodes_raise_with_the_users_expression(
+        self, node: ir.Node, message: str
+    ) -> None:
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(node, SCHEMA)
+
+        assert str(excinfo.value) == message
+
+    def test_duplicate_column_names_are_ambiguous(self) -> None:
+        schema = pa.schema([("Licence No.", pa.string()), ("Licence No.", pa.string())])
+
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(ir.count(ir.col("Licence No.")), schema)
+
+        assert str(excinfo.value) == (
+            "column 'Licence No.' is ambiguous: the dataset has 2 columns with that "
+            "name"
+        )
+
+    def test_node_without_a_type_rule_raises(self) -> None:
+        @dataclasses.dataclass(frozen=True, slots=True)
+        class Unknown(ir.Expr):
+            pass
+
+        with pytest.raises(IRTypeError, match="IR node 'Unknown' has no type rule"):
+            typecheck.check(ir.count_where(Unknown()), SCHEMA)
+
+    @pytest.mark.parametrize("node_type", CONCRETE_NODES, ids=lambda n: n.__name__)
+    def test_every_node_defined_in_the_ir_has_a_type_rule(
+        self,
+        node_type: type[ir.Node],
+    ) -> None:
+        assert typecheck.has_rule(node_type)
+
+    @pytest.mark.parametrize(
+        "node",
+        [
+            ward.ge(1),
+            ward.ge(1.0),
+            ward.eq(ir.col("Ward")),
+            ir.col("Fee").lt(10),
+            ir.col("Score").gt(decimal.Decimal("2.5")),
+            ir.col("Licence No.").lt("B"),
+            active.eq(False),
+            ir.col("Cancel Date").ge(datetime.date(2026, 1, 1)),
+            ir.col("Issued").gt(UTC_NOON),
+            ir.col("Created").gt(NAIVE_NOON),
+            untyped.eq("anything"),
+            ward.is_in([1, 2.0, decimal.Decimal("3")]),
+            ward.is_in([]),
+            ir.col("Licence No.").between("A", "C"),
+        ],
+        ids=str,
+    )
+    def test_comparable_operands_are_accepted(self, node: ir.Expr) -> None:
+        assert typecheck.check(node, SCHEMA) is TypeFamily.BOOLEAN
+
+    @pytest.mark.parametrize(
+        ("node", "message"),
+        [
+            (ward.ge("1"), "ge cannot compare col('Ward') (int64) with '1' (string)"),
+            (
+                ward.eq(True),
+                "eq cannot compare col('Ward') (int64) with True (boolean)",
+            ),
+            (
+                ward.eq(ir.col("Licence No.")),
+                "eq cannot compare col('Ward') (int64) with col('Licence No.') "
+                "(string)",
+            ),
+            (
+                ir.col("Licence No.").is_in(["A", 5]),
+                "is_in cannot compare col('Licence No.') (string) with 5 (integer)",
+            ),
+            (
+                ward.between("a", "z"),
+                "between cannot compare col('Ward') (int64) with 'a' (string)",
+            ),
+            (
+                ir.col("Issued").gt(NAIVE_NOON),
+                "gt cannot compare col('Issued') (timestamp[us, tz=America/Toronto]) "
+                "with "
+                "2026-01-01 12:00:00 (timestamp without a time zone): "
+                "only one of them has a time zone",
+            ),
+            (
+                ir.col("Cancel Date").eq(NAIVE_NOON),
+                "eq cannot compare col('Cancel Date') (date32[day]) with "
+                "2026-01-01 12:00:00 (timestamp without a time zone)",
+            ),
+        ],
+        ids=str,
+    )
+    def test_incomparable_operands_raise_with_both_types(
+        self, node: ir.Expr, message: str
+    ) -> None:
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(node, SCHEMA)
+
+        assert str(excinfo.value) == message
+
+    @pytest.mark.parametrize(
+        ("node", "family"),
+        [
+            (ir.col("Licence No.").matches("^B02"), TypeFamily.BOOLEAN),
+            (ir.col("Licence No.").str_len(), TypeFamily.INTEGER),
+            (untyped.matches("A"), TypeFamily.BOOLEAN),
+            (untyped.str_len(), TypeFamily.INTEGER),
+        ],
+        ids=str,
+    )
+    def test_string_functions_accept_strings(
+        self, node: ir.Expr, family: TypeFamily
+    ) -> None:
+        assert typecheck.check(node, SCHEMA) is family
+
+    @pytest.mark.parametrize(
+        ("node", "message"),
+        [
+            (ward.matches("^5"), "matches expects a string, but col('Ward') is int64"),
+            (ward.str_len(), "str_len expects a string, but col('Ward') is int64"),
+            (ir.lit(5).matches("5"), "matches expects a string, but lit(5) is integer"),
+        ],
+        ids=str,
+    )
+    def test_string_functions_reject_other_types(
+        self, node: ir.Expr, message: str
+    ) -> None:
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(node, SCHEMA)
+
+        assert str(excinfo.value) == message
+
+    @pytest.mark.parametrize(
+        ("node", "family"),
+        [
+            (ir.is_duplicated(ir.col("Licence No."), ward), TypeFamily.BOOLEAN),
+            (ir.n_unique(ir.col("Licence No.")), TypeFamily.INTEGER),
+            (ir.minimum(ward), TypeFamily.INTEGER),
+            (ir.minimum(ir.col("Cancel Date")), TypeFamily.DATE),
+            (ir.maximum(ir.col("Issued")), TypeFamily.TIMESTAMP),
+            (ir.maximum(untyped), TypeFamily.NULL),
+            (ir.mean(ward), TypeFamily.FLOATING),
+            (ir.mean(ir.col("Fee")), TypeFamily.FLOATING),
+            (ir.mean(untyped), TypeFamily.FLOATING),
+        ],
+        ids=str,
+    )
+    def test_aggregation_families(self, node: ir.Node, family: TypeFamily) -> None:
+        assert typecheck.check(node, SCHEMA) is family
+
+    @pytest.mark.parametrize(
+        ("node", "message"),
+        [
+            (
+                ir.mean(ir.col("Licence No.")),
+                "mean expects a number, but col('Licence No.') is string",
+            ),
+            (ir.mean(active), "mean expects a number, but col('Active') is bool"),
+            (
+                ir.minimum(ir.col("Tags")),
+                "minimum expects an orderable value, but col('Tags') is list<item: "
+                "string>",
+            ),
+            (
+                ir.n_unique(ir.col("Tags")),
+                "n_unique expects comparable values, but col('Tags') is list<item: "
+                "string>",
+            ),
+            (
+                ir.is_duplicated(ward, ir.col("Tags")),
+                "is_duplicated expects comparable values, "
+                "but col('Tags') is list<item: string>",
+            ),
+        ],
+        ids=str,
+    )
+    def test_aggregation_type_errors(self, node: ir.Node, message: str) -> None:
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(node, SCHEMA)
+
+        assert str(excinfo.value) == message
+
+
+class TestCheckPredicate:
+    @pytest.mark.parametrize(
+        "node", [ward.is_null(), active, untyped, ward.gt(1) & active], ids=str
+    )
+    def test_boolean_conditions_pass_check_predicate(self, node: ir.Expr) -> None:
+        typecheck.check_predicate(node, SCHEMA)
+
+    @pytest.mark.parametrize(
+        ("node", "message"),
+        [
+            (ward, "failing_rows expects a boolean, but col('Ward') is int64"),
+            (ir.col("Phone").is_null(), "column 'Phone' not found"),
+            (~ward, "~ expects a boolean, but col('Ward') is int64"),
+        ],
+        ids=str,
+    )
+    def test_check_predicate_rejects_non_boolean_conditions(
+        self, node: ir.Expr, message: str
+    ) -> None:
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check_predicate(node, SCHEMA)
+
+        assert str(excinfo.value) == message
+
+
+class TestCheckScope:
+    @pytest.mark.parametrize(
+        ("scope", "message"),
+        [
+            (
+                ir.col("quantity"),
+                "where= expects a boolean, but col('quantity') is int64",
+            ),
+            (ir.col("nope").is_null(), "where=: column 'nope' not found"),
+        ],
+        ids=["not-boolean", "missing-column"],
+    )
+    def test_check_scope_names_where_in_every_message(
+        self, scope: ir.Expr, message: str
+    ) -> None:
+        schema = pa.schema([("quantity", pa.int64())])
+
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check_scope(scope, schema)
+
+        assert str(excinfo.value) == message
+
+
+class TestCheckPlan:
+    def test_check_plan_resolves_metrics_conditions_and_scopes_and_keeps_errors(
+        self,
+    ) -> None:
+        fields: list[tuple[str, pa.DataType]] = [
+            ("x", pa.decimal128(10, 2)),
+            ("i", pa.int64()),
+        ]
+        schema = pa.schema(fields)
+        x = ir.col("x")
+        plan = Plan(
+            metrics={
+                "ok": ir.count_where(x.gt(0.01)),
+                "bad": ir.count_where(x.eq(ir.col("i"))),
+            },
+            failing_rows={"cond": x.is_in([0.01, 2])},
+            failing_rows_limit=3,
+            scopes={"ok": x.between(0, 100.0), "cond": x.le(10.0)},
+        )
+
+        checked = typecheck.check_plan(plan, schema)
+
+        assert checked.plan == Plan(
+            metrics={"ok": ir.count_where(x.gt(Decimal("0.01")))},
+            failing_rows={"cond": x.is_in([Decimal("0.01"), Decimal("2")])},
+            failing_rows_limit=3,
+            scopes={
+                "ok": x.between(Decimal("0"), Decimal("100.0")),
+                "cond": x.le(Decimal("10.0")),
+            },
+        )
+        assert list(checked.errors) == ["bad"]
+        assert "columns of different number types" in checked.errors["bad"]
+
+    def test_bound_order_after_resolution_is_an_isolated_plan_error(self) -> None:
+        schema = pa.schema([("x", pa.decimal128(20, 18))])
+        node = ir.col("x").between(Decimal("0.100000000000000001"), 0.1)
+        plan = Plan(metrics={"bad": ir.count_where(node), "ok": ir.row_count()})
+
+        checked = typecheck.check_plan(plan, schema)
+
+        assert checked.plan == Plan(metrics={"ok": ir.row_count()})
+        assert checked.errors == {
+            "bad": "between bounds are reversed: 0.100000000000000001 is greater "
+            "than 0.1"
+        }
+
+    def test_check_plan_keeps_a_well_typed_plan_whole(self) -> None:
+        plan = Plan(
+            metrics={"rows": ir.row_count(), "big": ir.count_where(QUANTITY.gt(9))},
+            failing_rows={"cond": QUANTITY.gt(9)},
+            failing_rows_limit=5,
+            scopes={"big": PAID, "cond": PAID},
+        )
+
+        checked = typecheck.check_plan(plan, ORDERS)
+
+        assert checked.plan == plan
+        assert checked.errors == {}
+
+    def test_check_plan_leaves_out_ill_typed_metrics_and_conditions(self) -> None:
+        plan = Plan(
+            metrics={"ok": ir.row_count(), "bad": ir.count_where(STATUS.gt(1))},
+            failing_rows={"bad_cond": QUANTITY, "gone": ir.col("nope").is_null()},
+            scopes={"bad": PAID},
+        )
+
+        checked = typecheck.check_plan(plan, ORDERS)
+
+        assert checked.plan == Plan(metrics={"ok": ir.row_count()})
+        assert checked.errors == {
+            "bad": "gt cannot compare col('status') (string) with 1 (integer)",
+            "bad_cond": "failing_rows expects a boolean, but col('quantity') is int64",
+            "gone": "column 'nope' not found",
+        }
+
+    def test_a_broken_scope_is_the_error_of_every_key_it_limits(self) -> None:
+        broken = ir.col("nope").eq("x")
+        plan = Plan(
+            metrics={
+                "own_ok": ir.row_count(),
+                "own_broken": ir.count_where(STATUS.gt(1)),
+                "unscoped": ir.row_count(),
+            },
+            failing_rows={"cond": QUANTITY.gt(9)},
+            scopes={"own_ok": broken, "own_broken": broken, "cond": broken},
+        )
+
+        checked = typecheck.check_plan(plan, ORDERS)
+
+        # The filter's message replaces the key's own: a filter that cannot be
+        # computed leaves nothing to compute.
+        message = "where=: column 'nope' not found"
+        assert checked.errors == {
+            "own_ok": message,
+            "own_broken": message,
+            "cond": message,
+        }
+        assert checked.plan == Plan(metrics={"unscoped": ir.row_count()})
+
+    def test_check_plan_isolates_what_is_not_ir_in_a_hand_built_plan(self) -> None:
+        plan = Plan(
+            metrics={"odd": "not IR", "rows": ir.row_count()},  # type: ignore[dict-item]
+            scopes={"rows": "not IR either"},  # type: ignore[dict-item]
+        )
+
+        checked = typecheck.check_plan(plan, ORDERS)
+
+        assert checked.plan == Plan(metrics={})
+        assert checked.errors["odd"].startswith("could not type-check: ")
+        assert checked.errors["rows"].startswith("where=: could not type-check: ")
+
+    def test_completed_adds_the_keys_left_out_to_what_was_computed(self) -> None:
+        plan = Plan(metrics={"ok": ir.row_count(), "bad": ir.count(ir.col("nope"))})
+        checked = typecheck.check_plan(plan, ORDERS)
+
+        result = checked.completed(ComputeResult(row_count=3, values={"ok": 3}))
+
+        assert result == ComputeResult(
+            row_count=3, values={"ok": 3}, errors={"bad": "column 'nope' not found"}
+        )
+
+
+class TestResolve:
+    @pytest.mark.parametrize(
+        ("dtype", "value", "expected"),
+        [
+            (pa.int32(), 5, 5),
+            (pa.int64(), 5.0, 5),
+            (pa.int64(), -5.0, -5),
+            (pa.int64(), Decimal("5.00"), 5),
+            (pa.int64(), Decimal("-5"), -5),
+            (pa.float32(), 1.5, 1.5),
+            (pa.float64(), float("inf"), float("inf")),
+            (pa.float64(), 0, 0.0),
+            (pa.float64(), 2**53, float(2**53)),
+            (pa.float64(), -(2**53), -float(2**53)),
+            (pa.float64(), 2**53 + 2, float(2**53 + 2)),
+            (pa.float64(), 2**100, float(2**100)),
+            (pa.float64(), Decimal("0.5"), 0.5),
+            (pa.float64(), Decimal("-1.25"), -1.25),
+            (pa.decimal128(10, 2), Decimal("0.010"), Decimal("0.010")),
+            (pa.decimal128(10, 2), 5, Decimal("5")),
+            (pa.decimal128(10, 2), 0.01, Decimal("0.01")),
+            (pa.decimal128(10, 2), -0.0, Decimal("-0.0")),
+            (pa.decimal128(10, 2), 1e-20, Decimal("1e-20")),
+            (pa.dictionary(pa.int32(), pa.float64()), 5, 5.0),
+        ],
+        ids=str,
+    )
+    @pytest.mark.parametrize("literal_first", [False, True])
+    def test_numbers_are_read_in_the_other_operands_family(
+        self,
+        dtype: pa.DataType,
+        value: ir.LiteralValue,
+        expected: ir.LiteralValue,
+        literal_first: bool,
+    ) -> None:
+        schema = pa.schema([("x", dtype)])
+        original = (
+            ir.lit(value).eq(ir.col("x")) if literal_first else ir.col("x").eq(value)
+        )
+
+        assert typecheck.check(original, schema) is TypeFamily.BOOLEAN
+        resolved = typecheck.resolve(original, schema)
+
+        literal = resolved.left if literal_first else resolved.right
+        assert isinstance(literal, ir.Lit)
+        assert type(literal.value) is type(expected)
+        assert literal.value == expected
+        assert typecheck.resolve(resolved, schema) == resolved
+        unchanged = original.left if literal_first else original.right
+        assert unchanged == ir.lit(value)
+
+    @pytest.mark.parametrize("operator", list(ir.CompareOp))
+    def test_every_comparison_operator_resolves_literals(
+        self, operator: ir.CompareOp
+    ) -> None:
+        node = ir.Compare(operator, ir.col("x"), ir.lit(0.01))
+
+        assert typecheck.resolve(node, pa.schema([("x", pa.decimal128(10, 2))])) == (
+            ir.Compare(operator, ir.col("x"), ir.lit(Decimal("0.01")))
+        )
+
+    @pytest.mark.parametrize(
+        ("dtype", "node", "message"),
+        [
+            (
+                pa.int64(),
+                ir.col("score").between(0, 99.5),
+                "between cannot compare col('score') (int64) with 99.5 (floating): "
+                "it is not a whole number; write a whole number, such as 99 or 100",
+            ),
+            (
+                pa.int64(),
+                ir.col("score").is_in([0, Decimal("-1.5")]),
+                "is_in cannot compare col('score') (int64) with -1.5 (decimal): "
+                "it is not a whole number; write a whole number, such as -2 or -1",
+            ),
+            (
+                pa.float64(),
+                ir.col("score").lt(2**53 + 1),
+                "lt cannot compare col('score') (double) with 9007199254740993 "
+                "(integer): a double cannot hold it exactly; "
+                "declare the column as an integer or a decimal",
+            ),
+            (
+                pa.float64(),
+                ir.lit(Decimal("0.1")).eq(ir.col("score")),
+                "eq cannot compare 0.1 (decimal) with col('score') (double): "
+                "a double cannot hold it exactly; write it as a float, 0.1",
+            ),
+        ],
+        ids=str,
+    )
+    def test_unreadable_numbers_quote_the_expression_and_advice(
+        self, dtype: pa.DataType, node: ir.Expr, message: str
+    ) -> None:
+        schema = pa.schema([("score", dtype)])
+
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(node, schema)
+
+        assert str(excinfo.value) == message
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.resolve(node, schema)
+
+        assert str(excinfo.value) == message
+
+    @pytest.mark.parametrize("dtype", [pa.int64(), pa.decimal128(10, 2)])
+    @pytest.mark.parametrize("value", [float("inf"), -float("inf")])
+    def test_nonfinite_float_cannot_be_read_as_an_integer_or_decimal(
+        self, dtype: pa.DataType, value: float
+    ) -> None:
+        schema = pa.schema([("x", dtype)])
+
+        with pytest.raises(
+            IRTypeError, match=r"it is not finite; write a finite number$"
+        ):
+            typecheck.check(ir.col("x").eq(value), schema)
+
+    @pytest.mark.parametrize(
+        "value", [10**400, Decimal("1e400"), Decimal("1e-400")], ids=str
+    )
+    def test_float_overflow_and_underflow_are_type_errors(
+        self,
+        value: int | Decimal,
+    ) -> None:
+        with pytest.raises(IRTypeError, match="a double cannot hold it exactly;"):
+            typecheck.check(ir.col("x").eq(value), pa.schema([("x", pa.float64())]))
+
+    def test_nested_comparisons_resolve_in_tuples_aggregations_and_expressions(
+        self,
+    ) -> None:
+        schema = pa.schema([("x", pa.decimal128(10, 2))])
+        x = ir.col("x")
+        node = ir.count_where(
+            ir.count_true(~x.between(0.01, 100), x.is_in([0.1, 1])).add(1).gt(2.0)
+            | x.add(Decimal("1.00")).lt(0.5)
+        )
+
+        resolved = typecheck.resolve(node, schema)
+
+        assert resolved == ir.count_where(
+            ir.count_true(
+                ~x.between(Decimal("0.01"), Decimal("100")),
+                x.is_in([Decimal("0.1"), Decimal("1")]),
+            )
+            .add(1)
+            .gt(2)
+            | x.add(Decimal("1.00")).lt(Decimal("0.5"))
+        )
+
+    @pytest.mark.parametrize("value", [0, 0.5, float("inf"), Decimal("0.1")])
+    def test_untyped_columns_keep_literals_as_written(
+        self, value: ir.LiteralValue
+    ) -> None:
+        schema = pa.schema([("x", pa.null())])
+        node = ir.col("x").eq(value)
+
+        assert typecheck.check(node, schema) is TypeFamily.BOOLEAN
+        assert typecheck.resolve(node, schema) == node
+
+
+class TestAdditionType:
+    @pytest.mark.parametrize(
+        ("a", "b", "expected"),
+        [
+            (pa.int8(), pa.int32(), pa.int64()),
+            (pa.int64(), pa.null(), pa.int64()),
+            (pa.null(), pa.null(), pa.int64()),
+            (pa.float32(), pa.float64(), pa.float64()),
+            (pa.decimal128(10, 2), pa.decimal128(8, 2), pa.decimal128(11, 2)),
+            (pa.null(), pa.decimal128(5, 2), pa.decimal128(6, 2)),
+        ],
+    )
+    def test_addition_has_a_portable_physical_type(
+        self, a: pa.DataType, b: pa.DataType, expected: pa.DataType
+    ) -> None:
+        schema = pa.schema([("a", a), ("b", b)])
+        expr = ir.col("a") + ir.col("b")
+        assert typecheck.addition_type(expr, schema) == expected
+        assert typecheck.check(expr, schema) is typecheck.family_of(expected)
+
+    @pytest.mark.parametrize(
+        ("a", "b", "message"),
+        [
+            (pa.int64(), pa.float64(), "implicit mixed"),
+            (pa.int64(), pa.decimal128(10, 0), "implicit mixed"),
+            (pa.uint64(), pa.uint64(), "signed integers"),
+            (pa.float16(), pa.float32(), "Float32/Float64"),
+            (pa.decimal256(20, 2), pa.decimal128(20, 2), "decimal128"),
+            (pa.decimal128(10, 1), pa.decimal128(10, 2), "same nonnegative scale"),
+            (pa.decimal128(10, -1), pa.decimal128(10, -1), "same nonnegative scale"),
+            (pa.decimal128(38, 2), pa.decimal128(5, 2), "precision 39"),
+            (pa.string(), pa.string(), "expects a number"),
+        ],
+    )
+    def test_unsupported_additions_fail_before_execution(
+        self, a: pa.DataType, b: pa.DataType, message: str
+    ) -> None:
+        with pytest.raises(IRTypeError, match=message):
+            typecheck.check(ir.col("a") + ir.col("b"), pa.schema([("a", a), ("b", b)]))
+
+    def test_nested_decimal_additions_reserve_a_carry_digit_at_each_step(self) -> None:
+        a = ir.col("a")
+        schema = pa.schema([("a", pa.decimal128(36, 2))])
+        assert typecheck.addition_type((a + a) + a, schema) == pa.decimal128(38, 2)
+        with pytest.raises(IRTypeError, match="precision 39"):
+            typecheck.check(((a + a) + a) + a, schema)
+
+    @pytest.mark.parametrize("literal", [2**63, -(2**63) - 1, Decimal("1E+38")])
+    def test_out_of_range_literals_are_rejected(self, literal: int | Decimal) -> None:
+        with pytest.raises(IRTypeError, match="literals must fit"):
+            typecheck.check(ir.lit(literal) + literal, pa.schema([]))

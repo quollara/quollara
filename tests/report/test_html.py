@@ -15,6 +15,8 @@ SNAPSHOT = SnapshotInfo(
     modified_at=datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC),
     sha256="3f9a1c2b4d5e" + "7" * 52,
 )
+
+
 SKU_FAILED = check(
     "matches:sku",
     Status.FAILED,
@@ -50,262 +52,259 @@ def texts(root: Element, title: str) -> dict[str, str]:
     return {label: value.text for label, value in fields(root, title).items()}
 
 
-# The document
-
-
-def test_the_page_is_a_complete_self_contained_document() -> None:
-    markup = qa.report.to_html(run_result(SKU_FAILED, snapshot=SNAPSHOT))
-
-    root, declarations = parse(markup)
-
-    assert declarations == ["DOCTYPE html"]
-    assert root.one("html").attrs["lang"] == "en"
-    assert {"charset": "utf-8"} in [meta.attrs for meta in root.all("meta")]
-    assert root.one("title").text == "orders: FAILED · Quollara report"
-    assert root.one("head").one("style").text.strip()
-    assert root.all("script") == []
-    assert root.all("link") == []
-    sources = [e.attrs["src"] for e in root.all() if "src" in e.attrs]
-    assert sources == []
-    assert "url(" not in markup
-    assert "@import" not in markup
-
-
-def test_the_header_names_the_suite_and_status() -> None:
-    result = run_result(check(), SKU_FAILED, errored())
-
-    header = page(result).one("header")
-
-    assert header.one("h1").text == "orders ERROR"
-    assert header.one("h1").one("span", "qa-badge").classes == {"qa-badge", "qa-error"}
-
-
-def test_sections_label_every_fact_and_read_top_to_bottom() -> None:
-    result = run_result(
-        check(exported_rows=0),
-        SKU_FAILED,
-        snapshot=SNAPSHOT,
-        exported_to="/data/failures/orders.parquet",
-    )
-
-    root = page(result)
-
-    assert titles(root) == ["Summary", "Data", "Checks", "Run"]
-    assert texts(root, "Summary") == {
-        "Checks": "1 passed, 0 warned, 1 failed, 0 errors (2 checks)",
-        "Rows read": "10000",
-        "Failing rows saved to": "/data/failures/orders.parquet",
-    }
-    assert texts(root, "Data") == {
-        "Dataset": "orders",
-        "Source": "https://example.org/orders.csv",
-        "Modified at": "2026-10-17T06:11:21+00:00",
-        "Read at": "2026-10-19T14:03:07+00:00",
-        "SHA-256": "3f9a1c2b4d5e" + "7" * 52,
-    }
-    assert texts(root, "Run") == {
-        "Run ID": RUN_ID,
-        "Started at": "2026-10-19T14:03:07+00:00",
-        "Duration": "0.42 s",
-        "Runtime": "polars",
-        "Quollara version": "0.1.0",
-    }
-
-
-# The checks
-
-
-def test_one_row_per_check_in_suite_order_with_a_status_badge() -> None:
-    result = run_result(errored(), check(), SKU_FAILED)
-
-    found = rows(page(result))
-
-    assert [row.classes for row in found] == [
-        {"qa-error"},
-        {"qa-passed"},
-        {"qa-failed"},
-    ]
-    assert [row.one("span", "qa-badge").text for row in found] == [
-        "ERROR",
-        "PASSED",
-        "FAILED",
-    ]
-    assert [row.one("div", "qa-id").text for row in found] == [
-        "in_set:state",
-        "not_null:order_id",
-        "matches:sku",
-    ]
-
-
-def test_a_row_shows_the_description_detail_and_numbers() -> None:
-    row = rows(page(run_result(SKU_FAILED)))[0]
-
-    assert row.one("div", "qa-description").text == "sku matches '^[A-Z]{3}-[0-9]{4}$'"
-    assert row.one("div", "qa-detail").text == "12 of 9988 values do not match"
-    assert row.one("div", "qa-detail").classes == {"qa-detail", "qa-detail-message"}
-    assert [cell.text for cell in row.all("td", "qa-num")] == ["99.88%", "100%", "12"]
-
-
-def test_the_columns_are_observed_required_and_failing() -> None:
-    root = page(run_result(check(exported_rows=0), exported_to="memory"))
-
-    assert [th.text for th in root.all("th")] == [
-        "Status",
-        "Check",
-        "Observed",
-        "Required",
-        "Failing",
-    ]
-
-
-def test_a_note_says_when_a_limit_kept_fewer_failing_rows() -> None:
-    limited = check("matches:sku", Status.FAILED, failing_count=12, exported_rows=10)
-
-    row = rows(page(run_result(limited, exported_to="memory")))[0]
-
-    note = row.one("div", "qa-detail-note")
-    assert note.text == "10 of 12 failing rows exported"
-
-
-def test_a_note_says_how_many_rows_a_check_skipped_and_why() -> None:
-    skipping = check("in_set:status", skipped=177, missing_columns=("status",))
-
-    row = rows(page(run_result(skipping)))[0]
-
-    assert row.one("div", "qa-detail-note").text == (
-        "177 rows skipped: status is missing"
-    )
-
-
-def test_a_check_with_where_says_how_many_rows_it_applied_to() -> None:
-    scoped = check("not_null:amount", applies_to=4)
-
-    row = rows(page(run_result(scoped, row_count=8)))[0]
-
-    assert row.one("div", "qa-detail-note").text == "applies to 4 of 8 rows"
-
-
-def test_an_error_every_check_has_is_a_banner_shown_once() -> None:
-    error = "could not read dataset 'orders': no such file"
-    result = run_result(errored("a:x", error), errored("b:y", error), row_count=None)
-
-    root = page(result)
-
-    assert root.one("p", "qa-banner").text == error
-    assert root.all("div", "qa-detail") == []
-
-
-def test_a_run_without_checks_has_no_table() -> None:
-    root = page(run_result())
-
-    assert root.all("table") == []
-    assert "Checks" not in titles(root)
-    assert texts(root, "Summary") == {"Checks": "none", "Rows read": "10000"}
-
-
-@pytest.mark.parametrize(
-    "result",
-    [
-        run_result(SKU_FAILED, check(), errored(), snapshot=SNAPSHOT),
-        run_result(
-            check(
-                observed=None,
-                unit=None,
-                required=None,
-                failing_count=None,
-                message="none",
-            ),
-            check(
-                observed=0.99,
-                required=Requirement(minimum=0.98),
-                failing_count=1,
-                message="1 of 100",
-            ),
-            check(failing_count=0, message="0 of 100 rows are missing order_id"),
-        ),
-    ],
-    ids=["mixed statuses", "passing notes"],
-)
-def test_html_and_text_reports_show_the_same_facts(result: RunResult) -> None:
-    root = page(result)
-    text = qa.report.to_text(result, width=300)
-
-    for title in ("Summary", "Data", "Run"):
-        assert texts(root, title) == section(text, title)
-    for checked, row in zip(result.checks, rows(root), strict=True):
-        # A check's error or message is shown by both reports, or by neither.
-        detail = checked.error or checked.message or ""
-        in_html = detail in [shown.text for shown in row.all("div", "qa-detail")]
-        assert in_html == (bool(detail) and detail in text)
-
-
-# Escaping and links
-
 HOSTILE = "<script>alert('x')</script> & \"quoted\""
 
 
-def test_every_value_from_the_result_is_shown_as_text() -> None:
-    result = RunResult(
-        run_id=HOSTILE,
-        suite=HOSTILE,
-        dataset=HOSTILE,
-        runtime=HOSTILE,
-        quollara_version=HOSTILE,
-        started_at=STARTED,
-        finished_at=STARTED,
-        row_count=1,
-        checks=(
-            check(
-                HOSTILE,
-                Status.FAILED,
-                description=HOSTILE,
-                observed=HOSTILE,
-                unit=None,
-                required=Requirement(HOSTILE, HOSTILE),
-                failing_count=1,
-                message=HOSTILE,
+class TestToHtml:
+    def test_the_page_is_a_complete_self_contained_document(self) -> None:
+        markup = qa.report.to_html(run_result(SKU_FAILED, snapshot=SNAPSHOT))
+
+        root, declarations = parse(markup)
+
+        assert declarations == ["DOCTYPE html"]
+        assert root.one("html").attrs["lang"] == "en"
+        assert {"charset": "utf-8"} in [meta.attrs for meta in root.all("meta")]
+        assert root.one("title").text == "orders: FAILED · Quollara report"
+        assert root.one("head").one("style").text.strip()
+        assert root.all("script") == []
+        assert root.all("link") == []
+        sources = [e.attrs["src"] for e in root.all() if "src" in e.attrs]
+        assert sources == []
+        assert "url(" not in markup
+        assert "@import" not in markup
+
+    def test_the_header_names_the_suite_and_status(self) -> None:
+        result = run_result(check(), SKU_FAILED, errored())
+
+        header = page(result).one("header")
+
+        assert header.one("h1").text == "orders ERROR"
+        assert header.one("h1").one("span", "qa-badge").classes == {
+            "qa-badge",
+            "qa-error",
+        }
+
+    def test_sections_label_every_fact_and_read_top_to_bottom(self) -> None:
+        result = run_result(
+            check(exported_rows=0),
+            SKU_FAILED,
+            snapshot=SNAPSHOT,
+            exported_to="/data/failures/orders.parquet",
+        )
+
+        root = page(result)
+
+        assert titles(root) == ["Summary", "Data", "Checks", "Run"]
+        assert texts(root, "Summary") == {
+            "Checks": "1 passed, 0 warned, 1 failed, 0 errors (2 checks)",
+            "Rows read": "10000",
+            "Failing rows saved to": "/data/failures/orders.parquet",
+        }
+        assert texts(root, "Data") == {
+            "Dataset": "orders",
+            "Source": "https://example.org/orders.csv",
+            "Modified at": "2026-10-17T06:11:21+00:00",
+            "Read at": "2026-10-19T14:03:07+00:00",
+            "SHA-256": "3f9a1c2b4d5e" + "7" * 52,
+        }
+        assert texts(root, "Run") == {
+            "Run ID": RUN_ID,
+            "Started at": "2026-10-19T14:03:07+00:00",
+            "Duration": "0.42 s",
+            "Runtime": "polars",
+            "Quollara version": "0.1.0",
+        }
+
+    def test_one_row_per_check_in_suite_order_with_a_status_badge(self) -> None:
+        result = run_result(errored(), check(), SKU_FAILED)
+
+        found = rows(page(result))
+
+        assert [row.classes for row in found] == [
+            {"qa-error"},
+            {"qa-passed"},
+            {"qa-failed"},
+        ]
+        assert [row.one("span", "qa-badge").text for row in found] == [
+            "ERROR",
+            "PASSED",
+            "FAILED",
+        ]
+        assert [row.one("div", "qa-id").text for row in found] == [
+            "in_set:state",
+            "not_null:order_id",
+            "matches:sku",
+        ]
+
+    def test_a_row_shows_the_description_detail_and_numbers(self) -> None:
+        row = rows(page(run_result(SKU_FAILED)))[0]
+
+        assert (
+            row.one("div", "qa-description").text == "sku matches '^[A-Z]{3}-[0-9]{4}$'"
+        )
+        assert row.one("div", "qa-detail").text == "12 of 9988 values do not match"
+        assert row.one("div", "qa-detail").classes == {"qa-detail", "qa-detail-message"}
+        assert [cell.text for cell in row.all("td", "qa-num")] == [
+            "99.88%",
+            "100%",
+            "12",
+        ]
+
+    def test_the_columns_are_observed_required_and_failing(self) -> None:
+        root = page(run_result(check(exported_rows=0), exported_to="memory"))
+
+        assert [th.text for th in root.all("th")] == [
+            "Status",
+            "Check",
+            "Observed",
+            "Required",
+            "Failing",
+        ]
+
+    def test_a_note_says_when_a_limit_kept_fewer_failing_rows(self) -> None:
+        limited = check(
+            "matches:sku", Status.FAILED, failing_count=12, exported_rows=10
+        )
+
+        row = rows(page(run_result(limited, exported_to="memory")))[0]
+
+        note = row.one("div", "qa-detail-note")
+        assert note.text == "10 of 12 failing rows exported"
+
+    def test_a_note_says_how_many_rows_a_check_skipped_and_why(self) -> None:
+        skipping = check("in_set:status", skipped=177, missing_columns=("status",))
+
+        row = rows(page(run_result(skipping)))[0]
+
+        assert row.one("div", "qa-detail-note").text == (
+            "177 rows skipped: status is missing"
+        )
+
+    def test_a_check_with_where_says_how_many_rows_it_applied_to(self) -> None:
+        scoped = check("not_null:amount", applies_to=4)
+
+        row = rows(page(run_result(scoped, row_count=8)))[0]
+
+        assert row.one("div", "qa-detail-note").text == "applies to 4 of 8 rows"
+
+    def test_an_error_every_check_has_is_a_banner_shown_once(self) -> None:
+        error = "could not read dataset 'orders': no such file"
+        result = run_result(
+            errored("a:x", error), errored("b:y", error), row_count=None
+        )
+
+        root = page(result)
+
+        assert root.one("p", "qa-banner").text == error
+        assert root.all("div", "qa-detail") == []
+
+    def test_a_run_without_checks_has_no_table(self) -> None:
+        root = page(run_result())
+
+        assert root.all("table") == []
+        assert "Checks" not in titles(root)
+        assert texts(root, "Summary") == {"Checks": "none", "Rows read": "10000"}
+
+    @pytest.mark.parametrize(
+        "result",
+        [
+            run_result(SKU_FAILED, check(), errored(), snapshot=SNAPSHOT),
+            run_result(
+                check(
+                    observed=None,
+                    unit=None,
+                    required=None,
+                    failing_count=None,
+                    message="none",
+                ),
+                check(
+                    observed=0.99,
+                    required=Requirement(minimum=0.98),
+                    failing_count=1,
+                    message="1 of 100",
+                ),
+                check(failing_count=0, message="0 of 100 rows are missing order_id"),
             ),
-        ),
-        snapshot=SnapshotInfo(source=HOSTILE, taken_at=STARTED),
-        exported_to=HOSTILE,
+        ],
+        ids=["mixed statuses", "passing notes"],
     )
+    def test_html_and_text_reports_show_the_same_facts(self, result: RunResult) -> None:
+        root = page(result)
+        text = qa.report.to_text(result, width=300)
 
-    root = page(result)
+        for title in ("Summary", "Data", "Run"):
+            assert texts(root, title) == section(text, title)
+        for checked, row in zip(result.checks, rows(root), strict=True):
+            # A check's error or message is shown by both reports, or by neither.
+            detail = checked.error or checked.message or ""
+            in_html = detail in [shown.text for shown in row.all("div", "qa-detail")]
+            assert in_html == (bool(detail) and detail in text)
 
-    assert root.all("script") == []
-    row = rows(root)[0]
-    assert row.one("div", "qa-id").text == HOSTILE
-    assert row.one("div", "qa-description").text == HOSTILE
-    assert row.one("div", "qa-detail").text == HOSTILE
-    assert [cell.text for cell in row.all("td", "qa-num")][:2] == [HOSTILE, HOSTILE]
-    assert root.one("h1").text.startswith(HOSTILE)
-    assert HOSTILE in root.one("title").text
+    def test_every_value_from_the_result_is_shown_as_text(self) -> None:
+        result = RunResult(
+            run_id=HOSTILE,
+            suite=HOSTILE,
+            dataset=HOSTILE,
+            runtime=HOSTILE,
+            quollara_version=HOSTILE,
+            started_at=STARTED,
+            finished_at=STARTED,
+            row_count=1,
+            checks=(
+                check(
+                    HOSTILE,
+                    Status.FAILED,
+                    description=HOSTILE,
+                    observed=HOSTILE,
+                    unit=None,
+                    required=Requirement(HOSTILE, HOSTILE),
+                    failing_count=1,
+                    message=HOSTILE,
+                ),
+            ),
+            snapshot=SnapshotInfo(source=HOSTILE, taken_at=STARTED),
+            exported_to=HOSTILE,
+        )
 
+        root = page(result)
 
-@pytest.mark.parametrize(
-    ("location", "href", "code"),
-    [
-        ("https://example.org/a.csv", "https://example.org/a.csv", False),
-        ("/data/failures/a b.parquet", "file:///data/failures/a%20b.parquet", False),
-        ("s3://lake/quality/run_id=r1", None, True),
-        ("javascript://comment%0Aalert(1)", None, True),
-        ("javascript:alert(1)", None, False),
-        ("memory", None, False),
-    ],
-    ids=["https", "local path", "s3", "javascript uri", "javascript", "memory"],
-)
-def test_only_http_https_and_file_locations_become_links(
-    location: str, href: str | None, code: bool
-) -> None:
-    root = page(run_result(check(exported_rows=0), exported_to=location))
+        assert root.all("script") == []
+        row = rows(root)[0]
+        assert row.one("div", "qa-id").text == HOSTILE
+        assert row.one("div", "qa-description").text == HOSTILE
+        assert row.one("div", "qa-detail").text == HOSTILE
+        assert [cell.text for cell in row.all("td", "qa-num")][:2] == [HOSTILE, HOSTILE]
+        assert root.one("h1").text.startswith(HOSTILE)
+        assert HOSTILE in root.one("title").text
 
-    exported = fields(root, "Summary")["Failing rows saved to"]
-
-    assert exported.text == location
-    assert [a.attrs["href"] for a in exported.all("a")] == ([href] if href else [])
-    assert bool(exported.all("code")) is code
-    assert all(
-        not e.attrs["href"].lower().startswith("javascript")
-        for e in root.all()
-        if "href" in e.attrs
+    @pytest.mark.parametrize(
+        ("location", "href", "code"),
+        [
+            ("https://example.org/a.csv", "https://example.org/a.csv", False),
+            (
+                "/data/failures/a b.parquet",
+                "file:///data/failures/a%20b.parquet",
+                False,
+            ),
+            ("s3://lake/quality/run_id=r1", None, True),
+            ("javascript://comment%0Aalert(1)", None, True),
+            ("javascript:alert(1)", None, False),
+            ("memory", None, False),
+        ],
+        ids=["https", "local path", "s3", "javascript uri", "javascript", "memory"],
     )
+    def test_only_http_https_and_file_locations_become_links(
+        self, location: str, href: str | None, code: bool
+    ) -> None:
+        root = page(run_result(check(exported_rows=0), exported_to=location))
+
+        exported = fields(root, "Summary")["Failing rows saved to"]
+
+        assert exported.text == location
+        assert [a.attrs["href"] for a in exported.all("a")] == ([href] if href else [])
+        assert bool(exported.all("code")) is code
+        assert all(
+            not e.attrs["href"].lower().startswith("javascript")
+            for e in root.all()
+            if "href" in e.attrs
+        )
