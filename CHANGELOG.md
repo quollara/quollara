@@ -23,6 +23,17 @@
   aggregate-only suites. Completion timing includes destination writes.
 - Correct constant row-expression cardinality and isolate data-dependent runtime
   errors so unrelated checks still compute.
+- Report a literal the Polars runtime cannot hold, such as an integer beyond
+  128 bits or a decimal with more than 38 digits, as that check's `ERROR`
+  naming the literal; it no longer stops the run. A literal that fails to
+  translate for another reason is that check's `ERROR` too.
+- Never round a CKAN `numeric` value silently. The default datastore reader
+  still reads `numeric` columns as `float64`, but fails the snapshot, naming
+  the column and value, when a value would change; declare `pa.float64()` to
+  accept the rounding, a decimal, or text in `schema=`.
+- Pass a custom format reader its file as is, even when the file is a ZIP
+  container such as a workbook. ZIP bytes under another name are opened as an
+  archive only for the built-in CSV and Parquet readers, or with `member=`.
 
 ### Removed
 
