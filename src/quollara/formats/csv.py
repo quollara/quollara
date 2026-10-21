@@ -176,4 +176,13 @@ def _conversion_problem(exc: Exception, names: list[str]) -> str:
     if match is None:
         return f"could not read the CSV: {exc}"
     index, type_name, value = match.groups()
-    return f"column {names[int(index)]!r}: {value!r} is not a valid {type_name}"
+    column = names[int(index)]
+    if not value:
+        # Arrow trims spaces around a number, and reports a field of only
+        # spaces as empty, though an empty field is a missing value.
+        return (
+            f"column {column!r}: a field of only spaces or tabs is not a valid "
+            f"{type_name}; only an empty field is a missing value, unless "
+            "null_values lists it"
+        )
+    return f"column {column!r}: {value!r} is not a valid {type_name}"

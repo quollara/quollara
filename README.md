@@ -6,8 +6,8 @@ You declare checks in Python, run them on data from anywhere, and get results
 you can trust: every check either computes exactly what you declared, or
 reports an `ERROR` that says why.
 
-- **A library, not a service.** It runs in notebooks, scripts, and pipelines
-  such as Airflow.
+- **A library, not a service.** It runs in notebooks, scripts, pipelines,
+  and scheduled jobs.
 - **Every run checks a snapshot.** The data is read once, verified complete,
   and recorded: where it came from, when, and a fingerprint of its bytes.
 - **Nothing is guessed.** CSV columns are text unless you declare their
@@ -358,8 +358,8 @@ result.passed         # False
 ## Reports
 
 ```python
-qa.report.show(result)              # the terminal, or the HTML report in a notebook
-text = qa.report.to_text(result)    # the same, as plain text for logs
+qa.report.show(result)              # the terminal, a log, or the HTML report in a notebook
+text = qa.report.to_text(result)    # the same, as plain text for a logger
 data = qa.report.to_json(result)    # a versioned JSON document
 page = qa.report.to_html(result)    # one self-contained HTML page
 ```
@@ -448,10 +448,18 @@ fails; the failed run's partial partition is removed as before.
 
 ## In pipelines
 
-Define suites where your orchestrator imports them: sources read nothing
-until a run. Run inside a task, show the report in the log, and call
+Define suites where your scheduler imports them: sources read nothing until
+a run. Run inside a task, write the report to its log, and call
 `raise_for_failures()` so failures fail the task. Quollara never retries;
-your orchestrator does. See [`examples/airflow_dag.py`](examples/airflow_dag.py).
+your scheduler does.
+
+Whatever collects the log, the report is plain text there: `show()` writes
+color only to a terminal, and the same text as `to_text()` everywhere else,
+with no padding at the ends of lines. To send it through a logger instead:
+
+```python
+logger.info("%s", qa.report.to_text(result))
+```
 
 ## Custom rules
 
@@ -560,8 +568,8 @@ fail, add `NotNull("amount", where=paid)`, and try that too.
   checks the City of Toronto's business licences from its open-data portal,
   with patterns it defines itself. The
   [notebook](examples/toronto_business_licences.ipynb) walks through it.
-- [`examples/airflow_dag.py`](examples/airflow_dag.py) runs a suite in an
-  Airflow task.
+- [`examples/airflow_dag.py`](examples/airflow_dag.py) runs a suite in a
+  scheduled task.
 
 ## License
 

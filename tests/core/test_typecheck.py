@@ -225,13 +225,13 @@ def test_comparable_operands_are_accepted(node: ir.Expr) -> None:
         (
             ir.col("Issued").gt(NAIVE_NOON),
             "gt cannot compare col('Issued') (timestamp[us, tz=America/Toronto]) with "
-            "datetime.datetime(2026, 1, 1, 12, 0) (timestamp without a time zone): "
+            "2026-01-01 12:00:00 (timestamp without a time zone): "
             "only one of them has a time zone",
         ),
         (
             ir.col("Cancel Date").eq(NAIVE_NOON),
             "eq cannot compare col('Cancel Date') (date32[day]) with "
-            "datetime.datetime(2026, 1, 1, 12, 0) (timestamp without a time zone)",
+            "2026-01-01 12:00:00 (timestamp without a time zone)",
         ),
     ],
     ids=str,

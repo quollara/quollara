@@ -33,8 +33,9 @@ def show(
 ) -> None:
     """Prints the console report, or shows the HTML report in a notebook.
 
-    The report is colored in a terminal, and plain text when written to a
-    file or a pipe. Color follows the usual conventions, including the
+    The report is colored in a terminal. Written to a log, a file, or a pipe,
+    it is plain text, exactly what :func:`to_text` returns, with no padding
+    at the ends of lines. Color follows the usual conventions, including the
     ``NO_COLOR`` and ``FORCE_COLOR`` variables. Where links work, the
     snapshot's source and the exported rows' location are links. In a
     notebook, such as Jupyter, it shows the HTML report, as a result alone
@@ -62,8 +63,11 @@ def show(
         emoji=False,
         highlight=False,
     )
-    if width is None and not (console.is_terminal or console.is_jupyter):
-        console.width = _DEFAULT_WIDTH
+    if not (console.is_terminal or console.is_jupyter):
+        # A log, a file, or a pipe gets plain text. Rich pads table lines to
+        # the full width, which logs would keep as trailing spaces.
+        console.file.write(to_text(result, width=width or _DEFAULT_WIDTH))
+        return
     console.print(_report(view(result)))
 
 

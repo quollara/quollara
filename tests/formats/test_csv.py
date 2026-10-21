@@ -168,6 +168,30 @@ def test_declared_conversion_error_identifies_column(tmp_path: Path) -> None:
         Csv(schema={"quantity": pa.int64()}).read(path)
 
 
+@pytest.mark.parametrize("blank", [" ", "  ", "\t"])
+def test_a_field_of_only_spaces_is_not_called_empty(tmp_path: Path, blank: str) -> None:
+    path = tmp_path / "payload"
+    path.write_text(f"label,number\na,{blank}\n")
+
+    with pytest.raises(SourceError) as excinfo:
+        Csv(schema={"number": pa.float64()}).read(path)
+
+    assert str(excinfo.value) == (
+        "column 'number': a field of only spaces or tabs is not a valid double; "
+        "only an empty field is a missing value, unless null_values lists it"
+    )
+
+
+def test_a_value_that_is_not_a_number_is_quoted(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    path.write_text("label,number\na,twelve\n")
+
+    with pytest.raises(SourceError) as excinfo:
+        Csv(schema={"number": pa.float64()}).read(path)
+
+    assert str(excinfo.value) == "column 'number': 'twelve' is not a valid double"
+
+
 def test_missing_declared_column_is_not_silently_ignored(tmp_path: Path) -> None:
     path = tmp_path / "payload"
     path.write_text("id\n001\n")

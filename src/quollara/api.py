@@ -75,7 +75,7 @@ class Suite:
         for index, check in enumerate(checks):
             if not isinstance(check, Rule):
                 raise TypeError(
-                    f"checks[{index}] is a {type(check).__name__}, not a Rule"
+                    f"checks[{index}] is not a Rule: got {type(check).__name__}"
                 )
             _check_ir(check, index)
             check_id = _defined_id(check, index)

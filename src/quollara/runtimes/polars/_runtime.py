@@ -18,6 +18,7 @@ from quollara.core.errors import ExecutionError, UnsupportedDatasetError
 from quollara.core.export import FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
+from quollara.core.words import written
 from quollara.runtimes.polars._translate import can_translate, to_polars, to_predicate
 
 
@@ -406,12 +407,12 @@ def _literal_error(node: ir.Node) -> str | None:
         value = child.value
         if isinstance(value, int) and not -(2**127) <= value < 2**127:
             return (
-                f"polars cannot represent the literal {value!r}: integers "
+                f"polars cannot represent the literal {written(value)}: integers "
                 "must be between -2**127 and 2**127 - 1"
             )
         if isinstance(value, Decimal) and _digits(value) > 38:
             return (
-                f"polars cannot represent the literal {value!r}: decimals "
+                f"polars cannot represent the literal {written(value)}: decimals "
                 "must have at most 38 digits"
             )
     return None

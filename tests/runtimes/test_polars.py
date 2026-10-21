@@ -163,20 +163,20 @@ BEYOND_LIMITS = [
     ),
     pytest.param(
         ir.col("d").lt(Decimal("1" * 39)),
-        f"polars cannot represent the literal Decimal('{'1' * 39}'): "
+        f"polars cannot represent the literal {'1' * 39}: "
         "decimals must have at most 38 digits",
         id="39_digits",
     ),
     pytest.param(
         ir.col("d").lt(Decimal("1E+38")),
-        "polars cannot represent the literal Decimal('1E+38'): "
+        "polars cannot represent the literal 1E+38: "
         "decimals must have at most 38 digits",
         id="39_digits_exponent",
     ),
     pytest.param(
         # Polars translates this one, then panics when computing it.
         ir.col("d").gt(Decimal("1E-39")),
-        "polars cannot represent the literal Decimal('1E-39'): "
+        "polars cannot represent the literal 1E-39: "
         "decimals must have at most 38 digits",
         id="scale_39",
     ),

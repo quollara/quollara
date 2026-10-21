@@ -27,6 +27,7 @@ import pyarrow as pa
 from quollara.core import ir
 from quollara.core.errors import IRTypeError
 from quollara.core.runtime import ComputeResult, Plan
+from quollara.core.words import written
 
 
 class TypeFamily(StrEnum):
@@ -578,8 +579,12 @@ def _expect_comparable(
 
 
 def _shown(operand: ir.Expr) -> str:
-    """Renders an operand as the user wrote it; literals as plain values."""
-    return repr(operand.value) if isinstance(operand, ir.Lit) else str(operand)
+    """Renders an operand as the user wrote it; literals as plain values.
+
+    Literals are written as descriptions write them, such as
+    ``2026-01-01 00:00:00+00:00``, with text quoted.
+    """
+    return written(operand.value) if isinstance(operand, ir.Lit) else str(operand)
 
 
 def _type_of(operand: ir.Expr, family: TypeFamily, schema: pa.Schema) -> str:

@@ -34,6 +34,14 @@
 - Pass a custom format reader its file as is, even when the file is a ZIP
   container such as a workbook. ZIP bytes under another name are opened as an
   archive only for the built-in CSV and Parquet readers, or with `member=`.
+- Write the console report to a log, a file, or a pipe as exactly the text
+  `to_text()` returns: `show()` no longer pads lines with trailing spaces
+  outside a terminal.
+- Report a CSV field of only spaces or tabs in a typed column as such, rather
+  than as the value `''`, which read as an empty, missing field.
+- Write values in type errors and runtime messages as descriptions write
+  them, such as `2026-01-01 12:00:00` instead of a Python `datetime(...)`
+  expression; text stays quoted.
 
 ### Changed
 

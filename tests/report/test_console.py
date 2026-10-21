@@ -482,10 +482,9 @@ def test_show_writes_the_text_report_to_a_file() -> None:
 
     qa.report.show(result, file=file)
 
-    assert "\x1b" not in file.getvalue()
-    assert [line.rstrip() for line in lines_of(file.getvalue())] == lines_of(
-        qa.report.to_text(result)
-    )
+    # Exactly the text report: a log keeps no padding at the ends of lines.
+    assert file.getvalue() == qa.report.to_text(result)
+    assert all(line == line.rstrip() for line in file.getvalue().splitlines())
 
 
 def test_show_honours_force_color(monkeypatch: pytest.MonkeyPatch) -> None:

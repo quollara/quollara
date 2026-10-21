@@ -72,7 +72,7 @@ def test_name_resolves_duplicate_check_ids() -> None:
 
 
 def test_items_that_are_not_rules_are_rejected() -> None:
-    with pytest.raises(TypeError, match=r"checks\[1\] is a str, not a Rule"):
+    with pytest.raises(TypeError, match=r"checks\[1\] is not a Rule: got str"):
         Suite("licences", dataset=LICENCES, checks=[NotNull("Ward"), "not_null"])  # type: ignore[list-item]
 
 
