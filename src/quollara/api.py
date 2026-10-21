@@ -27,7 +27,6 @@ from quollara.core.result import CheckResult, RunResult, Severity, SnapshotInfo,
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.runtime import ComputeResult, Runtime
 from quollara.core.words import definition
-from quollara.runtimes.polars import PolarsRuntime
 
 
 @dataclass(frozen=True, eq=False)
@@ -132,7 +131,11 @@ def run(
         whose failing rows could not be exported is also ``ERROR``. The run's
         finish time includes the requested export, whether it succeeds or fails.
     """
-    runtime = runtime if runtime is not None else PolarsRuntime()
+    if runtime is None:
+        # Imported here, so that importing Quollara does not load Polars.
+        from quollara.runtimes.polars import PolarsRuntime
+
+        runtime = PolarsRuntime()
     run_id = str(uuid.uuid4())
     started_at = _utc_now()
     plan = plan_checks(

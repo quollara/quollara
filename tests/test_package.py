@@ -1,4 +1,6 @@
 import importlib
+import subprocess
+import sys
 from importlib.metadata import version
 
 import pytest
@@ -24,3 +26,12 @@ def test_version_matches_distribution_metadata() -> None:
 )
 def test_subpackage_is_importable_and_documented(module: str) -> None:
     assert importlib.import_module(module).__doc__
+
+
+def test_importing_quollara_does_not_load_polars() -> None:
+    # A fresh interpreter: this one has already loaded Polars.
+    code = "import sys, quollara; print('polars' in sys.modules)"
+    loaded = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert loaded.stdout.strip() == "False"
