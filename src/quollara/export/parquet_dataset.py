@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
-from datetime import UTC
-from typing import Literal
-from urllib.parse import quote
+from collections.abc import Mapping, Sequence
 
 import pyarrow as pa
 import pyarrow.fs as pafs
@@ -16,12 +13,11 @@ import pyarrow.parquet as pq
 from quollara.core.errors import ExportError
 from quollara.core.export import FailingRows
 from quollara.core.result import RunResult
-from quollara.export._rows import from_table, to_table
+from quollara.export._partitioning import PartitionField, PartitionLayout
+from quollara.export._partitioning import PartitionKey as PartitionKey
+from quollara.export._rows import PROVENANCE_KEY, from_table, to_table
 from quollara.export._storage import Target, join
 from quollara.export.destination import Destination
-
-type PartitionKey = Literal["suite", "dataset", "run_date"]
-"""A run-level fact a dataset's partitions can be named by."""
 
 MANIFEST = "_manifest.json"
 """The file, written last, that marks a run's partition as complete."""
@@ -47,6 +43,13 @@ class ParquetDataset(Destination):
     readers do not know the convention. Earlier partitions are kept;
     removing them is the storage's retention policy.
 
+    ``partition_names`` changes metadata column names without changing the
+    dataset's columns. The root's ``_quollara_dataset.json`` reserves its
+    layout, which every subsequent write must match. First initialization
+    (including adoption of a legacy root) must have only one writer; Arrow
+    filesystems provide no portable conditional-create operation. The layout
+    reservation remains even if a run fails, and is ignored by dataset readers.
+
     Example::
 
         qa.export.ParquetDataset("s3://lake/quality/orders_failing_rows/")
@@ -58,6 +61,7 @@ class ParquetDataset(Destination):
         location: str | os.PathLike[str],
         *,
         partition_by: Sequence[PartitionKey] = ("run_date",),
+        partition_names: Mapping[PartitionField, str] | None = None,
         filesystem: pafs.FileSystem | None = None,
         max_rows_per_file: int | None = None,
         limit: int | None = None,
@@ -73,6 +77,13 @@ class ParquetDataset(Destination):
                 directory, in order: any of ``"suite"``, ``"dataset"``, and
                 ``"run_date"``, the UTC date the run started. ``()`` gives
                 ``run_id=`` alone.
+            partition_names: Optional physical column names for the selected
+                partition keys and mandatory ``run_id``. For example,
+                ``{"run_id": "quollara_run_id"}`` preserves a business column
+                named ``run_id``. Unspecified names retain their logical names.
+                Names must be distinct, start with an ASCII letter, and contain
+                only ASCII letters, digits, or underscores. Every writer to a
+                root must use the same effective layout, including key order.
             filesystem: A configured ``pyarrow.fs.FileSystem``.
             max_rows_per_file: The most rows per part file; None writes one
                 part per run.
@@ -83,7 +94,7 @@ class ParquetDataset(Destination):
             ValueError: If a partition key is unknown or repeated, the
                 location names a ``.parquet`` file, its scheme is not one
                 pyarrow writes to, ``max_rows_per_file`` is not positive, or
-                ``limit`` is negative.
+                ``limit`` is negative, or partition names are invalid.
         """
         super().__init__(limit=limit)
         self._target = Target.of(location, filesystem)
@@ -92,16 +103,9 @@ class ParquetDataset(Destination):
                 f"{self._target.shown!r} names a file; a dataset's location is a "
                 "directory. For one file, use qa.export.Parquet"
             )
-        keys = tuple(partition_by)
-        unknown = [key for key in keys if key not in ("suite", "dataset", "run_date")]
-        if unknown or len(set(keys)) != len(keys):
-            raise ValueError(
-                f"partition_by must list distinct keys among 'suite', 'dataset', "
-                f"and 'run_date'; got {keys!r}"
-            )
+        self._layout = PartitionLayout.of(partition_by, partition_names)
         if max_rows_per_file is not None and max_rows_per_file < 1:
             raise ValueError("max_rows_per_file must be positive")
-        self._partition_by = keys
         self._max_rows_per_file = max_rows_per_file
         self._partition: tuple[str, ...] | None = None
 
@@ -117,16 +121,16 @@ class ParquetDataset(Destination):
 
     def _store(self, result: RunResult, failing: FailingRows) -> None:
         table = to_table(result, failing)
-        keys = (*self._partition_by, "run_id")
-        clashing = [key for key in keys if key in table.column_names]
-        if clashing:
-            raise ExportError(
-                f"the dataset has a column named {clashing[0]!r}, which is also a "
-                "partition key; choose partition_by without it"
-            )
-        partition = _partition(result, self._partition_by)
+        self._layout.validate_columns(table.column_names)
+        metadata = dict(table.schema.metadata or {})
+        record = json.loads(metadata[PROVENANCE_KEY])
+        record.update(self._layout.record())
+        metadata[PROVENANCE_KEY] = json.dumps(record).encode()
+        table = table.replace_schema_metadata(metadata)
+        partition = self._layout.partition(result)
         try:
             filesystem, root = self._target.resolve()
+            self._layout.ensure(filesystem, root)
             directory = join(root, *partition)
             try:
                 files = self._write_parts(filesystem, directory, table)
@@ -167,17 +171,6 @@ class ParquetDataset(Destination):
         for name, start in zip(files, starts, strict=True):
             _write_part(table.slice(start, size), join(directory, name), filesystem)
         return files
-
-
-def _partition(result: RunResult, keys: Sequence[PartitionKey]) -> tuple[str, ...]:
-    values = {
-        "suite": result.suite,
-        "dataset": result.dataset,
-        "run_date": result.started_at.astimezone(UTC).date().isoformat(),
-    }
-    # Values are URI-encoded, as hive partitioning expects, so any name is safe.
-    pairs = [(key, values[key]) for key in keys] + [("run_id", result.run_id)]
-    return tuple(f"{key}={quote(value, safe='')}" for key, value in pairs)
 
 
 def _write_part(table: pa.Table, path: str, filesystem: pafs.FileSystem) -> None:

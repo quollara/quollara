@@ -416,6 +416,36 @@ qa.run(suite, failing_rows=qa.export.ParquetDataset("s3://lake/quality/orders/")
 - **A failed write is not silent:** the checks that exported rows become
   `ERROR`, saying why.
 
+If your data already has a column named `run_id`, give the export's partition
+metadata a different name. The original data columns and the report's logical
+`run_id` stay unchanged:
+
+```python
+destination = qa.export.ParquetDataset(
+    "failures/orders/",
+    partition_names={"run_id": "quollara_run_id"},
+)
+```
+
+This writes directories such as
+`run_date=2026-10-20/quollara_run_id=…/`. `partition_names` can rename any
+selected `partition_by` key (`suite`, `dataset`, or `run_date`) and the
+mandatory `run_id`. Names must be distinct, start with an ASCII letter, and
+contain only ASCII letters, digits, or underscores. They must not clash with
+the written data columns.
+
+The root's `_quollara_dataset.json` reserves the effective partition layout;
+every writer to that root must use the same keys, order, and names. The
+mapping is also recorded in each run's manifest and Parquet metadata. Existing
+roots without this file are checked once using their paths and manifests and
+can keep their original layout. To change an established layout, use a new
+root. An incomplete or unrecognized legacy root must be repaired first.
+
+Serialize the first write to a new or legacy root: Arrow's filesystem API has
+no portable conditional-create operation to coordinate concurrent setup.
+After setup, the layout is immutable. Its reservation remains even if a run
+fails; the failed run's partial partition is removed as before.
+
 ## In pipelines
 
 Define suites where your orchestrator imports them: sources read nothing

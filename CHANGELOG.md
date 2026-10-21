@@ -5,6 +5,11 @@
 - Report CKAN HTTP failures with the requested resource or dataset, endpoint,
   status, and available server detail; HTML 404 responses no longer incorrectly
   suggest the portal is not CKAN.
+- Allow `ParquetDataset(partition_names={"run_id": "quollara_run_id"})` to
+  preserve business columns that share names with export partitions. Record
+  and validate a stable layout per root, including compatible legacy adoption.
+  Correct collision advice for mandatory `run_id`; first root setup must be
+  serialized and reserves metadata even if the following run fails.
 - Read ZIP members and explicitly encoded CSV files through `File` and CKAN file
   resources, retaining archive, member, and parsing provenance.
 - Share reusable `formats.Csv` and `formats.Parquet` table readers across file

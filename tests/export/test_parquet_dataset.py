@@ -77,6 +77,7 @@ def test_each_run_writes_its_own_directory(
     destination.receive(a_run("run-1"), FAILING)
 
     assert files_under(tmp_path) == [
+        "_quollara_dataset.json",
         f"{directory}/_manifest.json",
         f"{directory}/part-0.parquet",
     ]
@@ -211,7 +212,8 @@ def test_the_manifest_is_written_last_and_a_failed_run_leaves_nothing(
 
     # While parts were still being written, no manifest claimed completeness.
     assert manifest_before_failure == [False]
-    assert files_under(tmp_path) == []
+    # The root reserves its layout even when a run fails; no run files remain.
+    assert files_under(tmp_path) == ["_quollara_dataset.json"]
     assert destination.run_id is None
 
 
@@ -233,6 +235,45 @@ def test_a_column_named_like_a_partition_key_fails(tmp_path: Path, column: str) 
         ParquetDataset(tmp_path).receive(a_run("run-1"), failing)
 
 
+@pytest.mark.parametrize("partition_by", [("run_date",), ()])
+def test_mandatory_run_id_collision_gives_working_advice_and_keeps_metrics(
+    tmp_path: Path, partition_by: Sequence[PartitionKey]
+) -> None:
+    result = qa.run(
+        qa.Suite(
+            "business IDs",
+            dataset=qa.sources.InMemory({"run_id": ["business-1", None]}),
+            checks=[qa.rules.NotNull("run_id")],
+        ),
+        failing_rows=ParquetDataset(tmp_path, partition_by=partition_by),
+    )
+
+    check = result.check("not_null:run_id")
+    assert result.status is qa.Status.ERROR
+    assert result.execution_error is None
+    assert result.export_error is not None
+    assert "run_id is mandatory, even with partition_by=()" in result.export_error
+    assert "partition_names['run_id']" in result.export_error
+    assert "qa.export.Parquet" in result.export_error
+    assert "choose partition_by without it" not in result.export_error
+    assert (check.observed, check.failing_count) == (0.5, 1)
+    assert files_under(tmp_path) == []
+
+
+def test_an_optional_partition_collision_can_be_removed_or_renamed(
+    tmp_path: Path,
+) -> None:
+    failing = FailingRows(
+        rows=pa.table({"run_date": ["business date"]}), indices={"c": pa.array([0])}
+    )
+    with pytest.raises(ExportError, match="remove 'run_date' from partition_by"):
+        ParquetDataset(tmp_path).receive(a_run("run-1"), failing)
+
+    destination = ParquetDataset(tmp_path, partition_by=())
+    destination.receive(a_run("run-1"), failing)
+    assert destination.for_check("c").equals(failing.rows)
+
+
 # Object storage and runs
 
 
@@ -248,6 +289,7 @@ def test_an_s3_dataset_is_written_through_a_uri(s3: LocalS3) -> None:
     )
     assert sorted(info.base_name for info in listed if info.is_file) == [
         "_manifest.json",
+        "_quollara_dataset.json",
         "part-0.parquet",
     ]
     assert destination.all().equals(FAILING.combined())
