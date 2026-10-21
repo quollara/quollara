@@ -12,7 +12,7 @@ import polars.selectors as cs
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from quollara.core import arrow, ir
+from quollara.core import arrow, ir, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
 from quollara.core.errors import ExecutionError, UnsupportedDatasetError
 from quollara.core.export import FailingRows
@@ -96,7 +96,7 @@ class _SnapshotExecution:
 
 
 def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
-    """Computes every metric in the plan in a single pass.
+    """Computes every metric and failing-row condition in the plan, in one batch.
 
     The runner has type-checked the plan against the table's schema. Before
     any data is loaded, each metric, condition, and scope is checked for
@@ -105,17 +105,14 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
     that fails, or that cannot be translated, is reported in
     ``ComputeResult.errors``, and the others are still computed.
 
-    A scoped metric is computed on the table filtered by its scope, in the
-    same ``collect_all`` as the others, one filtered frame per distinct
-    scope. A scoped condition is evaluated on its filtered rows too, so
+    Each key is one query, and ``collect_all`` runs them together, in
+    parallel, computing what they share, such as a scope's rows, once. A
+    scoped metric or condition is computed on its scope's rows alone, so
     expressions that depend on other rows, such as ``is_duplicated``, see
     only the rows in scope. A scope that cannot be computed is the error of
-    every key it limits.
-
-    If execution of the shared queries fails (for example on integer
-    overflow), entries are retried independently so one data-dependent
-    error cannot discard unrelated results. This slower path is used
-    only after a failed batch.
+    every key it limits. If the batch fails, for example on an integer
+    overflow, each query is collected on its own, so one data-dependent
+    error does not discard the others' results.
 
     Failing rows are found by position in Polars, then copied from the
     Arrow table, so they keep its exact schema and values. Polars' own
@@ -149,7 +146,7 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
         name = names[scope]
         if name in scope_errors:
             # A filter that cannot be computed leaves nothing to compute.
-            errors[key] = _about_where(scope_errors[name])
+            errors[key] = typecheck.about_where(scope_errors[name])
             metrics.pop(key, None)
             conditions.pop(key, None)
         else:
@@ -157,107 +154,75 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
     exprs = _translated(metrics, to_polars, table.schema, frame, errors)
     predicates = _translated(conditions, to_predicate, table.schema, frame, errors)
 
-    # One query per distinct scope; the unscoped one comes first and also
-    # counts the table's rows. Results are read back by position, and the
-    # aliases only make output names unique, which Polars requires.
-    groups: dict[str | None, dict[str, pl.Expr]] = {None: {}}
-    for key, expr in exprs.items():
-        groups.setdefault(scope_of.get(key), {})[key] = expr
-    queries = []
-    for group_scope, group in groups.items():
-        selection = [expr.alias(f"_m{i}") for i, expr in enumerate(group.values())]
-        if group_scope is None:
-            queries.append(frame.select([pl.len(), *selection]))
-        else:
-            scoped = _rows_where(frame, filters[group_scope])
-            queries.append(scoped.select(selection))
+    # Failing-row conditions read the rows with their positions.
     position = arrow.unused_name("_position", table.column_names)
     indexed = frame.with_row_index(position)
-    for key, predicate in predicates.items():
-        rows = indexed
-        if key in scope_of:
-            rows = _rows_where(indexed, filters[scope_of[key]])
-        queries.append(
-            _evidence_query(rows, predicate, position, plan.failing_rows_limit)
-        )
-    try:
-        computed = pl.collect_all(queries)
-    except pl.exceptions.PolarsError:
-        return _retry_individually(
-            table, plan, frame, exprs, predicates, filters, scope_of, errors
-        )
+    in_scope = {name: _rows_where(frame, where) for name, where in filters.items()}
+    in_scope_indexed = {
+        name: _rows_where(indexed, where) for name, where in filters.items()
+    }
 
-    aggregated, matches = computed[: len(groups)], computed[len(groups) :]
-    row_count, *_ = aggregated[0].row(0)
-    values: dict[str, Any] = {}
-    for (group_scope, group), result in zip(groups.items(), aggregated, strict=True):
-        row = result.row(0)[1:] if group_scope is None else result.row(0)
-        values.update(zip(group, row, strict=True))
+    def rows(key: str, *, positions: bool = False) -> pl.LazyFrame:
+        # The rows a key is computed on: the table's, or its scope's.
+        scope = scope_of.get(key)
+        if scope is None:
+            return indexed if positions else frame
+        return (in_scope_indexed if positions else in_scope)[scope]
+
+    limit = plan.failing_rows_limit
+    queries = {key: rows(key).select(expr) for key, expr in exprs.items()}
+    for key, predicate in predicates.items():
+        evidence = _evidence_query(
+            rows(key, positions=True), predicate, position, limit
+        )
+        queries[key] = evidence
+    try:
+        computed = dict(
+            zip(queries, pl.collect_all(list(queries.values())), strict=True)
+        )
+    except pl.exceptions.PolarsError:
+        computed = _one_by_one(queries, in_scope, scope_of, errors)
     positions = {
-        key: _evidence_positions(match, position, plan.failing_rows_limit)
-        for key, match in zip(predicates, matches, strict=True)
+        key: _evidence_positions(computed[key], position, limit)
+        for key in predicates
+        if key in computed
     }
     return ComputeResult(
-        row_count=row_count,
-        values={key: values[key] for key in exprs},
+        row_count=table.num_rows,
+        values={key: computed[key].item() for key in exprs if key in computed},
         errors=errors,
         failing_rows=_failing_rows(table, positions) if plan.failing_rows else None,
     )
 
 
-def _retry_individually(
-    table: pa.Table,
-    plan: Plan,
-    frame: pl.LazyFrame,
-    exprs: Mapping[str, pl.Expr],
-    predicates: Mapping[str, pl.Expr],
-    filters: Mapping[str, pl.Expr],
+def _one_by_one(
+    queries: Mapping[str, pl.LazyFrame],
+    scoped: Mapping[str, pl.LazyFrame],
     scope_of: Mapping[str, str],
     errors: dict[str, str],
-) -> ComputeResult:
-    """Isolates data-dependent failures after the batched query failed."""
-    values: dict[str, Any] = {}
-    positions: dict[str, pa.Array[Any]] = {}
-    position = arrow.unused_name("_position", table.column_names)
-    indexed = frame.with_row_index(position)
-    # Compute scopes separately so an invalid scope cannot be optimized away
-    # by, for example, a zero-row evidence limit or a constant aggregation.
-    scoped_frames: dict[str, pl.LazyFrame] = {}
-    scoped_indexed: dict[str, pl.LazyFrame] = {}
-    scope_errors: dict[str, str] = {}
-    for name, condition in filters.items():
+) -> dict[str, pl.DataFrame]:
+    """Collects each query on its own, so one failure leaves the others' results.
+
+    Used only after the batch failed, for example on an overflow. Scopes are
+    computed first, so a scope that fails is the error of every key it
+    limits, as a ``where=`` error.
+    """
+    failed: dict[str, str] = {}
+    for name, rows in scoped.items():
         try:
-            subset = _rows_where(indexed, condition).collect()
+            rows.select(pl.len()).collect()
         except pl.exceptions.PolarsError as exc:
-            scope_errors[name] = _execution_error(exc, scope=True)
-        else:
-            scoped_indexed[name] = subset.lazy()
-            scoped_frames[name] = subset.drop(position).lazy()
-    for key in [*exprs, *predicates]:
-        scope = scope_of.get(key)
-        if scope in scope_errors:
-            errors[key] = scope_errors[scope]
+            failed[name] = typecheck.about_where(_execution_error(exc))
+    computed: dict[str, pl.DataFrame] = {}
+    for key, query in queries.items():
+        if (scope := scope_of.get(key)) in failed:
+            errors[key] = failed[scope]
             continue
         try:
-            if key in exprs:
-                source = scoped_frames[scope] if scope is not None else frame
-                values[key] = source.select(exprs[key]).collect().item()
-            else:
-                source = scoped_indexed[scope] if scope is not None else indexed
-                matching = _evidence_query(
-                    source, predicates[key], position, plan.failing_rows_limit
-                )
-                positions[key] = _evidence_positions(
-                    matching.collect(), position, plan.failing_rows_limit
-                )
+            computed[key] = query.collect()
         except pl.exceptions.PolarsError as exc:
             errors[key] = _execution_error(exc)
-    return ComputeResult(
-        row_count=table.num_rows,
-        values=values,
-        errors=errors,
-        failing_rows=_failing_rows(table, positions) if plan.failing_rows else None,
-    )
+    return computed
 
 
 def _evidence_query(
@@ -283,12 +248,11 @@ def _evidence_positions(
     return values.slice(0, 0) if limit == 0 else values
 
 
-def _execution_error(exc: pl.exceptions.PolarsError, *, scope: bool = False) -> str:
+def _execution_error(exc: pl.exceptions.PolarsError) -> str:
     reason = str(exc).splitlines()[0]
     if "conversion from `i128` to `i64` failed" in reason:
         reason = "add result does not fit signed Int64"
-    message = f"polars could not compute expression: {reason}"
-    return _about_where(message) if scope else message
+    return f"polars could not compute expression: {reason}"
 
 
 def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
@@ -303,11 +267,6 @@ def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
     """
     keep = arrow.unused_name("_in_scope", frame.collect_schema().names())
     return frame.with_columns(condition.alias(keep)).filter(pl.col(keep)).drop(keep)
-
-
-def _about_where(message: str) -> str:
-    # Messages from the type rules already name where=; others don't.
-    return message if message.startswith("where=") else f"where=: {message}"
 
 
 def _supported[N: ir.Node](
@@ -431,13 +390,11 @@ def _failing_rows(
         union = pc.unique(pa.concat_arrays(list(positions.values()))).sort()
     else:
         union = pa.array([], pa.uint32())
-    sorted_union = cast(pl.Series, pl.from_arrow(union))
+    sorted_union = pl.Series(union)
     return FailingRows(
         rows=arrow.take(table, union),
         indices={
-            key: sorted_union.search_sorted(
-                cast(pl.Series, pl.from_arrow(p)), side="left"
-            ).to_arrow()
+            key: sorted_union.search_sorted(pl.Series(p), side="left").to_arrow()
             for key, p in positions.items()
         },
     )
