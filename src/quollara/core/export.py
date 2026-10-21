@@ -58,9 +58,7 @@ class FailingRows:
             for index in indices.to_pylist():
                 if index is not None:  # never null: every captured row is in rows
                     reasons[index].append(check_id)
-        column = "failed_checks"
-        while column in self.rows.column_names:
-            column = f"_{column}"
+        column = arrow.unused_name("failed_checks", self.rows.column_names)
         return self.rows.append_column(column, pa.array(reasons, pa.list_(pa.string())))
 
     def for_check(self, check: str | HasCheckId) -> pa.Table:

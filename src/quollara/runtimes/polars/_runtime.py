@@ -171,7 +171,7 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
         else:
             scoped = _rows_where(frame, filters[group_scope])
             queries.append(scoped.select(selection))
-    position = _unused_name("_position", table.column_names)
+    position = arrow.unused_name("_position", table.column_names)
     indexed = frame.with_row_index(position)
     for key, predicate in predicates.items():
         rows = indexed
@@ -218,7 +218,7 @@ def _retry_individually(
     """Isolates data-dependent failures after the batched query failed."""
     values: dict[str, Any] = {}
     positions: dict[str, pa.Array[Any]] = {}
-    position = _unused_name("_position", table.column_names)
+    position = arrow.unused_name("_position", table.column_names)
     indexed = frame.with_row_index(position)
     # Compute scopes separately so an invalid scope cannot be optimized away
     # by, for example, a zero-row evidence limit or a constant aggregation.
@@ -301,7 +301,7 @@ def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
     ``x`` is null, so the rows captured would not match the count
     (acceptance finding B6).
     """
-    keep = _unused_name("_in_scope", frame.collect_schema().names())
+    keep = arrow.unused_name("_in_scope", frame.collect_schema().names())
     return frame.with_columns(condition.alias(keep)).filter(pl.col(keep)).drop(keep)
 
 
@@ -410,26 +410,12 @@ def _literal_error(node: ir.Node) -> str | None:
                 f"polars cannot represent the literal {written(value)}: integers "
                 "must be between -2**127 and 2**127 - 1"
             )
-        if isinstance(value, Decimal) and _digits(value) > 38:
+        if isinstance(value, Decimal) and arrow.decimal_type(value) is None:
             return (
                 f"polars cannot represent the literal {written(value)}: decimals "
                 "must have at most 38 digits"
             )
     return None
-
-
-def _digits(value: Decimal) -> int:
-    """The digits a decimal has written out in full, around its point."""
-    _, digits, exponent = value.as_tuple()
-    # Lit already rejects non-finite Decimals, whose exponent is text.
-    assert isinstance(exponent, int)
-    return max(len(digits) + max(exponent, 0), -exponent)
-
-
-def _unused_name(name: str, taken: list[str]) -> str:
-    while name in taken:
-        name = f"_{name}"
-    return name
 
 
 def _failing_rows(

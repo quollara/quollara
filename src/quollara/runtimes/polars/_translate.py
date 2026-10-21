@@ -14,7 +14,7 @@ from functools import singledispatch
 import polars as pl
 import pyarrow as pa
 
-from quollara.core import ir, typecheck
+from quollara.core import arrow, ir, typecheck
 from quollara.core.errors import QuollaraError
 
 
@@ -147,9 +147,7 @@ def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
     """
     expression = to_polars(node, schema)
     if isinstance(node, ir.Col):
-        dtype = schema.field(node.name).type
-        while pa.types.is_dictionary(dtype):
-            dtype = dtype.value_type
+        dtype = arrow.value_type(schema.field(node.name).type)
         if pa.types.is_float32(dtype):
             # Add already returns Float64.
             return expression.cast(pl.Float64)

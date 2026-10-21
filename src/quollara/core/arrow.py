@@ -1,8 +1,16 @@
-"""Arrow helpers shared by runtimes and export destinations."""
+"""Arrow helpers shared by core, runtimes, and export destinations.
+
+Code that builds an Arrow type from another type known only at run time
+lives here, and passes the types concrete values. pyarrow's type stubs make
+parametric types generic, such as a fixed-size list over its size, and a
+type read from a schema leaves those parameters unknown to the checker.
+"""
 
 from __future__ import annotations
 
-from typing import Any, cast
+from collections.abc import Collection
+from decimal import Decimal
+from typing import Any
 
 import pyarrow as pa
 
@@ -32,32 +40,71 @@ def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
     return pa.Table.from_arrays(columns, schema=table.schema)
 
 
-def _without_views(arrow_type: pa.DataType) -> pa.DataType:
-    t = arrow_type
+def value_type(arrow_type: pa.DataType) -> pa.DataType:
+    """Returns the type of a column's values, looking through dictionary encoding.
+
+    Args:
+        arrow_type: A column's type.
+
+    Returns:
+        The dictionary's value type for a dictionary-encoded type, otherwise
+        the type itself.
+    """
+    while pa.types.is_dictionary(arrow_type):
+        arrow_type = arrow_type.value_type
+    return arrow_type
+
+
+def decimal_type(value: Decimal) -> pa.DataType | None:
+    """Returns the decimal128 type that holds a decimal exactly, as written.
+
+    The precision counts every digit written around the point, and the
+    scale the digits after it: ``Decimal("12.50")`` is ``decimal128(4, 2)``.
+
+    Args:
+        value: The decimal.
+
+    Returns:
+        The type, or None if no decimal128 holds the value: it needs more
+        than 38 digits, or is not finite.
+    """
+    _, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):  # NaN and infinities have no digits
+        return None
+    scale = max(-exponent, 0)
+    precision = max(len(digits) + max(exponent, 0), scale)
+    return pa.decimal128(precision, scale) if precision <= 38 else None
+
+
+def unused_name(name: str, taken: Collection[str]) -> str:
+    """Returns ``name``, with leading underscores added until it is not taken.
+
+    Args:
+        name: The name wanted, such as a helper column's.
+        taken: The names already in use, such as a table's columns.
+    """
+    while name in taken:
+        name = f"_{name}"
+    return name
+
+
+def _without_views(t: pa.DataType) -> pa.DataType:
+    # take has no kernel for string_view and binary_view, nor for lists,
+    # structs, and maps whose values hold them. Dictionaries and list views
+    # are taken by their indices or offsets alone, so they stay as they are.
     if pa.types.is_string_view(t):
         return pa.large_string()
     if pa.types.is_binary_view(t):
         return pa.large_binary()
-    if pa.types.is_large_list(t) or pa.types.is_large_list_view(t):
+    if pa.types.is_large_list(t):
         return pa.large_list(t.value_field.with_type(_without_views(t.value_type)))
-    if pa.types.is_list(t) or pa.types.is_list_view(t):
+    if pa.types.is_list(t):
         return pa.list_(t.value_field.with_type(_without_views(t.value_type)))
     if pa.types.is_fixed_size_list(t):
         field = t.value_field.with_type(_without_views(t.value_type))
-        return cast(pa.DataType, pa.list_(field, t.list_size))
+        return pa.list_(field, int(t.list_size))
     if pa.types.is_struct(t):
-        fields = [t.field(i) for i in range(t.num_fields)]
-        return cast(
-            pa.DataType,
-            pa.struct([f.with_type(_without_views(f.type)) for f in fields]),
-        )
+        return pa.struct([f.with_type(_without_views(f.type)) for f in t.fields])
     if pa.types.is_map(t):
-        key, item = _without_views(t.key_type), _without_views(t.item_type)
-        return cast(pa.DataType, pa.map_(key, item))
-    if pa.types.is_dictionary(t):
-        value_type = _without_views(t.value_type)
-        # pyarrow-stubs type dictionary() with overloads that only accept
-        # concrete, literal type parameters, which a generic rewrite cannot give.
-        dictionary = pa.dictionary(t.index_type, value_type, t.ordered)  # type: ignore[call-overload]
-        return cast(pa.DataType, dictionary)
+        return pa.map_(_without_views(t.key_type), _without_views(t.item_type))
     return t

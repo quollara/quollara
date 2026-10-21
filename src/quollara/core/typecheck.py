@@ -32,7 +32,7 @@ from typing import cast
 
 import pyarrow as pa
 
-from quollara.core import ir
+from quollara.core import arrow, ir
 from quollara.core.errors import IRTypeError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.words import written
@@ -115,10 +115,9 @@ def family_of(arrow_type: pa.DataType) -> TypeFamily:
     Returns:
         The type's family, or ``OTHER`` if no family applies.
     """
-    if pa.types.is_dictionary(arrow_type):
-        return family_of(arrow_type.value_type)
+    values = arrow.value_type(arrow_type)
     return next(
-        (family for matches, family in _FAMILIES if matches(arrow_type)),
+        (family for matches, family in _FAMILIES if matches(values)),
         TypeFamily.OTHER,
     )
 
@@ -525,10 +524,7 @@ def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
     if family is TypeFamily.NULL:
         return pa.null()
     if isinstance(node, ir.Col):
-        dtype: pa.DataType = schema.field(node.name).type
-        while pa.types.is_dictionary(dtype):
-            dtype = dtype.value_type
-        return dtype
+        return arrow.value_type(schema.field(node.name).type)
     if isinstance(node, ir.Lit):
         if isinstance(node.value, int):
             if not -(2**63) <= node.value < 2**63:
@@ -537,14 +533,10 @@ def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
         if isinstance(node.value, float):
             return pa.float64()
         if isinstance(node.value, Decimal):
-            _, digits, exponent = node.value.as_tuple()
-            # Lit already rejects non-finite Decimals, whose exponent is text.
-            assert isinstance(exponent, int)
-            scale = max(-exponent, 0)
-            precision = max(len(digits) + max(exponent, 0), scale)
-            if precision > 38:
+            decimal = arrow.decimal_type(node.value)
+            if decimal is None:
                 raise IRTypeError("add decimal literals must fit decimal128")
-            return pa.decimal128(precision, scale)
+            return decimal
     if isinstance(node, ir.Add):
         return addition_type(node, schema)
     if isinstance(node, (ir.StrLen, ir.CountTrue)):
