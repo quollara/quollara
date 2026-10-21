@@ -11,16 +11,24 @@ Rules talk about families of Arrow types rather than exact types, so that
 the Arrow ``null`` type has no type of its own, only missing values. It is
 accepted wherever a value of any family is required, and runtimes treat it as
 missing values of the required type.
+
+Comparisons between number families are accepted only when one operand is
+a literal that can be read exactly in the other operand's family. The pure
+:func:`resolve` rewrite gives runtimes and the reference evaluator those same
+values; in particular, floats compared with decimals mean the decimal they
+print as.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from functools import singledispatch
+from math import ceil, floor, isfinite
+from typing import cast
 
 import pyarrow as pa
 
@@ -161,6 +169,55 @@ def check(node: ir.Node, schema: pa.Schema) -> TypeFamily:
     return _infer(node, schema)
 
 
+def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
+    """Reads comparison literals in the other operand's number family.
+
+    The original tree is never changed. Comparisons nested in expressions,
+    aggregations, and tuples of operands are resolved in the same way.
+
+    Args:
+        node: A well-typed expression or aggregation to resolve.
+        schema: The Arrow schema of the dataset it will run against.
+
+    Returns:
+        The tree with cross-family numeric literals replaced by their exact
+        read values. Literals of the same family remain unchanged.
+
+    Raises:
+        IRTypeError: If a comparison's numeric literal cannot be read exactly
+            in the other operand's family.
+    """
+    changes: dict[str, object] = {}
+    for field in fields(node):
+        value = getattr(node, field.name)
+        if isinstance(value, ir.Node):
+            changes[field.name] = resolve(value, schema)
+        elif isinstance(value, tuple):
+            changes[field.name] = tuple(
+                resolve(item, schema) if isinstance(item, ir.Node) else item
+                for item in value
+            )
+    resolved = replace(node, **changes) if changes else node
+    if isinstance(resolved, ir.Compare):
+        left, right = _expect_comparable(
+            resolved.left, resolved.right, str(resolved.op), schema
+        )
+        return cast(N, replace(resolved, left=left, right=right))
+    if isinstance(resolved, ir.Between):
+        low, high = _between_bounds(resolved, schema)
+        return cast(N, replace(resolved, low=low, high=high))
+    if isinstance(resolved, ir.IsIn):
+        values = tuple(
+            cast(
+                ir.Lit,
+                _expect_comparable(resolved.operand, value, "is_in", schema)[1],
+            )
+            for value in resolved.values
+        )
+        return cast(N, replace(resolved, values=values))
+    return resolved
+
+
 def check_predicate(node: ir.Expr, schema: pa.Schema) -> None:
     """Checks that a row-level condition is well-typed and boolean.
 
@@ -268,8 +325,7 @@ def _(node: ir.IsIn, schema: pa.Schema) -> TypeFamily:
 
 @_infer.register
 def _(node: ir.Between, schema: pa.Schema) -> TypeFamily:
-    _expect_comparable(node.operand, node.low, "between", schema)
-    _expect_comparable(node.operand, node.high, "between", schema)
+    _between_bounds(node, schema)
     return TypeFamily.BOOLEAN
 
 
@@ -355,10 +411,13 @@ def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
     metrics = _well_typed(plan.metrics, schema, check, errors)
     conditions = _well_typed(plan.failing_rows, schema, check_predicate, errors)
     broken: dict[ir.Expr, str] = {}
+    resolved_scopes: dict[ir.Expr, ir.Expr] = {}
     for scope in dict.fromkeys(plan.scopes.values()):
         problem = _type_error(scope, schema, check_scope)
         if problem is not None:
             broken[scope] = _about_where(problem)
+        else:
+            resolved_scopes[scope] = resolve(scope, schema)
     scopes: dict[str, ir.Expr] = {}
     for key, scope in plan.scopes.items():
         if scope in broken:
@@ -366,7 +425,7 @@ def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
             metrics.pop(key, None)
             conditions.pop(key, None)
         elif key in metrics or key in conditions:
-            scopes[key] = scope
+            scopes[key] = resolved_scopes[scope]
     checked = Plan(
         metrics=metrics,
         failing_rows=conditions,
@@ -386,7 +445,7 @@ def _well_typed[N: ir.Node](
     for key, node in nodes.items():
         problem = _type_error(node, schema, type_check)
         if problem is None:
-            valid[key] = node
+            valid[key] = resolve(node, schema)
         else:
             errors[key] = problem
     return valid
@@ -560,14 +619,32 @@ def _expect(
 
 def _expect_comparable(
     left: ir.Expr, right: ir.Expr, operator: str, schema: pa.Schema
-) -> None:
+) -> tuple[ir.Expr, ir.Expr]:
     a, b = _infer(left, schema), _infer(right, schema)
-    if TypeFamily.NULL in (a, b) or (a in _NUMERIC and b in _NUMERIC):
-        return
+    if TypeFamily.NULL in (a, b):
+        return left, right
     described = (
         f"{_shown(left)} ({_type_of(left, a, schema)}) with "
         f"{_shown(right)} ({_type_of(right, b, schema)})"
     )
+    if a in _NUMERIC and b in _NUMERIC:
+        if a is b:
+            return left, right
+        if isinstance(left, ir.Lit) == isinstance(right, ir.Lit):
+            reason = (
+                "values of different number types; write both as one type"
+                if isinstance(left, ir.Lit)
+                else "columns of different number types; declare one type for "
+                "both, such as with schema="
+            )
+            raise IRTypeError(f"{operator} cannot compare {described}: {reason}")
+        try:
+            if isinstance(left, ir.Lit):
+                return ir.Lit(_read_number(left.value, b)), right
+            assert isinstance(right, ir.Lit)
+            return left, ir.Lit(_read_number(right.value, a))
+        except ValueError as exc:
+            raise IRTypeError(f"{operator} cannot compare {described}: {exc}") from exc
     if a is not b or a not in _SELF_COMPARABLE:
         raise IRTypeError(f"{operator} cannot compare {described}")
     if a is TypeFamily.TIMESTAMP and _has_time_zone(left, schema) != _has_time_zone(
@@ -576,6 +653,57 @@ def _expect_comparable(
         raise IRTypeError(
             f"{operator} cannot compare {described}: only one of them has a time zone"
         )
+    return left, right
+
+
+def _read_number(value: ir.LiteralValue, family: TypeFamily) -> int | float | Decimal:
+    """Reads a cross-family number exactly, or explains why it cannot be read."""
+    assert isinstance(value, int | float | Decimal)
+    if isinstance(value, float) and not isfinite(value):
+        raise ValueError("it is not finite; write a finite number")
+    if family is TypeFamily.INTEGER:
+        whole = int(value)
+        if whole != value:
+            raise ValueError(
+                "it is not a whole number; write a whole number, such as "
+                f"{floor(value)} or {ceil(value)}"
+            )
+        return whole
+    if family is TypeFamily.DECIMAL:
+        return Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
+    assert family is TypeFamily.FLOATING
+    try:
+        floating = float(value)
+    except OverflowError:
+        floating = float("inf")
+    if not isfinite(floating) or floating != value:
+        advice = (
+            "declare the column as an integer or a decimal"
+            if isinstance(value, int)
+            else f"write it as a float, {floating!r}"
+            if isfinite(floating)
+            else "declare the column as a decimal"
+        )
+        raise ValueError(f"a double cannot hold it exactly; {advice}")
+    return floating
+
+
+def _between_bounds(node: ir.Between, schema: pa.Schema) -> tuple[ir.Lit, ir.Lit]:
+    """Checks ordering only after reading bounds in the operand's family."""
+    _, low = _expect_comparable(node.operand, node.low, "between", schema)
+    _, high = _expect_comparable(node.operand, node.high, "between", schema)
+    assert isinstance(low, ir.Lit)
+    assert isinstance(high, ir.Lit)
+    try:
+        reversed_bounds = low.value > high.value  # type: ignore[operator]
+    except TypeError:
+        # Untyped operands still permit bounds from unrelated families.
+        return low, high
+    if reversed_bounds:
+        raise IRTypeError(
+            f"between bounds are reversed: {_shown(low)} is greater than {_shown(high)}"
+        )
+    return low, high
 
 
 def _shown(operand: ir.Expr) -> str:

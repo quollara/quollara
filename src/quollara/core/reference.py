@@ -248,12 +248,15 @@ def _compare(op: ir.CompareOp, a: Any, b: Any) -> bool | None:
 
 
 def _end_of_string(pattern: str) -> str:
-    """Rewrites $ so it matches only at the end of the string.
+    """Rewrites $ outside multiline mode to match only the end of the string.
 
     Python's $ also matches before a trailing newline; the IR's does not.
-    Escapes and character classes are left as they are.
+    In multiline mode both match at newlines. Scoped flags, escapes, character
+    classes, and verbose comments retain their meaning.
     """
     out, index, in_class = [], 0, False
+    multiline, verbose = False, False
+    groups: list[tuple[bool, bool]] = []
     while index < len(pattern):
         char = pattern[index]
         if char == "\\":
@@ -262,9 +265,35 @@ def _end_of_string(pattern: str) -> str:
             continue
         if in_class:
             in_class = char != "]"
+        elif verbose and char == "#":
+            end = pattern.find("\n", index)
+            if end == -1:
+                end = len(pattern)
+            out.append(pattern[index:end])
+            index = end
+            continue
         elif char == "[":
             in_class = True
-        elif char == "$":
+            end = index + 1
+            end += pattern.startswith("^", end)
+            end += pattern.startswith("]", end)
+            out.append(pattern[index:end])
+            index = end
+            continue
+        elif flags := re.match(r"\(\?([msx]*)(?:-([msx]+))?([:)])", pattern[index:]):
+            enabled, disabled, closing = flags.groups()
+            if closing == ":":
+                groups.append((multiline, verbose))
+            multiline = (multiline or "m" in enabled) and "m" not in (disabled or "")
+            verbose = (verbose or "x" in enabled) and "x" not in (disabled or "")
+            out.append(flags.group())
+            index += len(flags.group())
+            continue
+        elif char == "(":
+            groups.append((multiline, verbose))
+        elif char == ")" and groups:
+            multiline, verbose = groups.pop()
+        elif char == "$" and not multiline:
             char = "\\Z"
         out.append(char)
         index += 1

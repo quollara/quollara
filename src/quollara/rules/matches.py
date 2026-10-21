@@ -20,8 +20,10 @@ class Matches(Rule):
     ``NotNull`` to require a value.
 
     What counts as valid is yours to define, so Quollara ships no patterns.
-    Prefer ``[0-9]`` to ``\d`` for digits: ``\d`` also matches non-ASCII
-    digits, such as Arabic-Indic ones.
+    Write the characters you mean, such as ``[0-9]`` for ASCII digits.
+    Classes such as ``\d`` and case-insensitive flags are refused because
+    engines interpret them differently; write explicit sets and cases,
+    such as ``[Ww]omen``.
 
     Example::
 

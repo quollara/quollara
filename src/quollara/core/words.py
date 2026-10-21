@@ -32,7 +32,7 @@ _COMPARED_WITH_A_COLUMN = {
 def written(value: object) -> str:
     r"""Returns a value as a description shows it: as the user wrote it.
 
-    Text is quoted but never escaped, so a pattern such as ``^\d{3}$`` reads
+    Text is quoted but never escaped, so a pattern such as ``^[0-9]{3}$`` reads
     exactly as it was given, and can be copied back. Other values appear as
     they print: ``2026-01-01``, ``12.50``, ``True``.
 

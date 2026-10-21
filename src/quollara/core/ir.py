@@ -147,7 +147,13 @@ class Expr(Node):
         return Between(self, Lit(low), Lit(high))
 
     def matches(self, pattern: str) -> RegexMatch:
-        """Returns an expression that is true where ``pattern`` matches.
+        r"""Returns an expression that is true where ``pattern`` matches.
+
+        Write explicit character sets, such as ``[0-9]`` for ASCII digits.
+        Classes such as ``\d`` and case-insensitive flags are refused because
+        engines interpret them differently. The allowed flags are ``m``,
+        ``s``, and ``x``. With ``x``, escape whitespace and ``#`` inside
+        character classes, and non-ASCII whitespace outside them.
 
         Args:
             pattern: A regular expression in the portable subset. It matches
@@ -404,11 +410,25 @@ class Between(Expr):
     def __post_init__(self) -> None:
         """Rejects reversed bounds.
 
-        Bounds that Python cannot compare are left to the type rules.
+        Bounds that Python cannot compare, or that use different number
+        families, are left to the type rules. Their ordering depends on how
+        they are read as values of the operand's type.
 
         Raises:
             ValueError: If ``low`` is greater than ``high``.
         """
+        families = [
+            next(
+                (kind for kind in (bool, int, float, Decimal) if isinstance(v, kind)),
+                None,
+            )
+            for v in (self.low.value, self.high.value)
+        ]
+        if (
+            all(family in (int, float, Decimal) for family in families)
+            and families[0] is not families[1]
+        ):
+            return
         try:
             reversed_bounds = self.low.value > self.high.value  # type: ignore[operator]
         except TypeError:
@@ -714,17 +734,38 @@ _NON_PORTABLE_GROUPS = (
     ("(?(", "a conditional group (?(...)"),
     ("(?>", "an atomic group (?>...)"),
 )
-_PORTABLE_FLAGS = frozenset("imsxu-")
+_PORTABLE_FLAGS = frozenset("msx-")
 _INLINE_FLAGS = re.compile(r"\(\?([a-zA-Z-]+)[:)]")
 _POSIX_CLASS = re.compile(r":[a-z]+:\]")
+_PATTERN_ADVICE = {
+    r"\d": "write the characters you mean, such as [0-9]",
+    r"\D": "write the characters you mean, such as [^0-9]",
+    r"\w": "write the characters you mean, such as [A-Za-z0-9_]",
+    r"\W": "write the characters you mean, such as [^A-Za-z0-9_]",
+    r"\s": r"write the characters you mean, such as [ \t\r\n]",
+    r"\S": r"write the characters you mean, such as [^ \t\r\n]",
+    r"\b": "write the characters around the word, such as (^|[^A-Za-z0-9_])",
+    r"\B": "write the characters around the word, such as (^|[^A-Za-z0-9_])",
+    r"\N": "write the character itself",
+    "the inline flag 'i'": "write the cases you accept, such as [Ww]omen",
+    "the inline flag 'u'": "remove it; patterns always match text by character",
+    "unescaped whitespace in a character class with the inline flag 'x'": (
+        r"write whitespace as an escape, such as \x20"
+    ),
+    "# in a character class with the inline flag 'x'": (r"write a literal # as \#"),
+    "non-ASCII whitespace with the inline flag 'x'": (
+        r"write whitespace as an escape, such as \u00a0"
+    ),
+}
 
 
 def _check_pattern(pattern: str) -> None:
     construct = _non_portable_construct(pattern)
     if construct is not None:
+        advice = _PATTERN_ADVICE.get(construct)
         raise ValueError(
             f"pattern {pattern!r} uses {construct}, which regex engines "
-            "interpret differently"
+            f"interpret differently{'; ' + advice if advice else ''}"
         )
     with warnings.catch_warnings():
         # Python warns about constructs such as [[:digit:]] that it reads
@@ -737,18 +778,37 @@ def _check_pattern(pattern: str) -> None:
 
 
 def _non_portable_construct(pattern: str) -> str | None:
-    """Scans a pattern, skipping escapes, for constructs outside the subset."""
+    """Scans pattern tokens and active flags for constructs outside the subset."""
     index, in_class, after_quantifier = 0, False, False
+    verbose, verbose_stack = False, []
     while index < len(pattern):
         char = pattern[index]
         if char == "\\":
             escaped = pattern[index + 1 : index + 2]
+            if f"\\{escaped}" in _PATTERN_ADVICE:
+                return f"\\{escaped}"
             if escaped in ("z", "Z"):
                 return f"\\{escaped} (use $ for the end of the string)"
             if not in_class and escaped.isdigit() and escaped != "0":
                 return f"a backreference \\{escaped}"
             index, after_quantifier = index + 2, False
             continue
+        if verbose:
+            ignored_whitespace = char in " \t\n\r\v\f" or (
+                not char.isascii() and char.isspace()
+            )
+            if in_class and ignored_whitespace:
+                return (
+                    "unescaped whitespace in a character class with the inline flag 'x'"
+                )
+            if in_class and char == "#":
+                return "# in a character class with the inline flag 'x'"
+            if not in_class and char == "#":
+                newline = pattern.find("\n", index)
+                index = len(pattern) if newline < 0 else newline + 1
+                continue
+            if not char.isascii() and char.isspace():
+                return "non-ASCII whitespace with the inline flag 'x'"
         if in_class:
             if pattern.startswith("[:", index):
                 return "a POSIX character class such as [:digit:]"
@@ -769,7 +829,24 @@ def _non_portable_construct(pattern: str) -> str | None:
                     return name
             flags = _INLINE_FLAGS.match(pattern, index)
             if flags and (unknown := set(flags.group(1)) - _PORTABLE_FLAGS):
+                for flag in flags.group(1):
+                    if flag in "iu":
+                        return f"the inline flag {flag!r}"
                 return f"the inline flag {''.join(sorted(unknown))!r}"
+            if flags:
+                if pattern[flags.end() - 1] == ":":
+                    verbose_stack.append(verbose)
+                enabled, _, disabled = flags.group(1).partition("-")
+                if "x" in enabled:
+                    verbose = True
+                if "x" in disabled:
+                    verbose = False
+                index, after_quantifier = flags.end(), False
+                continue
+        if char == "(":
+            verbose_stack.append(verbose)
+        elif char == ")" and verbose_stack:
+            verbose = verbose_stack.pop()
         if char == "+" and after_quantifier:
             return "a possessive quantifier such as a++"
         after_quantifier = char in "*+?}"

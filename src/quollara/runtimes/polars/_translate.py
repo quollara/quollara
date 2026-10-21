@@ -133,18 +133,32 @@ _COMPARISONS: dict[ir.CompareOp, Callable[[pl.Expr, pl.Expr], pl.Expr]] = {
 @to_polars.register
 def _(node: ir.Compare, schema: pa.Schema) -> pl.Expr:
     return _COMPARISONS[node.op](
-        to_polars(node.left, schema), to_polars(node.right, schema)
+        _comparison_operand(node.left, schema), _comparison_operand(node.right, schema)
     )
+
+
+def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+    """Widens Float32 columns so Polars never rounds a comparison's literal."""
+    expression = to_polars(node, schema)
+    if isinstance(node, ir.Col):
+        dtype = schema.field(node.name).type
+        while pa.types.is_dictionary(dtype):
+            dtype = dtype.value_type
+        if pa.types.is_float32(dtype):
+            # Polars otherwise narrows Float64 literals to the column's type.
+            # Widening Float32 is exact; Add already returns Float64.
+            return expression.cast(pl.Float64)
+    return expression
 
 
 @to_polars.register
 def _(node: ir.IsIn, schema: pa.Schema) -> pl.Expr:
-    operand = to_polars(node.operand, schema)
+    operand = _comparison_operand(node.operand, schema)
     if not node.values:
         return pl.when(operand.is_null()).then(None).otherwise(pl.lit(False))
-    # An OR of equality comparisons rather than Polars' is_in, which requires
-    # the values to match the column's type exactly (an integer column
-    # checked against [1.0, 3] fails). any_horizontal uses Kleene logic.
+    # An OR of equality comparisons keeps the same exact comparison semantics
+    # without requiring list values to share the column's storage type.
+    # any_horizontal uses Kleene logic.
     return pl.any_horizontal(
         [operand.eq(to_polars(value, schema)) for value in node.values]
     )
@@ -153,7 +167,9 @@ def _(node: ir.IsIn, schema: pa.Schema) -> pl.Expr:
 @to_polars.register
 def _(node: ir.Between, schema: pa.Schema) -> pl.Expr:
     low, high = to_polars(node.low, schema), to_polars(node.high, schema)
-    return to_polars(node.operand, schema).is_between(low, high, closed="both")
+    return _comparison_operand(node.operand, schema).is_between(
+        low, high, closed="both"
+    )
 
 
 def _string(node: ir.Expr, schema: pa.Schema) -> pl.Expr:

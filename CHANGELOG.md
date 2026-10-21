@@ -45,6 +45,27 @@
 
 ### Changed
 
+- Every accepted check has the same meaning in `qa.testing.evaluate` and
+  every runtime. Patterns now refuse `\d`, `\D`, `\w`, `\W`, `\s`, `\S`,
+  `\b`, `\B`, named characters (`\N{…}`), and inline flags `i` and `u`.
+  The escapes are refused inside character classes too. Write sets such as `[0-9]`
+  or `[^ \t\r\n]`, and cases such as `[Ww]omen`; remove `u`.
+  With inline flag `x`, escape whitespace and `#` inside character classes
+  and non-ASCII whitespace outside them, such as `\x20`, `\#`, and `\u00a0`.
+  The reference evaluator now honors multiline `$` anchors, including scoped
+  `m` flags, as runs do.
+- A number written in a comparison, `between` bound, or `is_in` set is
+  read as a value of the other operand's number type, exactly. Whole floats
+  and decimals can compare with integer columns, and exactly representable
+  integers and decimals can compare with floating columns. A float against
+  a decimal column means the decimal it prints as: `0.01` is decimal
+  `0.01`. Values that cannot be read exactly produce `ERROR` with advice.
+  Comparisons widen Float32 values exactly before comparing floating literals,
+  including `between` and `is_in`; Polars no longer rounds those literals down
+  to Float32.
+- Comparisons between columns or expressions of different number types
+  now produce `ERROR`; declare one type for both, for example with
+  `schema=`. When comparing two literals, write both as one number type.
 - Runtimes choose how a dataset is read. `Runtime.bind(dataset)` replaces
   `Runtime.compute(table, plan)` and `Runtime.supports()`: it refuses a
   dataset it cannot read before reading anything, and returns a context

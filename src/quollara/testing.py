@@ -169,11 +169,18 @@ def evaluate(
     metrics, condition = rule.metrics(), rule.failing_rows()
     validate_ir(rule, metrics, condition)
     _type_check(rule, metrics, condition, table.schema)
+    metrics = {
+        name: typecheck.resolve(metric, table.schema)
+        for name, metric in metrics.items()
+    }
+    if condition is not None:
+        condition = typecheck.resolve(condition, table.schema)
 
     every = table.to_pylist()
     in_scope = list(range(len(every)))
     if rule.where is not None:
-        in_scope = reference.rows_where(rule.where, every)
+        resolved_scope = typecheck.resolve(rule.where, table.schema)
+        in_scope = reference.rows_where(resolved_scope, every)
     subset = [every[i] for i in in_scope]
     outcome = _decide(rule, metrics, subset)
     columns, examples = tuple(table.schema.names), tuple(every)
