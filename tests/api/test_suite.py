@@ -30,6 +30,22 @@ class Broken(Rule):
 
 
 @dataclass(frozen=True)
+class Undescribable(Rule):
+    """A rule that cannot describe itself."""
+
+    rule_type: ClassVar[str] = "undescribable"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"rows": ir.row_count()}
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome(passed=True)
+
+    def describe(self) -> str:
+        raise KeyError("column")
+
+
+@dataclass(frozen=True)
 class Handmade(Rule):
     """A custom rule whose metrics and condition the test chooses."""
 
@@ -93,13 +109,24 @@ class TestSuite:
         with pytest.raises(TypeError, match=r"checks\[1\] is not a Rule: got str"):
             Suite("licences", dataset=LICENCES, checks=[NotNull("Ward"), "not_null"])  # type: ignore[list-item]
 
-    def test_rule_that_cannot_build_its_metrics_is_rejected(self) -> None:
+    @pytest.mark.parametrize(
+        ("rule", "message"),
+        [
+            (Broken(), "checks[0] (broken) could not be defined: RuntimeError: boom"),
+            (
+                Undescribable(),
+                "checks[0] (undescribable) could not be defined: KeyError: 'column'",
+            ),
+        ],
+        ids=["metrics", "description"],
+    )
+    def test_a_rule_that_cannot_be_defined_is_rejected(
+        self, rule: Rule, message: str
+    ) -> None:
         with pytest.raises(SuiteDefinitionError) as excinfo:
-            Suite("licences", dataset=LICENCES, checks=[Broken()])
+            Suite("licences", dataset=LICENCES, checks=[rule])
 
-        assert str(excinfo.value) == (
-            "checks[0] (broken) could not be defined: RuntimeError: boom"
-        )
+        assert str(excinfo.value) == message
 
     def test_empty_name_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="non-empty"):

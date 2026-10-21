@@ -86,6 +86,16 @@ class TestShow:
         assert file.getvalue() == qa.report.to_text(result)
         assert all(line == line.rstrip() for line in file.getvalue().splitlines())
 
+    @pytest.mark.usefixtures("no_forced_color")
+    def test_writes_the_text_report_to_standard_output_by_default(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        result = run_result(SKU_FAILED, errored())
+
+        qa.report.show(result)
+
+        assert capsys.readouterr().out == qa.report.to_text(result)
+
     def test_honours_force_color(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("FORCE_COLOR", "1")
         file = io.StringIO()

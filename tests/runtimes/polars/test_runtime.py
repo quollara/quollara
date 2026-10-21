@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
+import polars as pl
 import pyarrow as pa
 import pytest
 from support.datasets import CountingDataset, NameOnlyDataset
@@ -8,9 +9,9 @@ from support.runtime import compute
 
 from quollara.core import ir
 from quollara.core.dataset import Snapshot
-from quollara.core.errors import SourceError, UnsupportedDatasetError
+from quollara.core.errors import ExecutionError, SourceError, UnsupportedDatasetError
 from quollara.core.runtime import Plan
-from quollara.runtimes.polars import PolarsRuntime
+from quollara.runtimes.polars import PolarsRuntime, _runtime
 
 ZONED_YEAR_ONE = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5)))
 
@@ -219,3 +220,33 @@ class TestCompute:
         }
         assert result.failing_rows is not None
         assert result.failing_rows.check_ids == ("missing",)
+
+    def test_an_expression_polars_rejects_after_the_type_rules_is_an_internal_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A defect in translation stands in for one in the type rules or the
+        # translation; no rule a user writes reaches it.
+        def mistranslated(node: ir.Node, schema: pa.Schema) -> pl.Expr:
+            return pl.col("absent").sum()
+
+        monkeypatch.setattr(_runtime, "to_polars", mistranslated)
+        plan = Plan(
+            metrics={"rows": ir.row_count()},
+            failing_rows={"missing": ir.col("n").is_null()},
+        )
+
+        result = compute(PolarsRuntime(), LITERALS, plan)
+
+        assert list(result.errors) == ["rows"]
+        assert result.errors["rows"].startswith(
+            "internal error: polars rejected a type-checked expression: "
+        )
+        assert result.failing_rows is not None
+        assert result.failing_rows.check_ids == ("missing",)
+
+    def test_data_polars_cannot_load_fails_the_computation(self) -> None:
+        interval = pa.array([pa.scalar((1, 2, 3), pa.month_day_nano_interval())])
+        table = pa.table({"n": [1], "gap": interval})
+
+        with pytest.raises(ExecutionError, match=r"^polars could not load the data: "):
+            compute(PolarsRuntime(), table, Plan({"rows": ir.row_count()}))

@@ -147,8 +147,8 @@ def evaluate(
     Raises:
         IRTypeError: If the rule cannot run on these columns, with the message
             a run gives.
-        TypeError: If the rule hands no IR, or ``rows`` or ``schema`` has the
-            wrong type.
+        TypeError: If the rule hands no IR, its ``evaluate`` returns no
+            ``Outcome``, or ``rows`` or ``schema`` has the wrong type.
         ValueError: If the rows don't fit their types, or ``schema`` names a
             column no row has.
     """

@@ -220,6 +220,21 @@ class TestParquetDataset:
         assert files_under(tmp_path) == ["_quollara_dataset.json"]
         assert destination.run_id is None
 
+    def test_a_failed_cleanup_leaves_the_write_error_to_report(
+        self, tmp_path: Path
+    ) -> None:
+        destination = ParquetDataset(tmp_path, partition_by=())
+        destination.receive(a_run("run-0"), FAILING)
+        # A file where the run's directory goes: the run cannot write there,
+        # and the cleanup cannot remove it as a directory.
+        (tmp_path / "run_id=run-1").write_text("someone else's")
+
+        with pytest.raises(ExportError, match=r"run_id=run-1.*non-directory entry"):
+            destination.receive(a_run("run-1"), FAILING)
+
+        assert (tmp_path / "run_id=run-1").read_text() == "someone else's"
+        assert destination.run_id == "run-0"
+
     def test_a_partition_without_its_manifest_is_not_read_back(
         self, tmp_path: Path
     ) -> None:

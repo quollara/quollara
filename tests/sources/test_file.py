@@ -427,6 +427,24 @@ class TestFile:
         ):
             File(url).snapshot()
 
+    def test_a_download_without_its_length_is_read(
+        self, web_server: LocalWebServer
+    ) -> None:
+        url = web_server.serve("/orders.csv", Response(CSV, chunked=True))
+
+        assert File(url).snapshot().table.num_rows == 1
+
+    def test_a_download_without_its_length_cut_short_fails(
+        self, web_server: LocalWebServer
+    ) -> None:
+        response = Response(CSV, chunked=True, cut_after=10)
+        url = web_server.serve("/orders.csv", response)
+
+        with pytest.raises(
+            SourceError, match=f"^{re.escape(url)}: could not download: "
+        ):
+            File(url).snapshot()
+
     def test_an_unreachable_server_fails(self, web_server: LocalWebServer) -> None:
         url = web_server.url("/orders.csv")
         web_server.close()

@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from conformance.values import same
+from support.nodes import UnknownAgg, UnknownExpr
 
 from quollara.core import ir
 from quollara.core.reference import aggregate, evaluate, rows_where
@@ -12,7 +13,7 @@ x = ir.col("x")
 
 
 class TestEvaluate:
-    def test_reference_decimal_addition_ignores_the_callers_rounding_context(
+    def test_decimal_addition_ignores_the_callers_rounding_context(
         self,
     ) -> None:
         with localcontext() as context:
@@ -29,7 +30,7 @@ class TestEvaluate:
             )
         assert actual == Decimal("100000000000000000000000000000000000.00")
 
-    def test_reference_integer_overflow_is_visible(self) -> None:
+    def test_integer_overflow_is_visible(self) -> None:
         with pytest.raises(OverflowError, match="signed Int64"):
             evaluate(ir.col("a") + 1, [{"a": 2**63 - 1}], 0)
 
@@ -64,6 +65,12 @@ class TestEvaluate:
 
         assert results == [True, True, None, None, False, True, True]
 
+    def test_an_expression_the_ir_does_not_define_has_no_value(self) -> None:
+        with pytest.raises(
+            NotImplementedError, match=r"^no reference semantics for UnknownExpr$"
+        ):
+            evaluate(UnknownExpr(), [{"x": 1}], 0)
+
 
 class TestAggregate:
     @pytest.mark.parametrize(
@@ -87,6 +94,12 @@ class TestAggregate:
         self, agg: ir.Agg, values: list[Any], expected: Any
     ) -> None:
         assert same(aggregate(agg, [{"x": value} for value in values]), expected)
+
+    def test_an_aggregation_the_ir_does_not_define_has_no_value(self) -> None:
+        with pytest.raises(
+            NotImplementedError, match=r"^no reference semantics for UnknownAgg$"
+        ):
+            aggregate(UnknownAgg(), [{"x": 1}])
 
 
 class TestRowsWhere:

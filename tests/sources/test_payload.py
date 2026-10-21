@@ -112,6 +112,37 @@ class TestReadFile:
         with pytest.raises(SourceError, match="CRC"):
             File(path).snapshot()
 
+    def test_a_member_shorter_than_the_archive_lists_fails(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "orders.zip"
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("orders.csv", b"id\n1\n")
+        # The central directory lists the member as 3 bytes longer than stored.
+        data = bytearray(path.read_bytes())
+        size_field = data.index(b"PK\x01\x02") + 24
+        listed = int.from_bytes(data[size_field : size_field + 4], "little")
+        data[size_field : size_field + 4] = (listed + 3).to_bytes(4, "little")
+        path.write_bytes(bytes(data))
+
+        with pytest.raises(SourceError) as failure:
+            File(path).snapshot()
+
+        assert str(failure.value) == (
+            "ZIP member 'orders.csv' is incomplete: 8 bytes expected, 5 received"
+        )
+
+    def test_a_member_whose_name_does_not_tell_its_format_fails(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "orders.zip"
+        path.write_bytes(archive_bytes({"orders.dat": b"id\n1\n"}))
+
+        with pytest.raises(
+            SourceError, match=r"cannot tell the format of 'orders\.dat'"
+        ):
+            File(path).snapshot()
+
     def test_a_member_option_for_plain_file_fails(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.csv"
         path.write_text("id\n1\n")

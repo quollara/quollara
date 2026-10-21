@@ -126,17 +126,23 @@ class TestParquet:
 
         assert path.exists()
 
-    def test_a_failed_write_keeps_the_previous_file_whole(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "failing_step",
+        [
+            "quollara.export._storage.pq.write_table",
+            "quollara.export._storage._replace",
+        ],
+        ids=["writing", "replacing"],
+    )
+    def test_a_failed_write_keeps_the_previous_file_whole(
+        self, tmp_path: Path, failing_step: str
+    ) -> None:
         path = tmp_path / "orders.parquet"
         destination = Parquet(path)
         destination.receive(a_run("run-1"), FAILING)
 
         with (
-            patch(
-                "quollara.export._storage._replace",
-                autospec=True,
-                side_effect=OSError("disk full"),
-            ),
+            patch(failing_step, autospec=True, side_effect=OSError("disk full")),
             pytest.raises(ExportError, match="disk full"),
         ):
             destination.receive(a_run("run-2"), FailingRows.none())
@@ -159,6 +165,15 @@ class TestParquet:
             match="holds the failing rows of run 'run-2', not of run 'run-1'",
         ):
             first.all()
+
+    def test_rows_whose_file_is_gone_are_not_read_back(self, tmp_path: Path) -> None:
+        path = tmp_path / "orders.parquet"
+        destination = Parquet(path)
+        destination.receive(a_run("run-1"), FAILING)
+        path.unlink()
+
+        with pytest.raises(LookupError, match=r"^could not read .*orders\.parquet: "):
+            destination.all()
 
     def test_an_s3_uri_uses_the_environments_credentials_and_endpoint(
         self,

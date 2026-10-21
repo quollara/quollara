@@ -112,6 +112,22 @@ class PerRowAverage(Rule):
         return "amount is above zero"
 
 
+@dataclass(frozen=True)
+class DecidesWithABool(Rule):
+    """A custom rule whose evaluate returns a bool, not an Outcome."""
+
+    rule_type: ClassVar[str] = "decides_with_a_bool"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"rows": ir.row_count()}
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return values["rows"] > 0  # type: ignore[no-any-return]
+
+    def describe(self) -> str:
+        return "has rows"
+
+
 class TestEvaluate:
     @pytest.mark.parametrize("where", [None, PAID], ids=["all rows", "where"])
     @pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.check_id)
@@ -407,6 +423,12 @@ class TestEvaluate:
             TypeError, match=r"failing_rows\(\): .*compare with \.eq\(\)"
         ):
             qa.testing.evaluate(ComparedWithEquals(), [{"sku": "A"}])
+
+    def test_a_rule_that_decides_without_an_outcome_is_refused(self) -> None:
+        with pytest.raises(
+            TypeError, match=r"^evaluate returned bool, not an Outcome$"
+        ):
+            qa.testing.evaluate(DecidesWithABool(), [{"sku": "A"}])
 
     def test_an_error_in_the_rule_on_one_row_says_which_row(self) -> None:
         with pytest.raises(ZeroDivisionError) as excinfo:

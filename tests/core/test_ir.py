@@ -306,6 +306,10 @@ class TestLit:
         assert hash(ir.lit(1)) == hash(ir.lit(1))
         assert len({ir.lit(1), ir.lit(True)}) == 2
 
+    def test_a_literal_never_equals_a_plain_value(self) -> None:
+        assert ir.lit(1) != 1
+        assert ir.lit("paid") != "paid"
+
 
 class TestBetween:
     def test_rejects_reversed_bounds(self) -> None:
@@ -314,9 +318,22 @@ class TestBetween:
         ):
             ir.col("Ward").between(25, 1)
 
-    def test_leaves_incomparable_bounds_to_the_type_rules(self) -> None:
-        assert ir.col("Ward").between(1, "z") == ir.Between(
-            ir.col("Ward"), ir.Lit(1), ir.Lit("z")
+    @pytest.mark.parametrize(
+        ("low", "high"),
+        [
+            (1, "z"),
+            (
+                datetime.datetime(2026, 10, 21),
+                datetime.datetime(2026, 10, 20, tzinfo=datetime.UTC),
+            ),
+        ],
+        ids=["int-and-str", "naive-and-aware"],
+    )
+    def test_leaves_bounds_that_do_not_order_to_the_type_rules(
+        self, low: ir.LiteralValue, high: ir.LiteralValue
+    ) -> None:
+        assert ir.col("t").between(low, high) == ir.Between(
+            ir.col("t"), ir.Lit(low), ir.Lit(high)
         )
 
 

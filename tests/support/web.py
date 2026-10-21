@@ -14,17 +14,21 @@ class Response:
     """What the server sends for one request.
 
     Attributes:
-        body: The full body; its length is sent as Content-Length.
+        body: The full body; its length is sent as Content-Length, unless
+            the body is chunked.
         status: The HTTP status code.
         headers: Extra headers, such as Last-Modified.
         cut_after: Send only this many bytes of the body, then close the
             connection, as a server failing mid-download would.
+        chunked: Send the body in chunked encoding, without its length, as a
+            server streaming it would.
     """
 
     body: bytes = b""
     status: int = 200
     headers: Mapping[str, str] = field(default_factory=dict)
     cut_after: int | None = None
+    chunked: bool = False
 
 
 type Route = Response | Callable[[str], Response]
@@ -72,11 +76,20 @@ class LocalWebServer:
                 else:
                     response = route(self.path)
                 self.send_response(response.status)
-                self.send_header("Content-Length", str(len(response.body)))
+                if response.chunked:
+                    self.send_header("Transfer-Encoding", "chunked")
+                else:
+                    self.send_header("Content-Length", str(len(response.body)))
                 for name, value in response.headers.items():
                     self.send_header(name, value)
                 self.end_headers()
-                self.wfile.write(response.body[: response.cut_after])
+                body = response.body[: response.cut_after]
+                if not response.chunked:
+                    self.wfile.write(body)
+                    return
+                self.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n")
+                if response.cut_after is None:
+                    self.wfile.write(b"0\r\n\r\n")
 
             def log_message(self, format: str, *args: object) -> None:
                 pass

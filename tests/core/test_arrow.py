@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import polars as pl
 import pyarrow as pa
 import pytest
@@ -16,6 +18,8 @@ class TestTake:
             pa.array([b"a", None, b"c"], pa.binary_view()),
             pa.array(["a", None, "c"]).dictionary_encode(),
             pa.array([["a"], None, ["b", "c"]], pa.large_list(pa.string_view())),
+            pa.array([["a"], None, ["b", "c"]], pa.list_(pa.string_view())),
+            pa.array([["a", "b"], None, ["c", "d"]], pa.list_(pa.string_view(), 2)),
             pa.array(
                 [{"k": "x"}, None, {"k": "y"}], pa.struct([("k", pa.string_view())])
             ),
@@ -54,3 +58,22 @@ class TestTake:
 
         assert taken.schema == table.schema
         assert taken.num_rows == 0
+
+
+class TestDecimalType:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("12.50", pa.decimal128(4, 2)),
+            ("1E+3", pa.decimal128(4, 0)),
+            ("-0.001", pa.decimal128(3, 3)),
+            ("9" * 38, pa.decimal128(38, 0)),
+            ("9" * 39, None),
+            ("NaN", None),
+            ("-Infinity", None),
+        ],
+    )
+    def test_holds_the_decimal_exactly_as_written(
+        self, value: str, expected: pa.DataType | None
+    ) -> None:
+        assert arrow.decimal_type(Decimal(value)) == expected

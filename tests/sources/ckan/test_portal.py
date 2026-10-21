@@ -50,6 +50,11 @@ class TestCkan:
         with pytest.raises(ValueError, match="starts with http:// or https://"):
             Ckan("ckan.example.org")
 
+    def test_shows_its_url_without_a_password(self) -> None:
+        portal = Ckan("https://reader:secret@ckan.example.org")
+
+        assert repr(portal) == "Ckan('https://reader:***@ckan.example.org')"
+
     def test_resources_lists_names_formats_and_kinds(self, portal: Ckan) -> None:
         resources = portal.resources("licences")
 
@@ -283,6 +288,10 @@ class TestCkanResource:
         with pytest.raises(ValueError, match="non-empty"):
             portal.resource("")
 
+    def test_an_empty_name_is_rejected(self, portal: Ckan) -> None:
+        with pytest.raises(ValueError, match="name must be a non-empty string"):
+            portal.resource("file-1", name="")
+
     def test_a_resource_created_by_id_does_not_know_its_format_or_kind(
         self,
         portal: Ckan,
@@ -386,6 +395,18 @@ class TestCkanResource:
         with pytest.raises(
             SourceError, match=f"resource 'file-9': .*{re.escape(message)}"
         ):
+            Ckan(ckan_portal.url).resource("file-9").snapshot()
+
+    @pytest.mark.parametrize("url", ["", "ftp://example.org/licences.csv"])
+    def test_a_file_resource_without_a_web_address_fails(
+        self, ckan_portal: FakeCkanPortal, url: str
+    ) -> None:
+        ckan_portal.add_file(
+            "licences", "file-9", LICENCES_CSV, name="Licences", file_format="CSV"
+        )
+        ckan_portal.resources["file-9"]["url"] = url
+
+        with pytest.raises(SourceError, match="resource 'file-9' has no URL"):
             Ckan(ckan_portal.url).resource("file-9").snapshot()
 
     def test_a_missing_resource_fails(

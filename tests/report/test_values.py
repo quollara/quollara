@@ -91,6 +91,13 @@ class TestShownMeasure:
             (0.84999, SHARE, Requirement(0.85), ("84.999%", "≥ 85%")),
             (0.85, SHARE, Requirement(0.85), ("85%", "≥ 85%")),
             (0.0, SHARE, Requirement(0.5), ("0%", "≥ 50%")),
+            # Distinct shares that are one number in percent: shown exactly.
+            (
+                0.007000000000000001,
+                SHARE,
+                Requirement(0.007),
+                ("0.700000000000000101307850997%", "≥ 0.7000000000000000145716771982%"),
+            ),
             (0.5, SHARE, Requirement(0.25, 0.75), ("50%", "25% to 75%")),
             (None, SHARE, Requirement(0.98), ("—", "≥ 98%")),
             (160046, COUNT, Requirement(1), ("160046", "≥ 1")),
