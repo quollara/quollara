@@ -1,8 +1,7 @@
 """Reports that turn a run result into readable or machine-readable output.
 
-Every report is a function of a ``RunResult``, and depends only on the result
-model in ``quollara.core``. ``to_<format>()`` returns the report, and
-``show()`` displays it.
+Every report is a function of a ``RunResult``. ``to_<format>()`` returns the
+report, and ``show()`` displays it.
 
 Example::
 
@@ -13,6 +12,7 @@ Example::
     page = qa.report.to_html(result)       # a self-contained HTML page
 """
 
+# Reports depend only on the result model; the import contracts enforce it.
 from quollara.report import _notebook
 from quollara.report._console import show, to_text
 from quollara.report._html import fragment, to_html

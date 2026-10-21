@@ -1,15 +1,10 @@
-"""Try a check on example rows, before any real data.
+"""Try a check on a few example rows, before any real data.
 
-:func:`evaluate` shows what a rule does with each of a few hand-written
-rows: whether the row fails, passes, is skipped because a value it needs is
-missing, or is out of the rule's ``where=`` scope. It is a unit test for a
-declaration, in a notebook while writing a check, or in a team's tests.
-
-It needs no source and runs no engine. It computes with the reference
-evaluator, :mod:`quollara.core.reference`, which defines what a declaration
-means, so it shows what every runtime must compute. That is row by row in
-Python, about 30 µs per row for a simple rule: for a few example rows, not
-for data. Use ``qa.run`` for data.
+:func:`evaluate` shows, row by row, whether each example fails, passes, is
+skipped, or is out of the check's ``where=`` scope: a unit test for a
+declaration, in a notebook or in a team's tests. It needs no source and no
+engine, and shows what every runtime must compute. It is meant for a few
+rows; use ``qa.run`` for data.
 """
 
 from __future__ import annotations
@@ -114,57 +109,48 @@ def evaluate(
     *,
     schema: Mapping[str, pa.DataType] | None = None,
 ) -> Evaluation:
-    """Shows what a rule does with each of a few example rows.
+    """Shows what a rule does with a few example rows, without data or an engine.
 
-    Each row gets a verdict:
+    The rule is type-checked as a run checks it, and computed with Quollara's
+    own definition of each expression. Each row gets a verdict:
 
-    - **out of scope:** the row does not definitely match ``where=``;
-    - **fails:** the rule's failing-row condition selects it, among the rows
-      in scope, so a duplicate fails with the row it repeats;
-    - **skipped:** the rule, given that row alone, skips it because a value
-      it needs is missing, and the verdict names the column;
-    - **passes:** none of these.
+    - ``"out of scope"``: ``where=`` does not select it;
+    - ``"fails"``: the rule's failing-row condition selects it;
+    - ``"skipped: <column> is missing"``: judged alone, the row is skipped
+      because a value the rule needs is missing;
+    - ``"passes"``: none of these.
 
-    A custom rule with no failing-row condition gives its rows no verdicts;
-    the outcome says what it decided. A custom rule that does not report
-    skipped rows shows "passes" for them.
+    A custom rule without a failing-row condition gives no verdicts, only its
+    outcome.
 
     Example::
 
-        paid = ir.col("status").eq("paid")
         tried = qa.testing.evaluate(
-            qa.rules.Satisfies(ir.col("amount").gt(0), where=paid),
-            [
-                {"status": "paid", "amount": 0.0},
-                {"status": "paid", "amount": None},
-                {"status": None, "amount": None},
-            ],
+            qa.rules.Satisfies(ir.col("amount").gt(0)),
+            [{"amount": 0.0}, {"amount": None}, {"amount": 5.0}],
         )
-        print(tried)  # fails; skipped: amount is missing; out of scope
+        print(tried)                  # the rows, with their verdicts
         assert tried.failing == (0,)
 
     Args:
         rule: The rule to try.
-        rows: The example rows: dicts of column names to values, with None
-            for a missing value, or a pyarrow ``Table``. Dicts are typed as
-            ``qa.sources.InMemory`` types them, so a column whose values are
-            all None has no type.
-        schema: The types of some columns, for rows given as dicts, as
-            pyarrow types: ``{"created_at": pa.date32()}``. Other columns
-            keep the types their values give.
+        rows: Dicts of column names to values, with None for missing, or a
+            pyarrow ``Table``.
+        schema: Types for some columns of dict rows, such as
+            ``{"created_at": pa.date32()}``. Other columns take their values'
+            types.
 
     Returns:
-        The verdicts, the failing and skipped positions, and the outcome.
+        Each row's verdict, the failing and skipped positions, and the rule's
+        outcome on these rows.
 
     Raises:
-        TypeError: If the rule hands no IR, ``rows`` is not a list of dicts
-            or a ``Table``, a ``schema`` value is not a pyarrow type, or
-            ``schema=`` is given with a ``Table``.
+        IRTypeError: If the rule cannot run on these columns, with the message
+            a run gives.
+        TypeError: If the rule hands no IR, or ``rows`` or ``schema`` has the
+            wrong type.
         ValueError: If the rows don't fit their types, or ``schema`` names a
             column no row has.
-        IRTypeError: If the rule cannot run on these columns, with the
-            message a run gives, such as ``ge cannot compare col('amount')
-            (string) with 0.01 (floating)``.
     """
     table = _table(rows, schema)
     validate_ir(rule, rule.metrics(), rule.failing_rows())

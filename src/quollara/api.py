@@ -1,8 +1,7 @@
-"""Public entry points and the composition root.
+"""Suites and runs: where datasets, checks, and runtimes come together."""
 
-This is the only module that wires sources, rules, runtimes, and reporting
-together. Every other package depends on ``quollara.core`` alone.
-"""
+# This is the only module that wires sources, rules, runtimes, and exports
+# together; every other package depends on quollara.core alone.
 
 from __future__ import annotations
 
@@ -95,14 +94,13 @@ def run(
     runtime: Runtime | None = None,
     failing_rows: FailingRowDestination | None = None,
 ) -> RunResult:
-    """Runs every check in a suite against one read of its dataset.
+    """Runs every check in a suite on one read of its dataset.
 
-    The runtime chooses how to read the dataset. The default Polars runtime
-    takes one snapshot of it: all of its data, read now and verified. The
-    runtime computes the metrics of all checks on that read in a single pass,
-    and each check's rule then decides from the computed values whether the
-    data satisfied it. The result records the snapshot, so it says exactly
-    what was checked and when.
+    The runtime reads the dataset once, as a snapshot by default, computes every
+    check on that read, and each check's rule decides from the computed values.
+    The result records what was read and when. Nothing is raised: a dataset that
+    cannot be read, or a runtime that fails, makes every check ``ERROR`` with
+    the reason.
 
     Example::
 
@@ -112,24 +110,16 @@ def run(
 
     Args:
         suite: The suite to run.
-        runtime: The runtime that computes metrics. Defaults to a new
-            :class:`~quollara.runtimes.polars.PolarsRuntime`.
-        failing_rows: Where to export the rows that fail each check's
-            row-level condition, captured from the same snapshot. Every check
-            with a condition exports, whatever its status. Results only
-            record how many rows were exported, and where. If the rows
-            cannot be written, every check that exported is ``ERROR`` with
-            the reason, keeping what it computed. The run also records an
-            ``export_error``, even when no checks export rows.
+        runtime: The runtime that computes the checks; a new
+            :class:`~quollara.runtimes.polars.PolarsRuntime` by default.
+        failing_rows: Where to keep the rows that fail each check, from the same
+            read. Every check with a row-level condition keeps its rows,
+            whatever its status. If they cannot be written, every check that
+            kept rows is ``ERROR``, and the run records an ``export_error``.
 
     Returns:
-        The result of every check, in suite order. If the runtime cannot read
-        this kind of dataset, the data cannot be read, or the runtime fails as
-        a whole, every check has status ``ERROR`` with the reason; nothing is
-        raised. The run records an ``execution_error``, including for a suite
-        without checks. A check
-        whose failing rows could not be exported is also ``ERROR``. The run's
-        finish time includes the requested export, whether it succeeds or fails.
+        The result of every check, in suite order. Its finish time includes
+        writing the failing rows.
     """
     if runtime is None:
         # Imported here, so that importing Quollara does not load Polars.
