@@ -42,6 +42,11 @@
 - Write values in type errors and runtime messages as descriptions write
   them, such as `2026-01-01 12:00:00` instead of a Python `datetime(...)`
   expression; text stays quoted.
+- Compare timestamps and durations stored in seconds or milliseconds
+  exactly with values written to the microsecond, including `between` and
+  `is_in`. Polars truncated the value to the column's unit, so on a
+  millisecond column holding `12:00:00`, `ne(12:00:00.000500)` failed; runs
+  now agree with `qa.testing.evaluate`.
 
 ### Changed
 

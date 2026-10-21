@@ -1,6 +1,7 @@
 """Accepted numeric and regex declarations have one meaning on every runtime."""
 
 import operator
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -191,6 +192,59 @@ def test_float32_bounds_and_memberships_do_not_round_the_literal(
         else column.is_in([literal])
     )
     table = pa.table({"x": pa.array([value, None], pa.float32())})
+    assert_predicate(runtime, table, predicate, [False, None])
+
+
+_HALF_MILLISECOND_LATER = [
+    (pa.timestamp("ms"), datetime(2026, 1, 1, 12), datetime(2026, 1, 1, 12, 0, 0, 500)),
+    (pa.timestamp("s"), datetime(2026, 1, 1, 12), datetime(2026, 1, 1, 12, 0, 0, 500)),
+    (
+        pa.timestamp("ms", "UTC"),
+        datetime(2026, 1, 1, 12, tzinfo=UTC),
+        datetime(2026, 1, 1, 7, 0, 0, 500, tzinfo=timezone(timedelta(hours=-5))),
+    ),
+    (pa.duration("ms"), timedelta(seconds=1), timedelta(seconds=1, microseconds=500)),
+    (pa.duration("s"), timedelta(seconds=1), timedelta(seconds=1, microseconds=500)),
+]
+
+
+@pytest.mark.parametrize("op", list(ir.CompareOp))
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("dtype", "value", "literal"), _HALF_MILLISECOND_LATER)
+def test_coarse_times_compare_exactly_with_finer_literals(
+    runtime: Runtime,
+    op: ir.CompareOp,
+    reverse: bool,
+    dtype: pa.DataType,
+    value: datetime | timedelta,
+    literal: datetime | timedelta,
+) -> None:
+    table = pa.table({"x": pa.array([value, None], dtype)})
+    left: ir.Expr = ir.col("x")
+    right: ir.Expr = ir.lit(literal)
+    expected = _COMPARE[op](value, literal)
+    if reverse:
+        left, right = right, left
+        expected = _COMPARE[op](literal, value)
+    assert_predicate(runtime, table, ir.Compare(op, left, right), [expected, None])
+
+
+@pytest.mark.parametrize("kind", ["between", "is_in"])
+@pytest.mark.parametrize(("dtype", "value", "literal"), _HALF_MILLISECOND_LATER)
+def test_coarse_time_bounds_and_memberships_do_not_truncate_the_literal(
+    runtime: Runtime,
+    kind: str,
+    dtype: pa.DataType,
+    value: datetime | timedelta,
+    literal: datetime | timedelta,
+) -> None:
+    column = ir.col("x")
+    predicate = (
+        column.between(literal, literal)
+        if kind == "between"
+        else column.is_in([literal])
+    )
+    table = pa.table({"x": pa.array([value, None], dtype)})
     assert_predicate(runtime, table, predicate, [False, None])
 
 

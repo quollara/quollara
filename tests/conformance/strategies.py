@@ -25,10 +25,13 @@ _strings = st.sampled_from(
 ) | st.text(max_size=2)
 _dates = st.dates(min_value=date(2020, 1, 1), max_value=date(2020, 1, 5))
 _times = st.sampled_from([time(0), time(12), time(23, 59)]) | st.times()
-_durations = st.sampled_from([timedelta(0), timedelta(days=1), timedelta(hours=-5)])
-_naive_datetimes = st.datetimes(
-    min_value=datetime(2020, 1, 1), max_value=datetime(2020, 1, 3)
+_durations = st.sampled_from(
+    [timedelta(0), timedelta(days=1), timedelta(hours=-5), timedelta(microseconds=1500)]
 )
+# A value half a millisecond after another, as millisecond columns truncate it.
+_naive_datetimes = st.sampled_from(
+    [datetime(2020, 1, 1), datetime(2020, 1, 1, 0, 0, 0, 500)]
+) | st.datetimes(min_value=datetime(2020, 1, 1), max_value=datetime(2020, 1, 3))
 _aware_datetimes = st.datetimes(
     min_value=datetime(2020, 1, 1),
     max_value=datetime(2020, 1, 3),
@@ -36,7 +39,16 @@ _aware_datetimes = st.datetimes(
     allow_imaginary=False,
 )
 
+
+def _milliseconds[T: (datetime, timedelta)](value: T) -> T:
+    """Truncates a value to whole milliseconds, as a millisecond column holds."""
+    if isinstance(value, timedelta):
+        return timedelta(milliseconds=value // timedelta(milliseconds=1))
+    return value.replace(microsecond=value.microsecond // 1000 * 1000)
+
+
 # One column per type family, with every string encoding and an untyped column.
+# Millisecond columns compare with microsecond literals.
 COLUMNS: dict[str, tuple[pa.DataType, st.SearchStrategy[Any]]] = {
     "bool": (pa.bool_(), st.booleans()),
     "int": (pa.int64(), st.integers(-3, 3)),
@@ -50,8 +62,10 @@ COLUMNS: dict[str, tuple[pa.DataType, st.SearchStrategy[Any]]] = {
     "date": (pa.date32(), _dates),
     "time": (pa.time64("us"), _times),
     "duration": (pa.duration("us"), _durations),
+    "duration_ms": (pa.duration("ms"), _durations.map(_milliseconds)),
     "ts_tz": (pa.timestamp("us", tz="America/Toronto"), _aware_datetimes),
     "ts": (pa.timestamp("us"), _naive_datetimes),
+    "ts_ms": (pa.timestamp("ms"), _naive_datetimes.map(_milliseconds)),
     "untyped": (pa.null(), st.nothing()),
 }
 BOOLEAN_COLUMNS = ["bool", "untyped"]
@@ -86,9 +100,9 @@ GROUPS: list[tuple[list[str], st.SearchStrategy[Any]]] = [
     (["bool"], st.booleans()),
     (["date"], _dates),
     (["time"], _times),
-    (["duration"], _durations),
+    (["duration", "duration_ms"], _durations),
     (["ts_tz"], _aware_datetimes),
-    (["ts"], _naive_datetimes),
+    (["ts", "ts_ms"], _naive_datetimes),
 ]
 
 # Every cross-family pair has its own strategy so targeted tests can exercise

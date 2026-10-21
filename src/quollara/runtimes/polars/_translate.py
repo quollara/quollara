@@ -138,16 +138,25 @@ def _(node: ir.Compare, schema: pa.Schema) -> pl.Expr:
 
 
 def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
-    """Widens Float32 columns so Polars never rounds a comparison's literal."""
+    """Widens columns so Polars never narrows a comparison's literal.
+
+    Polars converts a literal to the column's type: it rounds a float to
+    Float32, and truncates a time to the column's seconds or milliseconds.
+    Widening to Float64 or to microseconds is exact, and holds every Python
+    literal of that family.
+    """
     expression = to_polars(node, schema)
     if isinstance(node, ir.Col):
         dtype = schema.field(node.name).type
         while pa.types.is_dictionary(dtype):
             dtype = dtype.value_type
         if pa.types.is_float32(dtype):
-            # Polars otherwise narrows Float64 literals to the column's type.
-            # Widening Float32 is exact; Add already returns Float64.
+            # Add already returns Float64.
             return expression.cast(pl.Float64)
+        if (pa.types.is_timestamp(dtype) or pa.types.is_duration(dtype)) and (
+            dtype.unit in ("s", "ms")
+        ):
+            return expression.dt.cast_time_unit("us")
     return expression
 
 
