@@ -19,7 +19,11 @@ FAILING = FailingRows(
     rows=pa.table({"order_id": [2, 3], "sku": [None, "bad"]}),
     indices={"not_null:sku": pa.array([0]), "matches:sku": pa.array([1])},
 )
-SNAPSHOT = SnapshotInfo(source="https://example.org/orders.csv", taken_at=STARTED)
+SNAPSHOT = SnapshotInfo(
+    source="https://example.org/orders.zip",
+    taken_at=STARTED,
+    details={"member": "orders.csv", "encoding": "cp1252"},
+)
 
 
 def provenance(path: Path) -> dict[str, object]:

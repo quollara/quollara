@@ -33,6 +33,23 @@ _TIMEOUT = httpx.Timeout(30.0)
 _HEADERS = {"User-Agent": f"quollara/{__version__}"}
 
 
+def location_of(location: str | os.PathLike[str]) -> Location:
+    """Normalizes a file source's path or HTTP URL without reading it.
+
+    Raises:
+        ValueError: If the URL uses an unsupported scheme.
+    """
+    text = os.fspath(location)
+    if "://" not in text:
+        return Path(text).expanduser().absolute()
+    scheme = text.split("://", 1)[0]
+    if scheme.lower() in ("http", "https"):
+        return text
+    raise ValueError(
+        f"cannot read {scheme}:// locations; use a local path or an http(s) URL"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Fetched:
     """A verified local copy of a file.

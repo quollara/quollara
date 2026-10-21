@@ -9,10 +9,11 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Any, Literal, Protocol, assert_never
 
 from quollara.core.errors import ChecksFailedError
@@ -283,19 +284,24 @@ class SnapshotInfo:
         sha256: The SHA-256 digest of the bytes read, as 64 lowercase
             hexadecimal characters, or None for data not read as bytes, such
             as in-memory data.
+        details: Source-specific interpretation details, such as an archive
+            member or text encoding. Copied into an immutable mapping.
     """
 
     source: str
     taken_at: datetime
     modified_at: datetime | None = None
     sha256: str | None = None
+    details: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validates the fields.
 
         Raises:
             ValueError: If ``source`` is empty, a timestamp is naive, or
-                ``sha256`` is not 64 lowercase hexadecimal characters.
+                ``sha256`` is not 64 lowercase hexadecimal characters, or a
+                detail key is empty.
+            TypeError: If a detail key or value is not a string.
         """
         if not self.source:
             raise ValueError("source must be a non-empty string")
@@ -304,16 +310,25 @@ class SnapshotInfo:
             _require_aware("modified_at", self.modified_at)
         if self.sha256 is not None and not re.fullmatch("[0-9a-f]{64}", self.sha256):
             raise ValueError("sha256 must be 64 lowercase hexadecimal characters")
+        for key, value in self.details.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise TypeError("snapshot details must map strings to strings")
+            if not key:
+                raise ValueError("snapshot detail keys must not be empty")
+        object.__setattr__(self, "details", MappingProxyType(dict(self.details)))
 
     def to_dict(self) -> dict[str, Any]:
         """Returns the snapshot record as a JSON-compatible dictionary."""
         modified_at = self.modified_at
-        return {
+        record: dict[str, Any] = {
             "source": self.source,
             "taken_at": self.taken_at.isoformat(),
             "modified_at": modified_at.isoformat() if modified_at is not None else None,
             "sha256": self.sha256,
         }
+        if self.details:
+            record["details"] = dict(self.details)
+        return record
 
 
 @dataclass(frozen=True, slots=True)

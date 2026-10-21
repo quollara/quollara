@@ -89,7 +89,19 @@ modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.
 name = "Core imports no other Quollara package"
 type = "forbidden"
 source_modules = ["quollara.core"]
+forbidden_modules = ["quollara.api", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.testing"]
+
+[[tool.importlinter.contracts]]
+name = "Format readers depend on core, never on source access or execution"
+type = "forbidden"
+source_modules = ["quollara.formats"]
 forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.testing"]
+
+[[tool.importlinter.contracts]]
+name = "Only sources and the composition root use format readers"
+type = "forbidden"
+source_modules = ["quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.testing"]
+forbidden_modules = ["quollara.formats"]
 
 [[tool.importlinter.contracts]]
 name = "Trying rules on example rows depends on core alone"
@@ -100,7 +112,7 @@ forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quol
 [[tool.importlinter.contracts]]
 name = "Runs never use the reference evaluator"
 type = "forbidden"
-source_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
+source_modules = ["quollara.api", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
 forbidden_modules = ["quollara.core.reference"]
 
 [[tool.importlinter.contracts]]
@@ -114,13 +126,13 @@ name = "Polars is used only by the Polars runtime"
 type = "forbidden"
 # api, the composition root, may reach polars through the Polars runtime.
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.report", "quollara.export", "quollara.api", "quollara.testing"]
+source_modules = ["quollara.core", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.report", "quollara.export", "quollara.api", "quollara.testing"]
 forbidden_modules = ["polars"]
 
 [[tool.importlinter.contracts]]
 name = "rich is used only by the reports"
 type = "forbidden"
-source_modules = ["quollara.core", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.export", "quollara.api", "quollara.testing"]
+source_modules = ["quollara.core", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.export", "quollara.api", "quollara.testing"]
 forbidden_modules = ["rich"]
 
 [[tool.importlinter.contracts]]
@@ -128,7 +140,7 @@ name = "httpx is used only by the sources"
 type = "forbidden"
 # api, the composition root, may reach httpx through the sources.
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing"]
 forbidden_modules = ["httpx"]
 
 [[tool.importlinter.contracts]]

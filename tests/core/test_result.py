@@ -371,6 +371,31 @@ def test_snapshot_needs_only_a_source_and_when_it_was_taken() -> None:
     }
 
 
+def test_snapshot_details_are_immutable_and_json_serializable() -> None:
+    details = {"member": "requests.csv", "encoding": "cp1252"}
+    snapshot = SnapshotInfo(source="requests.zip", taken_at=STARTED, details=details)
+    details["encoding"] = "utf-8"
+
+    with pytest.raises(TypeError):
+        snapshot.details["encoding"] = "utf-8"  # type: ignore[index]
+
+    assert json.loads(json.dumps(snapshot.to_dict()))["details"] == {
+        "member": "requests.csv",
+        "encoding": "cp1252",
+    }
+
+
+@pytest.mark.parametrize("details", [{1: "value"}, {"key": 1}])
+def test_snapshot_details_reject_nontext_values(details: dict[Any, Any]) -> None:
+    with pytest.raises(TypeError, match="strings to strings"):
+        SnapshotInfo(source="orders.csv", taken_at=STARTED, details=details)
+
+
+def test_snapshot_details_require_nonempty_keys() -> None:
+    with pytest.raises(ValueError, match="keys must not be empty"):
+        SnapshotInfo(source="orders.csv", taken_at=STARTED, details={"": "value"})
+
+
 @pytest.mark.parametrize(
     ("changes", "message"),
     [

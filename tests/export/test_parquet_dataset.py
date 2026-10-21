@@ -152,6 +152,7 @@ def test_the_run_fields_read_exactly_as_in_the_json_report(tmp_path: Path) -> No
         source="https://example.org/orders.csv",
         taken_at=datetime(2026, 10, 19, 9, 0, 0, 250000, tzinfo=eastern),
         sha256="0" * 64,
+        details={"member": "orders.csv", "encoding": "cp1252"},
     )
     run = replace(
         a_run("run-1", snapshot=snapshot),

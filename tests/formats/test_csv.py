@@ -1,0 +1,225 @@
+import gzip
+import json
+from dataclasses import FrozenInstanceError
+from pathlib import Path
+from typing import Any, Literal
+
+import pyarrow as pa
+import pytest
+
+from quollara.core.errors import SourceError
+from quollara.formats import Csv
+
+
+def test_csv_defaults_preserve_text_and_report_interpretation(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    path.write_text('code,quantity,note\n0012,5,NA\n0013,,""\n')
+
+    result = Csv().read(path)
+
+    assert result.table.to_pylist() == [
+        {"code": "0012", "quantity": "5", "note": "NA"},
+        {"code": "0013", "quantity": None, "note": None},
+    ]
+    assert result.data_record_count == 2
+    assert result.details == {
+        "format": "csv",
+        "csv_mode": "table",
+        "encoding": "utf-8",
+        "delimiter": ",",
+    }
+
+
+def test_declared_types_nulls_encoding_and_delimiter_are_applied(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "payload"
+    path.write_bytes(b"name;quantity\ncaf\xe9;5\nmissing;NA\n")
+
+    result = Csv(
+        schema={"quantity": pa.int64()},
+        null_values=["NA"],
+        delimiter=";",
+        encoding="windows-1252",
+    ).read(path)
+
+    assert result.table.to_pylist() == [
+        {"name": "café", "quantity": 5},
+        {"name": "missing", "quantity": None},
+    ]
+    assert result.data_record_count == 2
+    assert result.details["encoding"] == "cp1252"
+    assert result.details["delimiter"] == ";"
+    assert json.loads(result.details["schema"]) == {"quantity": "int64"}
+    assert json.loads(result.details["null_values"]) == ["NA"]
+
+
+def test_configuration_copies_mutable_inputs_and_cannot_be_changed(
+    tmp_path: Path,
+) -> None:
+    schema: dict[str, pa.DataType] = {"quantity": pa.int64()}
+    null_values = ["NA"]
+    reader = Csv(schema=schema, null_values=null_values)
+    schema["quantity"] = pa.string()
+    null_values.append("5")
+    path = tmp_path / "payload"
+    path.write_text("quantity\n5\nNA\n")
+
+    assert reader.read(path).table["quantity"].to_pylist() == [5, None]
+    assert reader.null_values == ("NA",)
+    with pytest.raises(TypeError):
+        reader.schema["quantity"] = pa.string()  # type: ignore[index]
+    with pytest.raises(FrozenInstanceError):
+        reader.mode = "records"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("options", "exception", "message"),
+    [
+        ({"mode": "unknown"}, ValueError, "mode"),
+        ({"delimiter": ""}, ValueError, "single character"),
+        ({"delimiter": ";;"}, ValueError, "single character"),
+        ({"encoding": "missing-codec"}, ValueError, "text encoding"),
+        ({"encoding": "base64_codec"}, ValueError, "text encoding"),
+        ({"null_values": "NA"}, TypeError, "sequence of strings"),
+        ({"null_values": [None]}, TypeError, "contain strings"),
+        ({"schema": {"quantity": int}}, TypeError, "not a pyarrow"),
+        ({"schema": {1: pa.int64()}}, TypeError, "names must be strings"),
+        (
+            {"mode": "records", "schema": {"id": pa.int64()}},
+            ValueError,
+            "table mode only",
+        ),
+        (
+            {"mode": "records", "null_values": ["NA"]},
+            ValueError,
+            "table mode only",
+        ),
+    ],
+)
+def test_invalid_options_are_rejected_before_reading(
+    options: dict[str, Any], exception: type[Exception], message: str
+) -> None:
+    with pytest.raises(exception, match=message):
+        Csv(**options)
+
+
+@pytest.mark.parametrize("mode", ["table", "records"])
+@pytest.mark.parametrize("delimiter", ["\x00", "\r", "\n", "é", "💥"])
+def test_unsupported_delimiters_are_rejected_in_both_modes(
+    mode: Literal["table", "records"], delimiter: str
+) -> None:
+    with pytest.raises(ValueError, match="ASCII character other than NUL, CR, or LF"):
+        Csv(mode=mode, delimiter=delimiter)
+
+
+@pytest.mark.parametrize("mode", ["table", "records"])
+@pytest.mark.parametrize("delimiter", [",", ";", "\t", '"', "\\", " ", "\x01", "\x7f"])
+def test_supported_delimiters_parse_consistently_in_both_modes(
+    tmp_path: Path, mode: Literal["table", "records"], delimiter: str
+) -> None:
+    path = tmp_path / "payload"
+    path.write_text(f"id{delimiter}value\n1{delimiter}text\n")
+
+    result = Csv(mode=mode, delimiter=delimiter).read(path)
+
+    assert result.data_record_count == 1
+    if mode == "table":
+        assert result.table.to_pylist() == [{"id": "1", "value": "text"}]
+    else:
+        assert result.table["cells"].to_pylist() == [
+            ["id", "value"],
+            ["1", "text"],
+        ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "record_count", "table_rows"),
+    [
+        ("", 0, 0),
+        ("id,note\n", 0, 1),
+        ("\n", 0, 1),
+        ("id,note\n\n", 1, 2),
+        ('id,note\n1,"two\nlines"\n\n2,extra,field\n', 3, 4),
+    ],
+)
+def test_records_count_excludes_header_but_includes_blank_records(
+    tmp_path: Path, raw: str, record_count: int, table_rows: int
+) -> None:
+    path = tmp_path / "payload"
+    path.write_text(raw)
+
+    result = Csv(mode="records").read(path)
+
+    assert result.data_record_count == record_count
+    assert result.table.num_rows == table_rows
+    assert result.details["csv_mode"] == "records"
+    assert "".join(str(text) for text in result.table["raw_text"].to_pylist()) == raw
+
+
+def test_table_and_records_modes_express_different_representations(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "payload"
+    path.write_text("id,note\n1,extra,field\n2,NA\n")
+
+    with pytest.raises(SourceError):
+        Csv().read(path)
+    result = Csv(mode="records").read(path)
+
+    assert result.data_record_count == 2
+    assert result.table["cells"].to_pylist() == [
+        ["id", "note"],
+        ["1", "extra", "field"],
+        ["2", "NA"],
+    ]
+    assert result.table["parse_status"].to_pylist() == [
+        "ok",
+        "field_count_mismatch",
+        "ok",
+    ]
+
+
+def test_table_mode_header_only_has_no_data_records(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    path.write_text("id,note\n")
+
+    result = Csv().read(path)
+
+    assert result.data_record_count == 0
+    assert result.table.column_names == ["id", "note"]
+    assert result.table.num_rows == 0
+
+
+@pytest.mark.parametrize("reader", [Csv(), Csv(mode="records")])
+def test_decoding_errors_fail_the_complete_read(tmp_path: Path, reader: Csv) -> None:
+    path = tmp_path / "payload"
+    path.write_bytes(b"id,note\n1,ok\n2,caf\xe9\n")
+
+    with pytest.raises(SourceError):
+        reader.read(path)
+
+
+@pytest.mark.parametrize("reader", [Csv(), Csv(mode="records")])
+def test_reader_does_not_implicitly_decompress(tmp_path: Path, reader: Csv) -> None:
+    path = tmp_path / "payload"
+    path.write_bytes(gzip.compress(b"id\n1\n"))
+
+    with pytest.raises(SourceError, match="gzip-compressed"):
+        reader.read(path)
+
+
+def test_declared_conversion_error_identifies_column(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    path.write_text("id,quantity\n001,unknown\n")
+
+    with pytest.raises(SourceError, match=r"column 'quantity'.*not a valid int64"):
+        Csv(schema={"quantity": pa.int64()}).read(path)
+
+
+def test_missing_declared_column_is_not_silently_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "payload"
+    path.write_text("id\n001\n")
+
+    with pytest.raises(SourceError, match="schema names column 'quantity'"):
+        Csv(schema={"quantity": pa.int64()}).read(path)

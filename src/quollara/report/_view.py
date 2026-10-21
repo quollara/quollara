@@ -132,6 +132,9 @@ def _data(result: RunResult) -> Section:
         fields.append(Field("Read at", _moment(snapshot.taken_at)))
         if snapshot.sha256 is not None:
             fields.append(Field("SHA-256", snapshot.sha256))
+        fields.extend(
+            Field(f"Source {key}", value) for key, value in snapshot.details.items()
+        )
     return Section("Data", tuple(fields))
 
 

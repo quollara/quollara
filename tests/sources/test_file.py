@@ -113,15 +113,14 @@ def test_an_empty_name_is_rejected() -> None:
         ("orders.csv.gz", {}),
         ("orders.csv.gz", {"format": "csv"}),
         ("orders.csv.bz2", {"format": "csv"}),
-        ("orders.parquet.zip", {"format": "parquet"}),
         ("https://example.org/orders.csv.gz?version=7", {"format": "csv"}),
     ],
-    ids=["gz", "gz as csv", "bz2", "zip", "url"],
+    ids=["gz", "gz as csv", "bz2", "url"],
 )
 def test_compressed_files_are_rejected_when_created(
     location: str, options: dict[str, Any]
 ) -> None:
-    with pytest.raises(ValueError, match="is compressed; compressed files are not"):
+    with pytest.raises(ValueError, match="unsupported compression"):
         File(location, **options)
 
 

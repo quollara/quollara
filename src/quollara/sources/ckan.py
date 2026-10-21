@@ -11,15 +11,19 @@ import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
 from quollara.core.errors import SourceError
+from quollara.core.format import Format
 from quollara.core.result import SnapshotInfo
+from quollara.formats import Csv, Parquet
+from quollara.formats._ckan import CkanDatastore
 from quollara.sources._fetch import described, fetched, file_name, get
-from quollara.sources._formats import (
-    Csv,
-    csv_options,
+from quollara.sources._payload import read_file
+from quollara.sources._reading import (
+    FormatName,
+    configured_format,
     format_named,
-    format_of,
     reader,
-    reject_compressed_name,
+    reading_options,
+    validate_member,
 )
 
 type ResourceKind = Literal["table", "file"]
@@ -86,8 +90,11 @@ class Ckan:
         *,
         name: str | None = None,
         schema: Mapping[str, pa.DataType] | None = None,
-        null_values: Sequence[str] = (),
-        delimiter: str = ",",
+        null_values: Sequence[str] | None = None,
+        delimiter: str | None = None,
+        encoding: str | None = None,
+        member: str | None = None,
+        format: FormatName | Format | None = None,
     ) -> CkanResource:
         """Describes one resource to check, without contacting the portal.
 
@@ -95,27 +102,45 @@ class Ckan:
             resource_id: The resource's ID, as in the URL of its page.
             name: Dataset name, used in results and reports. Defaults to the
                 resource ID.
-            schema: For a CSV file: the type of each listed column, as a
-                pyarrow type. Other columns are text. For a datastore table,
-                types that replace those the portal declares.
+            schema: CSV shorthand: the type of each listed column, as a
+                pyarrow type. Other columns are text. With the default
+                datastore reader, overrides the portal's declared types.
+                Cannot accompany a format object.
             null_values: Markers, besides an empty field, that mean a missing
-                value.
-            delimiter: For a CSV file: the character between fields. A
-                table's dump is always comma-separated.
+                value. CSV shorthand; cannot accompany a format object.
+            delimiter: CSV shorthand, defaulting to comma. The default
+                datastore reader requires comma; an explicit CSV reader uses
+                its own configuration. Cannot accompany a format object.
+            encoding: CSV shorthand, defaulting to UTF-8. Decoding errors
+                fail the snapshot. The default datastore reader requires
+                UTF-8. Cannot accompany a format object.
+            member: Exact ZIP member name for a file resource. Required when
+                the archive has multiple files; otherwise its single file is
+                selected automatically.
+            format: A reusable format object, ``"csv"``, or ``"parquet"``.
+                With no override, files use the portal's format or the
+                member/URL extension, and datastore tables use CKAN metadata
+                types with ``_id`` removed. An explicit CSV reader reads the
+                same datastore dump using only its own options, preserving
+                ``_id``; it never selects the original upload instead.
 
         Returns:
             The resource, read as a snapshot on each run.
 
         Raises:
             ValueError: If ``resource_id`` or ``name`` is empty, or
-                ``delimiter`` is not one character.
+                ``delimiter`` is not one character, or an encoding, format,
+                or member option is invalid.
             TypeError: If a ``schema`` value is not a pyarrow type, or
                 ``null_values`` is a single string.
         """
         if not resource_id:
             raise ValueError("resource_id must be a non-empty string")
-        csv = csv_options(schema, null_values, delimiter)
-        return CkanResource(self, resource_id, name=name, csv=csv)
+        chosen, csv = reading_options(format, schema, null_values, delimiter, encoding)
+        validate_member(member)
+        return CkanResource(
+            self, resource_id, name=name, csv=csv, member=member, read_format=chosen
+        )
 
     def __repr__(self) -> str:
         """Returns the portal's URL."""
@@ -171,10 +196,11 @@ class CkanResource:
       ``Last-Modified`` time, and the SHA-256 of its bytes.
     - **A datastore table** is downloaded in one request from the portal's
       dump, never from the resource's own URL, which may point to an old
-      upload. Columns have the types the portal declares, and ``_id`` is
-      dropped. The table's row count is read before and after the dump, and
-      must equal the rows received; otherwise the table changed during the
-      read, and the snapshot fails rather than mix two versions. The
+      upload. The default reader applies the portal's types and drops
+      ``_id``; an explicit reader uses its own interpretation. The table's
+      row count is read before and after the dump, and must equal the input
+      data-record count reported by the reader, including in diagnostic
+      mode. Otherwise the snapshot fails rather than mix two versions. The
       snapshot records the dump's URL and the SHA-256 of its bytes. CKAN
       does not record reliably when a table last changed, so that is left
       empty.
@@ -195,6 +221,8 @@ class CkanResource:
         csv: Csv | None = None,
         file_format: str | None = None,
         kind: ResourceKind | None = None,
+        member: str | None = None,
+        read_format: str | Format | None = None,
     ) -> None:
         """Describes a resource; use :meth:`Ckan.resource` instead.
 
@@ -209,6 +237,8 @@ class CkanResource:
         self._csv = csv if csv is not None else Csv()
         self._format = file_format
         self._kind: ResourceKind | None = kind
+        self._member = member
+        self._read_format = read_format
 
     @classmethod
     def _listed(cls, portal: Ckan, metadata: Mapping[str, Any]) -> CkanResource:
@@ -265,70 +295,80 @@ class CkanResource:
         return f"CkanResource(name={self._name!r}, id={self._id!r}{extra})"
 
     def _table_snapshot(self) -> Snapshot:
+        if self._member is not None:
+            raise SourceError(
+                "member applies to CKAN file resources only; the datastore "
+                "dump is a CSV file, not a ZIP archive"
+            )
         portal = self._portal
         fields, before = portal._table_shape(self._id)
-        declared = {name: _arrow_type(kind) for name, kind in fields}
-        # The dump is always comma-separated; declared types can be replaced.
-        csv = Csv({**declared, **self._csv.schema}, self._csv.null_values)
+        parser: Format
+        if self._read_format is None:
+            if self._csv.encoding != "utf-8" or self._csv.delimiter != ",":
+                raise SourceError(
+                    "the default CKAN datastore reader requires UTF-8 and comma; "
+                    "choose an explicit Csv format to interpret the dump differently"
+                )
+            parser = CkanDatastore(
+                fields, schema=self._csv.schema, null_values=self._csv.null_values
+            )
+        elif isinstance(self._read_format, str):
+            parser = reader(format_named(self._read_format), self._csv)
+        else:
+            parser = self._read_format
+        if isinstance(parser, Parquet):
+            raise SourceError(
+                "a CKAN datastore dump is CSV, so a Parquet reader cannot read it"
+            )
         dump = f"{portal.url}/datastore/dump/{quote(self._id, safe='')}"
         with fetched(dump) as copy:
             _, after = portal._table_shape(self._id)
-            table = csv.read(copy.path)
-        if "_id" in table.column_names:
-            table = table.drop_columns(["_id"])
-        if not before == after == table.num_rows:
+            parsed = parser.read(copy.path)
+        if not before == after == parsed.data_record_count:
             raise SourceError(
                 f"the table changed while it was read ({before} rows before, "
-                f"{after} after, {table.num_rows} received); the publisher may be "
-                "updating it, so run again later"
+                f"{after} after, {parsed.data_record_count} received); "
+                "the publisher may be updating it, so run again later"
             )
         info = SnapshotInfo(
-            source=described(dump), taken_at=_utc_now(), sha256=copy.sha256
+            source=described(dump),
+            taken_at=_utc_now(),
+            sha256=copy.sha256,
+            details=parsed.details,
         )
-        return Snapshot(table, info)
+        return Snapshot(parsed.table, info)
 
     def _file_snapshot(self, metadata: Mapping[str, Any]) -> Snapshot:
         url = str(metadata.get("url") or "")
         if not url.lower().startswith(("http://", "https://")):
             raise SourceError(f"resource {self._id!r} has no URL to download")
+        chosen = self._read_format
         named = str(metadata.get("format") or "")
+        payload_name = file_name(url)
+        if named.lower() == "zip":
+            named = ""
+            payload_name += ".zip"
         try:
-            reject_compressed_name(file_name(url))
-            file_format = format_named(named) if named else format_of(file_name(url))
-            parser = reader(file_format, self._csv)
+            file_format = configured_format(
+                payload_name,
+                chosen if chosen is not None else named or None,
+                self._csv,
+                self._member,
+            )
         except ValueError as exc:
             raise SourceError(f"resource {self._id!r}: {exc}") from exc
         with fetched(url) as copy:
-            table = parser.read(copy.path)
+            parsed = read_file(
+                copy.path, payload_name, file_format, self._csv, self._member
+            )
         info = SnapshotInfo(
             source=described(url),
             taken_at=_utc_now(),
             modified_at=copy.modified_at,
             sha256=copy.sha256,
+            details=parsed.details,
         )
-        return Snapshot(table, info)
-
-
-def _arrow_type(ckan_type: str) -> pa.DataType:
-    # CKAN reports PostgreSQL types. Anything else, such as arrays, json, or
-    # an unknown type, stays text.
-    match ckan_type.lower():
-        case "int" | "int2" | "int4" | "int8" | "integer" | "smallint" | "bigint":
-            return pa.int64()
-        case "float4" | "float8" | "real" | "double precision" | "numeric":
-            return pa.float64()
-        case "bool" | "boolean":
-            return pa.bool_()
-        case "date":
-            return pa.date32()
-        case "timestamp":
-            return pa.timestamp("us")
-        case "timestamptz":
-            return pa.timestamp("us", tz="UTC")
-        case "time":
-            return pa.time64("us")
-        case _:
-            return pa.string()
+        return Snapshot(parsed.table, info)
 
 
 def _error_message(error: object) -> str:

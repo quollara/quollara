@@ -1,7 +1,7 @@
 """Sources: where data comes from, read as one snapshot per run.
 
-Sources depend only on ``quollara.core``; they never import rules, runtimes,
-or reports.
+Sources use shared format readers and the core dataset contract; they never
+import rules, runtimes, or reports. Format readers never import sources.
 """
 
 from quollara.sources.ckan import Ckan, CkanResource

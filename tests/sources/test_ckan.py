@@ -165,7 +165,7 @@ def test_without_a_resource_format_the_url_decides(ckan_portal: FakeCkanPortal) 
     ("file_format", "file_name", "message"),
     [
         ("XLSX", "licences.xlsx", "unknown format 'xlsx'; expected 'csv' or 'parquet'"),
-        ("CSV", "licences.csv.gz", "is compressed"),
+        ("CSV", "licences.csv.gz", "unsupported compression"),
         ("", "licences", "cannot tell the format of 'licences'"),
     ],
     ids=["unsupported", "compressed", "unknown"],
