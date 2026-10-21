@@ -15,7 +15,7 @@ from quollara.core.dataset import Dataset, Snapshot
 from quollara.core.errors import ExecutionError, SourceError
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import ComputeResult, Plan, Runtime
-from quollara.rules import NotNull
+from quollara.rules import NotNull, Satisfies
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
 
@@ -214,6 +214,20 @@ def test_missing_column_is_an_error_for_that_check_only() -> None:
 
     assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
     assert result.check("not_null:Phone").error == "column 'Phone' not found"
+
+
+def test_a_literal_the_runtime_cannot_hold_is_an_error_for_that_check_only() -> None:
+    beyond = Satisfies(ir.col("Ward").lt(2**130), name="beyond_128_bits")
+
+    result = run_checks(beyond, NotNull("Ward", mostly=0.5))
+
+    assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
+    assert result.check(beyond).error == (
+        "polars cannot represent the literal "
+        "1361129467683753853853498429727072845824: "
+        "integers must be between -2**127 and 2**127 - 1"
+    )
+    assert result.execution_error is None
 
 
 @pytest.mark.parametrize(

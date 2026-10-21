@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from typing import Any, cast
 
 import polars as pl
@@ -49,8 +50,10 @@ class PolarsRuntime:
         table's schema with :func:`quollara.core.typecheck.check`, and
         each failing-row condition with
         :func:`quollara.core.typecheck.check_predicate`; both are also checked
-        for nodes this runtime cannot translate. One that fails is reported in
-        ``ComputeResult.errors``, and the others are still computed.
+        for nodes this runtime cannot translate, and for literals Polars
+        cannot hold, such as an integer beyond 128 bits. One that fails, or
+        that cannot be translated, is reported in ``ComputeResult.errors``,
+        and the others are still computed.
 
         A scoped metric is computed on the table filtered by its scope, in the
         same ``collect_all`` as the others, one filtered frame per distinct
@@ -295,6 +298,9 @@ def _checked[N: ir.Node](
         if (pattern_error := _pattern_error(node)) is not None:
             errors[key] = pattern_error
             continue
+        if (literal_error := _literal_error(node)) is not None:
+            errors[key] = literal_error
+            continue
         valid[key] = node
     return valid, errors
 
@@ -308,7 +314,20 @@ def _translated[N: ir.Node](
 ) -> dict[str, pl.Expr]:
     exprs: dict[str, pl.Expr] = {}
     for key, node in nodes.items():
-        expr = translate(node, schema)
+        try:
+            expr = translate(node, schema)
+        except Exception as exc:
+            # A value the checks above let through can still fail to
+            # convert, such as a zoned datetime that leaves Python's range
+            # in UTC. That is this key's error, not the whole run's (D10).
+            # The message leaves out the expression, so a check's metrics
+            # share it and its report shows it once, under its definition.
+            first_line = (str(exc).splitlines() or [""])[0]
+            errors[key] = (
+                "polars could not translate the expression: "
+                f"{type(exc).__name__}: {first_line}"
+            )
+            continue
         try:
             frame.select(expr.alias("_")).collect_schema()
         except pl.exceptions.PolarsError as exc:
@@ -338,6 +357,39 @@ def _pattern_error(node: ir.Node) -> str | None:
                 reason = str(exc).strip().splitlines()[-1].strip()
                 return f"polars cannot compile pattern {child.pattern!r}: {reason}"
     return None
+
+
+def _literal_error(node: ir.Node) -> str | None:
+    """Refuses literals that Polars cannot hold, before computing.
+
+    Polars' widest integer is a signed 128-bit one, and its decimals have at
+    most 38 digits. A larger integer fails when translated. A decimal with
+    more than 38 digits after the point translates, then makes Polars panic
+    when computed, which ``except Exception`` does not catch.
+    """
+    for child in ir.walk(node):
+        if not isinstance(child, ir.Lit):
+            continue
+        value = child.value
+        if isinstance(value, int) and not -(2**127) <= value < 2**127:
+            return (
+                f"polars cannot represent the literal {value!r}: integers "
+                "must be between -2**127 and 2**127 - 1"
+            )
+        if isinstance(value, Decimal) and _digits(value) > 38:
+            return (
+                f"polars cannot represent the literal {value!r}: decimals "
+                "must have at most 38 digits"
+            )
+    return None
+
+
+def _digits(value: Decimal) -> int:
+    """The digits a decimal has written out in full, around its point."""
+    _, digits, exponent = value.as_tuple()
+    # Lit already rejects non-finite Decimals, whose exponent is text.
+    assert isinstance(exponent, int)
+    return max(len(digits) + max(exponent, 0), -exponent)
 
 
 def _unused_name(name: str, taken: list[str]) -> str:
