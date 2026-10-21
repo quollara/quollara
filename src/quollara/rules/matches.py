@@ -21,9 +21,9 @@ class Matches(Rule):
 
     What counts as valid is yours to define, so Quollara ships no patterns.
     Write the characters you mean, such as ``[0-9]`` for ASCII digits.
-    Classes such as ``\d`` and case-insensitive flags are refused because
-    engines interpret them differently; write explicit sets and cases,
-    such as ``[Ww]omen``.
+    Classes such as ``\d``, and case-insensitive and verbose flags, are
+    refused because engines interpret them differently; write explicit sets
+    and cases, such as ``[Ww]omen``.
 
     Example::
 

@@ -47,13 +47,14 @@
 
 - Every accepted check has the same meaning in `qa.testing.evaluate` and
   every runtime. Patterns now refuse `\d`, `\D`, `\w`, `\W`, `\s`, `\S`,
-  `\b`, `\B`, named characters (`\N{…}`), and inline flags `i` and `u`.
-  The escapes are refused inside character classes too. Write sets such as `[0-9]`
-  or `[^ \t\r\n]`, and cases such as `[Ww]omen`; remove `u`.
-  With inline flag `x`, escape whitespace and `#` inside character classes
-  and non-ASCII whitespace outside them, such as `\x20`, `\#`, and `\u00a0`.
-  The reference evaluator now honors multiline `$` anchors, including scoped
-  `m` flags, as runs do.
+  `\b`, `\B`, `\<`, `\>`, named characters (`\N{…}`), octal escapes such
+  as `\0`, comments (`(?#…)`), a repetition with no minimum (`{,3}`), and
+  the inline flags `i`, `u`, and `x`; `m` and `s` remain. Escapes are
+  refused inside character classes too. Write sets such as `[0-9]` or
+  `[^ \t\r\n]`, cases such as `[Ww]omen`, `<` for `\<`, `\x00` for `\0`,
+  and `{0,3}`; remove `u` and `x`, and lay out a long pattern by joining
+  Python strings, each with its own comment. `qa.testing.evaluate` now
+  matches `$` at each line end under `(?m)`, as runs do.
 - A number written in a comparison, `between` bound, or `is_in` set is
   read as a value of the other operand's number type, exactly. Whole floats
   and decimals can compare with integer columns, and exactly representable

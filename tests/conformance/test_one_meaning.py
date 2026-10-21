@@ -276,7 +276,7 @@ def test_same_family_comparisons_are_exact_across_widths_and_scales(
             ["A", "A\n", "B\nA"],
             [True, False, False],
         ),
-        ("(?x) A # comment\n B", ["AB", "A B", "A\nB"], [True, False, False]),
+        ("^A{0,2}$", ["", "AA", "AAA", "AA\n"], [True, True, False, False]),
         ("^[0-9]+$", ["12", "١٢", "²", None], [True, False, False, None]),
         (
             "^[A-Za-z0-9_]+$",

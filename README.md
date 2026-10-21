@@ -224,11 +224,11 @@ remain available as result metadata and for source completeness verification.
 - **Patterns** use a regular-expression subset that every engine interprets
   the same way. They search anywhere in the value, so anchor them with `^…$`.
   `\d`, `\w`, `\s`, their uppercase forms, word boundaries, named characters,
-  and case-insensitive flags are refused because engines interpret them
-  differently. Write explicit sets such as `[0-9]` and cases such as
-  `[Ww]omen`. The allowed inline flags are `m`, `s`, and `x`.
-  With `x`, escape whitespace and `#` inside character classes, such as
-  `[\x20\#]`, and write non-ASCII whitespace as an escape such as `\u00a0`.
+  octal escapes, inline comments, `{,3}`, and the case-insensitive and
+  verbose flags are refused because engines interpret them differently. Write explicit sets such as `[0-9]`,
+  cases such as `[Ww]omen`, and `{0,3}`. The allowed inline flags are `m`
+  and `s`. To lay out a long pattern, join Python strings, each with its own
+  comment.
 - **Numbers in checks** are read as values of the column's number type:
   `5.0` means `5` for an integer column, and `0.01` means decimal `0.01`
   for a decimal column. A value that cannot be read exactly is an `ERROR`.

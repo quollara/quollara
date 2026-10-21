@@ -72,7 +72,7 @@ PATTERNS = [
     ".",
     "(?m)^A$",
     "(?s)^.$",
-    "(?x) A # comment\n B",
+    "^A{0,2}$",
 ]
 NON_BOOLEAN_COLUMNS = [name for name in COLUMNS if name not in BOOLEAN_COLUMNS]
 

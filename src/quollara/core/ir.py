@@ -150,10 +150,9 @@ class Expr(Node):
         r"""Returns an expression that is true where ``pattern`` matches.
 
         Write explicit character sets, such as ``[0-9]`` for ASCII digits.
-        Classes such as ``\d`` and case-insensitive flags are refused because
-        engines interpret them differently. The allowed flags are ``m``,
-        ``s``, and ``x``. With ``x``, escape whitespace and ``#`` inside
-        character classes, and non-ASCII whitespace outside them.
+        Constructs that engines interpret differently, such as ``\d``, the
+        flags ``i`` and ``x``, and ``{,n}``, are refused, and the error says
+        what to write instead. The allowed flags are ``m`` and ``s``.
 
         Args:
             pattern: A regular expression in the portable subset. It matches
@@ -733,10 +732,12 @@ _NON_PORTABLE_GROUPS = (
     ("(?P=", "a named backreference (?P=...)"),
     ("(?(", "a conditional group (?(...)"),
     ("(?>", "an atomic group (?>...)"),
+    ("(?#", "a comment (?#...)"),
 )
-_PORTABLE_FLAGS = frozenset("msx-")
+_PORTABLE_FLAGS = frozenset("ms-")
 _INLINE_FLAGS = re.compile(r"\(\?([a-zA-Z-]+)[:)]")
 _POSIX_CLASS = re.compile(r":[a-z]+:\]")
+_NO_MINIMUM = re.compile(r"\{,[0-9]*\}")
 _PATTERN_ADVICE = {
     r"\d": "write the characters you mean, such as [0-9]",
     r"\D": "write the characters you mean, such as [^0-9]",
@@ -747,15 +748,17 @@ _PATTERN_ADVICE = {
     r"\b": "write the characters around the word, such as (^|[^A-Za-z0-9_])",
     r"\B": "write the characters around the word, such as (^|[^A-Za-z0-9_])",
     r"\N": "write the character itself",
+    r"\<": "write < without a backslash",
+    r"\>": "write > without a backslash",
+    r"an octal escape such as \0": r"write a hex escape, such as \x00",
+    "a comment (?#...)": "remove it; write the comment beside the pattern",
     "the inline flag 'i'": "write the cases you accept, such as [Ww]omen",
     "the inline flag 'u'": "remove it; patterns always match text by character",
-    "unescaped whitespace in a character class with the inline flag 'x'": (
-        r"write whitespace as an escape, such as \x20"
+    "the inline flag 'x'": (
+        "remove it; to lay out a long pattern, join Python strings, each with "
+        "its own comment"
     ),
-    "# in a character class with the inline flag 'x'": (r"write a literal # as \#"),
-    "non-ASCII whitespace with the inline flag 'x'": (
-        r"write whitespace as an escape, such as \u00a0"
-    ),
+    "a repetition with no minimum, such as {,3}": "write the minimum, such as {0,3}",
 }
 
 
@@ -778,9 +781,8 @@ def _check_pattern(pattern: str) -> None:
 
 
 def _non_portable_construct(pattern: str) -> str | None:
-    """Scans pattern tokens and active flags for constructs outside the subset."""
+    """Scans a pattern, skipping escapes, for constructs outside the subset."""
     index, in_class, after_quantifier = 0, False, False
-    verbose, verbose_stack = False, []
     while index < len(pattern):
         char = pattern[index]
         if char == "\\":
@@ -789,26 +791,12 @@ def _non_portable_construct(pattern: str) -> str | None:
                 return f"\\{escaped}"
             if escaped in ("z", "Z"):
                 return f"\\{escaped} (use $ for the end of the string)"
-            if not in_class and escaped.isdigit() and escaped != "0":
+            if escaped.isdigit():
+                if in_class or escaped == "0":
+                    return r"an octal escape such as \0"
                 return f"a backreference \\{escaped}"
             index, after_quantifier = index + 2, False
             continue
-        if verbose:
-            ignored_whitespace = char in " \t\n\r\v\f" or (
-                not char.isascii() and char.isspace()
-            )
-            if in_class and ignored_whitespace:
-                return (
-                    "unescaped whitespace in a character class with the inline flag 'x'"
-                )
-            if in_class and char == "#":
-                return "# in a character class with the inline flag 'x'"
-            if not in_class and char == "#":
-                newline = pattern.find("\n", index)
-                index = len(pattern) if newline < 0 else newline + 1
-                continue
-            if not char.isascii() and char.isspace():
-                return "non-ASCII whitespace with the inline flag 'x'"
         if in_class:
             if pattern.startswith("[:", index):
                 return "a POSIX character class such as [:digit:]"
@@ -830,23 +818,12 @@ def _non_portable_construct(pattern: str) -> str | None:
             flags = _INLINE_FLAGS.match(pattern, index)
             if flags and (unknown := set(flags.group(1)) - _PORTABLE_FLAGS):
                 for flag in flags.group(1):
-                    if flag in "iu":
+                    if flag in "iux":
                         return f"the inline flag {flag!r}"
                 return f"the inline flag {''.join(sorted(unknown))!r}"
-            if flags:
-                if pattern[flags.end() - 1] == ":":
-                    verbose_stack.append(verbose)
-                enabled, _, disabled = flags.group(1).partition("-")
-                if "x" in enabled:
-                    verbose = True
-                if "x" in disabled:
-                    verbose = False
-                index, after_quantifier = flags.end(), False
-                continue
-        if char == "(":
-            verbose_stack.append(verbose)
-        elif char == ")" and verbose_stack:
-            verbose = verbose_stack.pop()
+        if _NO_MINIMUM.match(pattern, index):
+            # Python reads {,3} as {0,3}; not every engine does.
+            return "a repetition with no minimum, such as {,3}"
         if char == "+" and after_quantifier:
             return "a possessive quantifier such as a++"
         after_quantifier = char in "*+?}"
