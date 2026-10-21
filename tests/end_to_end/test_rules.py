@@ -96,7 +96,7 @@ class TestBuiltInRules:
         assert [check.failing_count for check in result.checks] == [1, 1, 1]
         assert result.checks[0].skipped == 1
 
-    def test_in_set(self) -> None:
+    def test_in_set_exports_the_values_outside_the_set(self) -> None:
         rule = qa.rules.InSet("Category", ["TOW TRUCK OWNER", "BUILDING RENOVATOR"])
 
         result, failures = run(rule)

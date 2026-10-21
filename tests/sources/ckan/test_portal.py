@@ -177,7 +177,7 @@ class TestCkanResource:
         assert resource.snapshot().table.to_pylist() == [{"id": 1}, {"id": 2}]
 
     @pytest.mark.parametrize("metadata_format", ["ZIP", "CSV", ""])
-    def test_ckan_file_zip_uses_shared_selection_and_decoding(
+    def test_a_zip_file_selects_its_member_and_decodes_it_as_a_file_does(
         self, ckan_portal: FakeCkanPortal, metadata_format: str
     ) -> None:
         payload = b"name\ncaf\xe9\n"
@@ -205,7 +205,7 @@ class TestCkanResource:
             == hashlib.sha256(payload).hexdigest()
         )
 
-    def test_ckan_zip_metadata_without_url_extension(
+    def test_a_zip_listed_as_zip_needs_no_extension_in_its_url(
         self, ckan_portal: FakeCkanPortal
     ) -> None:
         ckan_portal.add_file(
@@ -219,7 +219,7 @@ class TestCkanResource:
 
         assert Ckan(ckan_portal.url).resource("orders-1").snapshot().table.num_rows == 1
 
-    def test_ckan_explicit_format_for_extensionless_member(
+    def test_a_member_without_an_extension_is_read_in_the_given_format(
         self,
         ckan_portal: FakeCkanPortal,
     ) -> None:
@@ -247,7 +247,7 @@ class TestCkanResource:
             (None, "cp1252", "requires UTF-8 and comma"),
         ],
     )
-    def test_ckan_table_rejects_file_only_interpretation_options(
+    def test_a_table_refuses_options_only_files_have(
         self,
         ckan_portal: FakeCkanPortal,
         member: str | None,
@@ -264,7 +264,7 @@ class TestCkanResource:
         with pytest.raises(SourceError, match=message):
             resource.snapshot()
 
-    def test_ckan_table_rejects_file_format_override(
+    def test_a_table_refuses_a_format_other_than_its_dumps(
         self, ckan_portal: FakeCkanPortal
     ) -> None:
         ckan_portal.add_table(

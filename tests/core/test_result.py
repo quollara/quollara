@@ -318,7 +318,7 @@ class TestCheckResult:
 
 
 class TestSnapshotInfo:
-    def test_snapshot_is_recorded_as_json(self) -> None:
+    def test_is_recorded_as_json(self) -> None:
         snapshot = SnapshotInfo(
             source="https://example.org/licences.csv",
             taken_at=STARTED,
@@ -347,7 +347,7 @@ class TestSnapshotInfo:
             "sha256": SHA256,
         }
 
-    def test_snapshot_needs_only_a_source_and_when_it_was_taken(self) -> None:
+    def test_needs_only_a_source_and_when_it_was_taken(self) -> None:
         snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
 
         assert snapshot.to_dict() == {
@@ -357,7 +357,7 @@ class TestSnapshotInfo:
             "sha256": None,
         }
 
-    def test_snapshot_details_are_immutable_and_json_serializable(self) -> None:
+    def test_details_are_immutable_and_json_serializable(self) -> None:
         details = {"member": "requests.csv", "encoding": "cp1252"}
         snapshot = SnapshotInfo(
             source="requests.zip", taken_at=STARTED, details=details
@@ -373,13 +373,13 @@ class TestSnapshotInfo:
         }
 
     @pytest.mark.parametrize("details", [{1: "value"}, {"key": 1}])
-    def test_snapshot_details_reject_nontext_values(
+    def test_details_reject_values_that_are_not_text(
         self, details: dict[Any, Any]
     ) -> None:
         with pytest.raises(TypeError, match="strings to strings"):
             SnapshotInfo(source="orders.csv", taken_at=STARTED, details=details)
 
-    def test_snapshot_details_require_nonempty_keys(self) -> None:
+    def test_details_require_nonempty_keys(self) -> None:
         with pytest.raises(ValueError, match="keys must not be empty"):
             SnapshotInfo(source="orders.csv", taken_at=STARTED, details={"": "value"})
 
