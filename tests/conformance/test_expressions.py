@@ -298,14 +298,11 @@ class TestComparisons:
         assert_predicate(runtime, table, ir.col("left").gt(ir.col("right")), [expected])
 
     @pytest.mark.parametrize("pair", sorted(CROSS_FAMILY_LITERALS))
-    @given(table=tables(), data=st.data())
+    @given(data=st.data())
     def test_every_cross_family_literal_strategy_reaches_the_runtime(
-        self,
-        runtime: Runtime,
-        pair: tuple[str, str],
-        table: pa.Table,
-        data: st.DataObject,
+        self, runtime: Runtime, pair: tuple[str, str], data: st.DataObject
     ) -> None:
+        table = data.draw(tables([pair[0]]))
         predicate = data.draw(cross_family_predicates(pair))
         literals = [node for node in ir.walk(predicate) if isinstance(node, ir.Lit)]
         assert literals

@@ -5,6 +5,7 @@ nulls are common, which is where engines tend to disagree.
 """
 
 import math
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -119,11 +120,20 @@ CROSS_FAMILY_LITERALS: dict[tuple[str, str], st.SearchStrategy[Any]] = {
 
 
 @st.composite
-def tables(draw: st.DrawFn) -> pa.Table:
-    """Tables of 0 to 6 rows with random nulls, split into random batches."""
+def tables(draw: st.DrawFn, columns: Sequence[str] = tuple(COLUMNS)) -> pa.Table:
+    """Tables of 0 to 6 rows with random nulls, split into random batches.
+
+    Args:
+        draw: Hypothesis's draw function.
+        columns: The columns of ``COLUMNS`` to draw; all of them by default.
+
+    Returns:
+        A table holding the given columns, in that order.
+    """
     rows = draw(st.integers(0, 6))
     arrays: dict[str, pa.Array[Any]] = {}
-    for name, (arrow_type, values) in COLUMNS.items():
+    for name in columns:
+        arrow_type, values = COLUMNS[name]
         data = draw(st.lists(st.none() | values, min_size=rows, max_size=rows))
         if arrow_type == DICTIONARY:
             arrays[name] = pa.array(data, pa.string()).dictionary_encode()
