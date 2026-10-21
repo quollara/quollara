@@ -17,24 +17,18 @@ from quollara.sources._reading import FormatName, Reading
 
 
 class File:
-    """A file, local or at a URL, read as CSV or Parquet; each run checks a snapshot.
+    """A file, local or at a URL, read as CSV or Parquet; each run reads it anew.
 
-    Each run copies the file (a URL is downloaded), verifies that the copy is
-    complete and that the file did not change while it was read, and parses
-    the copy. The result records where the file is, when it was last
-    modified, and the SHA-256 of the bytes checked. Nothing is retried: a
-    failed read makes every check ``ERROR`` with the reason.
+    Each run copies the file, checks that the copy is complete and that the
+    file did not change while it was read, and parses the copy. The run
+    records where the file is, when it last changed, and the SHA-256 of the
+    bytes checked. A file that cannot be read makes every check ``ERROR``,
+    with the reason.
 
-    CSV columns are text unless their type is declared in ``schema``, so
-    values arrive exactly as written: ``01234`` stays ``01234``. A check that
-    needs a number, such as a range, reports an ``ERROR`` on a text column,
-    naming the column to declare. Parquet files carry their own types.
-    ZIP archives are supported; choose ``member=`` when an archive contains
-    multiple files. Other compression formats, such as ``.csv.gz``, are not
-    supported yet. CSV decoding is strict and defaults to UTF-8.
-
-    Creating a ``File`` reads nothing, so suites can be defined anywhere;
-    problems with the file itself are reported when a run reads it.
+    CSV columns are text unless ``schema`` declares their types, so values
+    stay as written: ``01234`` stays ``01234``. Parquet files carry their own
+    types. A ZIP archive is read as its only file, or the one ``member=``
+    names. Creating a ``File`` reads nothing.
 
     Example::
 
@@ -57,37 +51,32 @@ class File:
         """Describes a file to read, without reading it.
 
         Args:
-            location: A local path, or an ``http://`` or ``https://`` URL.
-                Redirects are followed; a password in the URL is never
-                recorded.
-            format: ``"csv"``, ``"parquet"``, or a reusable format reader such
-                as ``qa.formats.Csv(encoding="cp1252")``. Inferred from the
-                extension when omitted. An explicit reader owns its parsing
-                settings; do not also supply source-level CSV options. A
-                custom reader gets the file's bytes as they are, even when
-                they are a ZIP file, as a workbook is, unless the name ends
-                in ``.zip`` or ``member=`` selects a member for it.
-            schema: CSV only: the type of each listed column, as a pyarrow
-                type such as ``pa.int64()``. Other columns are text.
-            null_values: CSV only: markers, besides an empty field, that mean
-                a missing value, such as ``["NA"]``.
-            delimiter: CSV only: the character between fields, default comma.
-            encoding: CSV only: explicit text encoding, such as ``"cp1252"``.
-                UTF-8 by default. Invalid bytes fail the read; no replacement
-                is performed.
-            member: Exact ZIP member name. Required when the archive has
-                multiple files. If omitted for a single-file archive, that
-                member is selected. Format is inferred from the member name.
-            name: Dataset name, used in results and reports. Defaults to the
-                file name, the last segment of a URL's path.
+            location: A local path, or an ``http://`` or ``https://`` URL. A
+                password in the URL is never recorded.
+            format: ``"csv"``, ``"parquet"``, or a format reader such as
+                ``qa.formats.Csv(encoding="cp1252")``, which then holds every
+                CSV setting. By default, the file's extension decides. A
+                custom reader gets the file's bytes as they are, even a ZIP
+                file such as a workbook, unless the name ends in ``.zip`` or
+                ``member=`` is given.
+            schema: CSV only: the types of some columns, such as
+                ``{"quantity": pa.int64()}``. Other columns are text.
+            null_values: CSV only: text that means a missing value, besides
+                an empty field, such as ``["NA"]``.
+            delimiter: CSV only: the character between fields; a comma by
+                default.
+            encoding: CSV only: the text encoding; UTF-8 by default. Bytes
+                that do not decode fail the read.
+            member: The ZIP member to read; required when the archive holds
+                more than one file. Its name decides the format.
+            name: The dataset's name in results and reports; the file name
+                by default.
 
         Raises:
-            ValueError: If the location is neither a local path nor an http(s)
-                URL, its name ends with a compression extension such as
-                ``.gz`` (not supported yet), the format is
-                unknown or cannot be inferred, CSV options are given for a
-                Parquet file, ``delimiter`` is not one character, or ``name``
-                is empty, or ``encoding`` is unknown.
+            ValueError: If the location is not a local path or an http(s)
+                URL, the name has a compression extension such as ``.gz``,
+                the format is unknown or cannot be told, CSV options are
+                given for Parquet, or another option is invalid.
             TypeError: If a ``schema`` value is not a pyarrow type, or
                 ``null_values`` is a single string.
         """

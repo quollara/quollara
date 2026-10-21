@@ -32,27 +32,17 @@ type TabularData = (
 
 
 class InMemory:
-    """A handle to data that is already in memory, such as a DataFrame.
+    """Data already in memory, such as a DataFrame, checked as it is at each run.
 
-    The dataset keeps a reference to your object, and each run takes a
-    snapshot of it by converting it to Arrow. A run therefore checks the
-    object as it is when the run happens, just as other sources read their
-    data at run time. Conversion shares memory with the object wherever its
-    layout already matches Arrow's, so the snapshot holds no copy of your
-    data.
+    Each run converts the object to Arrow, sharing its memory where the
+    layouts match, so a run checks the object as it is then. The dataset
+    holds the object, not a variable: after ``df = df[...]`` it still refers
+    to the original DataFrame. Changing the object during a run has
+    undefined results.
 
-    Some inputs are converted once, when the dataset is created:
-
-    - A pyarrow ``RecordBatchReader`` can only be consumed once, so it is
-      read into a table that can be checked repeatedly.
-    - A mapping of column names to values is converted into a table. Python
-      lists must be copied anyway, and malformed input fails immediately.
-
-    pyarrow tables are immutable and are used as they are.
-
-    The dataset holds the object, not a variable: after ``df = df[...]`` it
-    still refers to the original DataFrame. Changing the object while a run
-    is in progress has undefined results.
+    A pyarrow ``RecordBatchReader``, which can be read only once, and a
+    mapping of column names to values are converted to a table when the
+    dataset is created.
 
     Example::
 

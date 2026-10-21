@@ -59,9 +59,7 @@ def selected_payload(
 
     The payload is an archive when its name ends in ``.zip``, or when its
     bytes are a ZIP file and either ``detect`` is true or ``member`` is
-    given. Member paths are labels only: bytes are streamed into a generated
-    temporary filename, never extracted to paths controlled by the archive.
-    Reading to EOF verifies the selected member's ZIP CRC.
+    given.
 
     Args:
         path: The verified local copy.
@@ -106,6 +104,9 @@ def selected_payload(
                     )
                 selected = matches[0]
             reject_compressed_name(selected.filename)
+            # A member's path is only a label: its bytes go to a file name of
+            # our own, never to a path the archive chooses. Reading to the end
+            # verifies the member's CRC.
             with tempfile.TemporaryDirectory(prefix="quollara-member-") as directory:
                 output = Path(directory) / "payload"
                 digest = hashlib.sha256()

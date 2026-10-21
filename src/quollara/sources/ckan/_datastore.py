@@ -17,16 +17,12 @@ from quollara.formats import Csv
 
 
 class CkanDatastore:
-    """Interprets a CKAN dump using already-resolved datastore metadata.
+    """Reads a CKAN datastore dump with the types the portal declares.
 
-    This reader performs no portal calls. Its caller supplies the declared
-    fields, acquires the dump, and verifies snapshot consistency. The shared
-    CSV reader handles decoding and values; this adapter applies CKAN's
-    type defaults and removes the synthetic ``_id`` column.
-
-    CKAN's ``numeric`` is exact, and is read as ``float64`` only where every
-    value reads back unchanged. A value that would be rounded fails the
-    read, naming the column, rather than becoming a different number.
+    It reads the dump as CSV, applies CKAN's types, and drops CKAN's own
+    ``_id`` column. A ``numeric`` column is read as ``float64`` only if no
+    value changes; otherwise the read fails, naming the column. It contacts
+    nothing: the source supplies the declared fields and the dump.
     """
 
     def __init__(
@@ -96,12 +92,6 @@ class CkanDatastore:
 def _float64(name: str, text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
     """Reads a numeric column as float64, refusing a value it would change.
 
-    A value reads back unchanged when the shortest text of its float64 is the
-    same number. Most values are that text already, such as ``12.5`` or a
-    16-digit value a double printed, and a plain value of at most 15
-    characters always reads back, such as ``12.50``. Only the rest are
-    checked one by one.
-
     Raises:
         SourceError: If a value is not a number, or float64 would round it.
     """
@@ -109,7 +99,10 @@ def _float64(name: str, text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
         values = text.cast(pa.float64())
     except pa.ArrowInvalid as exc:
         raise SourceError(f"column {name!r}: {exc}") from exc
-    # Arrow writes a float64 as the shortest text that reads back as it.
+    # A value is unchanged when its float64's shortest text, which Arrow
+    # writes, is the same number. Most values are that text already, and a
+    # plain value of at most 15 characters, such as 12.50, always reads back;
+    # only the rest are checked one by one.
     unchanged = pc.equal(text, values.cast(pa.string()))
     plain = pc.and_(
         pc.less_equal(pc.binary_length(text), pa.scalar(15)),

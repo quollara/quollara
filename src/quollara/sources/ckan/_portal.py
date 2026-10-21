@@ -93,40 +93,34 @@ class Ckan:
 
         Args:
             resource_id: The resource's ID, as in the URL of its page.
-            name: Dataset name, used in results and reports. Defaults to the
-                resource ID.
-            schema: CSV shorthand: the type of each listed column, as a
-                pyarrow type. Other columns are text. With the default
-                datastore reader, overrides the portal's declared types.
-                Cannot accompany a format object.
-            null_values: Markers, besides an empty field, that mean a missing
-                value. CSV shorthand; cannot accompany a format object.
-            delimiter: CSV shorthand, defaulting to comma. The default
-                datastore reader requires comma; an explicit CSV reader uses
-                its own configuration. Cannot accompany a format object.
-            encoding: CSV shorthand, defaulting to UTF-8. Decoding errors
-                fail the snapshot. The default datastore reader requires
-                UTF-8. Cannot accompany a format object.
-            member: Exact ZIP member name for a file resource. Required when
-                the archive has multiple files; otherwise its single file is
-                selected automatically.
-            format: A reusable format object, ``"csv"``, or ``"parquet"``.
-                With no override, files use the portal's format or the
-                member/URL extension, and datastore tables use CKAN metadata
-                types with ``_id`` removed. An explicit CSV reader reads the
-                same datastore dump using only its own options, preserving
-                ``_id``; it never selects the original upload instead. A
-                custom reader gets a file resource's bytes as they are, even
-                when they are a ZIP file, unless the portal names the format
-                ZIP, the URL ends in ``.zip``, or ``member=`` is given.
+            name: The dataset's name in results and reports; the resource ID
+                by default.
+            schema: The types of some columns, such as
+                ``{"amount": pa.float64()}``. Other columns of a file are
+                text; for a datastore table, these replace the portal's
+                types.
+            null_values: Text that means a missing value, besides an empty
+                field, such as ``["NA"]``.
+            delimiter: The character between CSV fields; a comma by default.
+                A datastore table needs a comma, unless ``format`` is given.
+            encoding: The text encoding; UTF-8 by default. A datastore table
+                needs UTF-8, unless ``format`` is given.
+            member: For a file resource that is a ZIP archive, the member to
+                read; required when it holds more than one file.
+            format: ``"csv"``, ``"parquet"``, or a format reader, which then
+                holds every CSV setting, instead of ``schema=`` and the rest.
+                By default, a file uses the portal's format or its extension,
+                and a datastore table the portal's types. A CSV reader reads
+                a datastore table's dump with its own settings, keeping
+                ``_id``. A custom reader gets a file's bytes as they are, as
+                with :class:`~quollara.sources.File`.
 
         Returns:
             The resource, read as a snapshot on each run.
 
         Raises:
-            ValueError: If ``resource_id`` or ``name`` is empty, or
-                ``delimiter`` is not one character, or an encoding, format,
-                or member option is invalid.
+            ValueError: If ``resource_id`` or ``name`` is empty, or a format,
+                CSV, or member option is invalid.
             TypeError: If a ``schema`` value is not a pyarrow type, or
                 ``null_values`` is a single string.
         """
@@ -197,30 +191,20 @@ class Ckan:
 class CkanResource:
     """A resource on a CKAN portal, read as one snapshot per run.
 
-    Each run first asks the portal what the resource is, so a resource that
-    changes from a file to a table, or moves, is read as it is now.
+    Each run first asks the portal what the resource is now, then reads it:
 
-    - **A file** is downloaded and parsed as by
-      :class:`~quollara.sources.File`: CSV columns are text unless declared
-      in ``schema``. The snapshot records the file's URL, its
-      ``Last-Modified`` time, and the SHA-256 of its bytes.
-    - **A datastore table** is downloaded in one request from the portal's
-      dump, never from the resource's own URL, which may point to an old
-      upload. The default reader applies the portal's types and drops
-      ``_id``. A ``numeric`` column is read as ``float64`` only if no value
-      would be rounded; otherwise the snapshot fails, naming the column, so
-      declare its type in ``schema=``. An explicit reader uses its own
-      interpretation. The table's
-      row count is read before and after the dump, and must equal the
-      number of rows in the parsed table. Otherwise the snapshot
-      fails rather than mix two versions. The snapshot records the dump's
-      URL and the SHA-256 of its bytes. CKAN
-      does not record reliably when a table last changed, so that is left
-      empty.
+    - **A file** is downloaded and read as :class:`~quollara.sources.File`
+      reads one. The run records its URL, last-modified time, and SHA-256.
+    - **A datastore table** is downloaded whole from the portal's dump, with
+      the portal's column types, without CKAN's ``_id`` column. A
+      ``numeric`` column is read as ``float64`` only if no value changes;
+      otherwise the run fails, naming the column to declare in ``schema=``.
+      The table's row count, read before and after the download, must match
+      the rows read. The run records the dump's URL and SHA-256.
 
-    CKAN offers no snapshot of a table, so a full replacement that keeps the
-    same row count during a dump cannot be detected. For a true snapshot,
-    read a file resource.
+    CKAN cannot hold a table still while it is read, so a replacement that
+    keeps the same row count goes unnoticed; a file resource has no such
+    gap.
 
     Create one with :meth:`Ckan.resource` or :meth:`Ckan.resources`.
     """
