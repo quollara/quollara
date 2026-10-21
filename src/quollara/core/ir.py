@@ -33,15 +33,15 @@ interpret the same way, checked when the expression is built.
 from __future__ import annotations
 
 import dataclasses
-import re
 import typing
-import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import NoReturn
+
+from quollara.core import _patterns
 
 type LiteralValue = (
     bool | int | float | Decimal | str | date | datetime | time | timedelta
@@ -463,7 +463,7 @@ class RegexMatch(Expr):
             ValueError: If the pattern is invalid or uses a construct that
                 regex engines interpret differently.
         """
-        _check_pattern(self.pattern)
+        _patterns.check(self.pattern)
 
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
@@ -720,115 +720,6 @@ def _literal(value: LiteralValue) -> str:
     if isinstance(value, float) and value in (float("inf"), float("-inf")):
         return f"float({str(value)!r})"
     return repr(value)
-
-
-# Constructs that regex engines interpret differently, or that only some of
-# them support.
-_NON_PORTABLE_GROUPS = (
-    ("(?=", "lookahead (?=...)"),
-    ("(?!", "negative lookahead (?!...)"),
-    ("(?<=", "lookbehind (?<=...)"),
-    ("(?<!", "negative lookbehind (?<!...)"),
-    ("(?P=", "a named backreference (?P=...)"),
-    ("(?(", "a conditional group (?(...)"),
-    ("(?>", "an atomic group (?>...)"),
-    ("(?#", "a comment (?#...)"),
-)
-_PORTABLE_FLAGS = frozenset("ms-")
-_INLINE_FLAGS = re.compile(r"\(\?([a-zA-Z-]+)[:)]")
-_POSIX_CLASS = re.compile(r":[a-z]+:\]")
-_NO_MINIMUM = re.compile(r"\{,[0-9]*\}")
-_PATTERN_ADVICE = {
-    r"\d": "write the characters you mean, such as [0-9]",
-    r"\D": "write the characters you mean, such as [^0-9]",
-    r"\w": "write the characters you mean, such as [A-Za-z0-9_]",
-    r"\W": "write the characters you mean, such as [^A-Za-z0-9_]",
-    r"\s": r"write the characters you mean, such as [ \t\r\n]",
-    r"\S": r"write the characters you mean, such as [^ \t\r\n]",
-    r"\b": "write the characters around the word, such as (^|[^A-Za-z0-9_])",
-    r"\B": "write the characters around the word, such as (^|[^A-Za-z0-9_])",
-    r"\N": "write the character itself",
-    r"\<": "write < without a backslash",
-    r"\>": "write > without a backslash",
-    r"an octal escape such as \0": r"write a hex escape, such as \x00",
-    "a comment (?#...)": "remove it; write the comment beside the pattern",
-    "the inline flag 'i'": "write the cases you accept, such as [Ww]omen",
-    "the inline flag 'u'": "remove it; patterns always match text by character",
-    "the inline flag 'x'": (
-        "remove it; to lay out a long pattern, join Python strings, each with "
-        "its own comment"
-    ),
-    "a repetition with no minimum, such as {,3}": "write the minimum, such as {0,3}",
-}
-
-
-def _check_pattern(pattern: str) -> None:
-    construct = _non_portable_construct(pattern)
-    if construct is not None:
-        advice = _PATTERN_ADVICE.get(construct)
-        raise ValueError(
-            f"pattern {pattern!r} uses {construct}, which regex engines "
-            f"interpret differently{'; ' + advice if advice else ''}"
-        )
-    with warnings.catch_warnings():
-        # Python warns about constructs such as [[:digit:]] that it reads
-        # differently from other engines.
-        warnings.simplefilter("error")
-        try:
-            re.compile(pattern)
-        except (re.error, FutureWarning) as exc:
-            raise ValueError(f"pattern {pattern!r} is not valid: {exc}") from exc
-
-
-def _non_portable_construct(pattern: str) -> str | None:
-    """Scans a pattern, skipping escapes, for constructs outside the subset."""
-    index, in_class, after_quantifier = 0, False, False
-    while index < len(pattern):
-        char = pattern[index]
-        if char == "\\":
-            escaped = pattern[index + 1 : index + 2]
-            if f"\\{escaped}" in _PATTERN_ADVICE:
-                return f"\\{escaped}"
-            if escaped in ("z", "Z"):
-                return f"\\{escaped} (use $ for the end of the string)"
-            if escaped.isdigit():
-                if in_class or escaped == "0":
-                    return r"an octal escape such as \0"
-                return f"a backreference \\{escaped}"
-            index, after_quantifier = index + 2, False
-            continue
-        if in_class:
-            if pattern.startswith("[:", index):
-                return "a POSIX character class such as [:digit:]"
-            in_class = char != "]"
-            index += 1
-            continue
-        if char == "[":
-            index += 1
-            index += pattern.startswith("^", index)
-            if _POSIX_CLASS.match(pattern, index):
-                return "a POSIX character class such as [:digit:]"
-            index += pattern.startswith("]", index)  # a leading ] is literal
-            in_class, after_quantifier = True, False
-            continue
-        if pattern.startswith("(?", index):
-            for prefix, name in _NON_PORTABLE_GROUPS:
-                if pattern.startswith(prefix, index):
-                    return name
-            flags = _INLINE_FLAGS.match(pattern, index)
-            if flags and (unknown := set(flags.group(1)) - _PORTABLE_FLAGS):
-                for flag in flags.group(1):
-                    if flag in "iux":
-                        return f"the inline flag {flag!r}"
-                return f"the inline flag {''.join(sorted(unknown))!r}"
-        if _NO_MINIMUM.match(pattern, index):
-            # Python reads {,3} as {0,3}; not every engine does.
-            return "a repetition with no minimum, such as {,3}"
-        if char == "+" and after_quantifier:
-            return "a possessive quantifier such as a++"
-        after_quantifier = char in "*+?}"
-        index += 1
-    return None
 
 
 def _as_expr(value: Expr | LiteralValue) -> Expr:

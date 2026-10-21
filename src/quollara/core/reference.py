@@ -21,7 +21,7 @@ from datetime import date
 from decimal import Decimal, localcontext
 from typing import Any
 
-from quollara.core import ir
+from quollara.core import _patterns, ir
 
 type Row = dict[str, Any]
 """One row: column names to plain Python values, with None for missing."""
@@ -86,7 +86,7 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
             value = evaluate(operand, rows, index)
             if value is None:
                 return None
-            return re.search(_end_of_string(pattern), value) is not None
+            return re.search(_patterns.for_python(pattern), value) is not None
         case ir.StrLen(operand):
             value = evaluate(operand, rows, index)
             return None if value is None else len(value)
@@ -245,36 +245,3 @@ def _compare(op: ir.CompareOp, a: Any, b: Any) -> bool | None:
             return x > y
         case ir.CompareOp.GE:
             return x >= y
-
-
-def _end_of_string(pattern: str) -> str:
-    """Rewrites $ so it matches only at the end of the string or of a line.
-
-    Python's $ also matches before a trailing newline; the IR's does not.
-    The rewrite matches at the end of the string, or before a newline that
-    ``^`` matches after, which it does only in multiline mode. So ``(?m)``
-    and scoped flags keep their meaning without being tracked. Escapes and
-    character classes are left as they are.
-    """
-    out, index, in_class = [], 0, False
-    while index < len(pattern):
-        char = pattern[index]
-        if char == "\\":
-            out.append(pattern[index : index + 2])
-            index += 2
-            continue
-        if in_class:
-            in_class = char != "]"
-        elif char == "[":
-            in_class = True
-            end = index + 1
-            end += pattern.startswith("^", end)
-            end += pattern.startswith("]", end)  # a leading ] is literal
-            out.append(pattern[index:end])
-            index = end
-            continue
-        elif char == "$":
-            char = r"(?:\Z|(?=\n^))"
-        out.append(char)
-        index += 1
-    return "".join(out)
