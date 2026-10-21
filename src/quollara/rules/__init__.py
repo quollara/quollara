@@ -1,8 +1,10 @@
 """Built-in data-quality rules.
 
-Rules declare what to compute in the ``quollara.core`` expression IR and decide
-pass or fail from the computed values. They depend only on ``quollara.core``.
+Each rule says what to compute, as expressions, and decides pass or fail
+from the computed values, so it runs the same on every runtime.
 """
+
+# Rules depend only on quollara.core; the import contracts enforce it.
 
 from quollara.rules.between import Between
 from quollara.rules.in_set import InSet
