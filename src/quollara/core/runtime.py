@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-import pyarrow as pa
-
 from quollara.core import ir
+from quollara.core.dataset import Dataset
 from quollara.core.export import FailingRows
+from quollara.core.result import SnapshotInfo
 
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    """What to compute against one table.
+    """What to compute against one dataset.
 
     Attributes:
         metrics: Aggregations to compute, by key. Keys are opaque to runtimes;
@@ -98,45 +99,32 @@ class ComputeResult:
             raise ValueError(f"keys both computed and failed: {sorted(overlap)}")
 
 
-class Runtime(Protocol):
-    """An execution engine that computes metrics on a table.
+class Execution(Protocol):
+    """A runtime's hold on one read of a dataset, for one run.
 
-    Runtimes never read data: the runner takes a snapshot of the dataset and
-    hands its table to the runtime, so reading errors never reach a runtime.
+    It exists only inside the ``with`` block of :meth:`Runtime.bind`.
+    Everything it computes, failing rows included, stays valid until that
+    block ends, so the runner exports failing rows inside it.
     """
 
     @property
-    def name(self) -> str:
-        """Runtime name, recorded in run results."""
+    def snapshot(self) -> SnapshotInfo:
+        """What was read: where the data came from, and when."""
         ...
 
-    def supports(self, node_type: type[ir.Node]) -> bool:
-        """Reports whether this runtime can execute a kind of IR node.
-
-        The runner checks every node in a check's metrics before running it,
-        so an unsupported rule fails with a clear error.
-
-        Args:
-            node_type: The IR node class to check.
-
-        Returns:
-            True if the runtime can translate nodes of this type.
-        """
-        ...
-
-    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
+    def compute(self, plan: Plan) -> ComputeResult:
         """Computes every metric in the plan, ideally in a single pass.
 
-        Failing rows requested by the plan are captured from the same table,
-        with its own schema, each row held once. Conditions are type-checked
-        with :func:`quollara.core.typecheck.check_predicate`.
+        Failing rows requested by the plan are captured from the same read,
+        with the dataset's own schema, each row held once. Conditions are
+        type-checked with :func:`quollara.core.typecheck.check_predicate`.
 
         A scoped metric or condition is computed on the rows where its scope
         is true, as ``Plan.scopes`` describes. Scopes are type-checked with
         :func:`quollara.core.typecheck.check_scope`; a scope that cannot be
         computed is the error of every key it limits.
 
-        Every metric must first be type-checked against the table's schema
+        Every metric must first be type-checked against the dataset's schema
         with :func:`quollara.core.typecheck.check`. A metric that fails,
         or that cannot be computed for another reason, is reported in
         ``ComputeResult.errors`` and does not affect the other metrics. Type
@@ -144,7 +132,6 @@ class Runtime(Protocol):
         on every runtime.
 
         Args:
-            table: The complete data of one snapshot.
             plan: The metrics to compute.
 
         Returns:
@@ -152,5 +139,41 @@ class Runtime(Protocol):
 
         Raises:
             ExecutionError: If the runtime fails as a whole.
+        """
+        ...
+
+
+class Runtime(Protocol):
+    """An execution engine that computes metrics on a dataset.
+
+    The runtime decides how a dataset is read: it accepts some of the ways a
+    dataset can be read, such as taking a snapshot of it, and refuses the
+    others before reading anything. The source still does the reading.
+    """
+
+    @property
+    def name(self) -> str:
+        """Runtime name, recorded in run results."""
+        ...
+
+    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+        """Chooses how to read the dataset, without reading anything.
+
+        Entering the returned context reads the data and yields the
+        :class:`Execution` that computes on it. Leaving it releases what the
+        runtime holds.
+
+        Args:
+            dataset: The dataset a suite checks.
+
+        Returns:
+            A context that reads the dataset on entering. Entering raises
+            ``SourceError`` if the data cannot be read, or ``ExecutionError``
+            if the runtime fails as a whole.
+
+        Raises:
+            UnsupportedDatasetError: If the runtime accepts none of the ways
+                the dataset can be read. The message names the dataset and
+                what the runtime reads.
         """
         ...

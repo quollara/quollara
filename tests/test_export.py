@@ -1,6 +1,7 @@
 """Failing-row export, end to end: rules, runner, runtime, and Memory."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html import escape
@@ -8,9 +9,10 @@ from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import patch
 
-import pyarrow as pa
 import pytest
+from support.datasets import NameOnlyDataset
 from support.rules import MeanAtLeast
+from support.runtime import RecordingRuntime
 
 import quollara as qa
 from quollara.core import ir
@@ -18,7 +20,7 @@ from quollara.core.dataset import Dataset, Snapshot
 from quollara.core.errors import ExportError
 from quollara.core.export import FailingRows
 from quollara.core.rule import Outcome, Rule
-from quollara.core.runtime import ComputeResult, Plan
+from quollara.core.runtime import Execution
 from quollara.runtimes.polars import PolarsRuntime
 
 LICENCES = qa.sources.InMemory(
@@ -48,23 +50,6 @@ class IllTypedCondition(Rule):
 
     def failing_rows(self) -> ir.Expr:
         return ir.col("Ward")
-
-
-class RecordingRuntime:
-    """Polars runtime that records the plans it is asked to compute."""
-
-    name = "recording"
-
-    def __init__(self) -> None:
-        self.plans: list[Plan] = []
-        self._polars = PolarsRuntime()
-
-    def supports(self, node_type: type[ir.Node]) -> bool:
-        return self._polars.supports(node_type)
-
-    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
-        self.plans.append(plan)
-        return self._polars.compute(table, plan)
 
 
 def run(
@@ -197,6 +182,63 @@ def test_unreadable_dataset_exports_nothing() -> None:
     assert result.check("not_null:Ward").status is qa.Status.ERROR
     assert failures.run_id == result.run_id
     assert failures.check_ids == ()
+
+
+def test_a_dataset_the_runtime_cannot_read_exports_nothing() -> None:
+    failures = qa.export.Memory()
+
+    result = run(qa.rules.NotNull("Ward"), failures=failures, dataset=NameOnlyDataset())
+
+    assert result.execution_error is not None
+    assert result.check("not_null:Ward").status is qa.Status.ERROR
+    assert failures.run_id == result.run_id
+    assert failures.check_ids == ()
+
+
+class ReleaseTracking:
+    """The Polars runtime, noting when it lets go of what it read."""
+
+    name = "release-tracking"
+
+    def __init__(self) -> None:
+        self.released = False
+        self._polars = PolarsRuntime()
+
+    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+        return self._tracked(self._polars.bind(dataset))
+
+    @contextmanager
+    def _tracked(
+        self, binding: AbstractContextManager[Execution]
+    ) -> Iterator[Execution]:
+        with binding as execution:
+            yield execution
+        self.released = True
+
+
+class ReceivedWhileHeld(qa.export.Memory):
+    """Memory that notes whether the runtime still held the data on receipt."""
+
+    def __init__(self, runtime: ReleaseTracking) -> None:
+        super().__init__()
+        self.runtime = runtime
+        self.held_on_receipt: bool | None = None
+
+    def _store(self, result: qa.RunResult, failing: FailingRows) -> None:
+        self.held_on_receipt = not self.runtime.released
+        super()._store(result, failing)
+
+
+def test_failing_rows_are_exported_before_the_runtime_lets_go_of_the_data() -> None:
+    runtime = ReleaseTracking()
+    failures = ReceivedWhileHeld(runtime)
+    suite = qa.Suite("licences", dataset=LICENCES, checks=[qa.rules.NotNull("Ward")])
+
+    result = qa.run(suite, runtime=runtime, failing_rows=failures)
+
+    assert failures.held_on_receipt is True
+    assert runtime.released
+    assert result.check("not_null:Ward").exported_rows == 1
 
 
 def test_to_dict_records_where_rows_went_and_how_many() -> None:

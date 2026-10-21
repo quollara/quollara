@@ -8,6 +8,7 @@ import pyarrow as pa
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
+from support.runtime import compute
 
 from quollara.core import arrow, ir, typecheck
 from quollara.core.errors import IRTypeError
@@ -41,7 +42,7 @@ def test_runtime_matches_the_reference(
     plan = Plan(metrics={f"m{i}": metric for i, metric in enumerate(metrics)})
     rows = table.to_pylist()
 
-    result = runtime.compute(table, plan)
+    result = compute(runtime, table, plan)
 
     assert result.errors == {}
     expected = {key: aggregate(m, rows) for key, m in plan.metrics.items()}
@@ -58,7 +59,7 @@ def test_runtime_reports_the_type_checkers_message(
     with pytest.raises(IRTypeError) as excinfo:
         typecheck.check(metric, table.schema)
 
-    result = runtime.compute(table, Plan(metrics={"m": metric}))
+    result = compute(runtime, table, Plan(metrics={"m": metric}))
 
     assert result.values == {}
     assert result.errors == {"m": str(excinfo.value)}
@@ -93,7 +94,7 @@ def test_runtime_captures_the_reference_failing_rows(
     plan = Plan(metrics={}, failing_rows=keys, failing_rows_limit=limit)
     rows = table.to_pylist()
 
-    result = runtime.compute(table, plan)
+    result = compute(runtime, table, plan)
 
     assert result.errors == {}
     failing = result.failing_rows
@@ -130,7 +131,7 @@ def test_a_scope_computes_as_if_the_table_held_only_its_rows(
     in_scope = rows_where(scope, rows)
     subset = [rows[i] for i in in_scope]
 
-    result = runtime.compute(table, plan)
+    result = compute(runtime, table, plan)
 
     assert result.errors == {}
     assert result.row_count == len(rows)

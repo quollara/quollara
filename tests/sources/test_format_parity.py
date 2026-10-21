@@ -11,7 +11,7 @@ import pytest
 from support.ckan import FakeCkanPortal
 from support.web import Response
 
-from quollara.core.dataset import Dataset, Snapshot
+from quollara.core.dataset import Snapshot, SnapshotDataset
 from quollara.core.errors import SourceError
 from quollara.core.format import Format
 from quollara.formats import Csv, Parquet
@@ -34,7 +34,7 @@ def hosted_sources(
     *,
     filename: str = "records.csv",
     member: str | None = None,
-) -> list[Dataset]:
+) -> list[SnapshotDataset]:
     """Hosts the same file locally, over HTTP, and as a CKAN file resource."""
     path = directory / filename
     path.write_bytes(body)

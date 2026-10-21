@@ -1,58 +1,121 @@
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
+from typing import Any, Protocol, runtime_checkable
 
 import pyarrow as pa
 import pytest
+from support.datasets import CountingDataset
 
 from quollara.core import ir
-from quollara.core.dataset import Dataset, Snapshot
+from quollara.core.dataset import Dataset, SnapshotDataset, take_snapshot
+from quollara.core.errors import SourceError, UnsupportedDatasetError
 from quollara.core.export import FailingRows
 from quollara.core.result import SnapshotInfo
-from quollara.core.runtime import ComputeResult, Plan, Runtime
+from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 
 TAKEN_AT = datetime(2026, 10, 19, 14, 0, tzinfo=UTC)
 
 
-class StaticDataset:
-    """Dataset over an in-memory Arrow table."""
+@runtime_checkable
+class RowListDataset(Dataset, Protocol):
+    """A way of reading other than a snapshot: rows as a list of dicts."""
 
-    def __init__(self, name: str, table: pa.Table) -> None:
-        self._name = name
-        self._table = table
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    def snapshot(self) -> Snapshot:
-        info = SnapshotInfo(source="a static table", taken_at=TAKEN_AT)
-        return Snapshot(self._table, info)
+    def rows(self) -> list[dict[str, Any]]: ...
 
 
-class RowCountingRuntime:
-    """Runtime that supports only RowCount."""
+class Letters:
+    """A dataset offering its rows as a list, and no snapshot."""
 
-    name = "row-counting"
+    name = "letters"
 
-    def supports(self, node_type: type[ir.Node]) -> bool:
-        return node_type is ir.RowCount
+    def rows(self) -> list[dict[str, Any]]:
+        return [{"a": "x"}, {"a": None}]
 
-    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
-        rows = table.num_rows
-        values = {k: rows for k, m in plan.metrics.items() if self.supports(type(m))}
+
+class RowListRuntime:
+    """Runtime that reads a dataset's rows() only, and computes row counts."""
+
+    name = "row-list"
+
+    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+        if not isinstance(dataset, RowListDataset):
+            raise UnsupportedDatasetError(
+                f"row-list cannot read dataset {dataset.name!r}: it reads rows()"
+            )
+        return self._read(dataset)
+
+    @contextmanager
+    def _read(self, dataset: RowListDataset) -> Iterator[Execution]:
+        info = SnapshotInfo(source=f"rows of {dataset.name}", taken_at=TAKEN_AT)
+        yield RowListExecution(dataset.rows(), info)
+
+
+class RowListExecution:
+    def __init__(self, rows: list[dict[str, Any]], snapshot: SnapshotInfo) -> None:
+        self._rows = rows
+        self.snapshot = snapshot
+
+    def compute(self, plan: Plan) -> ComputeResult:
+        rows = len(self._rows)
+        values = {
+            k: rows for k, m in plan.metrics.items() if isinstance(m, ir.RowCount)
+        }
         errors = {k: "unsupported" for k in plan.metrics if k not in values}
         return ComputeResult(row_count=rows, values=values, errors=errors)
 
 
 def test_protocols_are_implemented_structurally() -> None:
-    dataset: Dataset = StaticDataset("letters", pa.table({"a": ["x", None]}))
-    runtime: Runtime = RowCountingRuntime()
+    dataset: Dataset = Letters()
+    runtime: Runtime = RowListRuntime()
     plan = Plan(metrics={"rows": ir.row_count(), "nulls": ir.count(ir.col("a"))})
 
-    result = runtime.compute(dataset.snapshot().table, plan)
+    with runtime.bind(dataset) as execution:
+        result = execution.compute(plan)
 
+    assert execution.snapshot.source == "rows of letters"
     assert result == ComputeResult(
         row_count=2, values={"rows": 2}, errors={"nulls": "unsupported"}
     )
+
+
+def test_a_runtime_refuses_other_ways_of_reading_without_reading() -> None:
+    # The dataset can take a snapshot, but this runtime does not read
+    # snapshots, so it must not fall back on taking one.
+    dataset = CountingDataset({"a": ["x", None]})
+
+    with pytest.raises(UnsupportedDatasetError, match="it reads rows"):
+        RowListRuntime().bind(dataset)
+
+    assert dataset.snapshots == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (OSError("disk unavailable"), "disk unavailable"),
+        (SourceError("HTTP 404"), "HTTP 404"),
+    ],
+    ids=["unexpected", "source_error"],
+)
+def test_take_snapshot_names_the_dataset_in_any_failure(
+    error: Exception, message: str
+) -> None:
+    class Failing:
+        name = "orders"
+
+        def snapshot(self) -> Any:
+            raise error
+
+    with pytest.raises(SourceError) as excinfo:
+        take_snapshot(Failing())
+
+    assert str(excinfo.value) == f"could not read dataset 'orders': {message}"
+
+
+def test_a_dataset_with_a_snapshot_is_a_snapshot_dataset() -> None:
+    assert isinstance(CountingDataset({"a": [1]}), SnapshotDataset)
+    assert not isinstance(Letters(), SnapshotDataset)
 
 
 def test_compute_result_rejects_key_in_both_values_and_errors() -> None:

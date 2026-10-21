@@ -1,4 +1,4 @@
-"""Behavior every Dataset must have, whatever its source.
+"""Behavior every source must have: a name, and complete snapshots.
 
 Each new source adds a factory to DATASET_CASES.
 """
@@ -17,7 +17,7 @@ import pytest
 from support.ckan import FakeCkanPortal
 from support.web import LocalWebServer, Response
 
-from quollara.core.dataset import Dataset, Snapshot
+from quollara.core.dataset import Snapshot, SnapshotDataset
 from quollara.sources import Ckan, File, InMemory
 
 TABLE = pa.table(
@@ -37,7 +37,7 @@ def multi_batch_reader() -> pa.RecordBatchReader:
 
 @dataclass(frozen=True)
 class DatasetCase:
-    dataset: Dataset
+    dataset: SnapshotDataset
     expected_rows: list[dict[str, Any]]
 
 
@@ -131,6 +131,11 @@ def case(
 def test_name_is_a_non_empty_string(case: DatasetCase) -> None:
     assert isinstance(case.dataset.name, str)
     assert case.dataset.name
+
+
+def test_every_source_takes_snapshots(case: DatasetCase) -> None:
+    # The Polars runtime reads any dataset that takes snapshots.
+    assert isinstance(case.dataset, SnapshotDataset)
 
 
 def test_a_snapshot_holds_all_of_the_source_data(case: DatasetCase) -> None:

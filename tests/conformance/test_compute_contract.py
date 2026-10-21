@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import polars as pl
 import pyarrow as pa
 import pytest
+from support.runtime import compute
 
 from quollara.core import ir
 from quollara.core.runtime import Plan, Runtime
@@ -27,7 +28,7 @@ class Unknown(ir.Expr):
 
 
 def test_row_count_is_reported_for_an_empty_plan(runtime: Runtime) -> None:
-    result = runtime.compute(LICENCES, Plan(metrics={}))
+    result = compute(runtime, LICENCES, Plan(metrics={}))
 
     assert result.row_count == 3
     assert result.values == {}
@@ -84,7 +85,7 @@ def test_invalid_metric_is_an_error_and_others_still_compute(
 ) -> None:
     plan = Plan(metrics={"bad": bad_metric, "rows": ROWS})
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     assert result.values == {"rows": 3}
     assert result.errors == {"bad": message}
@@ -100,14 +101,10 @@ def test_every_plan_key_is_either_a_value_or_an_error(runtime: Runtime) -> None:
         }
     )
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     assert set(result.values) == {"ok_rows", "ok_nulls"}
     assert set(result.errors) == {"missing", "not_boolean"}
-
-
-def test_runtime_does_not_support_unknown_nodes(runtime: Runtime) -> None:
-    assert not runtime.supports(Unknown)
 
 
 def test_failing_rows_are_captured_once_with_the_source_schema(
@@ -122,7 +119,7 @@ def test_failing_rows_are_captured_once_with_the_source_schema(
         },
     )
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     failing = result.failing_rows
     assert failing is not None
@@ -145,7 +142,7 @@ def test_failing_rows_keep_polars_sourced_types(runtime: Runtime) -> None:
     table = InMemory(frame).snapshot().table
     plan = Plan(metrics={}, failing_rows={"null_s": ir.col("s").is_null()})
 
-    failing = runtime.compute(table, plan).failing_rows
+    failing = compute(runtime, table, plan).failing_rows
 
     assert failing is not None
     assert failing.rows.schema == table.schema
@@ -164,7 +161,7 @@ def test_failing_rows_match_the_count_where_simplification_would_differ(
         failing_rows={"failing": condition},
     )
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     # Active is [True, None, False]: only the second row has a null condition.
     assert result.values == {"count": 1}
@@ -179,7 +176,7 @@ def test_failing_rows_limit_zero_captures_nothing(runtime: Runtime) -> None:
         failing_rows_limit=0,
     )
 
-    failing = runtime.compute(LICENCES, plan).failing_rows
+    failing = compute(runtime, LICENCES, plan).failing_rows
 
     assert failing is not None
     assert failing.rows.num_rows == 0
@@ -187,7 +184,7 @@ def test_failing_rows_limit_zero_captures_nothing(runtime: Runtime) -> None:
 
 
 def test_no_failing_rows_requested_means_none_captured(runtime: Runtime) -> None:
-    assert runtime.compute(LICENCES, Plan(metrics={"rows": ROWS})).failing_rows is None
+    assert compute(runtime, LICENCES, Plan(metrics={"rows": ROWS})).failing_rows is None
 
 
 def test_a_plan_entry_that_is_not_ir_is_its_own_error(runtime: Runtime) -> None:
@@ -197,7 +194,7 @@ def test_a_plan_entry_that_is_not_ir_is_its_own_error(runtime: Runtime) -> None:
         failing_rows={"bad_condition": False},  # type: ignore[dict-item]
     )
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     assert result.values == {"rows": 3}
     assert set(result.errors) == {"not_ir", "bad_condition"}
@@ -212,7 +209,7 @@ def test_a_scope_counts_duplicates_among_its_own_rows(runtime: Runtime) -> None:
     duplicated = ir.count_where(ir.is_duplicated(ir.col("sku")))
     plan = Plan(metrics={"all": duplicated, "paid": duplicated}, scopes={"paid": paid})
 
-    result = runtime.compute(table, plan)
+    result = compute(runtime, table, plan)
 
     # Across all rows both pairs repeat; among paid rows only B does.
     assert result.values == {"all": 4, "paid": 2}
@@ -221,7 +218,7 @@ def test_a_scope_counts_duplicates_among_its_own_rows(runtime: Runtime) -> None:
 def test_a_row_its_scope_cannot_decide_is_left_out(runtime: Runtime) -> None:
     plan = Plan(metrics={"rows": ROWS}, scopes={"rows": ir.col("Active")})
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     # Active is [True, None, False]: only the first row is in scope.
     assert result.values == {"rows": 1}
@@ -234,7 +231,7 @@ def test_scoped_failing_rows_are_positions_in_the_whole_table(runtime: Runtime) 
         scopes={"no_licence": ir.col("Ward").ge(10)},
     )
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     failing = result.failing_rows
     assert failing is not None
@@ -263,7 +260,7 @@ def test_a_scope_that_cannot_be_computed_is_the_error_of_its_keys(
         scopes={"scoped": scope, "condition": scope},
     )
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     assert result.values == {"whole": 3}
     assert result.errors == {"scoped": message, "condition": message}
@@ -284,7 +281,7 @@ def test_a_scope_keeps_its_null_rows_where_simplification_would_drop_them(
         scopes={"rows": scope, "wards": scope, "any": scope},
     )
 
-    result = runtime.compute(LICENCES, plan)
+    result = compute(runtime, LICENCES, plan)
 
     # Only the second row, where Active is missing, is in scope; Ward is 25.
     assert result.values == {"rows": 1, "wards": 1}

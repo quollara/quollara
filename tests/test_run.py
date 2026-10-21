@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
@@ -7,16 +8,18 @@ from unittest.mock import MagicMock, patch
 
 import pyarrow as pa
 import pytest
+from support.datasets import CountingDataset, NameOnlyDataset
+from support.runtime import RecordingRuntime
 
 from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
 from quollara import __version__ as version
 from quollara.core import ir
-from quollara.core.dataset import Dataset, Snapshot
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
+from quollara.core.errors import ExecutionError, SourceError, UnsupportedDatasetError
+from quollara.core.result import SnapshotInfo
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
-from quollara.core.runtime import ComputeResult, Plan, Runtime
+from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 from quollara.rules import NotNull, Satisfies
-from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
 
 LICENCES = InMemory(
@@ -118,49 +121,38 @@ class FailingDataset:
         raise self.error
 
 
-class CountingDataset:
-    """In-memory dataset that counts the snapshots taken of it."""
+class SnapshotRefusing:
+    """Runtime that accepts no dataset, so it reads none."""
 
-    def __init__(self, data: Mapping[str, list[Any]]) -> None:
-        self._data = InMemory(data, name="counted")
-        self.snapshots = 0
+    name = "refusing"
 
-    @property
-    def name(self) -> str:
-        return self._data.name
-
-    def snapshot(self) -> Snapshot:
-        self.snapshots += 1
-        return self._data.snapshot()
+    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+        raise UnsupportedDatasetError("refusing reads no snapshots")
 
 
 class FailingRuntime:
-    """Runtime that fails as a whole."""
+    """Runtime that takes a snapshot, then fails as a whole."""
 
     name = "failing"
 
-    def supports(self, node_type: type[ir.Node]) -> bool:
-        return True
+    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+        if not isinstance(dataset, SnapshotDataset):
+            raise UnsupportedDatasetError("failing reads snapshots only")
+        return self._read(dataset)
 
-    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
+    @contextmanager
+    def _read(self, dataset: SnapshotDataset) -> Iterator[Execution]:
+        yield OutOfMemory(take_snapshot(dataset).info)
+
+
+@dataclass(frozen=True)
+class OutOfMemory:
+    """An execution that fails as a whole, after its snapshot was taken."""
+
+    snapshot: SnapshotInfo
+
+    def compute(self, plan: Plan) -> ComputeResult:
         raise ExecutionError("out of memory")
-
-
-class RecordingRuntime:
-    """Polars runtime that records the plans it is asked to compute."""
-
-    name = "recording"
-
-    def __init__(self) -> None:
-        self.plans: list[Plan] = []
-        self._polars = PolarsRuntime()
-
-    def supports(self, node_type: type[ir.Node]) -> bool:
-        return self._polars.supports(node_type)
-
-    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
-        self.plans.append(plan)
-        return self._polars.compute(table, plan)
 
 
 @pytest.fixture
@@ -322,6 +314,32 @@ def test_unreadable_dataset_makes_every_check_an_error() -> None:
     }
     with pytest.raises(ChecksFailedError):
         result.raise_for_failures()
+
+
+def test_a_dataset_the_runtime_cannot_read_makes_every_check_an_error() -> None:
+    result = run_checks(
+        NotNull("Ward"), NotNull("Licence No."), dataset=NameOnlyDataset()
+    )
+
+    message = (
+        "polars cannot read dataset 'orders': it reads a dataset by taking a "
+        "snapshot of it, and NameOnlyDataset has no snapshot()"
+    )
+    assert [c.status for c in result.checks] == [Status.ERROR, Status.ERROR]
+    assert {c.error for c in result.checks} == {message}
+    assert result.execution_error == message
+    assert (result.row_count, result.snapshot) == (None, None)
+    with pytest.raises(ChecksFailedError):
+        result.raise_for_failures()
+
+
+def test_a_runtime_refuses_a_dataset_before_reading_it() -> None:
+    dataset = CountingDataset({"Ward": [5, None]})
+
+    result = run_checks(NotNull("Ward"), dataset=dataset, runtime=SnapshotRefusing())
+
+    assert result.check("not_null:Ward").error == "refusing reads no snapshots"
+    assert dataset.snapshots == 0
 
 
 def test_a_source_error_is_reported_with_the_dataset_name() -> None:

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from decimal import Decimal
 from typing import Any, cast
 
@@ -12,19 +13,21 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from quollara.core import arrow, ir, typecheck
-from quollara.core.errors import ExecutionError, IRTypeError
+from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
+from quollara.core.errors import ExecutionError, IRTypeError, UnsupportedDatasetError
 from quollara.core.export import FailingRows
-from quollara.core.runtime import ComputeResult, Plan
+from quollara.core.result import SnapshotInfo
+from quollara.core.runtime import ComputeResult, Execution, Plan
 from quollara.runtimes.polars._translate import can_translate, to_polars, to_predicate
 
 
 class PolarsRuntime:
     """Computes metrics in memory with Polars.
 
-    Type-checks every metric against the table's schema before any data is
-    loaded, loads the table into Polars without copying it, and computes all
-    valid metrics in a single pass, together with any failing rows the plan
-    asks for.
+    Reads a dataset by taking one snapshot of it per run. Type-checks every
+    metric against the snapshot's schema before any data is loaded, loads the
+    table into Polars without copying it, and computes all valid metrics in a
+    single pass, together with any failing rows the plan asks for.
     """
 
     @property
@@ -32,137 +35,177 @@ class PolarsRuntime:
         """Runtime name, recorded in run results."""
         return "polars"
 
-    def supports(self, node_type: type[ir.Node]) -> bool:
-        """Reports whether this runtime can execute a kind of IR node.
+    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+        """Accepts a dataset that takes snapshots, without reading it.
+
+        Entering the returned context takes the snapshot, and leaving it
+        lets go of the snapshot.
 
         Args:
-            node_type: The IR node class to check.
+            dataset: The dataset a suite checks.
 
         Returns:
-            True if a Polars translation is registered for the node type.
+            A context that takes one snapshot of the dataset on entering, and
+            computes plans on it. Entering raises ``SourceError`` if the
+            snapshot cannot be taken.
+
+        Raises:
+            UnsupportedDatasetError: If the dataset has no ``snapshot()``.
         """
-        return can_translate(node_type)
+        if not isinstance(dataset, SnapshotDataset):
+            raise UnsupportedDatasetError(
+                f"polars cannot read dataset {dataset.name!r}: it reads a "
+                "dataset by taking a snapshot of it, and "
+                f"{type(dataset).__name__} has no snapshot()"
+            )
+        return _snapshot_of(dataset)
 
-    def compute(self, table: pa.Table, plan: Plan) -> ComputeResult:
-        """Computes every metric in the plan in a single pass.
 
-        Before any data is loaded, each metric is type-checked against the
-        table's schema with :func:`quollara.core.typecheck.check`, and
-        each failing-row condition with
-        :func:`quollara.core.typecheck.check_predicate`; both are also checked
-        for nodes this runtime cannot translate, and for literals Polars
-        cannot hold, such as an integer beyond 128 bits. One that fails, or
-        that cannot be translated, is reported in ``ComputeResult.errors``,
-        and the others are still computed.
+@contextmanager
+def _snapshot_of(dataset: SnapshotDataset) -> Iterator[Execution]:
+    # Nothing is read until the runner enters the context.
+    yield _SnapshotExecution(take_snapshot(dataset))
 
-        A scoped metric is computed on the table filtered by its scope, in the
-        same ``collect_all`` as the others, one filtered frame per distinct
-        scope. A scoped condition is evaluated on its filtered rows too, so
-        expressions that depend on other rows, such as ``is_duplicated``, see
-        only the rows in scope. Each scope is checked with
-        :func:`quollara.core.typecheck.check_scope`; a scope that fails is the
-        error of every key it limits.
 
-        If execution of the shared queries fails (for example on integer
-        overflow), entries are retried independently so one data-dependent
-        error cannot discard unrelated results. This slower path is used
-        only after a failed batch.
+class _SnapshotExecution:
+    """Computes plans on one snapshot of a dataset."""
 
-        Failing rows are found by position in Polars, then copied from the
-        Arrow table, so they keep its exact schema and values. Polars' own
-        output would change types, for example ``string`` to
-        ``large_string``.
+    def __init__(self, snapshot: Snapshot) -> None:
+        self._snapshot = snapshot
 
-        Args:
-            table: The complete data of one snapshot.
-            plan: The metrics to compute and failing rows to capture.
+    @property
+    def snapshot(self) -> SnapshotInfo:
+        """Where the snapshot came from, and when it was taken."""
+        return self._snapshot.info
 
-        Returns:
-            The row count, a value or an error for every metric key, and the
-            failing rows or an error for every condition key.
+    def compute(self, plan: Plan) -> ComputeResult:
+        """Computes every metric in the plan on the snapshot, in one pass.
+
+        See :func:`_compute`.
 
         Raises:
             ExecutionError: If Polars cannot load the data.
         """
-        # Each distinct scope is checked once, under a name of its own.
-        names = {
-            scope: f"_s{i}"
-            for i, scope in enumerate(dict.fromkeys(plan.scopes.values()))
-        }
-        scopes, scope_errors = _checked(
-            {name: scope for scope, name in names.items()},
-            table.schema,
-            typecheck.check_scope,
-        )
-        metrics, errors = _checked(plan.metrics, table.schema, typecheck.check)
-        conditions, condition_errors = _checked(
-            plan.failing_rows, table.schema, typecheck.check_predicate
-        )
-        errors.update(condition_errors)
-        frame = _load(table)
+        return _compute(self._snapshot.table, plan)
 
-        filters = _translated(scopes, to_predicate, table.schema, frame, scope_errors)
-        scope_of: dict[str, str] = {}
-        for key, scope in plan.scopes.items():
-            name = names[scope]
-            if name in scope_errors:
-                # A filter that cannot be computed leaves nothing to compute.
-                errors[key] = _about_where(scope_errors[name])
-                metrics.pop(key, None)
-                conditions.pop(key, None)
-            else:
-                scope_of[key] = name
-        exprs = _translated(metrics, to_polars, table.schema, frame, errors)
-        predicates = _translated(conditions, to_predicate, table.schema, frame, errors)
 
-        # One query per distinct scope; the unscoped one comes first and also
-        # counts the table's rows. Results are read back by position, and the
-        # aliases only make output names unique, which Polars requires.
-        groups: dict[str | None, dict[str, pl.Expr]] = {None: {}}
-        for key, expr in exprs.items():
-            groups.setdefault(scope_of.get(key), {})[key] = expr
-        queries = []
-        for group_scope, group in groups.items():
-            selection = [expr.alias(f"_m{i}") for i, expr in enumerate(group.values())]
-            if group_scope is None:
-                queries.append(frame.select([pl.len(), *selection]))
-            else:
-                scoped = _rows_where(frame, filters[group_scope])
-                queries.append(scoped.select(selection))
-        position = _unused_name("_position", table.column_names)
-        indexed = frame.with_row_index(position)
-        for key, predicate in predicates.items():
-            rows = indexed
-            if key in scope_of:
-                rows = _rows_where(indexed, filters[scope_of[key]])
-            queries.append(
-                _evidence_query(rows, predicate, position, plan.failing_rows_limit)
-            )
-        try:
-            computed = pl.collect_all(queries)
-        except pl.exceptions.PolarsError:
-            return _retry_individually(
-                table, plan, frame, exprs, predicates, filters, scope_of, errors
-            )
+def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
+    """Computes every metric in the plan in a single pass.
 
-        aggregated, matches = computed[: len(groups)], computed[len(groups) :]
-        row_count, *_ = aggregated[0].row(0)
-        values: dict[str, Any] = {}
-        for (group_scope, group), result in zip(
-            groups.items(), aggregated, strict=True
-        ):
-            row = result.row(0)[1:] if group_scope is None else result.row(0)
-            values.update(zip(group, row, strict=True))
-        positions = {
-            key: _evidence_positions(match, position, plan.failing_rows_limit)
-            for key, match in zip(predicates, matches, strict=True)
-        }
-        return ComputeResult(
-            row_count=row_count,
-            values={key: values[key] for key in exprs},
-            errors=errors,
-            failing_rows=_failing_rows(table, positions) if plan.failing_rows else None,
+    Before any data is loaded, each metric is type-checked against the
+    table's schema with :func:`quollara.core.typecheck.check`, and
+    each failing-row condition with
+    :func:`quollara.core.typecheck.check_predicate`; both are also checked
+    for nodes this runtime cannot translate, and for literals Polars
+    cannot hold, such as an integer beyond 128 bits. One that fails, or
+    that cannot be translated, is reported in ``ComputeResult.errors``,
+    and the others are still computed.
+
+    A scoped metric is computed on the table filtered by its scope, in the
+    same ``collect_all`` as the others, one filtered frame per distinct
+    scope. A scoped condition is evaluated on its filtered rows too, so
+    expressions that depend on other rows, such as ``is_duplicated``, see
+    only the rows in scope. Each scope is checked with
+    :func:`quollara.core.typecheck.check_scope`; a scope that fails is the
+    error of every key it limits.
+
+    If execution of the shared queries fails (for example on integer
+    overflow), entries are retried independently so one data-dependent
+    error cannot discard unrelated results. This slower path is used
+    only after a failed batch.
+
+    Failing rows are found by position in Polars, then copied from the
+    Arrow table, so they keep its exact schema and values. Polars' own
+    output would change types, for example ``string`` to
+    ``large_string``.
+
+    Args:
+        table: The complete data of one snapshot.
+        plan: The metrics to compute and failing rows to capture.
+
+    Returns:
+        The row count, a value or an error for every metric key, and the
+        failing rows or an error for every condition key.
+
+    Raises:
+        ExecutionError: If Polars cannot load the data.
+    """
+    # Each distinct scope is checked once, under a name of its own.
+    names = {
+        scope: f"_s{i}" for i, scope in enumerate(dict.fromkeys(plan.scopes.values()))
+    }
+    scopes, scope_errors = _checked(
+        {name: scope for scope, name in names.items()},
+        table.schema,
+        typecheck.check_scope,
+    )
+    metrics, errors = _checked(plan.metrics, table.schema, typecheck.check)
+    conditions, condition_errors = _checked(
+        plan.failing_rows, table.schema, typecheck.check_predicate
+    )
+    errors.update(condition_errors)
+    frame = _load(table)
+
+    filters = _translated(scopes, to_predicate, table.schema, frame, scope_errors)
+    scope_of: dict[str, str] = {}
+    for key, scope in plan.scopes.items():
+        name = names[scope]
+        if name in scope_errors:
+            # A filter that cannot be computed leaves nothing to compute.
+            errors[key] = _about_where(scope_errors[name])
+            metrics.pop(key, None)
+            conditions.pop(key, None)
+        else:
+            scope_of[key] = name
+    exprs = _translated(metrics, to_polars, table.schema, frame, errors)
+    predicates = _translated(conditions, to_predicate, table.schema, frame, errors)
+
+    # One query per distinct scope; the unscoped one comes first and also
+    # counts the table's rows. Results are read back by position, and the
+    # aliases only make output names unique, which Polars requires.
+    groups: dict[str | None, dict[str, pl.Expr]] = {None: {}}
+    for key, expr in exprs.items():
+        groups.setdefault(scope_of.get(key), {})[key] = expr
+    queries = []
+    for group_scope, group in groups.items():
+        selection = [expr.alias(f"_m{i}") for i, expr in enumerate(group.values())]
+        if group_scope is None:
+            queries.append(frame.select([pl.len(), *selection]))
+        else:
+            scoped = _rows_where(frame, filters[group_scope])
+            queries.append(scoped.select(selection))
+    position = _unused_name("_position", table.column_names)
+    indexed = frame.with_row_index(position)
+    for key, predicate in predicates.items():
+        rows = indexed
+        if key in scope_of:
+            rows = _rows_where(indexed, filters[scope_of[key]])
+        queries.append(
+            _evidence_query(rows, predicate, position, plan.failing_rows_limit)
         )
+    try:
+        computed = pl.collect_all(queries)
+    except pl.exceptions.PolarsError:
+        return _retry_individually(
+            table, plan, frame, exprs, predicates, filters, scope_of, errors
+        )
+
+    aggregated, matches = computed[: len(groups)], computed[len(groups) :]
+    row_count, *_ = aggregated[0].row(0)
+    values: dict[str, Any] = {}
+    for (group_scope, group), result in zip(groups.items(), aggregated, strict=True):
+        row = result.row(0)[1:] if group_scope is None else result.row(0)
+        values.update(zip(group, row, strict=True))
+    positions = {
+        key: _evidence_positions(match, position, plan.failing_rows_limit)
+        for key, match in zip(predicates, matches, strict=True)
+    }
+    return ComputeResult(
+        row_count=row_count,
+        values={key: values[key] for key in exprs},
+        errors=errors,
+        failing_rows=_failing_rows(table, positions) if plan.failing_rows else None,
+    )
 
 
 def _retry_individually(

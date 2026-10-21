@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pyarrow as pa
 import pytest
+from support.runtime import compute
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset
@@ -251,7 +252,7 @@ def test_metric_value(
     metric: ir.Agg,
     expected: int,
 ) -> None:
-    result = runtime.compute(dataset().snapshot().table, Plan(metrics={"m": metric}))
+    result = compute(runtime, dataset(), Plan(metrics={"m": metric}))
 
     assert result.errors == {}
     assert result.values == {"m": expected}
@@ -269,7 +270,7 @@ def test_many_metrics_in_one_plan_match_their_individual_values(
         "non_null_q": ir.count(q),
     }
 
-    result = runtime.compute(truth_table().snapshot().table, Plan(metrics=metrics))
+    result = compute(runtime, truth_table(), Plan(metrics=metrics))
 
     assert result.values == {"and": 1, "or": 5, "not": 3, "rows": 9, "non_null_q": 6}
     assert result.row_count == 9
@@ -294,7 +295,7 @@ def test_aggregation_value(
     metric: ir.Agg,
     expected: object,
 ) -> None:
-    result = runtime.compute(dataset().snapshot().table, Plan(metrics={"m": metric}))
+    result = compute(runtime, dataset(), Plan(metrics={"m": metric}))
 
     assert result.errors == {}
     assert same(result.values["m"], expected)

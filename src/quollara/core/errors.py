@@ -20,6 +20,14 @@ class SourceError(QuollaraError):
     """A dataset could not be read."""
 
 
+class UnsupportedDatasetError(QuollaraError):
+    """A runtime cannot read a dataset in any way the dataset offers.
+
+    Raised by ``Runtime.bind`` before anything is read. A run reports it as
+    an ``ERROR`` for every check, with the message.
+    """
+
+
 class ExportError(QuollaraError):
     """Failing rows could not be kept by their destination.
 

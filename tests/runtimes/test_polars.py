@@ -5,10 +5,15 @@ from decimal import Decimal
 
 import pyarrow as pa
 import pytest
+from support.datasets import CountingDataset, NameOnlyDataset
+from support.runtime import compute
 
 from quollara.core import ir
+from quollara.core.dataset import Snapshot
+from quollara.core.errors import SourceError, UnsupportedDatasetError
 from quollara.core.runtime import Plan
 from quollara.runtimes.polars import PolarsRuntime
+from quollara.runtimes.polars._translate import can_translate
 
 ABSTRACT_NODES = (ir.Node, ir.Expr, ir.Agg)
 CONCRETE_NODES = [
@@ -30,13 +35,54 @@ def test_concrete_nodes_are_discovered() -> None:
 
 
 @pytest.mark.parametrize("node_type", CONCRETE_NODES, ids=lambda n: n.__name__)
-def test_supports_every_node_defined_in_the_ir(node_type: type[ir.Node]) -> None:
-    assert PolarsRuntime().supports(node_type)
+def test_every_node_defined_in_the_ir_has_a_translation(
+    node_type: type[ir.Node],
+) -> None:
+    assert can_translate(node_type)
 
 
 @pytest.mark.parametrize("node_type", ABSTRACT_NODES, ids=lambda n: n.__name__)
-def test_does_not_support_abstract_base_nodes(node_type: type[ir.Node]) -> None:
-    assert not PolarsRuntime().supports(node_type)
+def test_abstract_base_nodes_have_no_translation(node_type: type[ir.Node]) -> None:
+    assert not can_translate(node_type)
+
+
+def test_bind_refuses_a_dataset_that_takes_no_snapshot() -> None:
+    with pytest.raises(UnsupportedDatasetError) as excinfo:
+        PolarsRuntime().bind(NameOnlyDataset())
+
+    assert str(excinfo.value) == (
+        "polars cannot read dataset 'orders': it reads a dataset by taking a "
+        "snapshot of it, and NameOnlyDataset has no snapshot()"
+    )
+
+
+def test_bind_reads_nothing_until_its_context_is_entered() -> None:
+    dataset = CountingDataset({"Ward": [5, None]})
+
+    binding = PolarsRuntime().bind(dataset)
+    assert dataset.snapshots == 0
+    with binding as execution:
+        assert dataset.snapshots == 1
+        result = execution.compute(Plan(metrics={"rows": ir.row_count()}))
+
+    assert result.values == {"rows": 2}
+    assert execution.snapshot.source == "in-memory dict"
+    assert dataset.snapshots == 1
+
+
+def test_a_snapshot_that_fails_on_entering_names_the_dataset() -> None:
+    class Unreadable:
+        name = "orders"
+
+        def snapshot(self) -> Snapshot:
+            raise OSError("disk unavailable")
+
+    binding = PolarsRuntime().bind(Unreadable())
+
+    with pytest.raises(SourceError) as excinfo, binding:
+        pass
+
+    assert str(excinfo.value) == "could not read dataset 'orders': disk unavailable"
 
 
 def test_pattern_the_engine_rejects_is_an_error_for_that_metric() -> None:
@@ -48,7 +94,7 @@ def test_pattern_the_engine_rejects_is_an_error_for_that_metric() -> None:
         }
     )
 
-    result = PolarsRuntime().compute(table, plan)
+    result = compute(PolarsRuntime(), table, plan)
 
     assert result.values == {"rows": 2}
     assert result.errors["bad"].startswith("polars cannot compile pattern 'a{,3}': ")
@@ -90,7 +136,7 @@ def test_a_literal_at_polars_limits_is_computed(
 ) -> None:
     plan = Plan(metrics={"fits": ir.count_where(condition)})
 
-    result = PolarsRuntime().compute(LITERALS, plan)
+    result = compute(PolarsRuntime(), LITERALS, plan)
 
     assert result.errors == {}
     assert result.values == {"fits": expected}
@@ -143,7 +189,7 @@ def test_a_literal_polars_cannot_hold_is_an_error_for_that_metric(
 ) -> None:
     plan = Plan(metrics={"bad": ir.count_where(condition), "rows": ir.row_count()})
 
-    result = PolarsRuntime().compute(LITERALS, plan)
+    result = compute(PolarsRuntime(), LITERALS, plan)
 
     assert result.values == {"rows": 2}
     assert result.errors == {"bad": message}
@@ -158,7 +204,7 @@ def test_a_literal_polars_cannot_hold_is_an_error_for_that_condition(
         failing_rows={"bad": condition, "missing": ir.col("n").is_null()},
     )
 
-    result = PolarsRuntime().compute(LITERALS, plan)
+    result = compute(PolarsRuntime(), LITERALS, plan)
 
     assert result.errors == {"bad": message}
     assert result.failing_rows is not None
@@ -174,7 +220,7 @@ def test_a_literal_polars_cannot_hold_in_where_is_an_error_for_what_it_limits(
         scopes={"scoped": condition},
     )
 
-    result = PolarsRuntime().compute(LITERALS, plan)
+    result = compute(PolarsRuntime(), LITERALS, plan)
 
     assert result.values == {"rows": 2}
     assert result.errors == {"scoped": f"where=: {message}"}
@@ -189,7 +235,7 @@ def test_a_value_polars_cannot_translate_is_an_error_for_its_key_only() -> None:
         scopes={"scoped": early},
     )
 
-    result = PolarsRuntime().compute(LITERALS, plan)
+    result = compute(PolarsRuntime(), LITERALS, plan)
 
     message = (
         "polars could not translate the expression: "

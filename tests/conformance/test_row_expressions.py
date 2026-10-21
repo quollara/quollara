@@ -8,6 +8,7 @@ import pyarrow as pa
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from support.runtime import compute
 
 import quollara as qa
 from quollara.core import arrow, ir
@@ -24,7 +25,8 @@ def assert_expression(
     assert all(same(evaluate(expr, rows, i), v) for i, v in enumerate(expected))
     table = table.append_column("_test_id", pa.array(range(len(rows)), pa.int64()))
     metrics = {str(i): ir.minimum(expr) for i in range(len(rows))}
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             metrics, scopes={str(i): ir.col("_test_id").eq(i) for i in range(len(rows))}
@@ -89,7 +91,8 @@ def test_calendar_dates_are_validated_without_hiding_bad_values(
     table = pa.table({"date": pa.array(values, dtype)})
     expr = ir.col("date").is_valid_date()
     assert_expression(runtime, table, expr, expected)
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             {"valid": ir.count_where(expr), "missing": ir.count_where(expr.is_null())},
@@ -111,8 +114,8 @@ def test_calendar_validity_accepts_the_python_date_domain(
     runtime: Runtime, value: Any
 ) -> None:
     table = pa.table({"date": [value.isoformat()]})
-    result = runtime.compute(
-        table, Plan({"valid": ir.count_where(ir.col("date").is_valid_date())})
+    result = compute(
+        runtime, table, Plan({"valid": ir.count_where(ir.col("date").is_valid_date())})
     )
     assert result.errors == {}
     assert result.values == {"valid": 1}
@@ -230,8 +233,8 @@ def test_constant_row_expressions_have_the_tables_cardinality(
         "min": ir.minimum(expr),
         "unique": ir.n_unique(expr),
     }
-    result = runtime.compute(
-        table, Plan(metrics, failing_rows={"all": expr.is_not_null()})
+    result = compute(
+        runtime, table, Plan(metrics, failing_rows={"all": expr.is_not_null()})
     )
     assert result.errors == {}
     assert result.values == {
@@ -250,7 +253,8 @@ def test_null_only_and_empty_additions(runtime: Runtime, dtype: pa.DataType) -> 
             {"a": pa.array([None] * rows, dtype), "b": pa.array([None] * rows, dtype)}
         )
         expr = ir.col("a") + ir.col("b")
-        result = runtime.compute(
+        result = compute(
+            runtime,
             table,
             Plan(
                 {
@@ -269,7 +273,8 @@ def test_overflow_is_isolated_from_unrelated_metrics_and_evidence(
 ) -> None:
     table = pa.table({"a": [2**63 - 1, 0], "b": [1, 1], "name": [None, "ok"]})
     condition = (ir.col("a") + ir.col("b")).gt(0)
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             {
@@ -296,7 +301,8 @@ def test_overflow_is_isolated_from_unrelated_metrics_and_evidence(
 
 def test_overflow_in_scope_is_isolated_to_the_keys_it_limits(runtime: Runtime) -> None:
     table = pa.table({"a": [2**63 - 1]})
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             {"scoped": ir.row_count(), "whole": ir.row_count()},
@@ -352,7 +358,7 @@ def test_integer_overflow_and_underflow_never_wrap(
 ) -> None:
     table = pa.table({"a": [value]})
     expr = (ir.col("a") + step) + (-step)
-    result = runtime.compute(table, Plan({"value": ir.minimum(expr)}))
+    result = compute(runtime, table, Plan({"value": ir.minimum(expr)}))
     assert not result.values
     assert "add result does not fit signed Int64" in result.errors["value"]
 
@@ -360,7 +366,8 @@ def test_integer_overflow_and_underflow_never_wrap(
 def test_scope_excludes_overflow_outside_the_checks_rows(runtime: Runtime) -> None:
     table = pa.table({"a": [2**63 - 1, 0], "in_scope": [False, True]})
     expr = (ir.col("a") + 1).eq(1)
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             {"valid": ir.count_where(expr)},
@@ -403,7 +410,8 @@ def test_zero_evidence_limit_still_validates_scopes_and_predicates(
 ) -> None:
     table = pa.table({"a": [2**63 - 1, 0], "unknown": [None, None]})
     overflow = (ir.col("a") + 1).gt(0)
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             {},
@@ -436,7 +444,8 @@ def test_zero_evidence_limit_validates_without_inventing_rows_on_empty_input(
 ) -> None:
     table = pa.table({"a": pa.array([], pa.int64())})
     condition = (ir.col("a") + 1).gt(0)
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             {},
@@ -459,7 +468,8 @@ def test_zero_limit_error_is_detected_without_another_failed_query(
 ) -> None:
     table = pa.table({"a": [2**63 - 1, 0]})
     overflow = (ir.col("a") + 1).gt(0)
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             {},
@@ -486,7 +496,8 @@ def test_constant_expressions_use_the_scoped_row_count(
         "duplicated": ir.count_where(ir.is_duplicated(ir.lit(1))),
         "minimum": ir.minimum(ir.count_true(ir.lit(True))),
     }
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             metrics,
@@ -507,7 +518,8 @@ def test_constant_expressions_use_the_scoped_row_count(
 def test_constant_addition_does_not_execute_on_empty_input(runtime: Runtime) -> None:
     table = pa.table({"id": pa.array([], pa.int64())})
     expr = ir.lit(2**63 - 1) + 1
-    result = runtime.compute(
+    result = compute(
+        runtime,
         table,
         Plan(
             {"count": ir.count(expr), "minimum": ir.minimum(expr)},
@@ -524,6 +536,6 @@ def test_constant_addition_still_reports_overflow_on_real_rows(
     runtime: Runtime,
 ) -> None:
     table = pa.table({"id": [1]})
-    result = runtime.compute(table, Plan({"value": ir.minimum(ir.lit(2**63 - 1) + 1)}))
+    result = compute(runtime, table, Plan({"value": ir.minimum(ir.lit(2**63 - 1) + 1)}))
     assert set(result.errors) == {"value"}
     assert "signed Int64" in result.errors["value"]

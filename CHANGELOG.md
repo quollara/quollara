@@ -35,6 +35,20 @@
   container such as a workbook. ZIP bytes under another name are opened as an
   archive only for the built-in CSV and Parquet readers, or with `member=`.
 
+### Changed
+
+- Runtimes choose how a dataset is read. `Runtime.bind(dataset)` replaces
+  `Runtime.compute(table, plan)` and `Runtime.supports()`: it refuses a
+  dataset it cannot read before reading anything, and returns a context
+  whose execution computes plans on what was read. Runs export failing rows
+  before leaving that context. `PolarsRuntime.compute()` is removed.
+- `Dataset` requires only `name`. A dataset that takes snapshots is a
+  `SnapshotDataset`, as every built-in source is; the Polars runtime reads
+  those. Annotate a variable `SnapshotDataset` to call `snapshot()` on it.
+  A dataset the runtime cannot read makes every check `ERROR` with the
+  reason, such as `polars cannot read dataset 'orders': it reads a dataset
+  by taking a snapshot of it, and OrdersTable has no snapshot()`.
+
 ### Removed
 
 - Remove the public `RowCount` rule and CSV record-diagnostic mode. Built-in

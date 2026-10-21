@@ -1,12 +1,13 @@
-"""The dataset contract between sources and the runner."""
+"""The dataset contracts between sources, the runner, and runtimes."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import pyarrow as pa
 
+from quollara.core.errors import SourceError
 from quollara.core.result import SnapshotInfo
 
 
@@ -28,17 +29,28 @@ class Snapshot:
 
 
 class Dataset(Protocol):
-    """A tabular dataset that a run takes a snapshot of.
+    """A named dataset that a suite checks.
 
-    Sources implement this protocol. The runner takes one snapshot per run
-    and hands its table to a runtime, so sources and runtimes never depend on
-    each other.
+    How it is read is up to the runtime that runs the suite. A runtime
+    accepts some of the ways a dataset can be read, such as taking a
+    snapshot of it (:class:`SnapshotDataset`), and refuses a dataset that
+    offers none of them, before reading anything.
     """
 
     @property
     def name(self) -> str:
         """Human-readable dataset name, used in results and reports."""
         ...
+
+
+@runtime_checkable
+class SnapshotDataset(Dataset, Protocol):
+    """A dataset that can be read completely, now, into one snapshot.
+
+    Every built-in source is one. A runtime that reads snapshots takes one
+    per run and computes every check on it, so sources and runtimes never
+    depend on each other.
+    """
 
     def snapshot(self) -> Snapshot:
         """Reads all of the data now, verifies it, and records its provenance.
@@ -52,6 +64,30 @@ class Dataset(Protocol):
 
         Raises:
             SourceError: If the data cannot be read completely. The message
-                describes the problem; the runner adds the dataset's name.
+                describes the problem; :func:`take_snapshot` adds the
+                dataset's name.
         """
         ...
+
+
+def take_snapshot(dataset: SnapshotDataset) -> Snapshot:
+    """Takes a snapshot of a dataset, for a runtime that reads snapshots.
+
+    Any failure, including an unexpected one from a user-written source, is
+    reported the same way, so a run can make every check ``ERROR`` with the
+    reason.
+
+    Args:
+        dataset: The dataset to read.
+
+    Returns:
+        The dataset's snapshot.
+
+    Raises:
+        SourceError: If the snapshot cannot be taken, with a message naming
+            the dataset: ``could not read dataset 'orders': <reason>``.
+    """
+    try:
+        return dataset.snapshot()
+    except Exception as exc:
+        raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc

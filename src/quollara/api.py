@@ -14,10 +14,15 @@ from typing import assert_never
 
 from quollara._version import __version__
 from quollara.core import ir
-from quollara.core.dataset import Dataset, Snapshot
-from quollara.core.errors import ExecutionError, SourceError, SuiteDefinitionError
+from quollara.core.dataset import Dataset
+from quollara.core.errors import (
+    ExecutionError,
+    SourceError,
+    SuiteDefinitionError,
+    UnsupportedDatasetError,
+)
 from quollara.core.export import FailingRowDestination, FailingRows
-from quollara.core.result import CheckResult, RunResult, Severity, Status
+from quollara.core.result import CheckResult, RunResult, Severity, SnapshotInfo, Status
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.runtime import ComputeResult, Plan, Runtime
 from quollara.core.words import definition
@@ -90,13 +95,14 @@ def run(
     runtime: Runtime | None = None,
     failing_rows: FailingRowDestination | None = None,
 ) -> RunResult:
-    """Runs every check in a suite against a snapshot of its dataset.
+    """Runs every check in a suite against one read of its dataset.
 
-    The run takes one snapshot of the dataset: all of its data, read now and
-    verified. The runtime computes the metrics of all checks on that snapshot
-    in a single pass, and each check's rule then decides from the computed
-    values whether the data satisfied it. The result records the snapshot,
-    so it says exactly what was checked and when.
+    The runtime chooses how to read the dataset. The default Polars runtime
+    takes one snapshot of it: all of its data, read now and verified. The
+    runtime computes the metrics of all checks on that read in a single pass,
+    and each check's rule then decides from the computed values whether the
+    data satisfied it. The result records the snapshot, so it says exactly
+    what was checked and when.
 
     Example::
 
@@ -117,10 +123,11 @@ def run(
             ``export_error``, even when no checks export rows.
 
     Returns:
-        The result of every check, in suite order. If no snapshot can be
-        taken, or the runtime fails as a whole, every check has status
-        ``ERROR`` with the reason; nothing is raised. The run records an
-        ``execution_error``, including for a suite without checks. A check
+        The result of every check, in suite order. If the runtime cannot read
+        this kind of dataset, the data cannot be read, or the runtime fails as
+        a whole, every check has status ``ERROR`` with the reason; nothing is
+        raised. The run records an ``execution_error``, including for a suite
+        without checks. A check
         whose failing rows could not be exported is also ``ERROR``. The run's
         finish time includes the requested export, whether it succeeds or fails.
     """
@@ -129,37 +136,56 @@ def run(
     started_at = _utc_now()
     plan = _plan(suite, failing_rows)
 
-    snapshot: Snapshot | None = None
-    computed: ComputeResult | None = None
-    execution_error = None
-    try:
-        snapshot = _snapshot(suite.dataset)
-        computed = runtime.compute(snapshot.table, plan)
-    except (SourceError, ExecutionError) as exc:
-        execution_error = str(exc)
-        checks = tuple(_errored(check, execution_error) for check in suite.checks)
-    else:
-        checks = tuple(
-            _check_result(index, check, computed)
-            for index, check in enumerate(suite.checks)
+    def result_of(
+        checks: tuple[CheckResult, ...],
+        snapshot: SnapshotInfo | None,
+        row_count: int | None = None,
+        execution_error: str | None = None,
+    ) -> RunResult:
+        return RunResult(
+            run_id=run_id,
+            suite=suite.name,
+            dataset=suite.dataset.name,
+            runtime=runtime.name,
+            quollara_version=__version__,
+            started_at=started_at,
+            finished_at=_utc_now(),
+            row_count=row_count,
+            checks=checks,
+            snapshot=snapshot,
+            execution_error=execution_error,
         )
 
-    result = RunResult(
-        run_id=run_id,
-        suite=suite.name,
-        dataset=suite.dataset.name,
-        runtime=runtime.name,
-        quollara_version=__version__,
-        started_at=started_at,
-        finished_at=_utc_now(),
-        row_count=computed.row_count if computed is not None else None,
-        checks=checks,
-        snapshot=snapshot.info if snapshot is not None else None,
-        execution_error=execution_error,
-    )
-    if failing_rows is None:
+    snapshot: SnapshotInfo | None = None
+    try:
+        # bind() reads nothing; entering its context reads the data.
+        with runtime.bind(suite.dataset) as execution:
+            snapshot = execution.snapshot
+            computed = execution.compute(plan)
+            checks = tuple(
+                _check_result(index, check, computed)
+                for index, check in enumerate(suite.checks)
+            )
+            result = result_of(checks, snapshot, computed.row_count)
+            # Failing rows are valid until the context ends, so they are
+            # exported inside it.
+            return _finished(result, failing_rows, _by_check_id(suite, computed))
+    except (UnsupportedDatasetError, SourceError, ExecutionError) as exc:
+        execution_error = str(exc)
+        checks = tuple(_errored(check, execution_error) for check in suite.checks)
+        result = result_of(checks, snapshot, execution_error=execution_error)
+        return _finished(result, failing_rows, FailingRows.none())
+
+
+def _finished(
+    result: RunResult,
+    destination: FailingRowDestination | None,
+    failing: FailingRows,
+) -> RunResult:
+    """Exports the failing rows, if asked, and records when the run finished."""
+    if destination is None:
         return result
-    result = _export(failing_rows, result, _by_check_id(suite, computed))
+    result = _export(destination, result, failing)
     return replace(result, finished_at=_utc_now())
 
 
@@ -214,16 +240,6 @@ def _unexported(check: CheckResult, reason: str) -> CheckResult:
     return replace(check, status=Status.ERROR, error=error, exported_rows=None)
 
 
-def _snapshot(dataset: Dataset) -> Snapshot:
-    # Reading is the run's first step, so any failure in it, including an
-    # unexpected one from a user-written source, makes every check ERROR
-    # with the reason rather than escape from run().
-    try:
-        return dataset.snapshot()
-    except Exception as exc:
-        raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
-
-
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -244,9 +260,9 @@ def _export_key(index: int) -> str:
     return str(index)
 
 
-def _by_check_id(suite: Suite, computed: ComputeResult | None) -> FailingRows:
+def _by_check_id(suite: Suite, computed: ComputeResult) -> FailingRows:
     """Re-keys captured failing rows from plan keys to check IDs."""
-    if computed is None or computed.failing_rows is None:
+    if computed.failing_rows is None:
         return FailingRows.none()
     captured = computed.failing_rows
     indices = {
