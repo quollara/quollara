@@ -169,18 +169,28 @@ class Ckan:
             body = response.json()
         except ValueError:
             body = None
+        context = (
+            f"{described(url)}: HTTP {response.status_code} while requesting {subject}"
+        )
+        if not response.is_success:
+            detail = (
+                _error_message(body["error"])
+                if isinstance(body, dict) and body.get("error")
+                else response.reason_phrase
+            )
+            guidance = (
+                "; check the requested ID and API endpoint"
+                if response.status_code == 404
+                else ""
+            )
+            raise SourceError(f"{context}: {detail}{guidance}")
         if not isinstance(body, dict) or "success" not in body:
             raise SourceError(
-                f"{described(url)}: HTTP {response.status_code}: not a CKAN API "
+                f"{context}: not a CKAN API "
                 f"response; is {described(self._url)} a CKAN portal?"
             )
-        if response.status_code == 404:
-            raise SourceError(f"{described(self._url)} has no {subject}")
         if not body["success"]:
-            raise SourceError(
-                f"{described(url)}: HTTP {response.status_code}: "
-                f"{_error_message(body.get('error'))}"
-            )
+            raise SourceError(f"{context}: {_error_message(body.get('error'))}")
         return body["result"]
 
 

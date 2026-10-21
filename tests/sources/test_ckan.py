@@ -1,7 +1,9 @@
 import hashlib
+import json
 import re
 import urllib.request
 from datetime import UTC, date, datetime, time
+from functools import partial
 from urllib.parse import urlsplit
 
 import pyarrow as pa
@@ -99,8 +101,83 @@ def test_listed_resources_are_ready_to_check(portal: Ckan) -> None:
 def test_listing_an_unknown_dataset_fails(
     portal: Ckan, ckan_portal: FakeCkanPortal
 ) -> None:
-    with pytest.raises(SourceError, match=f"^{ckan_portal.url} has no dataset 'nope'$"):
+    with pytest.raises(SourceError) as failure:
         portal.resources("nope")
+
+    assert str(failure.value) == (
+        f"{ckan_portal.url}/api/3/action/package_show: HTTP 404 "
+        "while requesting dataset 'nope': Not found: Dataset was not found.; "
+        "check the requested ID and API endpoint"
+    )
+
+
+@pytest.mark.parametrize("subject", ["dataset", "resource"])
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (401, "Unauthorized"),
+        (403, "Forbidden"),
+        (404, "Not Found"),
+        (500, "Internal Server Error"),
+    ],
+)
+def test_http_errors_without_ckan_json_name_the_status_subject_and_endpoint(
+    web_server: LocalWebServer, subject: str, status: int, reason: str
+) -> None:
+    action = "package_show" if subject == "dataset" else "resource_show"
+    endpoint = web_server.serve(
+        f"/api/3/action/{action}",
+        Response(b"<html>request failed</html>", status=status),
+    )
+    portal = Ckan(web_server.url(""))
+    read = (
+        partial(portal.resources, "nope")
+        if subject == "dataset"
+        else portal.resource("nope").snapshot
+    )
+
+    with pytest.raises(SourceError) as failure:
+        read()
+
+    expected = f"{endpoint}: HTTP {status} while requesting {subject} 'nope': {reason}"
+    if status == 404:
+        expected += "; check the requested ID and API endpoint"
+    assert str(failure.value) == expected
+
+
+@pytest.mark.parametrize("status", [200, 400, 403, 500])
+@pytest.mark.parametrize(
+    "error", ["Permission denied", {"message": "Permission denied", "__type": "Denied"}]
+)
+def test_ckan_error_details_are_preserved(
+    web_server: LocalWebServer, status: int, error: object
+) -> None:
+    endpoint = web_server.serve(
+        "/api/3/action/package_show",
+        Response(
+            json.dumps({"success": False, "error": error}).encode(), status=status
+        ),
+    )
+
+    with pytest.raises(SourceError) as failure:
+        Ckan(web_server.url("")).resources("licences")
+
+    assert str(failure.value) == (
+        f"{endpoint}: HTTP {status} while requesting dataset 'licences': "
+        "Permission denied"
+    )
+
+
+def test_http_failure_cannot_be_overridden_by_a_success_envelope(
+    web_server: LocalWebServer,
+) -> None:
+    web_server.serve(
+        "/api/3/action/package_show",
+        Response(b'{"success": true, "result": {"resources": []}}', status=500),
+    )
+
+    with pytest.raises(SourceError, match=r"HTTP 500.*Internal Server Error"):
+        Ckan(web_server.url("")).resources("licences")
 
 
 def test_a_server_that_is_not_ckan_fails_clearly(web_server: LocalWebServer) -> None:
@@ -187,10 +264,14 @@ def test_file_resources_that_cannot_be_read_fail_naming_the_resource(
 
 
 def test_a_missing_resource_fails(portal: Ckan, ckan_portal: FakeCkanPortal) -> None:
-    with pytest.raises(
-        SourceError, match=f"^{ckan_portal.url} has no resource 'nope'$"
-    ):
+    with pytest.raises(SourceError) as failure:
         portal.resource("nope").snapshot()
+
+    assert str(failure.value) == (
+        f"{ckan_portal.url}/api/3/action/resource_show: HTTP 404 "
+        "while requesting resource 'nope': Not found: Resource was not found.; "
+        "check the requested ID and API endpoint"
+    )
 
 
 def test_each_snapshot_asks_the_portal_what_the_resource_is(

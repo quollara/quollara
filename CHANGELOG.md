@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Report CKAN HTTP failures with the requested resource or dataset, endpoint,
+  status, and available server detail; HTML 404 responses no longer incorrectly
+  suggest the portal is not CKAN.
 - Read ZIP members and explicitly encoded CSV files through `File` and CKAN file
   resources, retaining archive, member, and parsing provenance.
 - Share reusable `formats.Csv` and `formats.Parquet` table readers across file
