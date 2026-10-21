@@ -49,8 +49,8 @@ class CkanDatastore:
             path: A stable local copy of the dump, supplied by the source.
 
         Returns:
-            Typed business columns, the input data-record count, and resolved
-            CSV interpretation details identifying the CKAN default reader.
+            Typed business columns and resolved CSV interpretation details
+            identifying the CKAN default reader.
 
         Raises:
             SourceError: If the shared CSV reader cannot parse the complete
@@ -62,7 +62,6 @@ class CkanDatastore:
             table = table.drop_columns(["_id"])
         return ReadResult(
             table=table,
-            data_record_count=parsed.data_record_count,
             details={**parsed.details, "reader": "ckan_datastore"},
         )
 

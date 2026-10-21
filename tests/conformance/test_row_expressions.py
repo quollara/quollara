@@ -382,7 +382,7 @@ def test_one_overflowing_rule_preserves_other_rule_outcomes() -> None:
             dataset=qa.sources.InMemory({"a": [2**63 - 1, 0], "name": [None, "ok"]}),
             checks=[
                 qa.rules.Satisfies((ir.col("a") + 1).gt(0), name="sum"),
-                qa.rules.RowCount(min=1),
+                qa.rules.NotNull("a"),
                 qa.rules.NotNull("name"),
             ],
         ),

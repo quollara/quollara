@@ -36,7 +36,7 @@ class Outcome:
         failing_count: The number of failing values or rows, if applicable.
         skipped: How many rows the rule skipped because a value it needs is
             missing: they neither pass nor fail. None if the rule does not
-            judge rows one by one, as for a row count.
+            judge rows one by one, as for a custom aggregate-only check.
         missing_columns: The columns that were missing in the skipped rows,
             in order; given exactly when ``skipped`` is positive.
         message: Additional detail about the decision.
@@ -283,7 +283,7 @@ class Rule(ABC):
 
         Returns:
             A boolean row expression, or None if the rule has no row-level
-            condition, as for a row count.
+            condition, as for a custom aggregate-only check.
         """
         return None
 

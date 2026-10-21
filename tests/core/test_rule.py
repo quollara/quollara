@@ -14,7 +14,6 @@ from quollara.rules import (
     InSet,
     Matches,
     NotNull,
-    RowCount,
     Satisfies,
     Unique,
 )
@@ -58,19 +57,19 @@ class BothPresent(Rule):
 
 
 @dataclass(frozen=True)
-class NotEmpty(Rule):
-    """The dataset has at least one row."""
+class AlwaysPass(Rule):
+    """A rule without metrics, for column-free identity and default behavior."""
 
-    rule_type: ClassVar[str] = "not_empty"
+    rule_type: ClassVar[str] = "always_pass"
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        return {"rows": ir.row_count()}
+        return {}
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
-        return Outcome.passed_if(values["rows"] > 0, observed=values["rows"])
+        return Outcome.passed_if(True)
 
     def describe(self) -> str:
-        return "the dataset is not empty"
+        return "always passes"
 
 
 @pytest.mark.parametrize(
@@ -78,7 +77,7 @@ class NotEmpty(Rule):
     [
         (NoNulls("Licence No."), "no_nulls:Licence No."),
         (BothPresent("b", "a"), "both_present:b,a"),
-        (NotEmpty(), "not_empty"),
+        (AlwaysPass(), "always_pass"),
         (
             NoNulls("Licence No.", name="licence_number_present"),
             "licence_number_present",
@@ -91,7 +90,7 @@ def test_check_id_uses_name_or_rule_type_and_columns(rule: Rule, check_id: str) 
 
 def test_referenced_columns_come_from_metrics() -> None:
     assert BothPresent("b", "a").referenced_columns == ("b", "a")
-    assert NotEmpty().referenced_columns == ()
+    assert AlwaysPass().referenced_columns == ()
 
 
 def test_severity_defaults_to_error() -> None:
@@ -257,7 +256,7 @@ def test_intermediate_base_may_leave_rule_type_to_subclasses() -> None:
 
 
 def test_rules_have_no_row_level_condition_by_default() -> None:
-    assert NotEmpty().failing_rows() is None
+    assert AlwaysPass().failing_rows() is None
 
 
 # The author's description
@@ -275,7 +274,6 @@ def test_a_rule_has_no_description_unless_given() -> None:
         Matches("a", "^[A-Z]+$", description="every order has an ID"),
         InSet("a", ["x"], description="every order has an ID"),
         Between("a", 1, 9, description="every order has an ID"),
-        RowCount(min=1, description="every order has an ID"),
         Satisfies(ir.col("a").gt(0), description="every order has an ID"),
     ],
     ids=lambda rule: rule.rule_type,
@@ -300,7 +298,6 @@ def test_a_rule_applies_to_every_row_unless_given_where() -> None:
         Matches("a", "^x$", where=ir.col("b").eq(1)),
         InSet("a", ["x"], where=ir.col("b").eq(1)),
         Between("a", 1, 2, where=ir.col("b").eq(1)),
-        RowCount(min=1, where=ir.col("b").eq(1)),
         Satisfies(ir.col("a").gt(0), where=ir.col("b").eq(1)),
     ],
     ids=lambda rule: rule.rule_type,

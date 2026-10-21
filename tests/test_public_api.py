@@ -25,6 +25,18 @@ def test_public_names() -> None:
     }
 
 
+def test_builtin_rules_check_data_values() -> None:
+    assert set(qa.rules.__all__) == {
+        "Between",
+        "InSet",
+        "Matches",
+        "NotNull",
+        "Satisfies",
+        "Unique",
+    }
+    assert not hasattr(qa.rules, "RowCount")
+
+
 def test_milestone_a_walking_skeleton() -> None:
     data = {"Licence No.": ["B02-4741962", None, "B02-4807677"], "Ward": [5, 25, None]}
     suite = qa.Suite(

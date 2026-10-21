@@ -28,7 +28,7 @@ def test_file_requires_a_reader_instance_or_format_name(invalid: Any) -> None:
 class WholeText:
     def read(self, path: Path) -> ReadResult:
         return ReadResult(
-            pa.table({"text": [path.read_text()]}), 1, {"format": "whole_text"}
+            pa.table({"text": [path.read_text()]}), {"format": "whole_text"}
         )
 
 
@@ -46,6 +46,5 @@ def test_custom_reader_uses_verified_payload_and_retains_interpretation(
 
 
 def test_formats_are_not_additional_source_types() -> None:
-    assert not hasattr(qa.sources, "CsvRecords")
     assert not hasattr(qa.formats.Csv(), "snapshot")
     assert not hasattr(qa.formats.Parquet(), "snapshot")

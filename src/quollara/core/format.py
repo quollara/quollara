@@ -17,31 +17,20 @@ class ReadResult:
 
     Attributes:
         table: The interpreted table, retained without copying or conversion.
-        data_record_count: Number of input data records represented. This
-            excludes format headers, even when the output includes them as
-            diagnostic rows. Sources can use it to verify completeness.
         details: Resolved interpretation options, copied into an immutable
             mapping of strings to strings for snapshot provenance.
     """
 
     table: pa.Table
-    data_record_count: int
     details: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        """Validates record counts and copies interpretation details.
+        """Validates and copies interpretation details.
 
         Raises:
-            TypeError: If the count is not an integer or details do not map
-                strings to strings.
-            ValueError: If the count is negative or a detail key is empty.
+            TypeError: If details do not map strings to strings.
+            ValueError: If a detail key is empty.
         """
-        if isinstance(self.data_record_count, bool) or not isinstance(
-            self.data_record_count, int
-        ):
-            raise TypeError("data_record_count must be an integer")
-        if self.data_record_count < 0:
-            raise ValueError("data_record_count must be non-negative")
         details = dict(self.details)
         for key, value in details.items():
             if not isinstance(key, str) or not isinstance(value, str):
@@ -67,7 +56,7 @@ class Format(Protocol):
             path: Local payload path, available for the duration of this call.
 
         Returns:
-            The table, input data-record count, and interpretation details.
+            The table and interpretation details.
 
         Raises:
             SourceError: If the payload cannot be interpreted completely.

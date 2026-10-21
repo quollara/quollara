@@ -1,4 +1,4 @@
-"""CSV interpretation as business columns or diagnostic records."""
+"""CSV interpretation as named, typed columns."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import BinaryIO, Literal
+from typing import BinaryIO
 
 import pyarrow as pa
 import pyarrow.csv as pacsv
@@ -18,50 +18,40 @@ import pyarrow.csv as pacsv
 from quollara.core.errors import SourceError
 from quollara.core.format import ReadResult
 from quollara.formats._common import reject_gzip_content
-from quollara.formats._csv_records import records
 
 
 @dataclass(frozen=True)
 class Csv:
     """An immutable CSV interpretation reusable across sources.
 
-    Table mode maps the header to named business columns. Values remain text
-    unless their types are declared; only empty fields become null unless
-    additional markers are supplied. Wrong-width records fail the read.
-
-    Records mode instead preserves every record, including the header and
-    blank records, as diagnostic rows. It applies no type or null conversion.
-    Both modes decode strictly and never repair malformed records.
+    The header maps to named columns. Values remain text unless their types
+    are declared; only empty fields become null unless additional markers
+    are supplied. Wrong-width records fail the read. Decoding is strict;
+    read failures do not produce a partial table.
 
     Attributes:
-        schema: Declared column types in table mode; other columns are text.
+        schema: Declared column types; other columns are text.
             Copied so later changes to the caller's mapping have no effect.
-        null_values: Additional missing-value markers in table mode, copied
-            into an immutable tuple.
+        null_values: Additional missing-value markers, copied into an
+            immutable tuple.
         delimiter: One ASCII character between fields, excluding NUL and
-            line endings. The supported set is the same in both modes.
+            line endings.
         encoding: Text encoding, resolved to its canonical codec name.
-        mode: ``"table"`` for business columns or ``"records"`` for structural
-            diagnostics, including raw text, cells, field counts, and lines.
     """
 
     schema: Mapping[str, pa.DataType] = field(default_factory=dict)
     null_values: Sequence[str] = ()
     delimiter: str = ","
     encoding: str = "utf-8"
-    mode: Literal["table", "records"] = "table"
 
     def __post_init__(self) -> None:
         """Validates and freezes interpretation options without reading data.
 
         Raises:
-            ValueError: If the mode, delimiter, or encoding is invalid, or
-                records mode is combined with type or null conversion.
+            ValueError: If the delimiter or encoding is invalid.
             TypeError: If schema values are not Arrow types or missing-value
                 markers are not a sequence of strings.
         """
-        if self.mode not in ("table", "records"):
-            raise ValueError("CSV mode must be 'table' or 'records'")
         if not isinstance(self.delimiter, str) or len(self.delimiter) != 1:
             raise ValueError("delimiter must be a single character")
         if not self.delimiter.isascii() or self.delimiter in "\x00\r\n":
@@ -90,40 +80,28 @@ class Csv:
                     f"schema[{column!r}] is a {type(data_type).__name__}, not a "
                     "pyarrow type such as pa.int64()"
                 )
-        if self.mode == "records" and (schema or null_values):
-            raise ValueError(
-                "schema and null_values apply to CSV table mode only; "
-                "records mode preserves original cells"
-            )
         object.__setattr__(self, "schema", MappingProxyType(schema))
         object.__setattr__(self, "null_values", null_values)
         object.__setattr__(self, "encoding", encoding)
 
     def read(self, path: Path) -> ReadResult:
-        """Interprets a complete CSV payload using the selected mode.
+        """Interprets a complete CSV payload as named columns.
 
         Args:
             path: Local path containing the verified payload bytes.
 
         Returns:
-            The table, input data-record count, and resolved reading options.
-            In records mode, the first record is retained as the header and
-            excluded from the count. Every subsequent record, including a
-            blank record, counts once; quoted newlines do not add records.
+            The table and resolved reading options. The header and blank
+            lines are excluded from the table. Quoted newlines are part of
+            their field and do not add records.
 
         Raises:
             SourceError: If decoding or syntax prevents a complete read, or
-                table-mode columns do not match the declared structure/types.
+                columns do not match the declared structure or types.
         """
-        if self.mode == "records":
-            table = records(path, self.delimiter, self.encoding)
-            count = max(0, table.num_rows - 1)
-        else:
-            table = self._table(path)
-            count = table.num_rows
+        table = self._table(path)
         details = {
             "format": "csv",
-            "csv_mode": self.mode,
             "encoding": self.encoding,
             "delimiter": self.delimiter,
         }
@@ -133,7 +111,7 @@ class Csv:
             details["schema"] = json.dumps(
                 {name: str(kind) for name, kind in self.schema.items()}, sort_keys=True
             )
-        return ReadResult(table, count, details)
+        return ReadResult(table, details)
 
     def _table(self, path: Path) -> pa.Table:
         reject_gzip_content(path)

@@ -131,16 +131,6 @@ def test_unique_over_several_columns() -> None:
     assert result.check(rule).message == "2 of 4 rows have a duplicate"
 
 
-def test_row_count() -> None:
-    result, failures = run(
-        qa.rules.RowCount(min=1), qa.rules.RowCount(max=3, name="small")
-    )
-
-    assert result.check("row_count").status is qa.Status.PASSED
-    assert result.check("small").message == "found 5 rows"
-    assert failures.check_ids == ()
-
-
 def test_matches_the_real_toronto_shapes() -> None:
     phone = qa.rules.Matches("Business Phone", PHONE)
     postal = qa.rules.Matches("Licence Address Line 3", POSTAL_CODE)
@@ -165,7 +155,6 @@ def test_matches_the_real_toronto_shapes() -> None:
         (qa.rules.Unique("Licence No."), 1, ("Licence No.",)),
         (qa.rules.Unique(["Licence No.", "Ward"]), 2, ("Licence No.", "Ward")),
         (qa.rules.Unique(["Category", "Issued"]), 2, ("Category", "Issued")),
-        (qa.rules.RowCount(min=1), None, ()),
     ],
     ids=lambda value: value.check_id if isinstance(value, Rule) else None,
 )

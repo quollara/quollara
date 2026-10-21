@@ -45,7 +45,7 @@ class Evaluation:
             ``schema=`` types; None is a missing value.
         verdicts: One per row: ``"fails"``, ``"passes"``,
             ``"skipped: <column> is missing"``, or ``"out of scope"``. Empty
-            for a rule that judges the whole dataset, such as ``RowCount``.
+            for a custom rule without a failing-row condition.
         failing: The positions of the rows that fail.
         skipped: The positions of the rows skipped because a value the rule
             needs is missing.
@@ -124,10 +124,9 @@ def evaluate(
       it needs is missing, and the verdict names the column;
     - **passes:** none of these.
 
-    A rule with no failing-row condition, such as ``RowCount``, judges the
-    whole dataset, so its rows get no verdicts; the outcome says what it
-    decided. A custom rule that does not report skipped rows shows "passes"
-    for them.
+    A custom rule with no failing-row condition gives its rows no verdicts;
+    the outcome says what it decided. A custom rule that does not report
+    skipped rows shows "passes" for them.
 
     Example::
 

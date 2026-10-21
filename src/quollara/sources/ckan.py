@@ -198,10 +198,10 @@ class CkanResource:
       dump, never from the resource's own URL, which may point to an old
       upload. The default reader applies the portal's types and drops
       ``_id``; an explicit reader uses its own interpretation. The table's
-      row count is read before and after the dump, and must equal the input
-      data-record count reported by the reader, including in diagnostic
-      mode. Otherwise the snapshot fails rather than mix two versions. The
-      snapshot records the dump's URL and the SHA-256 of its bytes. CKAN
+      row count is read before and after the dump, and must equal the
+      number of rows in the parsed table. Otherwise the snapshot
+      fails rather than mix two versions. The snapshot records the dump's
+      URL and the SHA-256 of its bytes. CKAN
       does not record reliably when a table last changed, so that is left
       empty.
 
@@ -324,10 +324,11 @@ class CkanResource:
         with fetched(dump) as copy:
             _, after = portal._table_shape(self._id)
             parsed = parser.read(copy.path)
-        if not before == after == parsed.data_record_count:
+        received = parsed.table.num_rows
+        if not before == after == received:
             raise SourceError(
                 f"the table changed while it was read ({before} rows before, "
-                f"{after} after, {parsed.data_record_count} received); "
+                f"{after} after, {received} received); "
                 "the publisher may be updating it, so run again later"
             )
         info = SnapshotInfo(

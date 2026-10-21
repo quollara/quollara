@@ -6,6 +6,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from support.results import STARTED, a_run
+from support.rules import MeanAtLeast
 from support.s3 import LocalS3
 from support.text_report import section
 
@@ -181,7 +182,7 @@ def orders_suite(dataset: qa.sources.InMemory) -> qa.Suite:
     return qa.Suite(
         "orders",
         dataset=dataset,
-        checks=[qa.rules.NotNull("sku"), qa.rules.RowCount(min=1)],
+        checks=[qa.rules.NotNull("sku"), MeanAtLeast("order_id")],
     )
 
 
@@ -219,5 +220,5 @@ def test_a_missing_bucket_makes_exporting_checks_errors(s3: LocalS3) -> None:
         "could not write failing rows to s3://no-such-bucket/orders.parquet: "
     )
     assert "NO_SUCH_BUCKET" in not_null.error
-    assert result.check("row_count").status is qa.Status.PASSED
+    assert result.check("mean_at_least:order_id").status is qa.Status.PASSED
     assert result.exported_to is None

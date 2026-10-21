@@ -65,7 +65,7 @@ class File:
                 Redirects are followed; a password in the URL is never
                 recorded.
             format: ``"csv"``, ``"parquet"``, or a reusable format reader such
-                as ``qa.formats.Csv(mode="records")``. Inferred from the
+                as ``qa.formats.Csv(encoding="cp1252")``. Inferred from the
                 extension when omitted. An explicit reader owns its parsing
                 settings; do not also supply source-level CSV options.
             schema: CSV only: the type of each listed column, as a pyarrow

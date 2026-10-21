@@ -39,7 +39,6 @@ def run(*checks: Rule, data: pa.Table = ORDERS) -> qa.RunResult:
         qa.rules.InSet("sku", ["A", "B"]),
         qa.rules.Matches("sku", "^[AB]$"),
         qa.rules.Unique("sku"),
-        qa.rules.RowCount(min=5),
         qa.rules.Satisfies(ir.col("amount").gt(0)),
     ],
     ids=lambda rule: rule.check_id,

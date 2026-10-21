@@ -20,7 +20,7 @@ def test_parquet_preserves_types_values_and_metadata(tmp_path: Path) -> None:
     result = Parquet().read(path)
 
     assert result.table.equals(table, check_metadata=True)
-    assert result.data_record_count == 2
+    assert result.table.num_rows == 2
     assert result.details == {"format": "parquet"}
 
 
@@ -31,7 +31,7 @@ def test_empty_parquet_has_zero_data_records(tmp_path: Path) -> None:
 
     result = Parquet().read(path)
 
-    assert result.data_record_count == 0
+    assert result.table.num_rows == 0
     assert result.table.schema == table.schema
 
 
@@ -46,7 +46,7 @@ def test_invalid_or_compressed_parquet_is_a_source_error(
         Parquet().read(path)
 
 
-@pytest.mark.parametrize("reader", [Csv(), Csv(mode="records"), Parquet()])
+@pytest.mark.parametrize("reader", [Csv(), Parquet()])
 def test_missing_payload_is_a_source_error(
     tmp_path: Path, reader: Csv | Parquet
 ) -> None:

@@ -223,14 +223,15 @@ def test_a_row_shows_the_description_and_numbers() -> None:
         ),
         (
             check(
-                "row_count",
+                "present_skus:sku",
+                description="sku has at least one present value",
                 observed=10000,
                 unit=Unit.COUNT,
                 required=Requirement(minimum=1),
                 failing_count=None,
-                message="the dataset has 10000 rows",
+                message="sku has 10000 present values",
             ),
-            "the dataset has 10000 rows",
+            "sku has 10000 present values",
             False,
         ),
         (errored(), "column 'state' not found", True),
@@ -286,7 +287,8 @@ def test_the_columns_are_observed_required_and_failing() -> None:
     result = run_result(
         check("matches:sku", Status.FAILED, failing_count=12, exported_rows=12),
         check(
-            "row_count",
+            "present_skus:sku",
+            description="sku has at least one present value",
             observed=10000,
             unit=Unit.COUNT,
             required=Requirement(minimum=1),
@@ -299,7 +301,7 @@ def test_the_columns_are_observed_required_and_failing() -> None:
 
     header = next(line for line in lines if line.startswith("Status"))
     assert header.split() == ["Status", "Check", "Observed", "Required", "Failing"]
-    assert row_line("\n".join(lines), "row_count").split()[2:] == [
+    assert row_line("\n".join(lines), "present_skus:sku").split()[2:] == [
         "10000",
         "≥",
         "1",

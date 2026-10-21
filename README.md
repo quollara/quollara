@@ -1,9 +1,10 @@
 # Quollara
 
-Quollara is a Python SDK for checking data quality. You declare checks in
-Python, run them on data from anywhere, and get results you can trust: every
-check either computes exactly what you declared, or reports an `ERROR` that
-says why.
+Quollara is a Python SDK for checking data quality. Its built-in rules check
+individual rows using one or more columns and identify the rows that fail.
+You declare checks in Python, run them on data from anywhere, and get results
+you can trust: every check either computes exactly what you declared, or
+reports an `ERROR` that says why.
 
 - **A library, not a service.** It runs in notebooks, scripts, and pipelines
   such as Airflow.
@@ -153,41 +154,9 @@ ZIP provenance identifies the archive and selected member. Its fingerprint is
 the original archive's SHA-256; snapshot details retain the member fingerprint
 and the decoding/parsing options used.
 
-### Inspecting malformed CSV records
-
-CSV table reading is strict: an unreadable CSV produces a source error.
-`Csv(mode="records")` selects structural diagnostics through the same sources.
-It retains the header and every recoverable record, including records
-with the wrong number of fields, as an Arrow table with raw text, cells, source
-line numbers, field counts and a parse status. It does not repair or discard
-records. Invalid decoding and ambiguous/broken CSV quoting remain source errors.
-
-```python
-from quollara.core import ir
-
-diagnostic_csv = qa.formats.Csv(mode="records", encoding="cp1252")
-records = qa.sources.File(
-    "requests.zip", member="requests.csv", format=diagnostic_csv
-)
-structure = qa.Suite(
-    "CSV structure",
-    dataset=records,
-    checks=[
-        qa.rules.Satisfies(
-            ir.col("parse_status").eq("ok"),
-            where=~ir.col("is_header"),
-            name="well_formed_records",
-        ),
-    ],
-)
-```
-
-The diagnostic table's row count includes its header record. Scope data-record
-checks with `where=~ir.col("is_header")`; failing-row exports retain the original
-record evidence. ZIP and CSV encoding options also apply to CKAN file resources.
-Record mode preserves cells exactly after decoding, so it rejects typed schemas
-and null-marker conversions. No automatic fallback switches table reading into
-diagnostic mode.
+CSV reading is strict: an unreadable CSV produces a source error. Structural
+file diagnostics, such as reporting malformed records separately, are outside
+the current built-in checks.
 
 ### CKAN open-data portals
 
@@ -201,7 +170,7 @@ licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licence
 - **Datastore tables** default to a CKAN reader that applies the portal's
   declared types and removes its synthetic `_id` column. It composes the same
   CSV reader used for files. The source checks counts before and after the
-  dump against the reader's data-record count, excluding a diagnostic header.
+  dump against the parsed table's row count to verify read completeness.
 - **An explicit reader** controls interpretation of that same dump. For example,
   `format=qa.formats.Csv()` preserves `_id` and reads text unless types are
   explicitly supplied. It does not switch to the original uploaded file.
@@ -213,8 +182,8 @@ licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licence
 
 <!-- skip: needs the network -->
 ```python
-remote_records = portal.resource("resource-id", format=diagnostic_csv)
-downloaded_records = qa.sources.File("downloaded.csv", format=diagnostic_csv)
+remote = portal.resource("resource-id", format=csv)
+downloaded = qa.sources.File("downloaded.csv", format=csv)
 ```
 
 CKAN's existing default maps `numeric` to Float64, which can round exact large
@@ -223,6 +192,13 @@ precision is required, or use an explicit `Csv()` reader to preserve the text.
 
 ## Rules
 
+The built-in rules are **row-level data checks**: they evaluate values in one
+or more columns and can identify offending rows. A rule may compare rows to
+reach that verdict; for example, `Unique` marks every row in a duplicate group.
+Checks on a dataset as a whole, such as requiring a minimum row count, and
+checks on file structure are outside the current built-in rules. Row counts
+remain available as result metadata and for source completeness verification.
+
 | Rule | Checks that |
 |---|---|
 | `NotNull(column)` | the column has no missing values |
@@ -230,7 +206,6 @@ precision is required, or use an explicit `Csv()` reader to preserve the text.
 | `Matches(column, pattern)` | values match a regular expression |
 | `InSet(column, values)` | values are among the allowed ones |
 | `Between(column, low=, high=)` | values are within the bounds (either may be omitted) |
-| `RowCount(min=, max=)` | the dataset's size is within the bounds |
 | `Satisfies(condition)` | every row satisfies a condition, such as one column against another |
 
 - **Tolerance:** `mostly=0.98` passes if at least 98% of values pass.
@@ -271,8 +246,7 @@ paid_result.check("between:quantity").applies_to   # 2: the paid orders
 ```
 
 - **The same check, on fewer rows:** the check runs as if the data held
-  only the matching rows. `Unique` finds duplicates among them, and
-  `RowCount` counts them.
+  only the matching rows. `Unique` finds duplicates among those rows.
 - **A row the condition cannot decide,** because a value it needs is
   missing, is left out, as with any filter. To require that value, add a
   `NotNull` check.
@@ -537,8 +511,8 @@ fail, add `NotNull("amount", where=paid)`, and try that too.
 
 - **Verdicts:** a row is out of scope where `where=` does not select it.
   Otherwise it fails, is skipped because a value the check needs is
-  missing, or passes. A check on the whole dataset, such as `RowCount`,
-  gives no verdicts; the last line says what it decided.
+  missing, or passes. A custom rule that only evaluates aggregate metrics
+  gives no row verdicts; the last line says what it decided.
 - **In tests:** `tried.failing` and `tried.skipped` are row positions,
   and `tried.passed` the outcome, so `assert tried.failing == (0,)` pins
   what a check means. In a notebook, the result shows as a table.
@@ -569,11 +543,10 @@ The modules follow the acquisition and interpretation boundary:
 
 ```text
 quollara/
-  core/format.py         Format protocol and ReadResult (table, count, details)
+  core/format.py         Format protocol and ReadResult (table, details)
   core/dataset.py        Dataset and Snapshot contracts
   formats/
-    csv.py              CSV table and record-mode settings and reading
-    _csv_records.py      Diagnostic record parsing
+    csv.py              CSV table settings and reading
     parquet.py          Parquet reading
     _ckan.py            CKAN's default datastore interpretation
   sources/
@@ -586,9 +559,8 @@ quollara/
 
 Sources depend on formats and core. Formats depend on core and never contact
 source systems. Rules and runtimes remain independent of both. Import-linter
-checks these boundaries. Custom readers implement `core.format.Format`; their
-`ReadResult.data_record_count` describes input data records independently of
-output table shape, so source completeness checks remain meaningful.
+checks these boundaries. Custom readers implement `core.format.Format` and
+return a `ReadResult` containing the parsed table and interpretation details.
 
 Requires [uv](https://docs.astral.sh/uv/).
 

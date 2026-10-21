@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pyarrow as pa
 import pytest
+from support.rules import MeanAtLeast
 
 import quollara as qa
 from quollara.core import ir
@@ -234,7 +235,7 @@ def test_a_failed_write_makes_exporting_checks_errors(error: Exception) -> None:
     suite = qa.Suite(
         "s",
         dataset=LICENCES,
-        checks=[qa.rules.NotNull("Ward"), qa.rules.RowCount(min=1)],
+        checks=[qa.rules.NotNull("Ward"), MeanAtLeast("Ward")],
     )
 
     result = qa.run(suite, failing_rows=Unwritable(error))
@@ -248,7 +249,7 @@ def test_a_failed_write_makes_exporting_checks_errors(error: Exception) -> None:
     assert not_null.failing_count == 1
     assert not_null.message is not None
     assert not_null.exported_rows is None
-    assert result.check("row_count").status is qa.Status.PASSED
+    assert result.check("mean_at_least:Ward").status is qa.Status.PASSED
     assert result.exported_to is None
     with pytest.raises(qa.ChecksFailedError):
         result.raise_for_failures()
@@ -263,7 +264,7 @@ def test_a_real_failed_write_is_visible_without_row_level_checks(
     suite = qa.Suite(
         "licences",
         dataset=LICENCES,
-        checks=[qa.rules.RowCount(min=1)] if with_checks else [],
+        checks=[MeanAtLeast("Ward")] if with_checks else [],
     )
 
     result = qa.run(suite, failing_rows=qa.export.Parquet(blocked / "rows.parquet"))
@@ -276,8 +277,8 @@ def test_a_real_failed_write_is_visible_without_row_level_checks(
     assert str(blocked) in result.export_error
     assert result.status_counts[qa.Status.ERROR] == 0
     if with_checks:
-        assert result.check("row_count").observed == 5
-        assert result.check("row_count").status is qa.Status.PASSED
+        assert result.check("mean_at_least:Ward").observed == 10.0
+        assert result.check("mean_at_least:Ward").status is qa.Status.PASSED
     with pytest.raises(qa.ChecksFailedError, match="could not write failing rows"):
         result.raise_for_failures()
 
@@ -306,7 +307,7 @@ def test_finish_time_includes_successful_and_failed_destination_writes(
                 raise ExportError("disk unavailable")
 
     with patch("quollara.api._utc_now", autospec=True, side_effect=lambda: now):
-        result = run(qa.rules.RowCount(min=1), failures=TimedMemory())
+        result = run(MeanAtLeast("Ward"), failures=TimedMemory())
 
     assert result.started_at == started
     assert result.finished_at == now

@@ -67,13 +67,25 @@ class Contradicting(Exploding):
 
 
 @dataclass(frozen=True)
-class AtLeastTwoRows(Exploding):
-    """A rule that decides by a range."""
+class MissingWardLimit(Rule):
+    """A custom rule that permits at most two missing ward values."""
 
-    rule_type: ClassVar[str] = "at_least_two_rows"
+    rule_type: ClassVar[str] = "missing_ward_limit"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"missing": ir.count_where(self.failing_rows())}
+
+    def failing_rows(self) -> ir.Expr:
+        return ir.col("Ward").is_null()
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
-        return Outcome.within(values["rows"], minimum=2, unit=Unit.COUNT)
+        missing = values["missing"]
+        return Outcome.within(
+            missing, maximum=2, unit=Unit.COUNT, failing_count=missing
+        )
+
+    def describe(self) -> str:
+        return "at most two ward values are missing"
 
 
 @dataclass(frozen=True)
@@ -258,11 +270,12 @@ def test_a_vacuous_pass_has_no_range() -> None:
 
 
 def test_the_range_and_unit_reach_the_result() -> None:
-    check = run_checks(AtLeastTwoRows()).check("at_least_two_rows")
+    check = run_checks(MissingWardLimit()).check("missing_ward_limit:Ward")
 
     assert check.status is Status.PASSED
     assert check.unit is Unit.COUNT
-    assert check.required == Requirement(minimum=2)
+    assert check.observed == 1
+    assert check.required == Requirement(maximum=2)
 
 
 def test_the_rows_a_check_skipped_reach_the_result() -> None:

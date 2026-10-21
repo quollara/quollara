@@ -75,7 +75,7 @@ def test_the_script_runs_against_a_ckan_portal(
     assert result.check("matches:Business Phone").failing_count == 1
     assert result.check("matches:Licence Address Line 3").failing_count == 1
     assert result.check("between:Ward").failing_count == 1
-    assert result.check("row_count").status is qa.Status.PASSED
+    assert result.row_count == 3
     assert (tmp_path / "report.html").read_text().startswith("<!DOCTYPE html>")
     report = json.loads((tmp_path / "report.json").read_text())
     assert report == json.loads(qa.report.to_json(result))
@@ -99,5 +99,4 @@ def test_the_script_runs_against_toronto(tmp_path: Path) -> None:
 
     assert result.row_count is not None
     assert result.row_count > 100_000
-    assert result.check("row_count").status is qa.Status.PASSED
     assert all(check.status is not qa.Status.ERROR for check in result.checks)

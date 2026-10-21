@@ -40,7 +40,6 @@ def test_zip_member_selection_preserves_archive_and_payload_provenance(
         "member": "nested/orders.csv",
         "member_sha256": hashlib.sha256(content).hexdigest(),
         "format": "csv",
-        "csv_mode": "table",
         "encoding": "cp1252",
         "delimiter": ",",
     }
@@ -175,7 +174,7 @@ def test_empty_archive_member_is_rejected_before_io() -> None:
     with pytest.raises(ValueError, match="member must be a non-empty"):
         File("absent.zip", member="")
     with pytest.raises(ValueError, match="member must be a non-empty"):
-        File("absent.zip", format=Csv(mode="records"), member="")
+        File("absent.zip", format=Csv(), member="")
 
 
 def test_url_zip_uses_the_same_selection_and_decoding(
@@ -287,17 +286,10 @@ def test_ckan_table_rejects_file_format_override(ckan_portal: FakeCkanPortal) ->
         Ckan(ckan_portal.url).resource("orders-1", format="parquet").snapshot()
 
 
-def test_zip_diagnostic_source_retains_wrong_width_records(tmp_path: Path) -> None:
+def test_zip_malformed_csv_fails_without_a_partial_snapshot(tmp_path: Path) -> None:
     path = tmp_path / "orders.zip"
     body = archive_bytes({"records.csv": b"id,name\n1,caf\xe9,extra\n"})
     path.write_bytes(body)
 
-    snapshot = File(path, format=Csv(mode="records", encoding="cp1252")).snapshot()
-
-    assert snapshot.table["parse_status"].to_pylist() == ["ok", "field_count_mismatch"]
-    assert snapshot.table["cells"].to_pylist() == [
-        ["id", "name"],
-        ["1", "café", "extra"],
-    ]
-    assert snapshot.info.details["csv_mode"] == "records"
-    assert snapshot.info.sha256 == hashlib.sha256(body).hexdigest()
+    with pytest.raises(SourceError, match="Expected 2 columns, got 3"):
+        File(path, format=Csv(encoding="cp1252")).snapshot()

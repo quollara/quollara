@@ -18,7 +18,6 @@ from support.ckan import FakeCkanPortal
 from support.web import LocalWebServer, Response
 
 from quollara.core.dataset import Dataset, Snapshot
-from quollara.formats import Csv
 from quollara.sources import Ckan, File, InMemory
 
 TABLE = pa.table(
@@ -74,36 +73,6 @@ def parquet_file(places: Places) -> DatasetCase:
     return DatasetCase(File(path), ROWS)
 
 
-def csv_records(places: Places) -> DatasetCase:
-    path = places.directory / "records.csv"
-    path.write_text("id\n1,extra\n")
-    rows = [
-        {
-            "record_number": 1,
-            "line_start": 1,
-            "line_end": 1,
-            "is_header": True,
-            "raw_text": "id\n",
-            "cells": ["id"],
-            "field_count": 1,
-            "expected_fields": 1,
-            "parse_status": "ok",
-        },
-        {
-            "record_number": 2,
-            "line_start": 2,
-            "line_end": 2,
-            "is_header": False,
-            "raw_text": "1,extra\n",
-            "cells": ["1", "extra"],
-            "field_count": 2,
-            "expected_fields": 1,
-            "parse_status": "field_count_mismatch",
-        },
-    ]
-    return DatasetCase(File(path, format=Csv(mode="records")), rows)
-
-
 def csv_url(places: Places) -> DatasetCase:
     url = places.web.serve("/licences.csv", Response(csv_bytes()))
     return DatasetCase(File(url, schema={"Ward": pa.int64()}), ROWS)
@@ -145,7 +114,6 @@ DATASET_CASES: dict[str, Callable[[Places], DatasetCase]] = {
     "in_memory_dict": lambda _: DatasetCase(InMemory(TABLE.to_pydict()), ROWS),
     "file_csv": csv_file,
     "file_parquet": parquet_file,
-    "csv_records": csv_records,
     "file_csv_over_http": csv_url,
     "file_parquet_over_http": parquet_url,
     "ckan_file_resource": ckan_file,

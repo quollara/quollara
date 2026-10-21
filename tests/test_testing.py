@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 
 import pyarrow as pa
 import pytest
+from support.rules import MeanAtLeast
 
 import quollara as qa
 from quollara.core import ir
@@ -35,7 +36,6 @@ RULES = [
     qa.rules.Matches("sku", "^[AB]$"),
     qa.rules.Unique("sku"),
     qa.rules.Unique(["sku", "status"]),
-    qa.rules.RowCount(min=5),
     qa.rules.Satisfies(c("amount").gt(10)),
     qa.rules.Satisfies(c("refund").le(c("amount")), mostly=0.5),
 ]
@@ -148,12 +148,13 @@ def test_a_skipped_row_names_every_column_it_is_missing() -> None:
 
 def test_a_rule_on_the_whole_dataset_has_no_verdicts() -> None:
     tried = qa.testing.evaluate(
-        qa.rules.RowCount(min=2, where=PAID), [{"status": "paid"}, {"status": "new"}]
+        MeanAtLeast("amount", minimum=20, where=PAID),
+        [{"status": "paid", "amount": 10.0}, {"status": "new", "amount": 30.0}],
     )
 
     assert (tried.verdicts, tried.failing, tried.skipped) == ((), (), ())
     assert not tried.passed
-    assert tried.outcome.message == "found 1 row"
+    assert tried.outcome.message == "mean is 10.0"
 
 
 @dataclass(frozen=True)
@@ -211,15 +212,15 @@ def test_it_prints_as_a_table_of_rows_and_verdicts() -> None:
 
 
 def test_a_rule_on_the_whole_dataset_prints_its_rows_without_verdicts() -> None:
-    tried = qa.testing.evaluate(qa.rules.RowCount(min=1), [{"sku": "A"}])
+    tried = qa.testing.evaluate(MeanAtLeast("amount"), [{"amount": 25.0}])
 
     assert str(tried) == (
-        "the dataset has at least 1 row\n"
+        "mean of amount is at least 0\n"
         "\n"
-        "row  sku\n"
-        "0    'A'\n"
+        "row  amount\n"
+        "0    25.0\n"
         "\n"
-        "The check passes on these rows: found 1 row"
+        "The check passes on these rows: mean is 25.0"
     )
 
 

@@ -4,18 +4,25 @@
 
 - Read ZIP members and explicitly encoded CSV files through `File` and CKAN file
   resources, retaining archive, member, and parsing provenance.
-- Share reusable `formats.Csv` and `formats.Parquet` readers across file and CKAN
-  sources. `Csv(mode="records")` preserves raw record text, cells, and line
-  numbers for diagnostics without repairing or dropping records.
+- Share reusable `formats.Csv` and `formats.Parquet` table readers across file
+  and CKAN sources.
 - Keep CKAN datastore interpretation in its default format reader. Explicit CSV
   readers inspect the same dump without inheriting metadata types or dropping
-  `_id`; completeness verification excludes diagnostic header rows.
+  `_id`; completeness verification uses the parsed table's row count.
 - Check strict ISO calendar dates, numeric addition, and counts of true predicates
   across columns through portable IR expressions and existing `Satisfies` rules.
 - Report source/runtime and export failures at run level, including empty and
   aggregate-only suites. Completion timing includes destination writes.
 - Correct constant row-expression cardinality and isolate data-dependent runtime
   errors so unrelated checks still compute.
+
+### Removed
+
+- Remove the public `RowCount` rule and CSV record-diagnostic mode. Built-in
+  checks focus on row-level data quality, including conditions across columns
+  and uniqueness across rows. Result row counts, source completeness
+  verification, and custom-rule aggregation remain available. Remove the
+  separate format-reader record-count field used by diagnostic mode.
 
 ## 0.1.0 — 2026-10-20
 

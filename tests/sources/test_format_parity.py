@@ -4,7 +4,6 @@ import hashlib
 import io
 import zipfile
 from pathlib import Path
-from typing import Literal
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -111,75 +110,18 @@ def test_business_csv_has_the_same_meaning_across_sources(
     assert_same_interpretation(snapshots, body)
 
 
-@pytest.mark.parametrize(
-    ("body", "encoding", "expected_cells", "expected_statuses"),
-    [
-        pytest.param(
-            b"id,note\n1,extra,field\n2\n\n",
-            "utf-8",
-            [["id", "note"], ["1", "extra", "field"], ["2"], []],
-            [
-                "ok",
-                "field_count_mismatch",
-                "field_count_mismatch",
-                "field_count_mismatch",
-            ],
-            id="wrong-width-and-blank-records",
-        ),
-        pytest.param(
-            b'id,note\r\n1,"first\r\nsecond, caf\xe9"\r\n',
-            "cp1252",
-            [["id", "note"], ["1", "first\r\nsecond, café"]],
-            ["ok", "ok"],
-            id="quoted-multiline-and-encoding",
-        ),
-        pytest.param(b"", "utf-8", [], [], id="empty"),
-        pytest.param(
-            b"id,note\n",
-            "utf-8",
-            [["id", "note"]],
-            ["ok"],
-            id="header-only",
-        ),
-    ],
-)
-def test_diagnostic_csv_has_the_same_meaning_across_sources(
-    tmp_path: Path,
-    ckan_portal: FakeCkanPortal,
-    body: bytes,
-    encoding: str,
-    expected_cells: list[list[str]],
-    expected_statuses: list[str],
-) -> None:
-    reader = Csv(mode="records", encoding=encoding)
-    snapshots = [
-        source.snapshot()
-        for source in hosted_sources(tmp_path, ckan_portal, body, reader)
-    ]
-    table = snapshots[0].table
-
-    assert table["cells"].to_pylist() == expected_cells
-    assert table["parse_status"].to_pylist() == expected_statuses
-    assert "".join(row["raw_text"] for row in table.to_pylist()) == body.decode(
-        encoding
-    )
-    assert_same_interpretation(snapshots, body)
-
-
 @pytest.mark.parametrize("explicit_member", [False, True])
-@pytest.mark.parametrize("mode", ["table", "records"])
 def test_archive_selection_is_shared_before_csv_interpretation(
     tmp_path: Path,
     ckan_portal: FakeCkanPortal,
     explicit_member: bool,
-    mode: Literal["table", "records"],
 ) -> None:
     payload = b"id,name\n001,caf\xe9\n"
     members = {"nested/records": payload}
     if explicit_member:
         members["readme.txt"] = b"Another member that must not be parsed."
     body = archive_bytes(members)
-    reader = Csv(mode=mode, encoding="cp1252")
+    reader = Csv(encoding="cp1252")
     snapshots = [
         source.snapshot()
         for source in hosted_sources(
@@ -192,7 +134,7 @@ def test_archive_selection_is_shared_before_csv_interpretation(
         )
     ]
 
-    assert snapshots[0].table.num_rows == (2 if mode == "records" else 1)
+    assert snapshots[0].table.num_rows == 1
     assert snapshots[0].info.details["member"] == "nested/records"
     assert (
         snapshots[0].info.details["member_sha256"]
@@ -225,18 +167,6 @@ def test_parquet_uses_the_same_format_contract_across_sources(
         pytest.param(b"id\n1,extra\n", Csv(), "CSV", id="strict-wrong-width"),
         pytest.param(b"", Csv(), "CSV", id="strict-empty-file"),
         pytest.param(b"name\ncaf\xe9\n", Csv(), "CSV", id="strict-invalid-encoding"),
-        pytest.param(
-            b"name\ncaf\xe9\n",
-            Csv(mode="records"),
-            "no partial snapshot",
-            id="diagnostic-invalid-encoding",
-        ),
-        pytest.param(
-            b'id\n"unterminated\n',
-            Csv(mode="records"),
-            "no partial snapshot",
-            id="diagnostic-unrecoverable-quoting",
-        ),
     ],
 )
 def test_csv_failures_are_consistent_across_sources(
@@ -263,13 +193,11 @@ def datastore(ckan_portal: FakeCkanPortal) -> FakeCkanPortal:
     return ckan_portal
 
 
-@pytest.mark.parametrize(
-    "reader", [Csv(), Csv(mode="records")], ids=["table", "records"]
-)
 @pytest.mark.parametrize("empty", [False, True], ids=["populated", "header-only"])
 def test_explicit_csv_interprets_datastore_dump_like_its_downloaded_copy(
-    tmp_path: Path, datastore: FakeCkanPortal, reader: Csv, empty: bool
+    tmp_path: Path, datastore: FakeCkanPortal, empty: bool
 ) -> None:
+    reader = Csv()
     body = b"_id,qty\r\n"
     if empty:
         datastore.tables["records-1"].rows.clear()

@@ -39,7 +39,7 @@ def read_file(
     """Reads one payload through the same pipeline for local files and CKAN.
 
     Returns:
-        The table, data-record count, and archive/interpretation metadata.
+        The table and archive/interpretation metadata.
 
     Raises:
         SourceError: If the payload cannot be selected or parsed completely.
@@ -56,7 +56,6 @@ def read_file(
             raise SourceError(str(exc)) from exc
         return ReadResult(
             result.table,
-            result.data_record_count,
             {**result.details, **payload.details},
         )
 

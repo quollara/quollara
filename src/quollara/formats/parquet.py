@@ -22,7 +22,7 @@ class Parquet:
             path: Local path containing the verified payload bytes.
 
         Returns:
-            The typed table, its row count, and format metadata.
+            The typed table and format metadata.
 
         Raises:
             SourceError: If the file is compressed or not valid Parquet.
@@ -32,4 +32,4 @@ class Parquet:
             table = pq.read_table(path)
         except (pa.ArrowException, OSError) as exc:
             raise SourceError(f"could not read the Parquet file: {exc}") from exc
-        return ReadResult(table, table.num_rows, {"format": "parquet"})
+        return ReadResult(table, {"format": "parquet"})
