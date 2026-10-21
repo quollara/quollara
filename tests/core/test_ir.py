@@ -3,6 +3,7 @@ import datetime
 import decimal
 import itertools
 import math
+import zoneinfo
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -151,16 +152,17 @@ a, b, c = ir.col("a"), ir.col("b"), ir.col("c")
 BUILDERS = {
     "col": ir.col,
     "lit": ir.lit,
+    "row_count": ir.row_count,
+    "count": ir.count,
+    "count_where": ir.count_where,
     "is_duplicated": ir.is_duplicated,
     "n_unique": ir.n_unique,
     "minimum": ir.minimum,
     "maximum": ir.maximum,
     "mean": ir.mean,
     "datetime": datetime,
+    "zoneinfo": zoneinfo,
     "Decimal": decimal.Decimal,
-    "row_count": ir.row_count,
-    "count": ir.count,
-    "count_where": ir.count_where,
 }
 
 

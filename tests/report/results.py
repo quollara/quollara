@@ -91,3 +91,6 @@ def run_result(
         exported_to=exported_to,
         snapshot=snapshot,
     )
+
+
+RESULT = run_result(check())

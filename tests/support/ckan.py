@@ -169,3 +169,9 @@ def _cell(value: Any) -> str:
 
 
 _JSON = {"Content-Type": "application/json"}
+
+
+# A small table of licences, as a CKAN file and as a datastore table.
+LICENCES_CSV = b"Licence No.,Ward\nB02-4741962,5\nB02-4728645,\n"
+LICENCES_FIELDS = [("Licence No.", "text"), ("Ward", "int4")]
+LICENCES_ROWS = [("B02-4741962", 5), ("B02-4728645", None)]

@@ -31,3 +31,12 @@ class NameOnlyDataset:
     @property
     def name(self) -> str:
         return "orders"
+
+
+class Letters:
+    """A dataset offering its rows as a list, and no snapshot."""
+
+    name = "letters"
+
+    def rows(self) -> list[dict[str, Any]]:
+        return [{"a": "x"}, {"a": None}]

@@ -1,13 +1,12 @@
 """A format interprets identical bytes identically, wherever they are hosted."""
 
 import hashlib
-import io
-import zipfile
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from support.archives import archive_bytes
 from support.ckan import FakeCkanPortal
 from support.web import Response
 
@@ -16,14 +15,6 @@ from quollara.core.errors import SourceError
 from quollara.core.format import Format
 from quollara.formats import Csv, Parquet
 from quollara.sources import Ckan, File
-
-
-def archive_bytes(members: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, body in members.items():
-            archive.writestr(name, body)
-    return buffer.getvalue()
 
 
 def hosted_sources(

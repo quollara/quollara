@@ -10,34 +10,12 @@ from urllib.parse import urlsplit
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from support.ckan import FakeCkanPortal
+from support.ckan import LICENCES_CSV, FakeCkanPortal
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import SourceError
 from quollara.formats import Csv
 from quollara.sources import Ckan, CkanResource
-
-CSV = b"Licence No.,Ward\nB02-4741962,5\nB02-4728645,\n"
-FIELDS = [("Licence No.", "text"), ("Ward", "int4")]
-ROWS = [("B02-4741962", 5), ("B02-4728645", None)]
-
-
-@pytest.fixture
-def portal(ckan_portal: FakeCkanPortal) -> Ckan:
-    ckan_portal.add_table(
-        "licences", "table-1", name="Licences data", fields=FIELDS, rows=ROWS
-    )
-    ckan_portal.add_file(
-        "licences",
-        "file-1",
-        CSV,
-        name="Licences data.csv",
-        file_format="CSV",
-        file_name="licences.csv",
-        headers={"Last-Modified": "Sat, 17 Oct 2026 06:11:21 GMT"},
-    )
-    return Ckan(ckan_portal.url)
-
 
 # Creating portals and resources
 
@@ -212,7 +190,7 @@ def test_a_file_snapshot_records_its_url_time_and_fingerprint(
 
     assert info.source == ckan_portal.resources["file-1"]["url"]
     assert info.modified_at == datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
-    assert info.sha256 == hashlib.sha256(CSV).hexdigest()
+    assert info.sha256 == hashlib.sha256(LICENCES_CSV).hexdigest()
 
 
 def test_the_resource_format_wins_over_the_url(ckan_portal: FakeCkanPortal) -> None:
@@ -234,7 +212,12 @@ def test_the_resource_format_wins_over_the_url(ckan_portal: FakeCkanPortal) -> N
 
 def test_without_a_resource_format_the_url_decides(ckan_portal: FakeCkanPortal) -> None:
     ckan_portal.add_file(
-        "licences", "file-3", CSV, name="Licences", file_format="", file_name="a.csv"
+        "licences",
+        "file-3",
+        LICENCES_CSV,
+        name="Licences",
+        file_format="",
+        file_name="a.csv",
     )
 
     assert Ckan(ckan_portal.url).resource("file-3").snapshot().table.num_rows == 2
@@ -255,7 +238,7 @@ def test_file_resources_that_cannot_be_read_fail_naming_the_resource(
     ckan_portal.add_file(
         "licences",
         "file-9",
-        CSV,
+        LICENCES_CSV,
         name="Licences",
         file_format=file_format,
         file_name=file_name,

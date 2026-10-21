@@ -13,7 +13,7 @@ import quollara as qa
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule, Unit
 
-ORDERS = pa.table(
+ORDER_TABLE = pa.table(
     {
         "order_id": [1, 2, 3, 4, 5, 6, 7, 8],
         "status": ["paid", "paid", "paid", "new", "new", None, "cancelled", "paid"],
@@ -23,10 +23,10 @@ ORDERS = pa.table(
 )
 PAID = ir.col("status").eq("paid")
 # The rows a filter on status == "paid" keeps; a missing status is left out.
-PAID_ORDERS = ORDERS.filter(pc.equal(ORDERS["status"], pa.scalar("paid")))
+PAID_ORDERS = ORDER_TABLE.filter(pc.equal(ORDER_TABLE["status"], pa.scalar("paid")))
 
 
-def run(*checks: Rule, data: pa.Table = ORDERS) -> qa.RunResult:
+def run_on_orders(*checks: Rule, data: pa.Table = ORDER_TABLE) -> qa.RunResult:
     dataset = qa.sources.InMemory(data, name="orders")
     return qa.run(qa.Suite("orders", dataset=dataset, checks=checks))
 
@@ -46,8 +46,8 @@ def run(*checks: Rule, data: pa.Table = ORDERS) -> qa.RunResult:
 def test_a_check_with_where_is_the_same_check_on_the_rows_it_selects(
     rule: Rule,
 ) -> None:
-    scoped = run(dataclasses.replace(rule, where=PAID)).checks[0]
-    on_subset = run(rule, data=PAID_ORDERS).checks[0]
+    scoped = run_on_orders(dataclasses.replace(rule, where=PAID)).checks[0]
+    on_subset = run_on_orders(rule, data=PAID_ORDERS).checks[0]
 
     def outcome(check: qa.CheckResult) -> tuple[object, ...]:
         return (
@@ -66,7 +66,9 @@ def test_a_check_with_where_is_the_same_check_on_the_rows_it_selects(
 
 def test_duplicates_are_counted_among_the_rows_in_scope() -> None:
     # Across all orders A and B repeat; among new orders nothing does.
-    check = run(qa.rules.Unique("sku", where=ir.col("status").eq("new"))).checks[0]
+    check = run_on_orders(
+        qa.rules.Unique("sku", where=ir.col("status").eq("new"))
+    ).checks[0]
 
     assert check.status is qa.Status.PASSED
     assert (check.failing_count, check.skipped, check.applies_to) == (0, 1, 2)
@@ -75,7 +77,7 @@ def test_duplicates_are_counted_among_the_rows_in_scope() -> None:
 def test_failing_rows_are_the_rows_in_scope_that_fail() -> None:
     failures = qa.export.Memory()
     rule = qa.rules.NotNull("amount", where=PAID)
-    suite = qa.Suite("orders", dataset=qa.sources.InMemory(ORDERS), checks=[rule])
+    suite = qa.Suite("orders", dataset=qa.sources.InMemory(ORDER_TABLE), checks=[rule])
 
     qa.run(suite, failing_rows=failures)
 
@@ -84,7 +86,7 @@ def test_failing_rows_are_the_rows_in_scope_that_fail() -> None:
 
 def test_an_empty_scope_has_nothing_to_check() -> None:
     lost = ir.col("status").eq("lost")
-    check = run(qa.rules.NotNull("amount", where=lost)).checks[0]
+    check = run_on_orders(qa.rules.NotNull("amount", where=lost)).checks[0]
 
     assert check.status is qa.Status.PASSED
     assert (check.applies_to, check.message) == (0, "no rows to check")
@@ -101,7 +103,9 @@ def test_an_empty_scope_has_nothing_to_check() -> None:
 def test_a_filter_that_cannot_be_computed_is_an_error_that_names_where(
     where: ir.Expr, error: str
 ) -> None:
-    result = run(qa.rules.NotNull("amount", where=where), qa.rules.NotNull("order_id"))
+    result = run_on_orders(
+        qa.rules.NotNull("amount", where=where), qa.rules.NotNull("order_id")
+    )
 
     scoped, other = result.checks
     assert (scoped.status, scoped.error, scoped.applies_to) == (
@@ -122,7 +126,7 @@ def test_the_generated_sentence_says_where_and_the_authors_words_stay() -> None:
         description="a paid order costs something",
     )
 
-    first, second = run(plain, described).checks
+    first, second = run_on_orders(plain, described).checks
 
     assert first.description == "amount is at least 0.01, where status is 'paid'"
     assert second.description == "a paid order costs something"
@@ -130,7 +134,7 @@ def test_the_generated_sentence_says_where_and_the_authors_words_stay() -> None:
 
 
 def test_the_filter_does_not_change_the_check_id_or_its_columns() -> None:
-    check = run(qa.rules.NotNull("amount", where=PAID)).checks[0]
+    check = run_on_orders(qa.rules.NotNull("amount", where=PAID)).checks[0]
 
     assert (check.check_id, check.columns) == ("not_null:amount", ("amount",))
 
@@ -153,8 +157,8 @@ class AmountsAboveZero(Rule):
 
 
 def test_a_custom_rule_takes_where_too() -> None:
-    whole = run(AmountsAboveZero()).checks[0]
-    new = run(AmountsAboveZero(where=ir.col("status").eq("new"))).checks[0]
+    whole = run_on_orders(AmountsAboveZero()).checks[0]
+    new = run_on_orders(AmountsAboveZero(where=ir.col("status").eq("new"))).checks[0]
 
     assert (whole.failing_count, new.failing_count) == (1, 0)
     assert new.applies_to == 2

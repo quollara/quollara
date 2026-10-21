@@ -1,29 +1,19 @@
 import hashlib
-import io
 import warnings
 import zipfile
 from pathlib import Path
 from typing import Literal
 
 import pyarrow as pa
-import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 import pytest
+from support.archives import BUNDLE, Bundle, archive_bytes
 from support.ckan import FakeCkanPortal
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import SourceError
-from quollara.core.format import ReadResult
 from quollara.formats import Csv
 from quollara.sources import Ckan, File
-
-
-def archive_bytes(members: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, content in members.items():
-            archive.writestr(name, content)
-    return buffer.getvalue()
 
 
 def test_zip_member_selection_preserves_archive_and_payload_provenance(
@@ -129,21 +119,6 @@ def test_a_member_option_for_plain_file_fails(tmp_path: Path) -> None:
     path.write_text("id\n1\n")
     with pytest.raises(SourceError, match="not a ZIP archive"):
         File(path, member="orders.csv").snapshot()
-
-
-class Bundle:
-    """A format whose files are ZIP containers, as workbooks are.
-
-    A bundle holds its rows in ``rows.csv``, beside other parts.
-    """
-
-    def read(self, path: Path) -> ReadResult:
-        with zipfile.ZipFile(path) as bundle:
-            rows = pacsv.read_csv(io.BytesIO(bundle.read("rows.csv")))
-        return ReadResult(rows, {"format": "bundle"})
-
-
-BUNDLE = archive_bytes({"rows.csv": b"id\n1\n2\n", "styles.xml": b"<styles/>"})
 
 
 def test_a_custom_reader_gets_a_zip_container_as_is(tmp_path: Path) -> None:

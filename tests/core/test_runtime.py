@@ -5,7 +5,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import pyarrow as pa
 import pytest
-from support.datasets import CountingDataset
+from support.datasets import CountingDataset, Letters
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset, SnapshotDataset, take_snapshot
@@ -22,15 +22,6 @@ class RowListDataset(Dataset, Protocol):
     """A way of reading other than a snapshot: rows as a list of dicts."""
 
     def rows(self) -> list[dict[str, Any]]: ...
-
-
-class Letters:
-    """A dataset offering its rows as a list, and no snapshot."""
-
-    name = "letters"
-
-    def rows(self) -> list[dict[str, Any]]:
-        return [{"a": "x"}, {"a": None}]
 
 
 class RowListRuntime:

@@ -11,9 +11,7 @@ import pytest
 import quollara.report
 from quollara.core.result import RunResult
 
-from .results import check, run_result
-
-RESULT = run_result(check())
+from .results import RESULT, check, run_result
 
 
 class FakeFormatter:
