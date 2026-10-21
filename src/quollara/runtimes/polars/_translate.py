@@ -1,8 +1,7 @@
-"""Translation of IR nodes into Polars expressions.
+"""Translation of IR nodes into Polars expressions, one per node type.
 
-Each supported node type registers one translation. Whether the runtime
-supports a node type is derived from these registrations, so the two cannot
-drift apart. Translation assumes the metric has passed the core type rules.
+The runtime supports exactly the node types registered here. Translations
+assume the core type rules have passed.
 """
 
 from __future__ import annotations
@@ -138,13 +137,11 @@ def _(node: ir.Compare, schema: pa.Schema) -> pl.Expr:
 
 
 def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
-    """Widens columns so Polars never narrows a comparison's literal.
-
-    Polars converts a literal to the column's type: it rounds a float to
-    Float32, and truncates a time to the column's seconds or milliseconds.
-    Widening to Float64 or to microseconds is exact, and holds every Python
-    literal of that family.
-    """
+    """Translates a comparison's operand, widening a column so its literal is kept."""
+    # Polars converts a literal to the column's type: it rounds a float to
+    # Float32, and truncates a time to the column's seconds or milliseconds.
+    # Widening to Float64 or to microseconds is exact, and holds every
+    # Python literal of that family.
     expression = to_polars(node, schema)
     if isinstance(node, ir.Col):
         dtype = arrow.value_type(schema.field(node.name).type)

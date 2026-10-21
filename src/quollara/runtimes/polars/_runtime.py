@@ -23,12 +23,10 @@ from quollara.runtimes.polars._translate import can_translate, to_polars, to_pre
 
 
 class PolarsRuntime:
-    """Computes metrics in memory with Polars.
+    """Computes checks in memory with Polars; the default runtime.
 
-    Reads a dataset by taking one snapshot of it per run. Loads the table
-    into Polars without copying it, and computes every metric of the
-    type-checked plan in a single pass, together with any failing rows the
-    plan asks for.
+    Each run takes one snapshot of the dataset, and computes every check on
+    it together.
     """
 
     @property
@@ -85,9 +83,7 @@ class _SnapshotExecution:
         return self._snapshot.table.schema
 
     def compute(self, plan: Plan) -> ComputeResult:
-        """Computes every metric in the plan on the snapshot, in one pass.
-
-        See :func:`_compute`.
+        """Computes a plan on the snapshot, as :class:`Execution` specifies.
 
         Raises:
             ExecutionError: If Polars cannot load the data.
@@ -96,41 +92,21 @@ class _SnapshotExecution:
 
 
 def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
-    """Computes every metric and failing-row condition in the plan, in one batch.
-
-    The runner has type-checked the plan against the table's schema. Before
-    any data is loaded, each metric, condition, and scope is checked for
-    nodes this runtime cannot translate, patterns Polars rejects, and
-    literals Polars cannot hold, such as an integer beyond 128 bits. One
-    that fails, or that cannot be translated, is reported in
-    ``ComputeResult.errors``, and the others are still computed.
-
-    Each key is one query, and ``collect_all`` runs them together, in
-    parallel, computing what they share, such as a scope's rows, once. A
-    scoped metric or condition is computed on its scope's rows alone, so
-    expressions that depend on other rows, such as ``is_duplicated``, see
-    only the rows in scope. A scope that cannot be computed is the error of
-    every key it limits. If the batch fails, for example on an integer
-    overflow, each query is collected on its own, so one data-dependent
-    error does not discard the others' results.
-
-    Failing rows are found by position in Polars, then copied from the
-    Arrow table, so they keep its exact schema and values. Polars' own
-    output would change types, for example ``string`` to
-    ``large_string``.
+    """Computes a plan on one snapshot's table.
 
     Args:
         table: The complete data of one snapshot.
-        plan: The metrics to compute and failing rows to capture.
+        plan: The type-checked plan.
 
     Returns:
-        The row count, a value or an error for every metric key, and the
-        failing rows or an error for every condition key.
+        The row count, and a value, failing rows, or an error for every key.
 
     Raises:
-        ExecutionError: If Polars cannot load the data.
+        ExecutionError: If Polars cannot load the table.
     """
-    # Each distinct scope is checked once, under a name of its own.
+    # Before loading anything, leave out what Polars cannot compute
+    # faithfully, as that key's error. Each distinct scope is checked once,
+    # under a name of its own.
     names = {
         scope: f"_s{i}" for i, scope in enumerate(dict.fromkeys(plan.scopes.values()))
     }
@@ -169,6 +145,9 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
             return indexed if positions else frame
         return (in_scope_indexed if positions else in_scope)[scope]
 
+    # One query per key: collect_all runs them in parallel, and computes
+    # what they share, such as a scope's rows, once. If the batch fails, as
+    # on an integer overflow, each query is collected on its own.
     limit = plan.failing_rows_limit
     queries = {key: rows(key).select(expr) for key, expr in exprs.items()}
     for key, predicate in predicates.items():
@@ -256,15 +235,10 @@ def _execution_error(exc: pl.exceptions.PolarsError) -> str:
 
 
 def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
-    """The rows where a condition is true; false and null are left out.
-
-    Scopes and failing-row conditions both select rows this way. The
-    condition is computed as a column before filtering on it, as metrics
-    compute it. Filtering on the condition directly lets Polars' expression
-    simplification rewrite ``x & ~x`` as ``false``, which is wrong where
-    ``x`` is null, so the rows captured would not match the count
-    (acceptance finding B6).
-    """
+    """Returns the rows where ``condition`` is true; false and null are left out."""
+    # Filter on the condition computed as a column, as metrics compute it.
+    # Filtering on it directly lets Polars simplify x & ~x to false, which
+    # is wrong where x is null.
     keep = arrow.unused_name("_in_scope", frame.collect_schema().names())
     return frame.with_columns(condition.alias(keep)).filter(pl.col(keep)).drop(keep)
 
@@ -272,12 +246,7 @@ def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
 def _supported[N: ir.Node](
     nodes: Mapping[str, N],
 ) -> tuple[dict[str, N], dict[str, str]]:
-    """Leaves out what Polars cannot compute faithfully, with the reason.
-
-    The runner has already type-checked every node. What remains are Polars'
-    own limits: a node with no translation, a pattern its regex engine
-    rejects, and a literal it cannot hold.
-    """
+    """Splits nodes into those Polars computes faithfully, and errors for the rest."""
     valid: dict[str, N] = {}
     errors: dict[str, str] = {}
     for key, node in nodes.items():
@@ -337,11 +306,7 @@ def _translated[N: ir.Node](
 
 
 def _pattern_error(node: ir.Node) -> str | None:
-    """Compiles each pattern with Polars' regex engine before computing.
-
-    Patterns are already limited to a portable subset, but an engine may
-    still reject one, for example Rust's regex engine rejects a{,3}.
-    """
+    """Returns why Polars cannot compile a pattern in ``node``, or None."""
     for child in ir.walk(node):
         if isinstance(child, ir.RegexMatch):
             try:
@@ -353,13 +318,9 @@ def _pattern_error(node: ir.Node) -> str | None:
 
 
 def _literal_error(node: ir.Node) -> str | None:
-    """Refuses literals that Polars cannot hold, before computing.
-
-    Polars' widest integer is a signed 128-bit one, and its decimals have at
-    most 38 digits. A larger integer fails when translated. A decimal with
-    more than 38 digits after the point translates, then makes Polars panic
-    when computed, which ``except Exception`` does not catch.
-    """
+    """Returns why Polars cannot hold a literal in ``node``, or None."""
+    # Checked before computing: a decimal of more than 38 digits translates,
+    # then makes Polars panic when computed, which no except clause catches.
     for child in ir.walk(node):
         if not isinstance(child, ir.Lit):
             continue
@@ -380,12 +341,10 @@ def _literal_error(node: ir.Node) -> str | None:
 def _failing_rows(
     table: pa.Table, positions: Mapping[str, pa.Array[Any]]
 ) -> FailingRows:
-    """Copies each failing row once from the snapshot's table.
-
-    Each condition's positions are mapped into the copy by binary search in
-    the sorted union of all positions, rather than one hash table per
-    condition.
-    """
+    """Copies each failing row once from the table, with each key's positions in it."""
+    # The rows come from the Arrow table, not Polars' output, which would
+    # change types, such as string to large_string. Each key's positions are
+    # found in the copy by binary search in the sorted union of positions.
     if positions:
         union = pc.unique(pa.concat_arrays(list(positions.values()))).sort()
     else:
