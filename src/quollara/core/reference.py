@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+import statistics
 from datetime import date
 from decimal import Decimal, localcontext
 from typing import Any, assert_never
@@ -155,7 +156,9 @@ def aggregate(node: ir.Agg, rows: list[Row]) -> Any:
                 return None
             if any(_is_nan(v) for v in values):
                 return math.nan
-            return math.fsum(float(v) for v in values) / len(values)
+            # An exact mean, rounded once: it never overflows, and treats
+            # infinities as IEEE 754 does.
+            return float(statistics.mean([float(v) for v in values]))
     raise NotImplementedError(f"no reference semantics for {type(node).__name__}")
 
 

@@ -14,6 +14,7 @@ from quollara.core.dataset import Dataset
 from quollara.core.runtime import Plan, Runtime
 from quollara.sources import InMemory
 
+from .means import EXTREME_MEANS
 from .values import same
 
 LICENCES = pa.table(
@@ -303,3 +304,27 @@ class TestAggregations:
 
         assert result.errors == {}
         assert same(result.values["m"], expected)
+
+    @pytest.mark.parametrize(("values", "expected"), EXTREME_MEANS)
+    def test_mean_of_extreme_values(
+        self, runtime: Runtime, values: list[float | None], expected: float
+    ) -> None:
+        dataset = InMemory(pa.table({"x": pa.array(values, pa.float64())}))
+
+        result = compute(runtime, dataset, Plan(metrics={"m": ir.mean(ir.col("x"))}))
+
+        assert result.errors == {}
+        assert same(result.values["m"], expected)
+
+    def test_a_mean_whose_sums_overflow_is_the_same_every_run(
+        self, runtime: Runtime
+    ) -> None:
+        values = [1e308, 1e308, -1e308, -1e308]
+        plan = Plan(metrics={"m": ir.mean(ir.col("x"))})
+
+        means = {
+            compute(runtime, InMemory(pa.table({"x": values})), plan).values["m"]
+            for _ in range(20)
+        }
+
+        assert means == {0.0}

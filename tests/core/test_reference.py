@@ -3,6 +3,7 @@ from decimal import Decimal, localcontext
 from typing import Any
 
 import pytest
+from conformance.means import EXTREME_MEANS
 from conformance.values import same
 from support.nodes import UnknownAgg, UnknownExpr
 
@@ -100,6 +101,14 @@ class TestAggregate:
             NotImplementedError, match=r"^no reference semantics for UnknownAgg$"
         ):
             aggregate(UnknownAgg(), [{"x": 1}])
+
+    @pytest.mark.parametrize(("values", "expected"), EXTREME_MEANS)
+    def test_mean_of_extreme_values(
+        self, values: list[float | None], expected: float
+    ) -> None:
+        rows = [{"x": value} for value in values]
+
+        assert same(aggregate(ir.mean(x), rows), expected)
 
 
 class TestRowsWhere:

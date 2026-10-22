@@ -658,7 +658,10 @@ class Maximum(Agg):
 class Mean(Agg):
     """The mean of the non-null values, as a float; null if there are none.
 
-    Floating-point means are approximate; NaN if any value is NaN.
+    The mean of finite values is finite, however large they are. It is NaN
+    if any value is NaN, or if the values include both infinities, and
+    otherwise the infinity they include. Floating-point means are
+    approximate, and can differ in their last digits from run to run.
 
     Attributes:
         operand: A numeric expression.

@@ -284,4 +284,15 @@ def _(node: ir.Maximum, schema: pa.Schema) -> pl.Expr:
 
 @to_polars.register
 def _(node: ir.Mean, schema: pa.Schema) -> pl.Expr:
-    return _row_expression(node.operand, schema).mean()
+    values = _row_expression(node.operand, schema)
+    mean = values.mean()
+    if typecheck.check(node.operand, schema) is not typecheck.TypeFamily.FLOATING:
+        return mean  # integer and decimal sums stay far below Float64's limit
+    # The sum of finite values can overflow, though their mean cannot. Then
+    # the values are scaled to at most 1 by their largest magnitude, whose
+    # mean scaled back is at most that magnitude. Polars adds Float32 values
+    # as Float64, so only Float64 ones overflow.
+    overflowed = ~mean.is_finite() & values.is_finite().all()
+    largest = values.abs().max()
+    scaled = (values / largest).sum() / values.count() * largest
+    return pl.when(overflowed).then(scaled).otherwise(mean)
