@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Valid data never blocks unrelated checks.
+  - A CSV value its declared type cannot hold, or a CKAN `numeric` value
+    Float64 would change, sets only that column aside as text, recorded in
+    `SnapshotInfo.unreadable_columns` and warned about in the report's Data
+    section; checks that read it are `ERROR`, the others run.
+  - The Polars runtime loads only the columns the checks read. It relabels
+    zoned timestamps UTC, decodes run-end encoding, and narrows a
+    `decimal256` of up to 38 digits, all exactly. A column it still cannot
+    load is an `ERROR` for the checks that read it, never a crash; a Polars
+    panic is a runtime error.
+  - Failing rows are captured from columns of every Arrow type.
+  - Parquet destinations leave out the columns Parquet cannot hold, and say
+    so in the file's provenance and as a warning in the report's Failing rows
+    section. `receive` returns the columns a destination left out.
 - Report CKAN HTTP failures with the requested resource or dataset, endpoint,
   status, and available server detail; HTML 404 responses no longer incorrectly
   suggest the portal is not CKAN.

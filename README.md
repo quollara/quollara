@@ -130,6 +130,11 @@ object, put all parsing settings on that object; mixing it with source-level
 - **CSV columns are text unless you declare them** in `schema`, so values
   arrive exactly as written: `01234` stays `01234`. A range check on a text
   column reports an `ERROR` that names the column to declare.
+- **A value its declared type cannot hold** sets only that column aside: it
+  is read as text, the checks that read it are `ERROR`, and the report's
+  Data section warns, such as "ward was read as text: 'N/A' is not a valid
+  int64". Every other check runs. A file whose structure is broken, such as
+  rows of different widths, is not read at all.
 - **Only empty fields are missing.** Add markers with `null_values=["NA"]`;
   what counts as missing is your call.
 - **Other options:** `delimiter=";"` for other separators and an explicit
@@ -187,8 +192,10 @@ downloaded = qa.sources.File("downloaded.csv", format=csv)
 ```
 
 CKAN's existing default maps `numeric` to Float64, which can round exact large
-values. Declare an appropriate decimal type with `schema=` when exact numeric
-precision is required, or use an explicit `Csv()` reader to preserve the text.
+values. A column with a value Float64 would change is read as text instead,
+and its checks are `ERROR`, as for any value its type cannot hold. Declare an
+appropriate decimal type with `schema=` when exact numeric precision is
+required, or use an explicit `Csv()` reader to preserve the text.
 
 ## Rules
 
@@ -432,6 +439,9 @@ qa.run(suite, failing_rows=qa.export.ParquetDataset("s3://lake/quality/orders/")
   Failing rows section says why. The checks keep their results.
 - **A run that read nothing writes nothing:** the rows an earlier run saved
   stay as they were.
+- **A column Parquet cannot hold,** such as an interval, is left out of the
+  saved rows, and recorded in the file's provenance and as a warning in the
+  report's Failing rows section. Run-end encoded columns are saved decoded.
 
 If your data already has a column named `run_id`, give the export's partition
 metadata a different name. The original data columns and the report's logical
