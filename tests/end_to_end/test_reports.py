@@ -26,7 +26,10 @@ class TestReports:
         assert section(text, "Summary") == {
             "Checks": "0 passed, 0 warned, 2 failed, 0 errors (2 checks)",
             "Rows read": "3",
-            "Failing rows saved to": "memory",
+        }
+        assert section(text, "Failing rows") == {
+            "Saved to": "memory",
+            "Rows saved": "2",
         }
         assert "         1 of 3 rows are missing order_id" in lines
         assert "         1 of 2 values do not match" in lines
@@ -52,7 +55,8 @@ class TestReports:
         assert '<div class="qa-id">not_null:order_id</div>' in html
         assert '<div class="qa-id">unique:order_id</div>' in html
         assert "<dt>Source</dt><dd>in-memory dict</dd>" in html
-        assert "<dt>Failing rows saved to</dt><dd>memory</dd>" in html
+        assert "<h2>Failing rows</h2>" in html
+        assert "<dt>Saved to</dt><dd>memory</dd>" in html
 
     def test_show_the_authors_description_and_json_keeps_the_rule(self) -> None:
         pattern = r"^[A-Z]{3}-[0-9]{4}$"

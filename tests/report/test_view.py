@@ -1,29 +1,42 @@
 import json
-from dataclasses import replace
 from html import escape
+from typing import Any
 
 import pytest
 
 import quollara as qa
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import FailingRowsResult, SnapshotInfo
 
 from .results import STARTED, check, run_result
 
+REASON = "could not write <orders> & requests"
+
 
 class TestView:
-    @pytest.mark.parametrize("field", ["execution_error", "export_error"])
-    def test_run_errors_are_shown_even_with_no_checks(self, field: str) -> None:
-        reason = "could not write <orders> & requests"
-        result = replace(
-            run_result(),
-            execution_error=reason if field == "execution_error" else None,
-            export_error=reason if field == "export_error" else None,
-        )
+    @pytest.mark.parametrize(
+        ("errors", "recorded"),
+        [
+            ({"read_error": REASON}, ("read_error",)),
+            ({"runtime_error": REASON}, ("runtime_error",)),
+            (
+                {"failing_rows": FailingRowsResult("memory", error=REASON)},
+                ("failing_rows", "error"),
+            ),
+        ],
+        ids=["read", "runtime", "failing rows"],
+    )
+    def test_run_errors_are_shown_even_with_no_checks(
+        self, errors: dict[str, Any], recorded: tuple[str, ...]
+    ) -> None:
+        result = run_result(**errors)
 
-        assert reason in qa.report.to_text(result, width=1000)
-        assert escape(reason) in qa.report.to_html(result)
+        assert qa.report.to_text(result, width=1000).count(REASON) == 1
+        assert qa.report.to_html(result).count(escape(REASON)) == 1
         document = json.loads(qa.report.to_json(result))
-        assert document[field] == reason
+        value: Any = document
+        for key in recorded:
+            value = value[key]
+        assert value == REASON
         assert document["status"] == "error"
 
     def test_snapshot_details_are_shown_in_every_format_and_escaped_in_html(

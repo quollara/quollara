@@ -57,11 +57,16 @@ class Status(StrEnum):
     WARNED = "warned"
     """The data violated a rule with ``WARN`` severity."""
 
+    NOT_RUN = "not_run"
+    """The check did not run: the data could not be read, or the runtime failed."""
+
     FAILED = "failed"
     """The data violated a rule with ``ERROR`` severity."""
 
     ERROR = "error"
-    """A check or run operation failed, such as a missing column or failed export."""
+    """The check could not decide, such as on a missing column; or, for a run,
+    the data could not be read, the runtime failed, or failing rows were not
+    saved."""
 
     @property
     def is_passing(self) -> bool:
@@ -69,7 +74,7 @@ class Status(StrEnum):
         match self:
             case Status.PASSED | Status.WARNED:
                 return True
-            case Status.FAILED | Status.ERROR:
+            case Status.NOT_RUN | Status.FAILED | Status.ERROR:
                 return False
             case _:
                 assert_never(self)
@@ -328,6 +333,44 @@ class SnapshotInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class FailingRowsResult:
+    """What became of a run's failing rows at the destination it was given.
+
+    Attributes:
+        location: Where the rows are kept, such as ``"memory"`` or a file's
+            path, whether or not this run saved any.
+        rows: How many rows this run saved, each once however many checks
+            it failed; None if it saved none.
+        error: Why the rows could not be saved, or None.
+    """
+
+    location: str
+    rows: int | None = None
+    error: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validates the outcome.
+
+        Raises:
+            ValueError: If both ``rows`` and ``error`` are set, or ``rows`` is
+                negative.
+        """
+        if self.rows is not None and self.error is not None:
+            raise ValueError("failing rows cannot be both saved and not saved")
+        if self.rows is not None and self.rows < 0:
+            raise ValueError("rows must not be negative")
+
+    @property
+    def saved(self) -> bool:
+        """True if this run's rows were saved."""
+        return self.rows is not None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the outcome as a JSON-compatible dictionary."""
+        return {"location": self.location, "rows": self.rows, "error": self.error}
+
+
+@dataclass(frozen=True, slots=True)
 class RunResult:
     """The result of running a suite against a dataset.
 
@@ -343,14 +386,14 @@ class RunResult:
         row_count: Number of rows in the dataset, or ``None`` if it could not
             be read.
         checks: The result of every check in the suite, in suite order.
-        exported_to: Where failing rows were exported, such as ``"memory"``,
-            or None if they were not exported.
         snapshot: The snapshot of the dataset that the checks ran on, or
             None if no snapshot could be taken.
-        execution_error: Why reading the dataset or computing the suite
-            failed, or None. Recorded even when the suite has no checks.
-        export_error: Why a requested failing-row write failed, or None.
-            This fails the run even when no check has a row-level condition.
+        read_error: Why the data could not be read, or None. Then no check
+            ran.
+        runtime_error: Why the runtime failed after reading, or None. Then
+            no check ran.
+        failing_rows: What became of the failing rows, or None if the run
+            was given no destination for them.
     """
 
     run_id: str
@@ -362,22 +405,30 @@ class RunResult:
     finished_at: datetime
     row_count: int | None
     checks: tuple[CheckResult, ...]
-    exported_to: str | None = None
     snapshot: SnapshotInfo | None = None
-    execution_error: str | None = None
-    export_error: str | None = None
+    read_error: str | None = None
+    runtime_error: str | None = None
+    failing_rows: FailingRowsResult | None = None
 
     def __post_init__(self) -> None:
-        """Validates the timestamps.
+        """Validates the timestamps, and that nothing went undone unexplained.
 
         Raises:
             ValueError: If a timestamp is naive, or the run finished before it
-                started.
+                started; or a check did not run, or no failing rows were
+                saved without an error, while the run has no read or runtime
+                error.
         """
         _require_aware("started_at", self.started_at)
         _require_aware("finished_at", self.finished_at)
         if self.finished_at < self.started_at:
             raise ValueError("finished_at must not be earlier than started_at")
+        if self.read_error is None and self.runtime_error is None:
+            if any(check.status is Status.NOT_RUN for check in self.checks):
+                raise ValueError("a check did not run, but the run has no error")
+            rows = self.failing_rows
+            if rows is not None and not rows.saved and rows.error is None:
+                raise ValueError("no failing rows were saved, but the run has no error")
 
     @property
     def passed(self) -> bool:
@@ -386,13 +437,15 @@ class RunResult:
 
     @property
     def status(self) -> Status:
-        """The run's status, ranked ERROR > FAILED > WARNED > PASSED.
+        """The run's status, ranked ERROR > FAILED > NOT_RUN > WARNED > PASSED.
 
-        An execution or export error makes the run ERROR independently of
-        check statuses. Otherwise this is the worst check status; a run with
-        no checks has passed.
+        A read or runtime error, or failing rows that could not be saved, make
+        the run ERROR whatever its checks' statuses. Otherwise this is the
+        worst check status; a run with no checks has passed.
         """
-        if self.execution_error is not None or self.export_error is not None:
+        if self.read_error is not None or self.runtime_error is not None:
+            return Status.ERROR
+        if self.failing_rows is not None and self.failing_rows.error is not None:
             return Status.ERROR
         return Status.worst(check.status for check in self.checks)
 
@@ -449,13 +502,15 @@ class RunResult:
         reasons = []
         if not_passing:
             reasons.append(
-                f"{len(not_passing)} of {len(self.checks)} checks failed or "
-                f"errored: {details}"
+                f"{len(not_passing)} of {len(self.checks)} checks did not pass: "
+                f"{details}"
             )
-        if self.execution_error is not None:
-            reasons.append(f"execution error: {self.execution_error}")
-        if self.export_error is not None:
-            reasons.append(f"export error: {self.export_error}")
+        if self.read_error is not None:
+            reasons.append(f"read error: {self.read_error}")
+        if self.runtime_error is not None:
+            reasons.append(f"runtime error: {self.runtime_error}")
+        if self.failing_rows is not None and self.failing_rows.error is not None:
+            reasons.append(f"failing rows not saved: {self.failing_rows.error}")
         message = f"suite {self.suite!r} did not pass: {'; '.join(reasons)}"
         raise ChecksFailedError(message, self)
 
@@ -485,9 +540,11 @@ class RunResult:
             "status": self.status.value,
             "passed": self.passed,
             "status_counts": {s.value: n for s, n in self.status_counts.items()},
-            "exported_to": self.exported_to,
-            "execution_error": self.execution_error,
-            "export_error": self.export_error,
+            "read_error": self.read_error,
+            "runtime_error": self.runtime_error,
+            "failing_rows": (
+                self.failing_rows.to_dict() if self.failing_rows is not None else None
+            ),
             "checks": [check.to_dict() for check in self.checks],
         }
 

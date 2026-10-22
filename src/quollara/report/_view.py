@@ -71,34 +71,45 @@ class ReportView:
         status: The run's status.
         sections: Labeled facts shown under the headline: the summary, then
             the data checked.
-        shared_error: An error every check has, shown once.
+        checks_note: Said once above the checks: why they did not run, or an
+            error every check has.
         rows: The checks, in suite order.
+        failing_rows: What became of the failing rows, shown after the
+            checks; None if the run was given no destination for them.
         run: The run's own facts, shown last.
     """
 
     suite: str
     status: Status
     sections: tuple[Section, ...]
-    shared_error: str | None
+    checks_note: Detail | None
     rows: tuple[Row, ...]
+    failing_rows: Section | None
     run: Section
 
 
 def view(result: RunResult) -> ReportView:
     """Returns what every report shows for a run."""
-    shared_error = _shared_error(result)
+    checks_note = _checks_note(result)
+    row_errors = checks_note is None or checks_note.kind != "error"
     rows = (
-        _row(check, row_errors=shared_error is None, read=result.row_count)
+        _row(check, row_errors=row_errors, read=result.row_count)
         for check in result.checks
     )
     return ReportView(
         suite=result.suite,
         status=result.status,
         sections=(_summary(result), _data(result)),
-        shared_error=shared_error,
+        checks_note=checks_note,
         rows=tuple(rows),
+        failing_rows=_failing_rows(result),
         run=_run(result),
     )
+
+
+def status_label(status: Status) -> str:
+    """Returns a status as reports show it, such as ``"NOT RUN"``."""
+    return status.value.replace("_", " ").upper()
 
 
 def link_target(location: str) -> str | None:
@@ -117,14 +128,8 @@ def link_target(location: str) -> str | None:
 
 def _summary(result: RunResult) -> Section:
     rows = "unknown" if result.row_count is None else str(result.row_count)
-    fields = [Field("Checks", _checks_summary(result)), Field("Rows read", rows)]
-    if result.exported_to is not None:
-        fields.append(Field("Failing rows saved to", result.exported_to, "location"))
-    if result.execution_error is not None:
-        fields.append(Field("Execution error", result.execution_error))
-    if result.export_error is not None:
-        fields.append(Field("Export error", result.export_error))
-    return Section("Summary", tuple(fields))
+    fields = (Field("Checks", _checks_summary(result)), Field("Rows read", rows))
+    return Section("Summary", fields)
 
 
 def _data(result: RunResult) -> Section:
@@ -139,20 +144,40 @@ def _data(result: RunResult) -> Section:
         fields.extend(
             Field(f"Source {key}", value) for key, value in snapshot.details.items()
         )
+    if result.read_error is not None:
+        fields.append(Field("Error", result.read_error))
     return Section("Data", tuple(fields))
 
 
+def _failing_rows(result: RunResult) -> Section | None:
+    outcome = result.failing_rows
+    if outcome is None:
+        return None
+    fields: tuple[Field, ...]
+    if outcome.rows is not None:
+        fields = (
+            Field("Saved to", outcome.location, "location"),
+            Field("Rows saved", str(outcome.rows)),
+        )
+    elif outcome.error is not None:
+        fields = (Field("Error", outcome.error),)
+    else:
+        cause = _not_run_cause(result)
+        fields = (Field("Not saved", f"{cause}; {outcome.location} is unchanged"),)
+    return Section("Failing rows", fields)
+
+
 def _run(result: RunResult) -> Section:
-    return Section(
-        "Run",
-        (
-            Field("Run ID", result.run_id),
-            Field("Started at", _moment(result.started_at)),
-            Field("Duration", duration(result.duration, places=2)),
-            Field("Runtime", result.runtime),
-            Field("Quollara version", result.quollara_version),
-        ),
-    )
+    fields = [
+        Field("Run ID", result.run_id),
+        Field("Started at", _moment(result.started_at)),
+        Field("Duration", duration(result.duration, places=2)),
+        Field("Runtime", result.runtime),
+    ]
+    if result.runtime_error is not None:
+        fields.append(Field("Error", result.runtime_error))
+    fields.append(Field("Quollara version", result.quollara_version))
+    return Section("Run", tuple(fields))
 
 
 def _moment(moment: datetime) -> str:
@@ -160,25 +185,41 @@ def _moment(moment: datetime) -> str:
 
 
 def _checks_summary(result: RunResult) -> str:
-    # Every status, zeros included, in the same order in every report, so a
-    # reader sees at a glance that nothing errored.
+    # Every outcome, zeros included, in the same order in every report, so a
+    # reader sees at a glance that nothing errored. Checks that did not run
+    # are counted only when there are some: a run-level error, shown in its
+    # own section, is always why.
     if not result.checks:
         return "none"
-    counts = ", ".join(
-        _counted(count, "error") if status is Status.ERROR else f"{count} {status}"
-        for status, count in result.status_counts.items()
-    )
-    return f"{counts} ({_counted(len(result.checks), 'check')})"
+    counts = result.status_counts
+    parts = [
+        f"{counts[Status.PASSED]} passed",
+        f"{counts[Status.WARNED]} warned",
+        f"{counts[Status.FAILED]} failed",
+        _counted(counts[Status.ERROR], "error"),
+    ]
+    if counts[Status.NOT_RUN]:
+        parts.append(f"{counts[Status.NOT_RUN]} not run")
+    return f"{', '.join(parts)} ({_counted(len(result.checks), 'check')})"
 
 
 def _counted(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def _shared_error(result: RunResult) -> str | None:
-    # An error every check has, such as an unreadable dataset, is shown once.
+def _checks_note(result: RunResult) -> Detail | None:
+    if any(check.status is Status.NOT_RUN for check in result.checks):
+        return Detail(f"Not run: {_not_run_cause(result)}.", "message")
+    # An error every check has is shown once.
     errors = {check.error for check in result.checks}
-    return errors.pop() if len(errors) == 1 else None
+    shared = errors.pop() if len(errors) == 1 else None
+    return Detail(shared, "error") if shared is not None else None
+
+
+def _not_run_cause(result: RunResult) -> str:
+    if result.read_error is not None:
+        return "the data could not be read (see Data)"
+    return "the runtime failed (see Run)"
 
 
 def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:
@@ -236,6 +277,8 @@ def _export_note(check: CheckResult) -> Detail | None:
 
 def _detail(check: CheckResult, *, row_errors: bool) -> Detail | None:
     match check.status:
+        case Status.NOT_RUN:
+            return None
         case Status.ERROR:
             if row_errors and check.error is not None:
                 return Detail(check.error, "error")

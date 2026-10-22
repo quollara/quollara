@@ -24,6 +24,7 @@ from quollara.api import Suite, run
 from quollara.core.errors import ChecksFailedError, QuollaraError, SuiteDefinitionError
 from quollara.core.result import (
     CheckResult,
+    FailingRowsResult,
     RunResult,
     Severity,
     SnapshotInfo,
@@ -33,6 +34,7 @@ from quollara.core.result import (
 __all__ = [
     "CheckResult",
     "ChecksFailedError",
+    "FailingRowsResult",
     "QuollaraError",
     "RunResult",
     "Severity",

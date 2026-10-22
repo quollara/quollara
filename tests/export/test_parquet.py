@@ -197,10 +197,10 @@ class TestParquet:
 
         result = qa.run(orders_suite(ORDERS), failing_rows=Parquet(path))
 
-        assert result.exported_to == str(path)
+        assert result.failing_rows == qa.FailingRowsResult(str(path), rows=2)
         assert result.check("not_null:sku").exported_rows == 2
-        summary = section(qa.report.to_text(result, width=300), "Summary")
-        assert summary["Failing rows saved to"] == str(path)
+        saved = section(qa.report.to_text(result, width=300), "Failing rows")
+        assert saved == {"Saved to": str(path), "Rows saved": "2"}
 
     def test_the_limit_applies_per_check(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.parquet"
@@ -209,17 +209,18 @@ class TestParquet:
 
         assert pq.read_table(path).num_rows == 1
 
-    def test_a_missing_bucket_makes_exporting_checks_errors(self, s3: LocalS3) -> None:
+    def test_a_missing_bucket_is_the_runs_error(self, s3: LocalS3) -> None:
         destination = Parquet("s3://no-such-bucket/orders.parquet")
 
         result = qa.run(orders_suite(ORDERS), failing_rows=destination)
 
-        not_null = result.check("not_null:sku")
-        assert not_null.status is qa.Status.ERROR
-        assert not_null.error is not None
-        assert not_null.error.startswith(
+        assert result.check("not_null:sku").status is qa.Status.FAILED
+        assert result.check("mean_at_least:order_id").status is qa.Status.PASSED
+        assert result.status is qa.Status.ERROR
+        assert result.failing_rows is not None
+        error = result.failing_rows.error
+        assert error is not None
+        assert error.startswith(
             "could not write failing rows to s3://no-such-bucket/orders.parquet: "
         )
-        assert "NO_SUCH_BUCKET" in not_null.error
-        assert result.check("mean_at_least:order_id").status is qa.Status.PASSED
-        assert result.exported_to is None
+        assert "NO_SUCH_BUCKET" in error

@@ -100,7 +100,7 @@ class FailingRowDestination(Protocol):
     def location(self) -> str:
         """Where the most recent run's rows are kept.
 
-        Recorded as ``RunResult.exported_to`` once a run's rows are kept: for
+        Recorded in ``RunResult.failing_rows`` once a run's rows are kept: for
         example ``"memory"``, a file's path, or a dataset partition's URI.
         """
         ...

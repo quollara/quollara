@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from quollara.core.result import (
     CheckResult,
+    FailingRowsResult,
     Requirement,
     RunResult,
     Scalar,
@@ -71,12 +72,29 @@ def errored(
     )
 
 
+def not_run(
+    check_id: str = "not_null:order_id",
+    *,
+    description: str = "order_id has no missing values",
+) -> CheckResult:
+    return CheckResult(
+        check_id=check_id,
+        rule_type=check_id.split(":")[0],
+        description=description,
+        columns=(),
+        severity=Severity.ERROR,
+        status=Status.NOT_RUN,
+    )
+
+
 def run_result(
     *checks: CheckResult,
     row_count: int | None = 10000,
     duration: timedelta = timedelta(microseconds=421337),
-    exported_to: str | None = None,
     snapshot: SnapshotInfo | None = None,
+    failing_rows: FailingRowsResult | None = None,
+    read_error: str | None = None,
+    runtime_error: str | None = None,
 ) -> RunResult:
     return RunResult(
         run_id=RUN_ID,
@@ -88,9 +106,16 @@ def run_result(
         finished_at=STARTED + duration,
         row_count=row_count,
         checks=checks,
-        exported_to=exported_to,
         snapshot=snapshot,
+        read_error=read_error,
+        runtime_error=runtime_error,
+        failing_rows=failing_rows,
     )
+
+
+def saved(location: str, rows: int = 0) -> FailingRowsResult:
+    """Failing rows that a run saved at ``location``."""
+    return FailingRowsResult(location, rows=rows)
 
 
 RESULT = run_result(check())

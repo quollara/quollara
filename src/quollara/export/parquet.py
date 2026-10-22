@@ -72,7 +72,7 @@ class Parquet(Destination):
 
     @property
     def location(self) -> str:
-        """The file's absolute path or URI, recorded as ``RunResult.exported_to``."""
+        """The file's absolute path or URI, recorded in ``RunResult.failing_rows``."""
         return self._target.shown
 
     def _store(self, result: RunResult, failing: FailingRows) -> None:

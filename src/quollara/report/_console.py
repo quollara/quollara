@@ -22,6 +22,7 @@ from quollara.report._view import (
     Row,
     Section,
     link_target,
+    status_label,
     view,
 )
 
@@ -37,7 +38,7 @@ def show(
     it is plain text, exactly what :func:`to_text` returns, with no padding
     at the ends of lines. Color follows the usual conventions, including the
     ``NO_COLOR`` and ``FORCE_COLOR`` variables. Where links work, the
-    snapshot's source and the exported rows' location are links. In a
+    snapshot's source and the saved rows' location are links. In a
     notebook, such as Jupyter, it shows the HTML report, as a result alone
     in a cell does, unless ``file`` is given.
 
@@ -101,18 +102,23 @@ def to_text(result: RunResult, *, width: int = _DEFAULT_WIDTH) -> str:
 
 
 def _report(page: ReportView) -> Group:
-    # Read top to bottom: the headline, labeled facts, the checks, the run.
-    headline = (page.suite, "bold"), ": ", (page.status.upper(), _style(page.status))
-    sections = (*page.sections, page.run)
+    # Read top to bottom: the headline, labeled facts, the checks, what
+    # became of the failing rows, the run.
+    status = status_label(page.status)
+    headline = (page.suite, "bold"), ": ", (status, _style(page.status))
+    after = () if page.failing_rows is None else (page.failing_rows,)
+    sections = (*page.sections, *after, page.run)
     label_width = max(len(field.label) for s in sections for field in s.fields)
     parts: list[RenderableType] = [Text.assemble(*headline)]
     for section in page.sections:
         parts += [Text(), *_section(section, label_width)]
-    if page.shared_error is not None:
-        parts += [Text(), Text(page.shared_error, style=_style(Status.ERROR))]
     if page.rows:
-        parts += [Text(), Text("Checks", style="bold"), _table(page)]
-    parts += [Text(), *_section(page.run, label_width)]
+        parts += [Text(), Text("Checks", style="bold")]
+        if (note := page.checks_note) is not None:
+            parts.append(Text(note.text, style=_detail_style(note.kind)))
+        parts.append(_table(page))
+    for section in (*after, page.run):
+        parts += [Text(), *_section(section, label_width)]
     return Group(*parts)
 
 
@@ -157,7 +163,7 @@ def _table(page: ReportView) -> Table:
 
     for row in page.rows:
         cells = [
-            Text(row.status.upper(), style=_style(row.status)),
+            Text(status_label(row.status), style=_style(row.status)),
             _check_cell(row),
             Text(row.observed),
             Text(row.required),
@@ -194,6 +200,8 @@ def _style(status: Status) -> str:
             return "green"
         case Status.WARNED:
             return "yellow"
+        case Status.NOT_RUN:
+            return "dim"
         case Status.FAILED:
             return "bold red"
         case Status.ERROR:

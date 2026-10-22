@@ -10,6 +10,7 @@ import pytest
 from quollara.core.errors import ChecksFailedError
 from quollara.core.result import (
     CheckResult,
+    FailingRowsResult,
     Requirement,
     RunResult,
     Severity,
@@ -40,6 +41,8 @@ def run_result(
     *checks: CheckResult,
     started_at: datetime = STARTED,
     finished_at: datetime = FINISHED,
+    read_error: str | None = None,
+    failing_rows: FailingRowsResult | None = None,
 ) -> RunResult:
     return RunResult(
         run_id="run-1",
@@ -51,6 +54,8 @@ def run_result(
         finished_at=finished_at,
         row_count=160039,
         checks=checks,
+        read_error=read_error,
+        failing_rows=failing_rows,
     )
 
 
@@ -67,6 +72,7 @@ class TestStatus:
         assert list(Status) == [
             Status.PASSED,
             Status.WARNED,
+            Status.NOT_RUN,
             Status.FAILED,
             Status.ERROR,
         ]
@@ -76,11 +82,12 @@ class TestStatus:
         [
             (Status.PASSED, True),
             (Status.WARNED, True),
+            (Status.NOT_RUN, False),
             (Status.FAILED, False),
             (Status.ERROR, False),
         ],
     )
-    def test_only_failed_and_error_statuses_fail_a_run(
+    def test_only_passed_and_warned_statuses_pass(
         self, status: Status, passing: bool
     ) -> None:
         assert status.is_passing is passing
@@ -92,6 +99,8 @@ class TestStatus:
             ([Status.PASSED, Status.WARNED], Status.WARNED),
             ([Status.ERROR, Status.WARNED, Status.PASSED], Status.ERROR),
             ([Status.FAILED, Status.WARNED], Status.FAILED),
+            ([Status.WARNED, Status.NOT_RUN], Status.NOT_RUN),
+            ([Status.NOT_RUN, Status.FAILED], Status.FAILED),
         ],
     )
     def test_worst_uses_declaration_order_not_string_order(
@@ -446,8 +455,8 @@ class TestRunResult:
 
         assert excinfo.value.result is result
         assert str(excinfo.value) == (
-            "suite 'business_licences' did not pass: 1 of 2 checks failed or "
-            f"errored: bad ({status.value})"
+            "suite 'business_licences' did not pass: 1 of 2 checks did not pass: "
+            f"bad ({status.value})"
         )
 
     def test_raise_for_failures_ignores_passes_and_warnings(self) -> None:
@@ -465,6 +474,7 @@ class TestRunResult:
         assert result.status_counts == {
             Status.PASSED: 2,
             Status.WARNED: 0,
+            Status.NOT_RUN: 0,
             Status.FAILED: 1,
             Status.ERROR: 0,
         }
@@ -498,10 +508,16 @@ class TestRunResult:
             "snapshot": None,
             "status": "failed",
             "passed": False,
-            "status_counts": {"passed": 0, "warned": 0, "failed": 1, "error": 0},
-            "exported_to": None,
-            "execution_error": None,
-            "export_error": None,
+            "status_counts": {
+                "passed": 0,
+                "warned": 0,
+                "not_run": 0,
+                "failed": 1,
+                "error": 0,
+            },
+            "read_error": None,
+            "runtime_error": None,
+            "failing_rows": None,
             "checks": [
                 {
                     "check_id": "not_null:a",
@@ -533,7 +549,10 @@ class TestRunResult:
         timestamps[naive] = timestamps[naive].replace(tzinfo=None)
 
         with pytest.raises(ValueError, match=f"{naive} must be timezone-aware"):
-            run_result(**timestamps)
+            run_result(
+                started_at=timestamps["started_at"],
+                finished_at=timestamps["finished_at"],
+            )
 
     def test_finish_before_start_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="earlier than started_at"):
@@ -557,21 +576,95 @@ class TestRunResult:
 
         assert "checks: 'licence_present', 'not_null:a'" in str(excinfo.value)
 
-    @pytest.mark.parametrize("field", ["execution_error", "export_error"])
+    @pytest.mark.parametrize(
+        ("errors", "recorded", "said"),
+        [
+            ({"read_error": "disk unavailable"}, ("read_error",), "read error"),
+            (
+                {"runtime_error": "disk unavailable"},
+                ("runtime_error",),
+                "runtime error",
+            ),
+            (
+                {"failing_rows": FailingRowsResult("memory", error="disk unavailable")},
+                ("failing_rows", "error"),
+                "failing rows not saved",
+            ),
+        ],
+        ids=["read", "runtime", "failing rows"],
+    )
     @pytest.mark.parametrize("checks", [(), (check(Status.PASSED),)])
     def test_run_errors_fail_even_without_failed_checks(
-        self, field: str, checks: tuple[CheckResult, ...]
+        self,
+        errors: dict[str, Any],
+        recorded: tuple[str, ...],
+        said: str,
+        checks: tuple[CheckResult, ...],
     ) -> None:
-        result = replace(
-            run_result(*checks),
-            execution_error="disk unavailable" if field == "execution_error" else None,
-            export_error="disk unavailable" if field == "export_error" else None,
-        )
+        result = replace(run_result(*checks), **errors)
 
         assert result.status is Status.ERROR
         assert not result.passed
         assert result.status_counts[Status.ERROR] == 0
-        assert result.to_dict()[field] == "disk unavailable"
-        with pytest.raises(ChecksFailedError, match="disk unavailable") as excinfo:
+        value: Any = result.to_dict()
+        for key in recorded:
+            value = value[key]
+        assert value == "disk unavailable"
+        with pytest.raises(
+            ChecksFailedError, match=f"{said}: disk unavailable"
+        ) as excinfo:
             result.raise_for_failures()
         assert excinfo.value.result is result
+
+    def test_checks_that_did_not_run_need_a_run_error(self) -> None:
+        with pytest.raises(ValueError, match="a check did not run"):
+            run_result(check(Status.NOT_RUN))
+
+        result = run_result(check(Status.NOT_RUN), read_error="no such file")
+
+        assert result.status is Status.ERROR
+        with pytest.raises(ChecksFailedError) as excinfo:
+            result.raise_for_failures()
+        assert str(excinfo.value) == (
+            "suite 'business_licences' did not pass: 1 of 1 checks did not pass: "
+            "not_null:a (not_run); read error: no such file"
+        )
+
+    def test_failing_rows_left_unsaved_need_a_run_error(self) -> None:
+        unsaved = FailingRowsResult("memory")
+
+        with pytest.raises(ValueError, match="no failing rows were saved"):
+            run_result(failing_rows=unsaved)
+
+        assert run_result(failing_rows=unsaved, read_error="no such file").to_dict()[
+            "failing_rows"
+        ] == {"location": "memory", "rows": None, "error": None}
+
+
+class TestFailingRowsResult:
+    @pytest.mark.parametrize(
+        ("outcome", "saved"),
+        [
+            (FailingRowsResult("memory", rows=0), True),
+            (FailingRowsResult("memory", error="disk full"), False),
+            (FailingRowsResult("memory"), False),
+        ],
+        ids=["saved", "not written", "not attempted"],
+    )
+    def test_says_whether_the_rows_were_saved(
+        self, outcome: FailingRowsResult, saved: bool
+    ) -> None:
+        assert outcome.saved is saved
+
+    @pytest.mark.parametrize(
+        ("rows", "error", "message"),
+        [
+            (3, "disk full", "both saved and not saved"),
+            (-1, None, "must not be negative"),
+        ],
+    )
+    def test_invalid_outcomes_are_rejected(
+        self, rows: int, error: str | None, message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            FailingRowsResult("memory", rows=rows, error=error)

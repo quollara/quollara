@@ -22,7 +22,14 @@ from quollara.core.errors import (
 )
 from quollara.core.export import FailingRowDestination, FailingRows
 from quollara.core.planning import CheckKeys, by_check_id, plan_checks
-from quollara.core.result import CheckResult, RunResult, Severity, SnapshotInfo, Status
+from quollara.core.result import (
+    CheckResult,
+    FailingRowsResult,
+    RunResult,
+    Severity,
+    SnapshotInfo,
+    Status,
+)
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.runtime import ComputeResult, Runtime
 from quollara.core.words import definition
@@ -98,9 +105,9 @@ def run(
 
     The runtime reads the dataset once, as a snapshot by default, computes every
     check on that read, and each check's rule decides from the computed values.
-    The result records what was read and when. Nothing is raised: a dataset that
-    cannot be read, or a runtime that fails, makes every check ``ERROR`` with
-    the reason.
+    The result records what was read and when. Nothing is raised: if the data
+    cannot be read, or the runtime fails, no check runs, every check is
+    ``NOT_RUN``, and the run records the reason.
 
     Example::
 
@@ -114,8 +121,9 @@ def run(
             :class:`~quollara.runtimes.polars.PolarsRuntime` by default.
         failing_rows: Where to keep the rows that fail each check, from the same
             read. Every check with a row-level condition keeps its rows,
-            whatever its status. If they cannot be written, every check that
-            kept rows is ``ERROR``, and the run records an ``export_error``.
+            whatever its status. If they cannot be written, the run is
+            ``ERROR`` and records why in ``failing_rows``; the checks keep
+            their results. If nothing was read, nothing is written.
 
     Returns:
         The result of every check, in suite order. Its finish time includes
@@ -138,7 +146,10 @@ def run(
         checks: tuple[CheckResult, ...],
         snapshot: SnapshotInfo | None,
         row_count: int | None = None,
-        execution_error: str | None = None,
+        *,
+        read_error: str | None = None,
+        runtime_error: str | None = None,
+        failing_rows: FailingRowsResult | None = None,
     ) -> RunResult:
         return RunResult(
             run_id=run_id,
@@ -151,10 +162,13 @@ def run(
             row_count=row_count,
             checks=checks,
             snapshot=snapshot,
-            execution_error=execution_error,
+            read_error=read_error,
+            runtime_error=runtime_error,
+            failing_rows=failing_rows,
         )
 
     snapshot: SnapshotInfo | None = None
+    read_error = runtime_error = None
     try:
         # bind() reads nothing; entering its context reads the data.
         with runtime.bind(suite.dataset) as execution:
@@ -171,45 +185,46 @@ def run(
             # Failing rows are valid until the context ends, so they are
             # exported inside it.
             captured = by_check_id(suite.checks, computed.failing_rows)
-            return _finished(result, failing_rows, captured)
-    except (UnsupportedDatasetError, SourceError, ExecutionError) as exc:
-        execution_error = str(exc)
-        checks = tuple(_errored(check, execution_error) for check in suite.checks)
-        result = result_of(checks, snapshot, execution_error=execution_error)
-        return _finished(result, failing_rows, FailingRows.none())
+            return _saved(result, failing_rows, captured)
+    except (UnsupportedDatasetError, SourceError) as exc:
+        read_error = str(exc)
+    except ExecutionError as exc:
+        runtime_error = str(exc)
+    # No check ran, so there are no failing rows to save, and any rows saved
+    # before stay as they are.
+    checks = tuple(_not_run(check) for check in suite.checks)
+    unsaved = None
+    if failing_rows is not None:
+        unsaved = FailingRowsResult(failing_rows.location)
+    return result_of(
+        checks,
+        snapshot,
+        read_error=read_error,
+        runtime_error=runtime_error,
+        failing_rows=unsaved,
+    )
 
 
-def _finished(
-    result: RunResult,
-    destination: FailingRowDestination | None,
-    failing: FailingRows,
+def _saved(
+    result: RunResult, destination: FailingRowDestination | None, failing: FailingRows
 ) -> RunResult:
-    """Exports the failing rows, if asked, and records when the run finished."""
+    """Saves the failing rows, if asked, and records when the run finished."""
     if destination is None:
         return result
-    result = _export(destination, result, failing)
-    return replace(result, finished_at=_utc_now())
-
-
-def _export(
-    destination: FailingRowDestination, result: RunResult, failing: FailingRows
-) -> RunResult:
     # The user asked for these rows, so a failed write must show in the
-    # result rather than escape run() or pass silently.
+    # result rather than escape run() or pass silently. The checks' results
+    # stand: only saving their rows failed.
     try:
         destination.receive(result, failing)
     except Exception as exc:
         reason = f"could not write failing rows to {destination.location}: {exc}"
-        checks = tuple(_unexported(check, reason) for check in result.checks)
-        return replace(result, checks=checks, export_error=reason)
-    return replace(result, exported_to=destination.location)
-
-
-def _unexported(check: CheckResult, reason: str) -> CheckResult:
-    if check.exported_rows is None:
-        return check
-    error = reason if check.error is None else f"{check.error}; {reason}"
-    return replace(check, status=Status.ERROR, error=error, exported_rows=None)
+        checks = tuple(replace(check, exported_rows=None) for check in result.checks)
+        outcome = FailingRowsResult(destination.location, error=reason)
+        result = replace(result, checks=checks, failing_rows=outcome)
+    else:
+        outcome = FailingRowsResult(destination.location, rows=failing.rows.num_rows)
+        result = replace(result, failing_rows=outcome)
+    return replace(result, finished_at=_utc_now())
 
 
 def _utc_now() -> datetime:
@@ -263,9 +278,9 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
     if check.where is not None:
         computed_keys.append(keys.applies_to)
     errors = [computed.errors[key] for key in computed_keys if key in computed.errors]
-    export_error = computed.errors.get(keys.failing_rows)
-    if export_error is not None and export_error not in errors:
-        errors.append(f"could not export failing rows: {export_error}")
+    rows_error = computed.errors.get(keys.failing_rows)
+    if rows_error is not None and rows_error not in errors:
+        errors.append(f"could not find the failing rows: {rows_error}")
     exported = None
     if computed.failing_rows is not None:
         exported = computed.failing_rows.indices.get(keys.failing_rows)
@@ -316,6 +331,19 @@ def _violation(severity: Severity) -> Status:
             return Status.WARNED
         case _:
             assert_never(severity)
+
+
+def _not_run(check: Rule) -> CheckResult:
+    stated = definition(check)
+    return CheckResult(
+        check_id=check.check_id,
+        rule_type=check.rule_type,
+        description=check.description or stated,
+        columns=check.referenced_columns,
+        severity=check.severity,
+        status=Status.NOT_RUN,
+        definition=stated,
+    )
 
 
 def _errored(check: Rule, error: str, exported_rows: int | None = None) -> CheckResult:

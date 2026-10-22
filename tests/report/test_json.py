@@ -6,7 +6,7 @@ from decimal import Decimal
 import quollara as qa
 from quollara.core.result import Requirement, SnapshotInfo
 
-from .results import STARTED, check, errored, run_result
+from .results import STARTED, check, errored, run_result, saved
 
 
 def reject(constant: str) -> object:
@@ -31,7 +31,7 @@ class TestToJson:
             ),
             check("custom:duration", observed=timedelta(minutes=90), unit=None),
             errored(),
-            exported_to="memory",
+            failing_rows=saved("memory"),
             snapshot=SnapshotInfo(
                 source="https://example.org/orders.csv", taken_at=STARTED
             ),

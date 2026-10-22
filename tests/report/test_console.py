@@ -12,13 +12,23 @@ import quollara as qa
 import quollara.report
 from quollara.core.result import (
     CheckResult,
+    FailingRowsResult,
     Requirement,
     SnapshotInfo,
     Status,
     Unit,
 )
 
-from .results import RESULT, RUN_ID, STARTED, check, errored, run_result
+from .results import (
+    RESULT,
+    RUN_ID,
+    STARTED,
+    check,
+    errored,
+    not_run,
+    run_result,
+    saved,
+)
 
 SKU_FAILED = check(
     "matches:sku",
@@ -42,7 +52,7 @@ SNAPSHOT = SnapshotInfo(
 )
 
 
-TITLES = ("Summary", "Data", "Checks", "Run")
+TITLES = ("Summary", "Data", "Checks", "Failing rows", "Run")
 
 
 def row_line(text: str, check_id: str) -> str:
@@ -107,8 +117,10 @@ class TestShow:
     @pytest.mark.usefixtures("no_forced_color")
     def test_uses_100_columns_without_a_terminal(self) -> None:
         location = "s3://lake/q/run_date=2026-10-19/run_id=" + RUN_ID
-        result = run_result(check(exported_rows=0), SKU_FAILED, exported_to=location)
-        line = f"  {'Failing rows saved to'}  {location}"
+        result = run_result(
+            check(exported_rows=0), SKU_FAILED, failing_rows=saved(location)
+        )
+        line = f"  {'Saved to':16}  {location}"
         assert 80 < len(line) <= 100
         wide, narrow = io.StringIO(), io.StringIO()
 
@@ -118,9 +130,7 @@ class TestShow:
         assert line in [shown.rstrip() for shown in lines_of(wide.getvalue())]
         assert max(len(line) for line in lines_of(wide.getvalue())) <= 100
         assert max(len(line) for line in lines_of(narrow.getvalue())) <= 60
-        assert (
-            section(narrow.getvalue(), "Summary")["Failing rows saved to"] == location
-        )
+        assert section(narrow.getvalue(), "Failing rows")["Saved to"] == location
 
     @pytest.mark.parametrize(
         ("location", "target"),
@@ -142,7 +152,7 @@ class TestShow:
             source="https://example.org/orders.csv", taken_at=STARTED
         )
         result = run_result(
-            check(exported_rows=0), snapshot=snapshot, exported_to=location
+            check(exported_rows=0), snapshot=snapshot, failing_rows=saved(location)
         )
         file = io.StringIO()
 
@@ -156,7 +166,7 @@ class TestShow:
         file = io.StringIO()
 
         qa.report.show(
-            run_result(check(exported_rows=0), exported_to="memory"), file=file
+            run_result(check(exported_rows=0), failing_rows=saved("memory")), file=file
         )
 
         assert "\x1b]8;" not in file.getvalue()
@@ -184,7 +194,7 @@ class TestShow:
 class TestToText:
     def test_the_report_reads_top_to_bottom(self) -> None:
         result = run_result(
-            check(), SKU_FAILED, snapshot=SNAPSHOT, exported_to="memory"
+            check(), SKU_FAILED, snapshot=SNAPSHOT, failing_rows=saved("memory")
         )
 
         lines = lines_of(qa.report.to_text(result))
@@ -193,13 +203,13 @@ class TestToText:
         assert [line for line in lines if line in TITLES] == list(TITLES)
         assert lines[-1].split() == ["Quollara", "version", "0.1.0"]
 
-    def test_the_summary_counts_checks_and_says_where_failing_rows_are(self) -> None:
+    def test_the_summary_counts_the_checks_and_the_rows_read(self) -> None:
         result = run_result(
             check(),
             SKU_FAILED,
             check("between:quantity", Status.WARNED, observed=0.9997, failing_count=3),
             errored(),
-            exported_to="memory",
+            failing_rows=saved("memory"),
         )
 
         summary = section(qa.report.to_text(result), "Summary")
@@ -207,7 +217,6 @@ class TestToText:
         assert summary == {
             "Checks": "1 passed, 1 warned, 1 failed, 1 error (4 checks)",
             "Rows read": "10000",
-            "Failing rows saved to": "memory",
         }
 
     @pytest.mark.parametrize(
@@ -271,7 +280,7 @@ class TestToText:
         }
 
     def test_values_start_in_one_column_across_sections(self) -> None:
-        result = run_result(check(), snapshot=SNAPSHOT, exported_to="memory")
+        result = run_result(check(), snapshot=SNAPSHOT, failing_rows=saved("memory"))
 
         lines = lines_of(qa.report.to_text(result, width=200))
 
@@ -280,7 +289,7 @@ class TestToText:
         starts = {
             len(line) - len(value) for line, value in zip(labeled, values, strict=True)
         }
-        assert len(labeled) == 13
+        assert len(labeled) == 14
         assert len(starts) == 1
 
     def test_a_run_without_checks_has_no_table(self) -> None:
@@ -388,19 +397,79 @@ class TestToText:
 
         assert (detail in text) is shown
 
-    def test_an_error_every_check_has_is_shown_once_above_the_checks(self) -> None:
-        error = "could not read dataset 'orders': no such file"
+    def test_an_error_every_check_has_is_shown_once_under_the_heading(self) -> None:
+        error = "column 'order_id' not found"
         result = run_result(
-            errored("not_null:order_id", error),
-            errored("unique:order_id", error),
-            row_count=None,
+            errored("not_null:order_id", error), errored("unique:order_id", error)
         )
 
         text = qa.report.to_text(result)
 
         lines = lines_of(text)
         assert text.count(error) == 1
-        assert lines.index("Data") < lines.index(error) < lines.index("Checks")
+        assert lines.index(error) == lines.index("Checks") + 1
+
+    @pytest.mark.parametrize(
+        ("field", "where", "cause"),
+        [
+            ("read_error", "Data", "the data could not be read (see Data)"),
+            ("runtime_error", "Run", "the runtime failed (see Run)"),
+        ],
+        ids=["read", "runtime"],
+    )
+    def test_checks_that_did_not_run_say_why_once(
+        self, field: str, where: str, cause: str
+    ) -> None:
+        error = "could not read dataset 'orders': no such file"
+        result = run_result(
+            not_run("not_null:order_id"),
+            not_run("unique:order_id", description="order_id is unique"),
+            row_count=None,
+            failing_rows=FailingRowsResult("memory"),
+            read_error=error if field == "read_error" else None,
+            runtime_error=error if field == "runtime_error" else None,
+        )
+
+        text = qa.report.to_text(result, width=200)
+
+        lines = lines_of(text)
+        assert text.count(error) == 1
+        assert section(text, where)["Error"] == error
+        assert section(text, "Summary")["Checks"] == (
+            "0 passed, 0 warned, 0 failed, 0 errors, 2 not run (2 checks)"
+        )
+        assert lines[lines.index("Checks") + 1] == f"Not run: {cause}."
+        assert [line.split()[:3] for line in lines if line.startswith("NOT RUN")] == [
+            ["NOT", "RUN", "not_null:order_id"],
+            ["NOT", "RUN", "unique:order_id"],
+        ]
+        assert section(text, "Failing rows") == {
+            "Not saved": f"{cause}; memory is unchanged"
+        }
+
+    @pytest.mark.parametrize(
+        ("outcome", "shown"),
+        [
+            (
+                FailingRowsResult("/data/q/orders.parquet", rows=2),
+                {"Saved to": "/data/q/orders.parquet", "Rows saved": "2"},
+            ),
+            (
+                FailingRowsResult("/data/q/orders.parquet", error="disk full"),
+                {"Error": "disk full"},
+            ),
+        ],
+        ids=["saved", "not written"],
+    )
+    def test_the_failing_rows_section_says_what_became_of_them(
+        self, outcome: FailingRowsResult, shown: dict[str, str]
+    ) -> None:
+        text = qa.report.to_text(run_result(check(), failing_rows=outcome))
+
+        assert section(text, "Failing rows") == shown
+
+    def test_a_run_given_no_destination_has_no_failing_rows_section(self) -> None:
+        assert "Failing rows" not in lines_of(qa.report.to_text(RESULT))
 
     def test_different_errors_are_shown_on_their_rows(self) -> None:
         result = run_result(
@@ -425,7 +494,7 @@ class TestToText:
                 required=Requirement(minimum=1),
                 failing_count=None,
             ),
-            exported_to="memory",
+            failing_rows=saved("memory"),
         )
 
         lines = lines_of(qa.report.to_text(result))
@@ -443,7 +512,7 @@ class TestToText:
         result = run_result(
             check("matches:sku", Status.FAILED, failing_count=12, exported_rows=10),
             check("matches:code", Status.FAILED, failing_count=3, exported_rows=3),
-            exported_to="memory",
+            failing_rows=saved("memory"),
         )
 
         text = qa.report.to_text(result)
@@ -594,7 +663,7 @@ class TestToText:
 
     def test_text_reports_have_no_links(self) -> None:
         result = run_result(
-            check(exported_rows=0), exported_to="/data/failures/orders.parquet"
+            check(exported_rows=0), failing_rows=saved("/data/failures/orders.parquet")
         )
 
         assert "\x1b]8;" not in qa.report.to_text(result)

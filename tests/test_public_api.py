@@ -8,6 +8,7 @@ class TestPublicApi:
         assert set(qa.__all__) == {
             "CheckResult",
             "ChecksFailedError",
+            "FailingRowsResult",
             "QuollaraError",
             "RunResult",
             "Severity",
@@ -58,6 +59,6 @@ class TestPublicApi:
         with pytest.raises(qa.ChecksFailedError) as excinfo:
             result.raise_for_failures()
         assert str(excinfo.value) == (
-            "suite 'business_licences' did not pass: 1 of 2 checks failed or errored: "
+            "suite 'business_licences' did not pass: 1 of 2 checks did not pass: "
             "not_null:Licence No. (failed)"
         )

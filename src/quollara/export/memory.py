@@ -36,7 +36,7 @@ class Memory(Destination):
 
     @property
     def location(self) -> str:
-        """``"memory"``, recorded as ``RunResult.exported_to``."""
+        """``"memory"``, recorded in ``RunResult.failing_rows``."""
         return "memory"
 
     def _store(self, result: RunResult, failing: FailingRows) -> None:

@@ -15,6 +15,7 @@ import pytest
 from support.datasets import CountingDataset, NameOnlyDataset
 from support.rules import MeanAtLeast
 from support.runtime import RecordingRuntime
+from support.text_report import section
 
 import quollara as qa
 from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
@@ -28,7 +29,7 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
 )
 from quollara.core.export import FailingRows
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import FailingRowsResult, SnapshotInfo
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 from quollara.rules import Between, NotNull, Satisfies
@@ -407,7 +408,7 @@ class TestRun:
             "1361129467683753853853498429727072845824: "
             "integers must be between -2**127 and 2**127 - 1"
         )
-        assert result.execution_error is None
+        assert (result.read_error, result.runtime_error) == (None, None)
 
     @pytest.mark.parametrize(
         ("rule", "error"),
@@ -485,32 +486,31 @@ class TestRun:
         assert check.status is Status.ERROR
         assert (check.skipped, check.missing_columns) == (None, ())
 
-    def test_unreadable_dataset_makes_every_check_an_error(self) -> None:
+    def test_unreadable_dataset_means_no_check_runs(self) -> None:
         dataset = FailingDataset(OSError("disk unavailable"))
 
         result = run_checks(NotNull("Ward"), NotNull("Licence No."), dataset=dataset)
 
         assert result.row_count is None
         assert result.snapshot is None
-        assert [c.status for c in result.checks] == [Status.ERROR, Status.ERROR]
-        assert {c.error for c in result.checks} == {
-            "could not read dataset 'failing': disk unavailable"
-        }
-        with pytest.raises(ChecksFailedError):
+        assert [c.status for c in result.checks] == [Status.NOT_RUN, Status.NOT_RUN]
+        assert {c.error for c in result.checks} == {None}
+        assert result.read_error == "could not read dataset 'failing': disk unavailable"
+        assert result.runtime_error is None
+        assert result.status is Status.ERROR
+        with pytest.raises(ChecksFailedError, match="read error: could not read"):
             result.raise_for_failures()
 
-    def test_a_dataset_the_runtime_cannot_read_makes_every_check_an_error(self) -> None:
+    def test_a_dataset_the_runtime_cannot_read_means_no_check_runs(self) -> None:
         result = run_checks(
             NotNull("Ward"), NotNull("Licence No."), dataset=NameOnlyDataset()
         )
 
-        message = (
+        assert [c.status for c in result.checks] == [Status.NOT_RUN, Status.NOT_RUN]
+        assert result.read_error == (
             "polars cannot read dataset 'orders': it reads a dataset by taking a "
             "snapshot of it, and NameOnlyDataset has no snapshot()"
         )
-        assert [c.status for c in result.checks] == [Status.ERROR, Status.ERROR]
-        assert {c.error for c in result.checks} == {message}
-        assert result.execution_error == message
         assert (result.row_count, result.snapshot) == (None, None)
         with pytest.raises(ChecksFailedError):
             result.raise_for_failures()
@@ -522,7 +522,8 @@ class TestRun:
             NotNull("Ward"), dataset=dataset, runtime=SnapshotRefusing()
         )
 
-        assert result.check("not_null:Ward").error == "refusing reads no snapshots"
+        assert result.read_error == "refusing reads no snapshots"
+        assert result.check("not_null:Ward").status is Status.NOT_RUN
         assert dataset.snapshots == 0
 
     def test_a_source_error_is_reported_with_the_dataset_name(self) -> None:
@@ -530,7 +531,7 @@ class TestRun:
 
         result = run_checks(NotNull("Ward"), dataset=dataset)
 
-        assert result.check("not_null:Ward").error == (
+        assert result.read_error == (
             "could not read dataset 'failing': https://example.org/a.csv: HTTP 404"
         )
 
@@ -555,11 +556,12 @@ class TestRun:
         assert result.snapshot is not None
         assert result.snapshot.source == "in-memory dict"
 
-    def test_runtime_failure_makes_every_check_an_error(self) -> None:
+    def test_runtime_failure_means_no_check_runs(self) -> None:
         result = run_checks(NotNull("Ward"), runtime=FailingRuntime())
 
-        assert result.check("not_null:Ward").status is Status.ERROR
-        assert result.check("not_null:Ward").error == "out of memory"
+        assert result.check("not_null:Ward").status is Status.NOT_RUN
+        assert result.runtime_error == "out of memory"
+        assert result.read_error is None
         assert result.runtime == "failing"
 
     @pytest.mark.parametrize("stage", ["source", "runtime"])
@@ -577,8 +579,10 @@ class TestRun:
         assert result.checks == ()
         assert result.status is Status.ERROR
         assert not result.passed
-        assert result.execution_error is not None
-        with pytest.raises(ChecksFailedError, match="execution error"):
+        error = result.read_error if stage == "source" else result.runtime_error
+        assert error is not None
+        said = "read error" if stage == "source" else "runtime error"
+        with pytest.raises(ChecksFailedError, match=said):
             result.raise_for_failures()
 
     def test_the_runtime_is_handed_only_well_typed_keys(self) -> None:
@@ -661,7 +665,7 @@ class TestRun:
 
         check = result.check("not_null:Business Phone")
         assert (check.failing_count, check.exported_rows) == (3, 3)
-        assert result.exported_to == "memory"
+        assert result.failing_rows == FailingRowsResult("memory", rows=3)
         assert failures.run_id == result.run_id
         assert failures.for_check(check.check_id).column(
             "Business Phone"
@@ -726,7 +730,9 @@ class TestRun:
         assert phone.exported_rows is None
         assert failures.check_ids == ("not_null:Ward",)
 
-    def test_failed_export_makes_the_check_an_error(self) -> None:
+    def test_a_failing_row_condition_that_cannot_run_makes_the_check_an_error(
+        self,
+    ) -> None:
         failures = qa.export.Memory()
 
         result = run_exporting(IllTypedCondition(), failures=failures)
@@ -734,7 +740,7 @@ class TestRun:
         check = result.check("ill_typed_condition")
         assert check.status is qa.Status.ERROR
         assert check.error == (
-            "could not export failing rows: "
+            "could not find the failing rows: "
             "failing_rows expects a boolean, but col('Ward') is int64"
         )
 
@@ -756,31 +762,29 @@ class TestRun:
         result = qa.run(suite, runtime=runtime)
 
         assert dict(runtime.plans[0].failing_rows) == {}
-        assert result.exported_to is None
+        assert result.failing_rows is None
         assert result.check("not_null:Ward").exported_rows is None
 
-    def test_unreadable_dataset_exports_nothing(self) -> None:
+    @pytest.mark.parametrize(
+        "dataset",
+        [UnavailableDataset(), NameOnlyDataset()],
+        ids=["source fails", "runtime cannot read"],
+    )
+    def test_a_run_that_read_nothing_leaves_the_saved_rows_alone(
+        self, dataset: Dataset
+    ) -> None:
         failures = qa.export.Memory()
+        first = run_exporting(qa.rules.NotNull("Ward"), failures=failures)
 
         result = run_exporting(
-            qa.rules.NotNull("Ward"), failures=failures, dataset=UnavailableDataset()
+            qa.rules.NotNull("Ward"), failures=failures, dataset=dataset
         )
 
-        assert result.check("not_null:Ward").status is qa.Status.ERROR
-        assert failures.run_id == result.run_id
-        assert failures.check_ids == ()
-
-    def test_a_dataset_the_runtime_cannot_read_exports_nothing(self) -> None:
-        failures = qa.export.Memory()
-
-        result = run_exporting(
-            qa.rules.NotNull("Ward"), failures=failures, dataset=NameOnlyDataset()
-        )
-
-        assert result.execution_error is not None
-        assert result.check("not_null:Ward").status is qa.Status.ERROR
-        assert failures.run_id == result.run_id
-        assert failures.check_ids == ()
+        assert result.read_error is not None
+        assert result.check("not_null:Ward").status is qa.Status.NOT_RUN
+        assert result.failing_rows == FailingRowsResult("memory")
+        assert failures.run_id == first.run_id
+        assert failures.for_check("not_null:Ward").column("Ward").to_pylist() == [None]
 
     def test_failing_rows_are_exported_before_the_runtime_lets_go_of_the_data(
         self,
@@ -802,7 +806,7 @@ class TestRun:
 
         data = run_exporting(qa.rules.NotNull("Ward"), failures=failures).to_dict()
 
-        assert data["exported_to"] == "memory"
+        assert data["failing_rows"] == {"location": "memory", "rows": 1, "error": None}
         assert data["checks"][0]["exported_rows"] == 1
 
     @pytest.mark.parametrize(
@@ -810,7 +814,7 @@ class TestRun:
         [ExportError("disk full"), RuntimeError("disk full")],
         ids=["export error", "unexpected exception"],
     )
-    def test_a_failed_write_makes_exporting_checks_errors(
+    def test_a_failed_write_leaves_the_checks_results_alone(
         self, error: Exception
     ) -> None:
         suite = qa.Suite(
@@ -822,17 +826,17 @@ class TestRun:
         result = qa.run(suite, failing_rows=Unwritable(error))
 
         not_null = result.check("not_null:Ward")
-        assert not_null.status is qa.Status.ERROR
-        assert not_null.error == (
-            "could not write failing rows to /full/disk/failures.parquet: disk full"
-        )
-        # What the check computed is kept, so the report still shows it.
+        assert (not_null.status, not_null.error) == (qa.Status.FAILED, None)
         assert not_null.failing_count == 1
-        assert not_null.message is not None
         assert not_null.exported_rows is None
         assert result.check("mean_at_least:Ward").status is qa.Status.PASSED
-        assert result.exported_to is None
-        with pytest.raises(qa.ChecksFailedError):
+        assert result.failing_rows == FailingRowsResult(
+            "/full/disk/failures.parquet",
+            error="could not write failing rows to /full/disk/failures.parquet: "
+            "disk full",
+        )
+        assert result.status is qa.Status.ERROR
+        with pytest.raises(qa.ChecksFailedError, match="failing rows not saved"):
             result.raise_for_failures()
 
     @pytest.mark.parametrize("with_checks", [False, True])
@@ -851,10 +855,11 @@ class TestRun:
 
         assert result.status is qa.Status.ERROR
         assert not result.passed
-        assert result.exported_to is None
-        assert result.export_error is not None
-        assert "could not write failing rows" in result.export_error
-        assert str(blocked) in result.export_error
+        assert result.failing_rows is not None
+        error = result.failing_rows.error
+        assert error is not None
+        assert "could not write failing rows" in error
+        assert str(blocked) in error
         assert result.status_counts[qa.Status.ERROR] == 0
         if with_checks:
             assert result.check("mean_at_least:Ward").observed == 10.0
@@ -863,12 +868,12 @@ class TestRun:
             result.raise_for_failures()
 
         # A run-level failure must remain visible in every public reporting format.
-        assert result.to_dict()["export_error"] == result.export_error
-        assert "Export error" in qa.report.to_text(result)
-        assert result.export_error in qa.report.to_text(result, width=2000)
-        assert escape(result.export_error) in qa.report.to_html(result)
+        assert result.to_dict()["failing_rows"]["error"] == error
+        assert section(qa.report.to_text(result, width=2000), "Failing rows") == {
+            "Error": error
+        }
+        assert escape(error) in qa.report.to_html(result)
         assert '"status": "error"' in qa.report.to_json(result)
-        assert '"export_error":' in qa.report.to_json(result)
 
     @pytest.mark.parametrize("fails", [False, True])
     def test_finish_time_includes_successful_and_failed_destination_writes(
@@ -895,19 +900,18 @@ class TestRun:
         assert result.to_dict()["duration_seconds"] == 7
         assert result.passed is not fails
 
-    def test_execution_and_export_errors_are_both_kept(self) -> None:
+    def test_a_run_that_read_nothing_does_not_try_to_write(self) -> None:
         suite = qa.Suite("unreadable", dataset=UnavailableDataset(), checks=[])
 
         result = qa.run(suite, failing_rows=Unwritable(ExportError("disk full")))
 
-        assert result.execution_error is not None
-        assert "disk unavailable" in result.execution_error
-        assert result.export_error is not None
-        assert "disk full" in result.export_error
+        assert result.read_error is not None
+        assert "disk unavailable" in result.read_error
+        assert result.failing_rows == FailingRowsResult("/full/disk/failures.parquet")
         with pytest.raises(qa.ChecksFailedError) as excinfo:
             result.raise_for_failures()
         assert "disk unavailable" in str(excinfo.value)
-        assert "disk full" in str(excinfo.value)
+        assert "disk full" not in str(excinfo.value)
 
     @pytest.mark.parametrize(
         "rule",

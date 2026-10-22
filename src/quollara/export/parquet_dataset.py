@@ -106,7 +106,7 @@ class ParquetDataset(Destination):
     def location(self) -> str:
         """The most recent run's partition, or the root before any run.
 
-        Recorded as ``RunResult.exported_to``.
+        Recorded in ``RunResult.failing_rows``.
         """
         if self._partition is None:
             return self._target.shown

@@ -181,7 +181,7 @@ class TestParquetDataset:
             assert manifest[field] == metadata[field] == report[field], field
         # Export metadata identifies the run; only the returned run result can
         # report completion after these artifacts have finished being written.
-        for field in ("finished_at", "duration_seconds", "exported_to", "status"):
+        for field in ("finished_at", "duration_seconds", "failing_rows", "status"):
             assert field not in manifest
             assert field not in metadata
 
@@ -272,12 +272,14 @@ class TestParquetDataset:
 
         check = result.check("not_null:run_id")
         assert result.status is qa.Status.ERROR
-        assert result.execution_error is None
-        assert result.export_error is not None
-        assert "run_id is mandatory, even with partition_by=()" in result.export_error
-        assert "partition_names['run_id']" in result.export_error
-        assert "qa.export.Parquet" in result.export_error
-        assert "choose partition_by without it" not in result.export_error
+        assert (result.read_error, result.runtime_error) == (None, None)
+        assert result.failing_rows is not None
+        error = result.failing_rows.error
+        assert error is not None
+        assert "run_id is mandatory, even with partition_by=()" in error
+        assert "partition_names['run_id']" in error
+        assert "qa.export.Parquet" in error
+        assert "choose partition_by without it" not in error
         assert (check.observed, check.failing_count) == (0.5, 1)
         assert files_under(tmp_path) == []
 
@@ -323,9 +325,10 @@ class TestParquetDataset:
 
         result = qa.run(suite, failing_rows=ParquetDataset(tmp_path / "quality"))
 
-        assert result.exported_to is not None
-        manifest = json.loads((Path(result.exported_to) / "_manifest.json").read_text())
+        assert result.failing_rows is not None
+        partition = Path(result.failing_rows.location)
+        manifest = json.loads((partition / "_manifest.json").read_text())
         assert result.snapshot is not None
         assert manifest["snapshot"]["sha256"] == result.snapshot.sha256
-        summary = section(qa.report.to_text(result, width=300), "Summary")
-        assert summary["Failing rows saved to"] == result.exported_to
+        saved = section(qa.report.to_text(result, width=300), "Failing rows")
+        assert saved["Saved to"] == result.failing_rows.location

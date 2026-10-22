@@ -14,6 +14,7 @@ from quollara.report._view import (
     Row,
     Section,
     link_target,
+    status_label,
     view,
 )
 
@@ -43,7 +44,7 @@ def to_html(result: RunResult) -> str:
         The HTML document.
     """
     page = view(result)
-    title = _e(f"{page.suite}: {page.status.upper()} · Quollara report")
+    title = _e(f"{page.suite}: {status_label(page.status)} · Quollara report")
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
@@ -64,15 +65,22 @@ def fragment(result: RunResult) -> str:
 
 
 def _report(page: ReportView) -> str:
-    # Read top to bottom: the headline, labeled facts, the checks, the run.
+    # Read top to bottom: the headline, labeled facts, the checks, what
+    # became of the failing rows, the run.
     parts = ['<div class="quollara-report">', _header(page)]
     parts += [_section(section) for section in page.sections]
-    if page.shared_error is not None:
-        parts.append(f'<p class="qa-banner">{_e(page.shared_error)}</p>')
     if page.rows:
-        parts.append(f"<section><h2>Checks</h2>\n{_table(page)}</section>")
+        note = "" if page.checks_note is None else _checks_note(page.checks_note)
+        parts.append(f"<section><h2>Checks</h2>\n{note}{_table(page)}</section>")
+    if page.failing_rows is not None:
+        parts.append(_section(page.failing_rows))
     parts += [_section(page.run), "</div>"]
     return "\n".join(parts)
+
+
+def _checks_note(note: Detail) -> str:
+    kind = "qa-banner" if note.kind == "error" else "qa-checks-note"
+    return f'<p class="{kind}">{_e(note.text)}</p>\n'
 
 
 def _header(page: ReportView) -> str:
@@ -139,7 +147,8 @@ def _detail(detail: Detail) -> str:
 
 
 def _badge(status: Status) -> str:
-    return f'<span class="qa-badge qa-{status.value}">{status.upper()}</span>'
+    label = status_label(status)
+    return f'<span class="qa-badge qa-{status.value}">{label}</span>'
 
 
 def _e(text: str) -> str:
@@ -166,6 +175,7 @@ _REPORT_CSS = """
 }
 .quollara-report .qa-passed { --qa-status: #1a7f37; }
 .quollara-report .qa-warned { --qa-status: #9a6700; }
+.quollara-report .qa-not_run { --qa-status: #6e7781; }
 .quollara-report .qa-failed { --qa-status: #cf222e; }
 .quollara-report .qa-error { --qa-status: #8250df; }
 .quollara-report h1 {
@@ -194,6 +204,7 @@ _REPORT_CSS = """
   margin: 0 0 1em; padding: .5em 1em; border-left: 4px solid #8250df;
   background: color-mix(in srgb, #8250df 12%, transparent);
 }
+.quollara-report .qa-checks-note { margin: 0 0 .5em; }
 .quollara-report .qa-scroll { overflow-x: auto; }
 .quollara-report table { border-collapse: collapse; width: 100%; }
 .quollara-report th, .quollara-report td {

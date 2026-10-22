@@ -80,7 +80,7 @@ class TestDestination:
 
         result = qa.run(suite, failing_rows=journal)
 
-        assert result.exported_to == "journal"
+        assert result.failing_rows == qa.FailingRowsResult("journal", rows=1)
         assert journal.for_check("not_null:Ward").to_pylist() == [{"Ward": None}]
 
     def test_a_destination_receives_the_runs_result(self) -> None:
@@ -94,4 +94,4 @@ class TestDestination:
         assert received.run_id == result.run_id
         assert received.snapshot == result.snapshot
         assert received.check("not_null:Ward").exported_rows == 1
-        assert received.exported_to is None
+        assert received.failing_rows is None

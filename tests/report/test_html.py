@@ -7,7 +7,7 @@ import quollara as qa
 from quollara.core.result import Requirement, RunResult, SnapshotInfo, Status
 
 from .html_tree import Element, parse
-from .results import RUN_ID, STARTED, check, errored, run_result
+from .results import RUN_ID, STARTED, check, errored, not_run, run_result, saved
 
 SNAPSHOT = SnapshotInfo(
     source="https://example.org/orders.csv",
@@ -89,16 +89,15 @@ class TestToHtml:
             check(exported_rows=0),
             SKU_FAILED,
             snapshot=SNAPSHOT,
-            exported_to="/data/failures/orders.parquet",
+            failing_rows=saved("/data/failures/orders.parquet"),
         )
 
         root = page(result)
 
-        assert titles(root) == ["Summary", "Data", "Checks", "Run"]
+        assert titles(root) == ["Summary", "Data", "Checks", "Failing rows", "Run"]
         assert texts(root, "Summary") == {
             "Checks": "1 passed, 0 warned, 1 failed, 0 errors (2 checks)",
             "Rows read": "10000",
-            "Failing rows saved to": "/data/failures/orders.parquet",
         }
         assert texts(root, "Data") == {
             "Dataset": "orders",
@@ -106,6 +105,10 @@ class TestToHtml:
             "Modified at": "2026-10-17T06:11:21+00:00",
             "Read at": "2026-10-19T14:03:07+00:00",
             "SHA-256": "3f9a1c2b4d5e" + "7" * 52,
+        }
+        assert texts(root, "Failing rows") == {
+            "Saved to": "/data/failures/orders.parquet",
+            "Rows saved": "0",
         }
         assert texts(root, "Run") == {
             "Run ID": RUN_ID,
@@ -151,7 +154,7 @@ class TestToHtml:
         ]
 
     def test_the_columns_are_observed_required_and_failing(self) -> None:
-        root = page(run_result(check(exported_rows=0), exported_to="memory"))
+        root = page(run_result(check(exported_rows=0), failing_rows=saved("memory")))
 
         assert [th.text for th in root.all("th")] == [
             "Status",
@@ -166,7 +169,7 @@ class TestToHtml:
             "matches:sku", Status.FAILED, failing_count=12, exported_rows=10
         )
 
-        row = rows(page(run_result(limited, exported_to="memory")))[0]
+        row = rows(page(run_result(limited, failing_rows=saved("memory"))))[0]
 
         note = row.one("div", "qa-detail-note")
         assert note.text == "10 of 12 failing rows exported"
@@ -188,15 +191,35 @@ class TestToHtml:
         assert row.one("div", "qa-detail-note").text == "applies to 4 of 8 rows"
 
     def test_an_error_every_check_has_is_a_banner_shown_once(self) -> None:
-        error = "could not read dataset 'orders': no such file"
-        result = run_result(
-            errored("a:x", error), errored("b:y", error), row_count=None
-        )
+        error = "column 'x' not found"
+        result = run_result(errored("a:x", error), errored("b:x", error))
 
         root = page(result)
 
         assert root.one("p", "qa-banner").text == error
         assert root.all("div", "qa-detail") == []
+
+    def test_checks_that_did_not_run_have_a_badge_and_one_note(self) -> None:
+        result = run_result(
+            not_run("a:x"),
+            not_run("b:y"),
+            row_count=None,
+            read_error="could not read dataset 'orders': no such file",
+        )
+
+        root = page(result)
+
+        assert root.one("p", "qa-checks-note").text == (
+            "Not run: the data could not be read (see Data)."
+        )
+        assert [row.one("span", "qa-badge").text for row in rows(root)] == [
+            "NOT RUN",
+            "NOT RUN",
+        ]
+        assert [row.classes for row in rows(root)] == [{"qa-not_run"}] * 2
+        assert texts(root, "Data")["Error"] == (
+            "could not read dataset 'orders': no such file"
+        )
 
     def test_a_run_without_checks_has_no_table(self) -> None:
         root = page(run_result())
@@ -263,7 +286,7 @@ class TestToHtml:
                 ),
             ),
             snapshot=SnapshotInfo(source=HOSTILE, taken_at=STARTED),
-            exported_to=HOSTILE,
+            failing_rows=saved(HOSTILE),
         )
 
         root = page(result)
@@ -296,9 +319,9 @@ class TestToHtml:
     def test_only_http_https_and_file_locations_become_links(
         self, location: str, href: str | None, code: bool
     ) -> None:
-        root = page(run_result(check(exported_rows=0), exported_to=location))
+        root = page(run_result(check(exported_rows=0), failing_rows=saved(location)))
 
-        exported = fields(root, "Summary")["Failing rows saved to"]
+        exported = fields(root, "Failing rows")["Saved to"]
 
         assert exported.text == location
         assert [a.attrs["href"] for a in exported.all("a")] == ([href] if href else [])
