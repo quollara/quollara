@@ -659,7 +659,7 @@ class TestRunResult:
 
         assert run_result(failing_rows=unsaved, read_error="no such file").to_dict()[
             "failing_rows"
-        ] == {"location": "memory", "rows": None, "error": None}
+        ] == {"location": "memory", "rows": None, "error": None, "left_out": {}}
 
 
 class TestFailingRowsResult:

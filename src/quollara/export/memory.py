@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from quollara.core.export import FailingRows
 from quollara.core.result import RunResult
 from quollara.export.destination import Destination
@@ -39,8 +41,9 @@ class Memory(Destination):
         """``"memory"``, recorded in ``RunResult.failing_rows``."""
         return "memory"
 
-    def _store(self, result: RunResult, failing: FailingRows) -> None:
+    def _store(self, result: RunResult, failing: FailingRows) -> Mapping[str, str]:
         self._failing = failing
+        return {}
 
     def _load(self) -> FailingRows:
         return self._failing

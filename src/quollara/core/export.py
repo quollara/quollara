@@ -110,7 +110,7 @@ class FailingRowDestination(Protocol):
         """The most rows to keep per check, in read order; None keeps all."""
         ...
 
-    def receive(self, result: RunResult, failing: FailingRows) -> None:
+    def receive(self, result: RunResult, failing: FailingRows) -> Mapping[str, str]:
         """Keeps a run's failing rows, keyed by check ID.
 
         Args:
@@ -118,6 +118,10 @@ class FailingRowDestination(Protocol):
                 and export outcome are final only after this method returns,
                 so keep stable fields, such as ``run_id``, not the report.
             failing: The rows, with indices keyed by check ID in suite order.
+
+        Returns:
+            The columns not kept, because the destination cannot hold them,
+            with why; empty if every column was kept.
 
         Raises:
             ExportError: If the rows cannot be kept. The message describes

@@ -216,14 +216,15 @@ def _saved(
     # result rather than escape run() or pass silently. The checks' results
     # stand: only saving their rows failed.
     try:
-        destination.receive(result, failing)
+        left_out = destination.receive(result, failing)
     except Exception as exc:
         reason = f"could not write failing rows to {destination.location}: {exc}"
         checks = tuple(replace(check, exported_rows=None) for check in result.checks)
         outcome = FailingRowsResult(destination.location, error=reason)
         result = replace(result, checks=checks, failing_rows=outcome)
     else:
-        outcome = FailingRowsResult(destination.location, rows=failing.rows.num_rows)
+        rows = failing.rows.num_rows
+        outcome = FailingRowsResult(destination.location, rows, left_out=left_out)
         result = replace(result, failing_rows=outcome)
     return replace(result, finished_at=_utc_now())
 

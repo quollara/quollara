@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from support.exports import LEFT_OUT, MIXED
 from support.results import STARTED, a_run
 from support.rules import MeanAtLeast
 from support.s3 import LocalS3
@@ -105,6 +106,7 @@ class TestParquet:
             "snapshot": SNAPSHOT.to_dict(),
             "check_ids": ["not_null:sku", "matches:sku"],
             "failed_checks_column": "failed_checks",
+            "left_out": {},
         }
 
     def test_a_run_without_failing_rows_still_replaces_the_file(
@@ -189,6 +191,41 @@ class TestParquet:
         )
         assert written.equals(FAILING.combined())
         assert destination.location == f"s3://{bucket}/failures/orders.parquet"
+
+    def test_saves_what_parquet_holds_and_records_what_it_left_out(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "licences.parquet"
+        destination = Parquet(path)
+
+        left_out = destination.receive(a_run("run-1"), MIXED)
+
+        assert left_out == LEFT_OUT
+        written = pq.read_table(path)
+        assert written.schema.names == ["licence", "region", "failed_checks"]
+        assert written.column("region").type == pa.string()
+        assert written.column("region").to_pylist() == ["East", "West"]
+        assert provenance(path)["left_out"] == LEFT_OUT
+        assert destination.all().column_names == ["licence", "region", "failed_checks"]
+
+    def test_a_run_saves_what_parquet_holds_and_reports_the_rest(
+        self, tmp_path: Path
+    ) -> None:
+        dataset = qa.sources.InMemory(MIXED.rows, name="licences")
+        suite = qa.Suite(
+            "licences", dataset=dataset, checks=[qa.rules.NotNull("licence")]
+        )
+
+        result = qa.run(suite, failing_rows=Parquet(tmp_path / "licences.parquet"))
+
+        assert result.check("not_null:licence").status is qa.Status.FAILED
+        assert result.status is qa.Status.FAILED
+        assert result.failing_rows is not None
+        assert result.failing_rows.left_out == LEFT_OUT
+        saved = section(qa.report.to_text(result, width=300), "Failing rows")
+        assert saved["Warning"] == (
+            "renewal was not saved: Parquet cannot hold month_day_nano_interval"
+        )
 
     def test_a_run_records_the_file_and_the_report_names_it(
         self, tmp_path: Path

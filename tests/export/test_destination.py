@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import pyarrow as pa
 import pytest
 from support.results import a_run
@@ -20,9 +22,10 @@ class Journal(Destination):
     def location(self) -> str:
         return "journal"
 
-    def _store(self, result: RunResult, failing: FailingRows) -> None:
+    def _store(self, result: RunResult, failing: FailingRows) -> Mapping[str, str]:
         self.results.append(result)
         self.stored.append(failing)
+        return {}
 
     def _load(self) -> FailingRows:
         return self.stored[-1]
@@ -55,7 +58,9 @@ class TestDestination:
 
     def test_a_failed_store_keeps_the_previous_run(self) -> None:
         class Unwritable(Journal):
-            def _store(self, result: RunResult, failing: FailingRows) -> None:
+            def _store(
+                self, result: RunResult, failing: FailingRows
+            ) -> Mapping[str, str]:
                 raise OSError("disk full")
 
         destination = Unwritable()

@@ -352,11 +352,14 @@ class FailingRowsResult:
         rows: How many rows this run saved, each once however many checks
             it failed; None if it saved none.
         error: Why the rows could not be saved, or None.
+        left_out: Columns the destination cannot hold, so did not save, with
+            why. Copied into an immutable mapping.
     """
 
     location: str
     rows: int | None = None
     error: str | None = None
+    left_out: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validates the outcome.
@@ -369,6 +372,7 @@ class FailingRowsResult:
             raise ValueError("failing rows cannot be both saved and not saved")
         if self.rows is not None and self.rows < 0:
             raise ValueError("rows must not be negative")
+        object.__setattr__(self, "left_out", MappingProxyType(dict(self.left_out)))
 
     @property
     def saved(self) -> bool:
@@ -377,7 +381,12 @@ class FailingRowsResult:
 
     def to_dict(self) -> dict[str, Any]:
         """Returns the outcome as a JSON-compatible dictionary."""
-        return {"location": self.location, "rows": self.rows, "error": self.error}
+        return {
+            "location": self.location,
+            "rows": self.rows,
+            "error": self.error,
+            "left_out": dict(self.left_out),
+        }
 
 
 @dataclass(frozen=True, slots=True)

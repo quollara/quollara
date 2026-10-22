@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 
 import pyarrow as pa
 
@@ -61,7 +62,7 @@ class Destination(ABC):
         """The checks that exported rows, in suite order."""
         return self._load().check_ids if self._run_id is not None else ()
 
-    def receive(self, result: RunResult, failing: FailingRows) -> None:
+    def receive(self, result: RunResult, failing: FailingRows) -> Mapping[str, str]:
         """Keeps a run's failing rows, replacing any from an earlier run.
 
         ``qa.run()`` calls this; users do not need to. If the rows cannot be
@@ -74,11 +75,16 @@ class Destination(ABC):
                 (run ID, start, snapshot), not a final run report.
             failing: The rows, with indices keyed by check ID in suite order.
 
+        Returns:
+            The columns not kept, because the destination cannot hold them,
+            with why; empty if every column was kept.
+
         Raises:
             ExportError: If the rows cannot be kept.
         """
-        self._store(result, failing)
+        left_out = self._store(result, failing)
         self._run_id = result.run_id
+        return left_out
 
     def all(self) -> pa.Table:
         """Returns every failing row once, with the checks it failed.
@@ -110,8 +116,12 @@ class Destination(ABC):
         return self._held().for_check(check)
 
     @abstractmethod
-    def _store(self, result: RunResult, failing: FailingRows) -> None:
+    def _store(self, result: RunResult, failing: FailingRows) -> Mapping[str, str]:
         """Keeps a run's failing rows, replacing any from an earlier run.
+
+        Returns:
+            The columns not kept, because the destination cannot hold them,
+            with why; empty if every column was kept.
 
         Raises:
             ExportError: If the rows cannot be kept. The message describes

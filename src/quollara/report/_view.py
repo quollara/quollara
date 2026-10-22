@@ -162,6 +162,10 @@ def _failing_rows(result: RunResult) -> Section | None:
         fields = (
             Field("Saved to", outcome.location, "location"),
             Field("Rows saved", str(outcome.rows)),
+            *(
+                Field("Warning", f"{name} was not saved: {reason}")
+                for name, reason in outcome.left_out.items()
+            ),
         )
     elif outcome.error is not None:
         fields = (Field("Error", outcome.error),)

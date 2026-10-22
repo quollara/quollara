@@ -10,6 +10,7 @@ import pyarrow.dataset as ds
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
+from support.exports import LEFT_OUT, MIXED
 from support.results import a_run
 from support.s3 import LocalS3
 from support.text_report import section
@@ -129,6 +130,21 @@ class TestParquetDataset:
             "part-1.parquet",
         ]
         assert destination.all().equals(FAILING.combined())
+
+    def test_saves_what_parquet_holds_and_records_what_it_left_out(
+        self, tmp_path: Path
+    ) -> None:
+        destination = ParquetDataset(tmp_path, partition_by=())
+
+        left_out = destination.receive(a_run("run-1"), MIXED)
+
+        assert left_out == LEFT_OUT
+        partition = tmp_path / "run_id=run-1"
+        manifest = json.loads((partition / "_manifest.json").read_text())
+        assert manifest["left_out"] == LEFT_OUT
+        written = pq.read_table(partition / "part-0.parquet")
+        assert written.schema.names == ["licence", "region", "failed_checks"]
+        assert written.column("region").to_pylist() == ["East", "West"]
 
     def test_the_manifest_records_provenance_files_and_rows(
         self, tmp_path: Path

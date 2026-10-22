@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
 from collections.abc import Mapping
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 
+from quollara.core import arrow
 from quollara.core.export import FailingRows
 from quollara.core.result import RunResult
 
@@ -68,6 +71,49 @@ def to_table(failing: FailingRows, record: Mapping[str, Any]) -> pa.Table:
     encoded = json.dumps(record).encode()
     metadata = {**(table.schema.metadata or {}), PROVENANCE_KEY: encoded}
     return table.replace_schema_metadata(metadata)
+
+
+def parquet_writable(failing: FailingRows) -> tuple[FailingRows, dict[str, str]]:
+    """Returns failing rows as Parquet holds them, and the columns left out.
+
+    A run-end encoded column is decoded, which keeps its values. A column
+    Parquet cannot hold, such as an interval, is left out.
+
+    Returns:
+        The rows with the columns Parquet holds, and each column left out,
+        with why.
+    """
+    # Columns are found by position, since a dataset may repeat a name;
+    # selecting keeps the row count, even of no columns.
+    rows = failing.rows
+    kept: list[int] = []
+    left_out: dict[str, str] = {}
+    for index, field in enumerate(rows.schema):
+        written = field.type
+        if pa.types.is_run_end_encoded(written):
+            written = written.value_type  # written decoded
+        if _parquet_holds(written):
+            kept.append(index)
+        else:
+            left_out[field.name] = f"Parquet cannot hold {field.type}"
+    writable = rows.select(kept)
+    for position, field in enumerate(writable.schema):
+        if pa.types.is_run_end_encoded(field.type):
+            column = arrow.decoded(writable.column(position))
+            writable = writable.set_column(
+                position, field.with_type(column.type), column
+            )
+    return FailingRows(rows=writable, indices=failing.indices), left_out
+
+
+def _parquet_holds(arrow_type: pa.DataType) -> bool:
+    # pyarrow's Parquet writer converts the schema when it is created, so
+    # creating one says whether Parquet holds the type.
+    try:
+        pq.ParquetWriter(io.BytesIO(), pa.schema([("c", arrow_type)])).close()
+    except pa.ArrowNotImplementedError:
+        return False
+    return True
 
 
 def provenance_of(schema: pa.Schema) -> dict[str, Any] | None:

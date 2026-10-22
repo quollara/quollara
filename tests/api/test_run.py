@@ -112,9 +112,9 @@ class ReceivedWhileHeld(qa.export.Memory):
         self.runtime = runtime
         self.held_on_receipt: bool | None = None
 
-    def _store(self, result: qa.RunResult, failing: FailingRows) -> None:
+    def _store(self, result: qa.RunResult, failing: FailingRows) -> Mapping[str, str]:
         self.held_on_receipt = not self.runtime.released
-        super()._store(result, failing)
+        return super()._store(result, failing)
 
 
 class Unwritable(qa.export.Destination):
@@ -128,7 +128,7 @@ class Unwritable(qa.export.Destination):
     def location(self) -> str:
         return "/full/disk/failures.parquet"
 
-    def _store(self, result: qa.RunResult, failing: FailingRows) -> None:
+    def _store(self, result: qa.RunResult, failing: FailingRows) -> Mapping[str, str]:
         raise self.error
 
     def _load(self) -> FailingRows:
@@ -806,7 +806,12 @@ class TestRun:
 
         data = run_exporting(qa.rules.NotNull("Ward"), failures=failures).to_dict()
 
-        assert data["failing_rows"] == {"location": "memory", "rows": 1, "error": None}
+        assert data["failing_rows"] == {
+            "location": "memory",
+            "rows": 1,
+            "error": None,
+            "left_out": {},
+        }
         assert data["checks"][0]["exported_rows"] == 1
 
     @pytest.mark.parametrize(
@@ -884,12 +889,15 @@ class TestRun:
         started = now
 
         class TimedMemory(qa.export.Memory):
-            def _store(self, result: qa.RunResult, failing: FailingRows) -> None:
+            def _store(
+                self, result: qa.RunResult, failing: FailingRows
+            ) -> Mapping[str, str]:
                 nonlocal now
-                super()._store(result, failing)
+                left_out = super()._store(result, failing)
                 now += timedelta(seconds=7)
                 if fails:
                     raise ExportError("disk unavailable")
+                return left_out
 
         with patch("quollara.api._utc_now", autospec=True, side_effect=lambda: now):
             result = run_exporting(MeanAtLeast("Ward"), failures=TimedMemory())

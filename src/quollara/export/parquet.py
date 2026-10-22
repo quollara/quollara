@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
 import pyarrow as pa
 import pyarrow.fs as pafs
@@ -11,7 +12,13 @@ import pyarrow.parquet as pq
 from quollara.core.errors import ExportError
 from quollara.core.export import FailingRows
 from quollara.core.result import RunResult
-from quollara.export._rows import from_table, provenance, provenance_of, to_table
+from quollara.export._rows import (
+    from_table,
+    parquet_writable,
+    provenance,
+    provenance_of,
+    to_table,
+)
 from quollara.export._storage import Target, write_file
 from quollara.export.destination import Destination
 
@@ -75,13 +82,15 @@ class Parquet(Destination):
         """The file's absolute path or URI, recorded in ``RunResult.failing_rows``."""
         return self._target.shown
 
-    def _store(self, result: RunResult, failing: FailingRows) -> None:
-        table = to_table(failing, provenance(result, failing))
+    def _store(self, result: RunResult, failing: FailingRows) -> Mapping[str, str]:
+        writable, left_out = parquet_writable(failing)
+        table = to_table(writable, provenance(result, writable, left_out=left_out))
         try:
             filesystem, path = self._target.resolve()
             write_file(filesystem, path, table)
         except (OSError, pa.ArrowException) as exc:
             raise ExportError(str(exc)) from exc
+        return left_out
 
     def _load(self) -> FailingRows:
         try:

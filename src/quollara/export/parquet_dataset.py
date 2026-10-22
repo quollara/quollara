@@ -16,7 +16,12 @@ from quollara.core.export import FailingRows
 from quollara.core.result import RunResult
 from quollara.export._partitioning import PartitionField, PartitionLayout
 from quollara.export._partitioning import PartitionKey as PartitionKey
-from quollara.export._rows import from_table, provenance, to_table
+from quollara.export._rows import (
+    from_table,
+    parquet_writable,
+    provenance,
+    to_table,
+)
 from quollara.export._storage import Target, is_local, join
 from quollara.export.destination import Destination
 
@@ -112,9 +117,12 @@ class ParquetDataset(Destination):
             return self._target.shown
         return "/".join([self._target.shown.rstrip("/"), *self._partition])
 
-    def _store(self, result: RunResult, failing: FailingRows) -> None:
-        record = provenance(result, failing, **self._layout.record())
-        table = to_table(failing, record)
+    def _store(self, result: RunResult, failing: FailingRows) -> Mapping[str, str]:
+        writable, left_out = parquet_writable(failing)
+        record = provenance(
+            result, writable, left_out=left_out, **self._layout.record()
+        )
+        table = to_table(writable, record)
         self._layout.validate_columns(table.column_names)
         partition = self._layout.partition(result)
         try:
@@ -131,6 +139,7 @@ class ParquetDataset(Destination):
         except (OSError, pa.ArrowException) as exc:
             raise ExportError(str(exc)) from exc
         self._partition = partition
+        return left_out
 
     def _load(self) -> FailingRows:
         assert self._partition is not None  # set with run_id by every receive
