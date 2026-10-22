@@ -26,8 +26,9 @@ class Csv:
 
     The header maps to named columns. Values remain text unless their types
     are declared; only empty fields become null unless additional markers
-    are supplied. Wrong-width records fail the read. Decoding is strict;
-    read failures do not produce a partial table.
+    are supplied. A column with a value its declared type cannot hold is
+    read as text, and reported as unreadable. Wrong-width records fail the
+    read. Decoding is strict; read failures do not produce a partial table.
 
     Attributes:
         schema: Declared column types; other columns are text.
@@ -93,13 +94,15 @@ class Csv:
         Returns:
             The table and resolved reading options. The header and blank
             lines are excluded from the table. Quoted newlines are part of
-            their field and do not add records.
+            their field and do not add records. A column with a value its
+            declared type cannot hold is text, and is in
+            ``unreadable_columns`` with why.
 
         Raises:
-            SourceError: If decoding or syntax prevents a complete read, or
-                columns do not match the declared structure or types.
+            SourceError: If decoding or syntax prevents a complete read, or a
+                declared column is missing.
         """
-        table = self._table(path)
+        table, unreadable = self._table(path)
         details = {
             "format": "csv",
             "encoding": self.encoding,
@@ -111,9 +114,9 @@ class Csv:
             details["schema"] = json.dumps(
                 {name: str(kind) for name, kind in self.schema.items()}, sort_keys=True
             )
-        return ReadResult(table, details)
+        return ReadResult(table, details, unreadable)
 
-    def _table(self, path: Path) -> pa.Table:
+    def _table(self, path: Path) -> tuple[pa.Table, dict[str, str]]:
         reject_gzip_content(path)
         # Quoted newlines are part of a record, not separate data rows.
         parse = pacsv.ParseOptions(delimiter=self.delimiter, newlines_in_values=True)
@@ -125,22 +128,33 @@ class Csv:
                 f"schema names {_columns(missing)}, which the file does not have; "
                 f"its columns: {', '.join(names)}"
             )
-        convert = pacsv.ConvertOptions(
-            column_types={name: self.schema.get(name, pa.string()) for name in names},
-            null_values=["", *self.null_values],
-            strings_can_be_null=True,
-            quoted_strings_can_be_null=True,
-        )
-        try:
-            with _raw(path) as stream:
-                return pacsv.read_csv(
-                    stream,
-                    read_options=read,
-                    parse_options=parse,
-                    convert_options=convert,
-                )
-        except (pa.ArrowInvalid, UnicodeError, OSError) as exc:
-            raise SourceError(_conversion_problem(exc, names)) from exc
+        types = {name: self.schema.get(name, pa.string()) for name in names}
+        unreadable: dict[str, str] = {}
+        while True:
+            convert = pacsv.ConvertOptions(
+                column_types=types,
+                null_values=["", *self.null_values],
+                strings_can_be_null=True,
+                quoted_strings_can_be_null=True,
+            )
+            try:
+                with _raw(path) as stream:
+                    table = pacsv.read_csv(
+                        stream,
+                        read_options=read,
+                        parse_options=parse,
+                        convert_options=convert,
+                    )
+                return table, unreadable
+            except (pa.ArrowInvalid, UnicodeError, OSError) as exc:
+                problem = _conversion_problem(exc, names)
+                if problem is None or types[problem[0]] == pa.string():
+                    raise SourceError(f"could not read the CSV: {exc}") from exc
+                # A value its declared type cannot hold sets that column
+                # aside, read as text; the other columns keep their types.
+                column, reason = problem
+                unreadable[column] = reason
+                types[column] = pa.string()
 
 
 def _raw(path: Path) -> BinaryIO:
@@ -171,18 +185,18 @@ _CONVERSION_ERROR = re.compile(
 )
 
 
-def _conversion_problem(exc: Exception, names: list[str]) -> str:
+def _conversion_problem(exc: Exception, names: list[str]) -> tuple[str, str] | None:
+    """The column a value could not be converted in, and why; None otherwise."""
     match = _CONVERSION_ERROR.search(str(exc))
     if match is None:
-        return f"could not read the CSV: {exc}"
+        return None
     index, type_name, value = match.groups()
     column = names[int(index)]
     if not value:
         # Arrow trims spaces around a number, and reports a field of only
         # spaces as empty, though an empty field is a missing value.
-        return (
-            f"column {column!r}: a field of only spaces or tabs is not a valid "
-            f"{type_name}; only an empty field is a missing value, unless "
-            "null_values lists it"
+        return column, (
+            f"a field of only spaces or tabs is not a valid {type_name}; only "
+            "an empty field is a missing value, unless null_values lists it"
         )
-    return f"column {column!r}: {value!r} is not a valid {type_name}"
+    return column, f"{value!r} is not a valid {type_name}"

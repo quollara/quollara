@@ -589,9 +589,12 @@ class TestCkanResource:
     ) -> None:
         ckan_portal.tables["orders-1"].rows[0] = ("007", "invalid")
 
-        with pytest.raises(SourceError, match="not a valid int64"):
-            table_portal.resource("orders-1").snapshot()
+        typed = table_portal.resource("orders-1").snapshot()
         table = table_portal.resource("orders-1", format=Csv()).snapshot().table
+
+        assert typed.info.unreadable_columns == {
+            "quantity": "'invalid' is not a valid int64"
+        }
         assert table["quantity"].to_pylist() == ["invalid", None]
 
     @pytest.mark.parametrize("format", [Parquet(), "parquet"])

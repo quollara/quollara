@@ -356,6 +356,27 @@ class TestSnapshotInfo:
             "sha256": SHA256,
         }
 
+    def test_records_columns_read_as_text_in_the_json(self) -> None:
+        snapshot = SnapshotInfo(
+            source="licences.csv",
+            taken_at=STARTED,
+            unreadable_columns={"ward": "'N/A' is not a valid int64"},
+        )
+
+        assert snapshot.to_dict()["unreadable_columns"] == {
+            "ward": "'N/A' is not a valid int64"
+        }
+        assert (
+            "unreadable_columns"
+            not in replace(snapshot, unreadable_columns={}).to_dict()
+        )
+        with pytest.raises(TypeError, match="names to reasons"):
+            SnapshotInfo(
+                source="licences.csv",
+                taken_at=STARTED,
+                unreadable_columns={"ward": 1},  # type: ignore[dict-item]
+            )
+
     def test_needs_only_a_source_and_when_it_was_taken(self) -> None:
         snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
 

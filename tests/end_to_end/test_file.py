@@ -5,9 +5,42 @@ import pyarrow as pa
 from support.text_report import section
 
 import quollara as qa
+from quollara.core import ir
 
 
 class TestFileSource:
+    def test_a_column_a_value_does_not_fit_blocks_only_its_checks(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "licences.csv"
+        path.write_bytes(b"licence,ward\nB02-1,5\n,N/A\nB02-3,30\n")
+        suite = qa.Suite(
+            "licences",
+            dataset=qa.sources.File(path, schema={"ward": pa.int64()}),
+            checks=[
+                qa.rules.NotNull("licence"),
+                qa.rules.Between("ward", 1, 25),
+                qa.rules.NotNull("licence", where=ir.col("ward").gt(0), name="scoped"),
+            ],
+        )
+
+        failures = qa.export.Memory()
+
+        result = qa.run(suite, failing_rows=failures)
+
+        reason = "'N/A' is not a valid int64"
+        error = f"column 'ward' could not be read as declared: {reason}"
+        assert result.check("not_null:licence").status is qa.Status.FAILED
+        assert result.check("between:ward").error == error
+        assert result.check("scoped").error == f"where=: {error}"
+        assert result.snapshot is not None
+        assert result.snapshot.unreadable_columns == {"ward": reason}
+        text = qa.report.to_text(result, width=200)
+        assert section(text, "Data")["Warning"] == f"ward was read as text: {reason}"
+        # The failing rows keep the column, as read.
+        rows = failures.for_check("not_null:licence")
+        assert rows.column("ward").to_pylist() == ["N/A"]
+
     def test_a_csv_file_is_checked_as_declared(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.csv"
         path.write_bytes(

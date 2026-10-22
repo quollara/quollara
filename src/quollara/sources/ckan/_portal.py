@@ -326,6 +326,7 @@ class CkanResource:
             taken_at=_utc_now(),
             sha256=copy.sha256,
             details=parsed.details,
+            unreadable_columns=parsed.unreadable_columns,
         )
         return Snapshot(parsed.table, info)
 
@@ -351,6 +352,7 @@ class CkanResource:
             modified_at=copy.modified_at,
             sha256=copy.sha256,
             details=parsed.details,
+            unreadable_columns=parsed.unreadable_columns,
         )
         return Snapshot(parsed.table, info)
 

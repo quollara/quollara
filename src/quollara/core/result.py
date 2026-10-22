@@ -287,6 +287,8 @@ class SnapshotInfo:
             as in-memory data.
         details: Source-specific interpretation details, such as an archive
             member or text encoding. Copied into an immutable mapping.
+        unreadable_columns: Columns that could not be read as declared, with
+            why; they were read as text. Copied into an immutable mapping.
     """
 
     source: str
@@ -294,6 +296,7 @@ class SnapshotInfo:
     modified_at: datetime | None = None
     sha256: str | None = None
     details: Mapping[str, str] = field(default_factory=dict)
+    unreadable_columns: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validates the fields.
@@ -317,6 +320,11 @@ class SnapshotInfo:
             if not key:
                 raise ValueError("snapshot detail keys must not be empty")
         object.__setattr__(self, "details", MappingProxyType(dict(self.details)))
+        for key, value in self.unreadable_columns.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise TypeError("unreadable columns must map names to reasons")
+        unreadable = MappingProxyType(dict(self.unreadable_columns))
+        object.__setattr__(self, "unreadable_columns", unreadable)
 
     def to_dict(self) -> dict[str, Any]:
         """Returns the snapshot record as a JSON-compatible dictionary."""
@@ -329,6 +337,8 @@ class SnapshotInfo:
         }
         if self.details:
             record["details"] = dict(self.details)
+        if self.unreadable_columns:
+            record["unreadable_columns"] = dict(self.unreadable_columns)
         return record
 
 

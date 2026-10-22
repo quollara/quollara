@@ -11,7 +11,6 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from quollara.core.errors import SourceError
 from quollara.core.format import ReadResult
 from quollara.formats import Csv
 
@@ -65,40 +64,46 @@ class CkanDatastore:
 
         Returns:
             Typed business columns and resolved CSV interpretation details
-            identifying the CKAN default reader.
+            identifying the CKAN default reader. A column with a value that
+            does not fit its type, including a ``numeric`` value that
+            ``float64`` would round, is text, and is in
+            ``unreadable_columns`` with why.
 
         Raises:
             SourceError: If the shared CSV reader cannot parse the complete
-                dump or a value does not fit its resolved type, including a
-                ``numeric`` value that ``float64`` would round.
+                dump.
         """
         parsed = self._csv.read(path)
         table = parsed.table
+        unreadable = dict(parsed.unreadable_columns)
         for name in self._numeric:
             index = table.schema.get_field_index(name)
-            table = table.set_column(index, name, _float64(name, table[name]))
+            try:
+                table = table.set_column(index, name, _float64(table[name]))
+            except ValueError as exc:
+                unreadable[name] = str(exc)
         if "_id" in table.column_names:
             table = table.drop_columns(["_id"])
         details = {**parsed.details, "reader": "ckan_datastore"}
         if self._numeric:
             # Record the types the table has, not the text read on the way.
+            types = {**self._types, **dict.fromkeys(unreadable, pa.string())}
             details["schema"] = json.dumps(
-                {name: str(kind) for name, kind in self._types.items()},
-                sort_keys=True,
+                {name: str(kind) for name, kind in types.items()}, sort_keys=True
             )
-        return ReadResult(table=table, details=details)
+        return ReadResult(table, details, unreadable)
 
 
-def _float64(name: str, text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
+def _float64(text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
     """Reads a numeric column as float64, refusing a value it would change.
 
     Raises:
-        SourceError: If a value is not a number, or float64 would round it.
+        ValueError: If a value is not a number, or float64 would round it.
     """
     try:
         values = text.cast(pa.float64())
     except pa.ArrowInvalid as exc:
-        raise SourceError(f"column {name!r}: {exc}") from exc
+        raise ValueError(str(exc)) from exc
     # A value is unchanged when its float64's shortest text, which Arrow
     # writes, is the same number. Most values are that text already, and a
     # plain value of at most 15 characters, such as 12.50, always reads back;
@@ -118,12 +123,11 @@ def _float64(name: str, text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
             continue
         exact = Decimal(written)
         if not exact.is_nan() and exact != Decimal(repr(value)):
-            raise SourceError(
-                f"column {name!r}: {written!r} would change if read as "
-                "float64, the type for CKAN's numeric; declare the column's "
-                "type in schema=: pa.float64() to accept the rounding, a "
-                "pa.decimal128 with enough digits, or pa.string() to keep "
-                "the text"
+            raise ValueError(
+                f"{written!r} would change if read as float64, the type for "
+                "CKAN's numeric; declare the column's type in schema=: "
+                "pa.float64() to accept the rounding, a pa.decimal128 with "
+                "enough digits, or pa.string() to keep the text"
             )
     return values
 

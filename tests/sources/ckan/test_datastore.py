@@ -1,5 +1,4 @@
 import json
-import re
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
@@ -7,7 +6,6 @@ import pyarrow as pa
 import pytest
 from support.ckan import FakeCkanPortal
 
-from quollara.core.errors import SourceError
 from quollara.formats import Csv
 from quollara.sources import Ckan
 
@@ -91,21 +89,24 @@ class TestCkanDatastore:
         "value",
         ["9007199254740993", "0.12345678901234567", "0.30000000000000001", "1e400"],
     )
-    def test_a_numeric_value_float64_would_round_fails_the_snapshot(
+    def test_a_numeric_column_float64_would_round_is_read_as_text(
         self, ckan_portal: FakeCkanPortal, value: str
     ) -> None:
         portal = numeric_table(ckan_portal, "9007199254740992", value)
 
-        with pytest.raises(
-            SourceError,
-            match=re.escape(
-                f"column 'amount': {value!r} would change if read as float64, the "
-                "type for CKAN's numeric; declare the column's type in schema=: "
-                "pa.float64() to accept the rounding, a pa.decimal128 with enough "
-                "digits, or pa.string() to keep the text"
-            ),
-        ):
-            portal.resource("table-2").snapshot()
+        snapshot = portal.resource("table-2").snapshot()
+
+        assert snapshot.info.unreadable_columns == {
+            "amount": f"{value!r} would change if read as float64, the type for "
+            "CKAN's numeric; declare the column's type in schema=: pa.float64() "
+            "to accept the rounding, a pa.decimal128 with enough digits, or "
+            "pa.string() to keep the text"
+        }
+        assert snapshot.table.column("amount").to_pylist() == [
+            "9007199254740992",
+            value,
+        ]
+        assert json.loads(snapshot.info.details["schema"])["amount"] == "string"
 
     @pytest.mark.parametrize(
         ("declared", "expected"),
@@ -139,11 +140,13 @@ class TestCkanDatastore:
 
         assert table.column("amount").to_pylist() == ["9007199254740993"]
 
-    def test_a_numeric_value_that_is_not_a_number_fails_naming_its_column(
+    def test_a_numeric_column_with_a_value_that_is_not_a_number_is_read_as_text(
         self,
         ckan_portal: FakeCkanPortal,
     ) -> None:
         portal = numeric_table(ckan_portal, "12", "twelve")
 
-        with pytest.raises(SourceError, match=r"^column 'amount': .*'twelve'"):
-            portal.resource("table-2").snapshot()
+        snapshot = portal.resource("table-2").snapshot()
+
+        assert "'twelve'" in snapshot.info.unreadable_columns["amount"]
+        assert snapshot.table.column("amount").to_pylist() == ["12", "twelve"]

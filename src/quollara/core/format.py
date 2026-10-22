@@ -19,16 +19,21 @@ class ReadResult:
         table: The interpreted table, retained without copying or conversion.
         details: Resolved interpretation options, copied into an immutable
             mapping of strings to strings for snapshot provenance.
+        unreadable_columns: Columns that could not be read as declared, with
+            why. The table holds their values as text, and checks that read
+            them are errors. Copied into an immutable mapping.
     """
 
     table: pa.Table
     details: Mapping[str, str] = field(default_factory=dict)
+    unreadable_columns: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validates and copies interpretation details.
 
         Raises:
-            TypeError: If details do not map strings to strings.
+            TypeError: If details or unreadable columns do not map strings to
+                strings.
             ValueError: If a detail key is empty.
         """
         details = dict(self.details)
@@ -38,6 +43,11 @@ class ReadResult:
             if not key:
                 raise ValueError("format detail keys must be non-empty")
         object.__setattr__(self, "details", MappingProxyType(details))
+        unreadable = dict(self.unreadable_columns)
+        for name, reason in unreadable.items():
+            if not isinstance(name, str) or not isinstance(reason, str):
+                raise TypeError("unreadable columns must map names to reasons")
+        object.__setattr__(self, "unreadable_columns", MappingProxyType(unreadable))
 
 
 @runtime_checkable

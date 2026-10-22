@@ -185,15 +185,17 @@ class TestFile:
             {"code": "00501", "quantity": None, "shipped": None, "paid": False},
         ]
 
-    def test_a_value_that_does_not_fit_its_declared_type_fails(
+    def test_a_column_a_value_does_not_fit_is_read_as_text_and_recorded(
         self, tmp_path: Path
     ) -> None:
         path = write(tmp_path / "orders.csv", "code,quantity\nA,5\nB,12A\n")
 
-        with pytest.raises(
-            SourceError, match="column 'quantity': '12A' is not a valid int64"
-        ):
-            File(path, schema={"quantity": pa.int64()}).snapshot()
+        snapshot = File(path, schema={"quantity": pa.int64()}).snapshot()
+
+        assert snapshot.info.unreadable_columns == {
+            "quantity": "'12A' is not a valid int64"
+        }
+        assert snapshot.table.column("quantity").to_pylist() == ["5", "12A"]
 
     def test_a_declared_column_the_file_lacks_fails(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.csv", "code,quantity\nA,5\n")

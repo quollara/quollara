@@ -235,7 +235,9 @@ class CheckedPlan:
         )
 
 
-def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
+def check_plan(
+    plan: Plan, schema: pa.Schema, unreadable: Mapping[str, str] | None = None
+) -> CheckedPlan:
     """Type-checks every metric, condition, and scope in a plan, once.
 
     Each key is checked on its own, so one key's error never affects
@@ -246,18 +248,21 @@ def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
     Args:
         plan: Everything a run asks a runtime to compute.
         schema: The Arrow schema of what the runtime read.
+        unreadable: Columns the source could not read as declared, with why.
+            A key that reads one is an error.
 
     Returns:
         The plan's well-typed keys, with their scopes, and an error for every
         key left out.
     """
+    unread = unreadable or {}
     errors: dict[str, str] = {}
-    metrics = _well_typed(plan.metrics, schema, check, errors)
-    conditions = _well_typed(plan.failing_rows, schema, check_predicate, errors)
+    metrics = _well_typed(plan.metrics, schema, check, unread, errors)
+    conditions = _well_typed(plan.failing_rows, schema, check_predicate, unread, errors)
     broken: dict[ir.Expr, str] = {}
     resolved_scopes: dict[ir.Expr, ir.Expr] = {}
     for scope in dict.fromkeys(plan.scopes.values()):
-        problem = _type_error(scope, schema, check_scope)
+        problem = _type_error(scope, schema, check_scope, unread)
         if problem is not None:
             broken[scope] = about_where(problem)
         else:
@@ -525,11 +530,12 @@ def _well_typed[N: ir.Node](
     nodes: Mapping[str, N],
     schema: pa.Schema,
     type_check: Callable[[N, pa.Schema], object],
+    unread: Mapping[str, str],
     errors: dict[str, str],
 ) -> dict[str, N]:
     valid: dict[str, N] = {}
     for key, node in nodes.items():
-        problem = _type_error(node, schema, type_check)
+        problem = _type_error(node, schema, type_check, unread)
         if problem is None:
             valid[key] = resolve(node, schema)
         else:
@@ -538,9 +544,15 @@ def _well_typed[N: ir.Node](
 
 
 def _type_error[N: ir.Node](
-    node: N, schema: pa.Schema, type_check: Callable[[N, pa.Schema], object]
+    node: N,
+    schema: pa.Schema,
+    type_check: Callable[[N, pa.Schema], object],
+    unread: Mapping[str, str],
 ) -> str | None:
     try:
+        for name in ir.referenced_columns(node):
+            if name in unread:
+                return f"column {name!r} could not be read as declared: {unread[name]}"
         type_check(node, schema)
     except IRTypeError as exc:
         return str(exc)

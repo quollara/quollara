@@ -175,7 +175,8 @@ def run(
             snapshot = execution.snapshot
             # Type errors are found once, here, so they read the same on
             # every runtime; the runtime is handed only well-typed keys.
-            checked = typecheck.check_plan(plan, execution.schema)
+            unreadable = execution.snapshot.unreadable_columns
+            checked = typecheck.check_plan(plan, execution.schema, unreadable)
             computed = checked.completed(execution.compute(checked.plan))
             checks = tuple(
                 _check_result(index, check, computed)

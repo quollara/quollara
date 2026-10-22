@@ -30,6 +30,15 @@ class TestReadResult:
         with pytest.raises(TypeError, match="strings to strings"):
             ReadResult(pa.table({}), {2: "value"})  # type: ignore[dict-item]
 
+    def test_unreadable_columns_are_copied_and_map_names_to_reasons(self) -> None:
+        unreadable = {"ward": "'N/A' is not a valid int64"}
+        result = ReadResult(pa.table({}), unreadable_columns=unreadable)
+        unreadable["ward"] = "changed"
+
+        assert result.unreadable_columns == {"ward": "'N/A' is not a valid int64"}
+        with pytest.raises(TypeError, match="names to reasons"):
+            ReadResult(pa.table({}), unreadable_columns={"ward": 1})  # type: ignore[dict-item]
+
 
 class TestFormat:
     def test_accepts_independent_custom_readers(self) -> None:

@@ -450,6 +450,35 @@ class TestCheckScope:
 
 
 class TestCheckPlan:
+    def test_a_key_that_reads_a_column_not_read_as_declared_is_an_error(
+        self,
+    ) -> None:
+        fields: list[tuple[str, pa.DataType]] = [
+            ("ward", pa.string()),
+            ("active", pa.bool_()),
+        ]
+        schema = pa.schema(fields)
+        active = ir.col("active")
+        plan = Plan(
+            metrics={
+                "wards": ir.count_where(ir.col("ward").is_null()),
+                "active": ir.count_where(active),
+                "scoped": ir.row_count(),
+            },
+            failing_rows={"inactive": ~active},
+            scopes={"scoped": ir.col("ward").eq("5")},
+        )
+        unreadable = {"ward": "'N/A' is not a valid int64"}
+
+        checked = typecheck.check_plan(plan, schema, unreadable)
+
+        reason = (
+            "column 'ward' could not be read as declared: 'N/A' is not a valid int64"
+        )
+        assert checked.errors == {"wards": reason, "scoped": f"where=: {reason}"}
+        assert set(checked.plan.metrics) == {"active"}
+        assert set(checked.plan.failing_rows) == {"inactive"}
+
     def test_resolves_metrics_conditions_and_scopes_and_keeps_errors(
         self,
     ) -> None:
