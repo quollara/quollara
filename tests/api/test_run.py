@@ -135,6 +135,18 @@ class Unwritable(qa.export.Destination):
         raise AssertionError("nothing was ever stored")
 
 
+class ForgetsWhatItLeftOut(qa.export.Memory):
+    """Memory that keeps the rows but returns no record of left-out columns."""
+
+    def __init__(self, returned: Any) -> None:
+        super().__init__()
+        self.returned = returned
+
+    def _store(self, result: qa.RunResult, failing: FailingRows) -> Mapping[str, str]:
+        super()._store(result, failing)
+        return self.returned  # type: ignore[no-any-return]
+
+
 LICENCES = InMemory(
     {
         "Licence No.": ["B02-4741962", None, "B02-4807677", "B02-4810001"],
@@ -862,6 +874,31 @@ class TestRun:
         assert result.status is qa.Status.ERROR
         with pytest.raises(qa.ChecksFailedError, match="failing rows not saved"):
             result.raise_for_failures()
+
+    @pytest.mark.parametrize(
+        ("returned", "named"),
+        [(None, "NoneType"), (["Ward"], "list"), ({"Ward": 1}, "dict")],
+        ids=["nothing", "not a mapping", "reasons not text"],
+    )
+    def test_a_destination_that_returns_no_left_out_columns_did_not_save(
+        self, returned: Any, named: str
+    ) -> None:
+        suite = qa.Suite(
+            "s", dataset=LICENCES_WITH_PHONES, checks=[qa.rules.NotNull("Ward")]
+        )
+
+        result = qa.run(suite, failing_rows=ForgetsWhatItLeftOut(returned))
+
+        check = result.check("not_null:Ward")
+        assert (check.status, check.failing_count) == (qa.Status.FAILED, 1)
+        assert check.exported_rows is None
+        assert result.failing_rows == FailingRowsResult(
+            "memory",
+            error=f"ForgetsWhatItLeftOut returned {named} for the columns it left "
+            "out; it must return a mapping of column names to why, empty if it "
+            "kept every column",
+        )
+        assert result.status is qa.Status.ERROR
 
     @pytest.mark.parametrize("with_checks", [False, True])
     def test_a_real_failed_write_is_visible_without_row_level_checks(

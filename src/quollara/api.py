@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime
 from typing import assert_never
@@ -219,14 +219,34 @@ def _saved(
         left_out = destination.receive(result, failing)
     except Exception as exc:
         reason = f"could not write failing rows to {destination.location}: {exc}"
-        checks = tuple(replace(check, exported_rows=None) for check in result.checks)
-        outcome = FailingRowsResult(destination.location, error=reason)
-        result = replace(result, checks=checks, failing_rows=outcome)
-    else:
-        rows = failing.rows.num_rows
-        outcome = FailingRowsResult(destination.location, rows, left_out=left_out)
-        result = replace(result, failing_rows=outcome)
-    return replace(result, finished_at=_utc_now())
+        return _not_saved(result, destination, reason)
+    if not _names_to_reasons(left_out):
+        # The destination broke its contract, so what it kept is unknown.
+        reason = (
+            f"{type(destination).__name__} returned {type(left_out).__name__} for "
+            "the columns it left out; it must return a mapping of column names "
+            "to why, empty if it kept every column"
+        )
+        return _not_saved(result, destination, reason)
+    rows = failing.rows.num_rows
+    outcome = FailingRowsResult(destination.location, rows, left_out=left_out)
+    return replace(result, failing_rows=outcome, finished_at=_utc_now())
+
+
+def _not_saved(
+    result: RunResult, destination: FailingRowDestination, reason: str
+) -> RunResult:
+    """Records that the failing rows were not saved, and why."""
+    checks = tuple(replace(check, exported_rows=None) for check in result.checks)
+    outcome = FailingRowsResult(destination.location, error=reason)
+    return replace(result, checks=checks, failing_rows=outcome, finished_at=_utc_now())
+
+
+def _names_to_reasons(value: object) -> bool:
+    return isinstance(value, Mapping) and all(
+        isinstance(name, str) and isinstance(reason, str)
+        for name, reason in value.items()
+    )
 
 
 def _utc_now() -> datetime:
