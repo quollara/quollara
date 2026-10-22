@@ -203,11 +203,6 @@ def _wrong_widths(
     # allowed. It numbers them as a spreadsheet does, a quoted newline
     # staying in its row.
     single = pacsv.ReadOptions(encoding=read.encoding, use_threads=False)
-    skipping = pacsv.ParseOptions(
-        delimiter=parse.delimiter,
-        newlines_in_values=True,
-        invalid_row_handler=_skip,
-    )
     counting = pacsv.ParseOptions(
         delimiter=parse.delimiter, newlines_in_values=True, invalid_row_handler=note
     )
@@ -215,10 +210,13 @@ def _wrong_widths(
         with (
             _raw(path) as stream,
             pacsv.open_csv(
-                stream, read_options=single, parse_options=skipping
+                stream, read_options=single, parse_options=counting
             ) as reader,
         ):
             names = reader.schema.names
+        # Reading the names reads the first rows too; the full read below
+        # counts every row, those included.
+        found.clear()
         text = pacsv.ConvertOptions(column_types=dict.fromkeys(names, pa.string()))
         with (
             _raw(path) as stream,
@@ -249,10 +247,6 @@ def _wrong_widths(
         f"could not read the CSV: {rows} not have the header's {header} fields: "
         f"{shown}{more} (the header is row 1)"
     )
-
-
-def _skip(row: pacsv.InvalidRow) -> Literal["skip"]:
-    return "skip"
 
 
 def _row(number: int | None, width: int) -> str:
