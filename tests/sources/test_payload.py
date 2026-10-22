@@ -225,5 +225,5 @@ class TestReadFile:
         body = archive_bytes({"records.csv": b"id,name\n1,caf\xe9,extra\n"})
         path.write_bytes(body)
 
-        with pytest.raises(SourceError, match="Expected 2 columns, got 3"):
+        with pytest.raises(SourceError, match="row 2 has 3"):
             File(path, format=Csv(encoding="cp1252")).snapshot()

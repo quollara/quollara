@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 
 import pyarrow as pa
 import pyarrow.csv as pacsv
@@ -27,8 +27,10 @@ class Csv:
     The header maps to named columns. Values remain text unless their types
     are declared; only empty fields become null unless additional markers
     are supplied. A column with a value its declared type cannot hold is
-    read as text, and reported as unreadable. Wrong-width records fail the
-    read. Decoding is strict; read failures do not produce a partial table.
+    read as text, and reported as unreadable. Records with the wrong number
+    of fields fail the read, which counts and numbers them without quoting
+    their values. Decoding is strict; read failures do not produce a partial
+    table.
 
     Attributes:
         schema: Declared column types; other columns are text.
@@ -147,6 +149,8 @@ class Csv:
                     )
                 return table, unreadable
             except (pa.ArrowInvalid, UnicodeError, OSError) as exc:
+                if _WRONG_WIDTH.search(str(exc)):
+                    raise _wrong_widths(path, parse, read, exc) from exc
                 problem = _conversion_problem(exc, names)
                 if problem is None or types[problem[0]] == pa.string():
                     raise SourceError(f"could not read the CSV: {exc}") from exc
@@ -172,13 +176,95 @@ def _column_names(
         ):
             return reader.schema.names
     except (pa.ArrowInvalid, UnicodeError, OSError) as exc:
+        if _WRONG_WIDTH.search(str(exc)):
+            raise _wrong_widths(path, parse, read, exc) from exc
         raise SourceError(f"could not read the CSV: {exc}") from exc
+
+
+def _wrong_widths(
+    path: Path, parse: pacsv.ParseOptions, read: pacsv.ReadOptions, exc: Exception
+) -> SourceError:
+    """Says which rows have the wrong number of fields, without their values.
+
+    pyarrow's own message quotes the row, so the file is read again, as
+    text, to count and number such rows; this runs only once the read has
+    failed.
+    """
+    found: list[tuple[int | None, int]] = []
+    header = 0
+
+    def note(row: pacsv.InvalidRow) -> Literal["skip"]:
+        nonlocal header
+        header = row.expected_columns
+        found.append((row.number, row.actual_columns))
+        return "skip"
+
+    # Only a single-threaded read numbers rows when quoted newlines are
+    # allowed. It numbers them as a spreadsheet does, a quoted newline
+    # staying in its row.
+    single = pacsv.ReadOptions(encoding=read.encoding, use_threads=False)
+    skipping = pacsv.ParseOptions(
+        delimiter=parse.delimiter,
+        newlines_in_values=True,
+        invalid_row_handler=_skip,
+    )
+    counting = pacsv.ParseOptions(
+        delimiter=parse.delimiter, newlines_in_values=True, invalid_row_handler=note
+    )
+    try:
+        with (
+            _raw(path) as stream,
+            pacsv.open_csv(
+                stream, read_options=single, parse_options=skipping
+            ) as reader,
+        ):
+            names = reader.schema.names
+        text = pacsv.ConvertOptions(column_types=dict.fromkeys(names, pa.string()))
+        with (
+            _raw(path) as stream,
+            pacsv.open_csv(
+                stream,
+                read_options=single,
+                parse_options=counting,
+                convert_options=text,
+            ) as reader,
+        ):
+            for _ in reader:
+                pass
+    except (pa.ArrowInvalid, UnicodeError, OSError):
+        found.clear()
+    if not found:
+        # The file could not be read again; pyarrow's counts still hold.
+        match = _WRONG_WIDTH.search(str(exc))
+        assert match is not None  # only called for this error
+        expected, actual = match.groups()
+        return SourceError(
+            f"could not read the CSV: a row does not have the header's {expected} "
+            f"fields; it has {actual}"
+        )
+    shown = ", ".join(_row(number, width) for number, width in found[:3])
+    more = f", and {len(found) - 3} more" if len(found) > 3 else ""
+    rows = "1 row does" if len(found) == 1 else f"{len(found)} rows do"
+    return SourceError(
+        f"could not read the CSV: {rows} not have the header's {header} fields: "
+        f"{shown}{more} (the header is row 1)"
+    )
+
+
+def _skip(row: pacsv.InvalidRow) -> Literal["skip"]:
+    return "skip"
+
+
+def _row(number: int | None, width: int) -> str:
+    return f"row {number} has {width}" if number is not None else f"one has {width}"
 
 
 def _columns(names: list[str]) -> str:
     quoted = ", ".join(repr(name) for name in names)
     return f"column {quoted}" if len(names) == 1 else f"columns {quoted}"
 
+
+_WRONG_WIDTH = re.compile(r"Expected (\d+) columns, got (\d+)")
 
 _CONVERSION_ERROR = re.compile(
     r"In CSV column #(\d+): CSV conversion error to (.+?): invalid value '(.*)'"

@@ -114,15 +114,65 @@ class TestCsv:
         assert result.table.num_rows == 1
         assert result.table.to_pylist() == [{"id": "1", "value": "text"}]
 
-    @pytest.mark.parametrize("raw", ["id,note\n1,extra,field\n", "id,note\n1\n"])
+    @pytest.mark.parametrize(
+        ("raw", "width"),
+        [("id,note\n1,extra,field\n", 3), ("id,note\n1\n", 1)],
+        ids=["too many", "too few"],
+    )
     def test_wrong_width_records_fail_the_complete_read(
-        self, tmp_path: Path, raw: str
+        self, tmp_path: Path, raw: str, width: int
     ) -> None:
         path = tmp_path / "payload"
         path.write_text(raw)
 
-        with pytest.raises(SourceError, match="Expected 2 columns"):
+        with pytest.raises(SourceError) as raised:
             Csv().read(path)
+
+        assert str(raised.value) == (
+            "could not read the CSV: 1 row does not have the header's 2 fields: "
+            f"row 2 has {width} (the header is row 1)"
+        )
+
+    def test_a_wrong_width_error_counts_every_such_row_and_quotes_none(
+        self, tmp_path: Path
+    ) -> None:
+        # Past the first block of rows, which is read before any other.
+        good = "".join(f"{i},a@example.com\n" for i in range(200_000))
+        bad = "".join(f"{i},b@example.com,gift wrap\n" for i in range(5))
+        path = tmp_path / "payload"
+        path.write_text(f"id,email\n{good}{bad}")
+
+        with pytest.raises(SourceError) as raised:
+            Csv().read(path)
+
+        assert str(raised.value) == (
+            "could not read the CSV: 5 rows do not have the header's 2 fields: "
+            "row 200002 has 3, row 200003 has 3, row 200004 has 3, and 2 more "
+            "(the header is row 1)"
+        )
+
+    def test_a_quoted_newline_stays_in_its_row_when_rows_are_numbered(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "payload"
+        path.write_text('id,note\n1,"two\nlines"\n2,ok,extra\n')
+
+        with pytest.raises(SourceError, match="row 3 has 3"):
+            Csv().read(path)
+
+    def test_a_wrong_width_error_counts_without_rows_it_cannot_read_again(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "payload"
+        path.write_bytes(b"id,note\n1,a,b\n2,\xff\n")
+
+        with pytest.raises(SourceError) as raised:
+            Csv().read(path)
+
+        assert str(raised.value) == (
+            "could not read the CSV: a row does not have the header's 2 fields; "
+            "it has 3"
+        )
 
     def test_blank_lines_and_quoted_newlines_do_not_add_data_records(
         self,

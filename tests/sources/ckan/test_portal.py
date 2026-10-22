@@ -546,7 +546,7 @@ class TestCkanResource:
         ckan_portal.web.serve("/datastore/dump/orders-1", Response(raw))
 
         for reader in (None, Csv()):
-            with pytest.raises(SourceError, match="Expected 3 columns, got 4"):
+            with pytest.raises(SourceError, match="row 2 has 4"):
                 table_portal.resource("orders-1", format=reader).snapshot()
 
     def test_explicit_csv_still_verifies_complete_data_record_count(
