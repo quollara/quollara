@@ -27,7 +27,8 @@ class Parquet(Destination):
     """Keeps a run's failing rows in one Parquet file, replaced by each run.
 
     The file holds every failing row once, with the dataset's exact schema,
-    plus a ``failed_checks`` column listing the checks each row failed. Its
+    plus a ``failed_checks`` column listing the checks each row failed,
+    with leading underscores if the dataset has a column of that name. Its
     Parquet metadata, under the key ``quollara``, ties the rows to the run
     and the snapshot they came from. Any Parquet reader can read it.
 

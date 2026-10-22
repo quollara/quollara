@@ -15,7 +15,8 @@ reports an `ERROR` that says why.
 - **Reports for people and machines:** the terminal, HTML, notebooks, and
   versioned JSON.
 - **Failing rows go where you choose:** memory, a Parquet file, or a
-  partitioned dataset in object storage. Reports never contain your data.
+  partitioned dataset in object storage. Reports hold no rows, though they
+  can show a single value, such as a column's largest.
 
 ## Install
 
@@ -129,7 +130,9 @@ object, put all parsing settings on that object; mixing it with source-level
 
 - **CSV columns are text unless you declare them** in `schema`, so values
   arrive exactly as written: `01234` stays `01234`. A range check on a text
-  column reports an `ERROR` that names the column to declare.
+  column is an `ERROR` naming the column and its type, such as
+  `between cannot compare col('quantity') (string) with 1 (integer)`; declare
+  the column's type in `schema=`.
 - **A value its declared type cannot hold** sets only that column aside: it
   is read as text, the checks that read it are `ERROR`, and the report's
   Data section warns, such as "ward was read as text: 'N/A' is not a valid
@@ -582,7 +585,8 @@ fail, add `NotNull("amount", where=paid)`, and try that too.
   and `tried.passed` the outcome, so `assert tried.failing == (0,)` pins
   what a check means. In a notebook, the result shows as a table.
 - **Types:** rows are typed as `InMemory` types a dict, so a column of
-  only `None` has no type. Declare types to match your data with
+  only `None` has no type, and a key a row leaves out is missing in that
+  row. Declare types to match your data with
   `schema={"created_at": pa.date32()}`, or pass a pyarrow `Table`. A
   check that cannot run on those types raises the error a run reports.
 - **No engine:** it computes with Quollara's definition of each

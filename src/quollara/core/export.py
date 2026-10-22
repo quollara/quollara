@@ -1,7 +1,7 @@
 """The contract between runs and failing-row export destinations.
 
-Results and reports never contain data values. Rows that fail a check's
-row-level condition are captured during the run's own read and handed to a
+Results and reports hold no rows. Rows that fail a check's row-level
+condition are captured during the run's own read and handed to a
 destination the user chose, such as ``qa.export.Memory``.
 """
 
@@ -79,8 +79,9 @@ class FailingRows:
             The check's failing rows, in read order.
 
         Raises:
-            KeyError: If the check captured no rows: it is not in the run,
-                has no row-level condition, or errored.
+            KeyError: If the run did not look for the check's failing rows:
+                it is not in the run, has no row-level condition, or
+                errored. A check whose rows all passed gives an empty table.
         """
         check_id = check if isinstance(check, str) else check.check_id
         if check_id not in self.indices:

@@ -28,7 +28,8 @@ def to_html(result: RunResult) -> str:
 
     The page has its style inline, loads nothing, and runs no JavaScript, so
     it opens offline and can be attached or archived. It shows the same
-    facts as the console report, with a card per status. Every value from
+    facts as the console report, in the same sections, with each check's
+    status as a badge in the table of checks. Every value from
     the result is escaped, and only ``http``, ``https``, and ``file``
     locations become links. Light and dark follow the reader's system.
 

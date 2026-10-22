@@ -180,7 +180,8 @@ class CheckResult:
             ``"not_null"``.
         description: What the check means, as reports show it: the suite
             author's description, or else the rule's own statement.
-        columns: The columns the check references, in order of appearance.
+        columns: The columns the check measures, in order of appearance;
+            not those only its ``where=`` condition reads.
         severity: The rule's severity.
         status: The outcome of the check.
         definition: The rule's own statement, generated from its

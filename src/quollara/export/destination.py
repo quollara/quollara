@@ -91,10 +91,14 @@ class Destination(ABC):
 
         Returns:
             The dataset's columns, plus a ``failed_checks`` column listing
-            the IDs of the checks each row failed, in suite order.
+            the IDs of the checks each row failed, in suite order. If the
+            dataset has a column of that name, the added one gets leading
+            underscores until it differs.
 
         Raises:
-            LookupError: If no run has used this destination yet.
+            LookupError: If no run has used this destination yet, or its
+                rows can no longer be read back, as when another run has
+                replaced them or they are incomplete.
         """
         return self._held().combined()
 
@@ -109,9 +113,12 @@ class Destination(ABC):
             The check's failing rows, in read order.
 
         Raises:
-            LookupError: If no run has used this destination yet.
-            KeyError: If the check exported no rows: it is not in the run,
-                has no row-level condition, or errored.
+            LookupError: If no run has used this destination yet, or its
+                rows can no longer be read back, as when another run has
+                replaced them or they are incomplete.
+            KeyError: If the run did not look for the check's failing rows:
+                it is not in the run, has no row-level condition, or
+                errored. A check whose rows all passed gives an empty table.
         """
         return self._held().for_check(check)
 

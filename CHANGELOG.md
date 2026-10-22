@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Fixes from user acceptance testing.
+  - `qa.testing.evaluate` reads every row's columns: a key a row leaves out
+    is missing in that row, and `schema=` types a column before its values
+    are guessed. A column whose values fit no type is a `ValueError` naming
+    it, never an `OverflowError`.
+  - The mean of finite values is finite, however large they are, and the
+    same from run to run; infinities follow IEEE 754. The quick test and
+    the Polars runtime agree on every such mean.
+  - The failing rows of a dataset with no columns keep their count in every
+    destination.
+  - A destination whose `receive` returns no mapping of the columns it left
+    out is recorded as rows not saved, instead of crashing `qa.run`.
+  - A custom reader passed as `format=` gets `.gz`, `.bz2`, `.xz`, and
+    `.zst` files as they are.
+  - A CSV read error for rows with the wrong number of fields counts and
+    numbers them, without quoting them. Reports hold no rows; the docs no
+    longer say they hold no values, since an observed maximum, or a value
+    a column's type cannot hold, is one.
 - Valid data never blocks unrelated checks.
   - A CSV value its declared type cannot hold, or a CKAN `numeric` value
     Float64 would change, sets only that column aside as text, recorded in

@@ -40,7 +40,8 @@ class ParquetDataset(Destination):
     Data lake engines, such as DuckDB, Spark, or Athena, read the root as one
     table across runs, with the partition keys as columns. Each part holds
     failing rows in the dataset's exact schema, plus a ``failed_checks``
-    column, with the run's provenance in its metadata. A ``_manifest.json``,
+    column, with leading underscores if the dataset has a column of that
+    name, and the run's provenance in its metadata. A ``_manifest.json``,
     written last, marks a partition complete; a partition without one, as
     from a crashed run, is never read back. Removing old partitions is up to
     the storage's retention policy.
