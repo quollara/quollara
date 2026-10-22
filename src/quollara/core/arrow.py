@@ -18,8 +18,8 @@ import pyarrow.compute as pc
 def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
     """Returns the rows of ``table`` at ``indices``, with its exact schema.
 
-    Any column type works, including view types such as ``string_view``
-    and run-end encoded types.
+    Any column type works, including view types such as ``string_view``,
+    and types pyarrow has no ``take`` for, such as run-end encoded values.
 
     Args:
         table: The table to take rows from.
@@ -30,18 +30,19 @@ def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
     """
     columns = []
     for column in table.columns:
-        if pa.types.is_run_end_encoded(column.type):
-            # pyarrow can neither take nor cast run-end encoded values, so
-            # they are decoded, taken, and encoded again.
-            columns.append(_run_end_encoded(decoded(column).take(indices), column))
-            continue
         # pyarrow cannot take view types, so they are taken as their plain
         # equivalents and converted back.
         plain = _without_views(column.type)
-        if plain == column.type:
-            columns.append(column.take(indices))
-        else:
-            columns.append(column.cast(plain).take(indices).cast(column.type))
+        try:
+            if plain == column.type:
+                columns.append(column.take(indices))
+            else:
+                columns.append(column.cast(plain).take(indices).cast(column.type))
+        except pa.ArrowNotImplementedError:
+            # Some types have no take at all, such as run-end encoded values,
+            # alone or inside a struct. Slicing works for every type, a row
+            # at a time.
+            columns.append(_sliced(column, indices))
     return pa.Table.from_arrays(columns, schema=table.schema)
 
 
@@ -72,8 +73,7 @@ def decoded(column: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
     """
     if not pa.types.is_run_end_encoded(column.type):
         return column
-    # pyarrow's type stubs leave out run_end_decode and run_end_encode, so
-    # they are called by name.
+    # pyarrow's type stubs leave out run_end_decode, so it is called by name.
     chunks = [pc.call_function("run_end_decode", [c]) for c in column.chunks]
     return pa.chunked_array(chunks, type=column.type.value_type)
 
@@ -132,12 +132,15 @@ def unused_name(name: str, taken: Collection[str]) -> str:
     return name
 
 
-def _run_end_encoded(
-    values: pa.ChunkedArray[Any], like: pa.ChunkedArray[Any]
+def _sliced(
+    column: pa.ChunkedArray[Any], indices: pa.Array[Any]
 ) -> pa.ChunkedArray[Any]:
-    options = pc.RunEndEncodeOptions(like.type.run_end_type)
-    chunks = [pc.call_function("run_end_encode", [c], options) for c in values.chunks]
-    return pa.chunked_array(chunks, type=like.type)
+    rows: list[pa.Array[Any]] = []
+    for index in indices.to_pylist():
+        if index is not None:  # never null: every position is a row
+            rows.extend(column.slice(index, 1).chunks)
+    taken = [pa.concat_arrays(rows)] if rows else []
+    return pa.chunked_array(taken, type=column.type)
 
 
 def _without_views(t: pa.DataType) -> pa.DataType:

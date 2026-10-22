@@ -61,6 +61,33 @@ UNLOADABLE = [
         "it holds decimals in 128 bits, so of up to 38 digits",
         id="decimal256 in a list",
     ),
+    pytest.param(
+        pa.array([[Decimal("1")], None], pa.list_(pa.decimal256(20, 0), 1)),
+        "it holds decimals in 128 bits, so of up to 38 digits",
+        id="decimal256 in a fixed-size list",
+    ),
+    pytest.param(
+        pa.array(
+            [[("k", (1, 2, 3))], None],
+            pa.map_(pa.string(), pa.month_day_nano_interval()),
+        ),
+        "it has no type for intervals",
+        id="interval in a map",
+    ),
+    pytest.param(
+        pa.StructArray.from_arrays(
+            [
+                pa.RunEndEncodedArray.from_arrays(
+                    pa.array([2], pa.int32()),
+                    pa.array(["a"]),
+                    type=pa.run_end_encoded(pa.int32(), pa.string()),
+                )
+            ],
+            names=["a"],
+        ),
+        "it decodes run-end encoding only for a whole column",
+        id="run-end encoding in a struct",
+    ),
 ]
 
 

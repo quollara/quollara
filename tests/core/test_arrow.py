@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any
 
 import polars as pl
 import pyarrow as pa
@@ -7,6 +8,14 @@ import pytest
 from quollara.core import arrow
 
 INDICES = pa.array([2, 0], pa.uint32())
+
+
+RUN_END_ENCODED: "pa.Array[Any]" = pa.RunEndEncodedArray.from_arrays(
+    pa.array([2, 3], pa.int32()),
+    pa.array(["a", None]),
+    type=pa.run_end_encoded(pa.int32(), pa.string()),
+)
+"""Three values, a, a, and a missing one, which pyarrow cannot take."""
 
 
 class TestTake:
@@ -28,11 +37,8 @@ class TestTake:
                 pa.map_(pa.string_view(), pa.string_view()),
             ),
             pa.nulls(3),
-            pa.RunEndEncodedArray.from_arrays(
-                pa.array([2, 3], pa.int32()),
-                pa.array(["a", None]),
-                type=pa.run_end_encoded(pa.int32(), pa.string()),
-            ),
+            RUN_END_ENCODED,
+            pa.StructArray.from_arrays([RUN_END_ENCODED], names=["r"]),
         ],
         ids=lambda a: str(a.type),
     )
@@ -57,7 +63,9 @@ class TestTake:
         ]
 
     def test_keeps_the_schema_with_no_indices(self) -> None:
-        table = pa.table({"s": pa.array(["a"], pa.string_view())})
+        table = pa.table(
+            {"s": pa.array(["a", "b", "c"], pa.string_view()), "r": RUN_END_ENCODED}
+        )
 
         taken = arrow.take(table, pa.array([], pa.uint32()))
 
