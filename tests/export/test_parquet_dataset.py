@@ -10,7 +10,7 @@ import pyarrow.dataset as ds
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
-from support.exports import LEFT_OUT, MIXED
+from support.exports import LEFT_OUT, MIXED, WITHOUT_COLUMNS
 from support.results import a_run
 from support.s3 import LocalS3
 from support.text_report import section
@@ -117,6 +117,19 @@ class TestParquetDataset:
         part = pq.read_table(tmp_path / "run_id=run-1" / "part-0.parquet")
         assert part.num_rows == 0
         assert part.column_names == ["failed_checks"]
+
+    def test_rows_of_a_dataset_without_columns_are_read_back(
+        self, tmp_path: Path
+    ) -> None:
+        destination = ParquetDataset(tmp_path, partition_by=())
+
+        destination.receive(a_run("run-1"), WITHOUT_COLUMNS)
+
+        assert destination.for_check("never").num_rows == 2
+        assert destination.all().column("failed_checks").to_pylist() == [
+            ["never"],
+            ["never"],
+        ]
 
     def test_large_outputs_are_split_into_parts(self, tmp_path: Path) -> None:
         destination = ParquetDataset(tmp_path, partition_by=(), max_rows_per_file=1)

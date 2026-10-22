@@ -26,8 +26,11 @@ def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
         indices: Row positions in ``table``.
 
     Returns:
-        A table with the same schema, holding the rows at ``indices``.
+        A table with the same schema, holding the rows at ``indices``; one
+        row per index even if the table has no columns.
     """
+    if table.num_columns == 0:
+        return without_columns(len(indices), table.schema.metadata)
     columns = []
     for column in table.columns:
         # pyarrow cannot take view types, so they are taken as their plain
@@ -44,6 +47,44 @@ def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
             # at a time.
             columns.append(_sliced(column, indices))
     return pa.Table.from_arrays(columns, schema=table.schema)
+
+
+def without_columns(
+    num_rows: int, metadata: dict[bytes, bytes] | None = None
+) -> pa.Table:
+    """Returns a table with no columns and ``num_rows`` rows.
+
+    pyarrow counts a table's rows from its columns, so a table built from no
+    columns, or taken from one with none, otherwise has no rows.
+
+    Args:
+        num_rows: How many rows the table has.
+        metadata: The schema's metadata, or None for none.
+
+    Returns:
+        A table with no columns, ``num_rows`` rows, and ``metadata``.
+    """
+    # Dropping a table's last column keeps its rows.
+    table = pa.table({"rows": pa.nulls(num_rows)}, metadata=metadata)
+    return table.drop_columns(["rows"])
+
+
+def with_metadata(table: pa.Table, metadata: dict[bytes, bytes] | None) -> pa.Table:
+    """Returns ``table`` with its schema's metadata replaced, and every row.
+
+    ``Table.replace_schema_metadata`` drops the rows of a table with no
+    columns; this keeps them.
+
+    Args:
+        table: The table.
+        metadata: The new metadata, or None for none.
+
+    Returns:
+        The same columns and rows, with ``metadata``.
+    """
+    if table.num_columns:
+        return table.replace_schema_metadata(metadata)
+    return without_columns(table.num_rows, metadata)
 
 
 def value_type(arrow_type: pa.DataType) -> pa.DataType:

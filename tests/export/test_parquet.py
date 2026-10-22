@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from support.exports import LEFT_OUT, MIXED
+from support.exports import LEFT_OUT, MIXED, WITHOUT_COLUMNS
 from support.results import STARTED, a_run
 from support.rules import MeanAtLeast
 from support.s3 import LocalS3
@@ -120,6 +120,19 @@ class TestParquet:
 
         assert pq.read_table(path).num_rows == 0
         assert provenance(path)["run_id"] == "run-2"
+
+    def test_rows_of_a_dataset_without_columns_are_read_back(
+        self, tmp_path: Path
+    ) -> None:
+        destination = Parquet(tmp_path / "orders.parquet")
+
+        destination.receive(a_run("run-1"), WITHOUT_COLUMNS)
+
+        assert destination.for_check("never").num_rows == 2
+        assert destination.all().column("failed_checks").to_pylist() == [
+            ["never"],
+            ["never"],
+        ]
 
     def test_parent_directories_are_created(self, tmp_path: Path) -> None:
         path = tmp_path / "quality" / "2026-10-19" / "orders.parquet"

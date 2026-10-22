@@ -138,5 +138,5 @@ def from_table(table: pa.Table, record: Mapping[str, Any]) -> FailingRows:
         for key, value in (table.schema.metadata or {}).items()
         if key != PROVENANCE_KEY
     }
-    rows = table.drop_columns([column]).replace_schema_metadata(metadata or None)
+    rows = arrow.with_metadata(table.drop_columns([column]), metadata or None)
     return FailingRows(rows=rows, indices=indices)

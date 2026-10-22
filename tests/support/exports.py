@@ -1,4 +1,4 @@
-"""Failing rows that hold a column of each kind a Parquet file treats apart."""
+"""Failing rows that destinations must treat apart."""
 
 import pyarrow as pa
 
@@ -25,3 +25,9 @@ MIXED = FailingRows(
 
 LEFT_OUT = {"renewal": "Parquet cannot hold month_day_nano_interval"}
 """What a Parquet destination leaves out of :data:`MIXED`."""
+
+WITHOUT_COLUMNS = FailingRows(
+    rows=pa.table({"order_id": [1, 2]}).drop_columns(["order_id"]),
+    indices={"never": pa.array([0, 1])},
+)
+"""Two failing rows of a dataset with no columns, which still has rows."""

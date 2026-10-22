@@ -72,6 +72,39 @@ class TestTake:
         assert taken.schema == table.schema
         assert taken.num_rows == 0
 
+    def test_takes_one_row_per_index_from_a_table_with_no_columns(self) -> None:
+        table = pa.table({"c": [1, 2, 3]}, metadata={"source": "orders"})
+        table = table.drop_columns(["c"])
+
+        taken = arrow.take(table, pa.array([2, 0, 0], pa.uint32()))
+
+        assert taken.schema == table.schema
+        assert taken.schema.metadata == {b"source": b"orders"}
+        assert taken.num_rows == 3
+
+
+class TestWithoutColumns:
+    @pytest.mark.parametrize("num_rows", [0, 1, 3])
+    def test_has_the_rows_and_no_columns(self, num_rows: int) -> None:
+        table = arrow.without_columns(num_rows)
+
+        assert table.num_columns == 0
+        assert table.num_rows == num_rows
+
+
+class TestWithMetadata:
+    @pytest.mark.parametrize(
+        "table",
+        [pa.table({"c": [1, 2, 3]}), pa.table({"c": [1, 2, 3]}).drop_columns(["c"])],
+        ids=["columns", "no columns"],
+    )
+    def test_replaces_the_metadata_and_keeps_every_row(self, table: pa.Table) -> None:
+        replaced = arrow.with_metadata(table, {b"source": b"orders"})
+
+        assert replaced.schema.metadata == {b"source": b"orders"}
+        assert replaced.num_rows == 3
+        assert replaced.column_names == table.column_names
+
 
 class TestDecimalType:
     @pytest.mark.parametrize(

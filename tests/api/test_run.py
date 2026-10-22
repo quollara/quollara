@@ -710,6 +710,25 @@ class TestRun:
             ["not_null:Licence No."],
         ]
 
+    def test_failing_rows_of_a_dataset_without_columns_keep_their_count(
+        self,
+    ) -> None:
+        failures = qa.export.Memory()
+        table = pa.table({"Ward": [5, 25]}).drop_columns(["Ward"])
+        never = Satisfies(ir.lit(False), name="never")
+
+        result = qa.run(
+            qa.Suite("s", dataset=InMemory(table), checks=[never]),
+            failing_rows=failures,
+        )
+
+        assert result.check(never).exported_rows == 2
+        assert failures.for_check(never).num_rows == 2
+        assert failures.all().column("failed_checks").to_pylist() == [
+            ["never"],
+            ["never"],
+        ]
+
     def test_rows_can_be_found_by_name(self) -> None:
         failures = qa.export.Memory()
 
