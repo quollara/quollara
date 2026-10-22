@@ -135,8 +135,8 @@ object, put all parsing settings on that object; mixing it with source-level
   the column's type in `schema=`.
 - **A value its declared type cannot hold** sets only that column aside: it
   is read as text, the checks that read it are `ERROR`, and the report's
-  Data section warns, such as "ward was read as text: 'N/A' is not a valid
-  int64". Every other check runs. A file whose structure is broken, such as
+  Data section warns, such as "quantity was read as text: 'N/A' is not a
+  valid int64". Every other check runs. A file whose structure is broken, such as
   rows of different widths, is not read at all.
 - **Only empty fields are missing.** Add markers with `null_values=["NA"]`;
   what counts as missing is your call.
@@ -163,17 +163,18 @@ ZIP provenance identifies the archive and selected member. Its fingerprint is
 the original archive's SHA-256; snapshot details retain the member fingerprint
 and the decoding/parsing options used.
 
-CSV reading is strict: an unreadable CSV produces a source error. Structural
-file diagnostics, such as reporting malformed records separately, are outside
-the current built-in checks.
+CSV reading is strict: an unreadable CSV produces a source error. For rows
+with the wrong number of fields, the error counts them and gives their row
+numbers, without their values. Reporting malformed records separately is
+outside the current built-in checks.
 
 ### CKAN open-data portals
 
 <!-- skip: needs the network -->
 ```python
 portal = qa.sources.Ckan("https://ckan.example.org")
-portal.resources("business-licences")    # what a dataset offers, with IDs
-licences = portal.resource("169e90ba-3ae0-43dd-8b2f-919e87002f50", name="licences")
+portal.resources("orders")    # what a dataset offers, with IDs
+orders = portal.resource("resource-id", name="orders")
 ```
 
 - **Datastore tables** default to a CKAN reader that applies the portal's

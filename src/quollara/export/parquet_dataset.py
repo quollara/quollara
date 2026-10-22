@@ -37,8 +37,8 @@ class ParquetDataset(Destination):
 
     ``<root>/run_date=2026-10-19/run_id=3f2a…/part-0.parquet``
 
-    Data lake engines, such as DuckDB, Spark, or Athena, read the root as one
-    table across runs, with the partition keys as columns. Each part holds
+    An engine that reads partitioned Parquet reads the root as one table
+    across runs, with the partition keys as columns. Each part holds
     failing rows in the dataset's exact schema, plus a ``failed_checks``
     column, with leading underscores if the dataset has a column of that
     name, and the run's provenance in its metadata. A ``_manifest.json``,
