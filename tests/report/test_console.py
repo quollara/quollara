@@ -78,6 +78,14 @@ def notebook(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return displayed
 
 
+def color_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Forced color shows only on a terminal that can show it, whatever the
+    # terminal the tests run in.
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+
 @pytest.fixture
 def no_forced_color(monkeypatch: pytest.MonkeyPatch) -> None:
     for variable in ("FORCE_COLOR", "TTY_COMPATIBLE"):
@@ -107,7 +115,7 @@ class TestShow:
         assert capsys.readouterr().out == qa.report.to_text(result)
 
     def test_honours_force_color(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("FORCE_COLOR", "1")
+        color_terminal(monkeypatch)
         file = io.StringIO()
 
         qa.report.show(run_result(SKU_FAILED), file=file)
@@ -147,7 +155,7 @@ class TestShow:
     def test_locations_are_links_in_a_terminal(
         self, monkeypatch: pytest.MonkeyPatch, location: str, target: str
     ) -> None:
-        monkeypatch.setenv("FORCE_COLOR", "1")
+        color_terminal(monkeypatch)
         snapshot = SnapshotInfo(
             source="https://example.org/orders.csv", taken_at=STARTED
         )
@@ -162,7 +170,7 @@ class TestShow:
         assert link("https://example.org/orders.csv") in file.getvalue()
 
     def test_memory_is_not_a_link(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("FORCE_COLOR", "1")
+        color_terminal(monkeypatch)
         file = io.StringIO()
 
         qa.report.show(
@@ -657,7 +665,7 @@ class TestToText:
         assert pattern in "".join(line.strip() for line in lines_of(text))
 
     def test_never_has_color_codes(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("FORCE_COLOR", "1")
+        color_terminal(monkeypatch)
 
         assert "\x1b" not in qa.report.to_text(run_result(SKU_FAILED, errored()))
 
