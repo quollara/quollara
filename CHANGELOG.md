@@ -20,8 +20,14 @@
   `_id`; completeness verification uses the parsed table's row count.
 - Check strict ISO calendar dates, numeric addition, and counts of true predicates
   across columns through portable IR expressions and existing `Satisfies` rules.
-- Report source/runtime and export failures at run level, including empty and
-  aggregate-only suites. Completion timing includes destination writes.
+- Report run-level problems once, in the report section they concern: a read
+  error under Data, a runtime failure under Run, and the failing rows' fate
+  under a new Failing rows section (where they were saved and how many, or why
+  not). `RunResult.read_error`, `runtime_error`, and `failing_rows` replace
+  `execution_error`, `exported_to`, and `export_error`, in the JSON report too.
+  Checks that could not run are `NOT_RUN`, not `ERROR`; a failed write leaves
+  the checks' results as computed; a run that read nothing writes nothing.
+  Completion timing includes destination writes.
 - Correct constant row-expression cardinality and isolate data-dependent runtime
   errors so unrelated checks still compute.
 - Report a literal the Polars runtime cannot hold, such as an integer beyond

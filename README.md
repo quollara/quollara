@@ -353,15 +353,18 @@ result.passed         # False
 ```
 
 - **Statuses:** `PASSED`; `WARNED` and `FAILED`, the data broke a rule;
-  `ERROR`, the check could not run, for example on a missing column.
+  `ERROR`, the check could not decide, for example on a missing column;
+  `NOT_RUN`, no check ran because the data could not be read or the runtime
+  failed.
 - **`run()` never raises** for problems with the data or the source: they
   become results. In a pipeline, `result.raise_for_failures()` raises if any
-  check failed or errored, or a run-level operation failed.
-- **Run-level errors:** `execution_error` records a source/runtime failure;
-  `export_error` records a requested destination write failure. Either makes
-  the run `ERROR`, including an empty suite or a suite with only aggregate
-  checks. Correct aggregate metrics remain available; `status_counts` continues
-  to count check outcomes only.
+  check did not pass, or a run-level operation failed.
+- **Run-level errors:** `read_error` says why the data could not be read,
+  and `runtime_error` why the runtime failed after reading; `failing_rows`
+  says where the failing rows went, how many, or why they could not be
+  written. Any of these makes the run `ERROR`, even for an empty suite or a
+  suite with only aggregate checks, while the checks keep their own results
+  and `status_counts` counts only theirs.
 - **Completion timing:** `finished_at` and `duration` include the requested
   destination write, whether that write succeeds or fails.
 
@@ -375,7 +378,9 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 ```
 
 - **Read top to bottom:** the suite and its status, then labeled sections:
-  Summary, Data, Checks, and Run.
+  Summary, Data, Checks, Failing rows, and Run. Each problem is shown once,
+  in the section it concerns: a read error under Data, a failed write under
+  Failing rows, a runtime failure under Run.
 - **Observed and Required:** a share is shown as a percentage, and what a
   check required as a range, such as `≥ 98%`, `10 to 20`, or `100%`.
 - **Skipped rows:** a check that left rows out because a value was missing
@@ -423,8 +428,10 @@ qa.run(suite, failing_rows=qa.export.ParquetDataset("s3://lake/quality/orders/")
 - **Locations:** local paths, or `s3://`, `gs://`, and `abfs://` with
   credentials from the environment; or pass `filesystem=` a configured
   `pyarrow.fs.FileSystem`.
-- **A failed write is not silent:** the checks that exported rows become
-  `ERROR`, saying why.
+- **A failed write is not silent:** the run becomes `ERROR`, and the report's
+  Failing rows section says why. The checks keep their results.
+- **A run that read nothing writes nothing:** the rows an earlier run saved
+  stay as they were.
 
 If your data already has a column named `run_id`, give the export's partition
 metadata a different name. The original data columns and the report's logical
