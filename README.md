@@ -143,8 +143,9 @@ object, put all parsing settings on that object; mixing it with source-level
   Parquet files keep their own types.
 - **ZIP archives:** use `member="requests.csv"` to select a file inside an
   archive. A ZIP containing exactly one file can select it automatically;
-  multiple files require an explicit member. Other compression formats remain
-  unsupported.
+  multiple files require an explicit member. Quollara's own readers read no
+  other compression; a custom reader given as `format=` gets compressed bytes
+  as they are.
 - **Each run copies the file,** checks that it is complete and did not change
   while it was read, and records its location, modification time, and
   SHA-256.

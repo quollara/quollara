@@ -136,15 +136,23 @@ class Reading:
             its format, is known only once it is read.
 
         Raises:
-            ValueError: If the name has an unsupported compression extension,
-                or the format cannot be told from the name or the member.
+            ValueError: If the name has a compression extension Quollara's
+                own readers do not read, or the format cannot be told from
+                the name or the member.
         """
-        reject_compressed_name(name)
+        if self.built_in:
+            # A custom reader may read compressed bytes itself.
+            reject_compressed_name(name)
         if self.member is not None:
             return self.reader_for(self.member)
         if PurePath(name).suffix.lower() == ".zip" and self.chosen_reader() is None:
             return None
         return self.reader_for(name)
+
+    @property
+    def built_in(self) -> bool:
+        """Whether the payload is read by one of Quollara's own readers."""
+        return self.format is None or isinstance(self.format, str | Csv | Parquet)
 
     @property
     def opens_zip_bytes(self) -> bool:
@@ -154,7 +162,7 @@ class Reading:
         are an archive. A custom reader may read a format that is itself a
         ZIP file, such as a workbook, so it gets the bytes as they are.
         """
-        return self.format is None or isinstance(self.format, str | Csv | Parquet)
+        return self.built_in
 
 
 def format_named(name: str) -> FormatName:

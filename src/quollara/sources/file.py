@@ -56,9 +56,9 @@ class File:
             format: ``"csv"``, ``"parquet"``, or a format reader such as
                 ``qa.formats.Csv(encoding="cp1252")``, which then holds every
                 CSV setting. By default, the file's extension decides. A
-                custom reader gets the file's bytes as they are, even a ZIP
-                file such as a workbook, unless the name ends in ``.zip`` or
-                ``member=`` is given.
+                custom reader gets the file's bytes as they are, even
+                compressed ones or a ZIP file such as a workbook, unless the
+                name ends in ``.zip`` or ``member=`` is given.
             schema: CSV only: the types of some columns, such as
                 ``{"quantity": pa.int64()}``. Other columns are text.
             null_values: CSV only: text that means a missing value, besides
@@ -74,9 +74,10 @@ class File:
 
         Raises:
             ValueError: If the location is not a local path or an http(s)
-                URL, the name has a compression extension such as ``.gz``,
-                the format is unknown or cannot be told, CSV options are
-                given for Parquet, or another option is invalid.
+                URL, the name has a compression extension such as ``.gz``
+                and no custom reader is given, the format is unknown or
+                cannot be told, CSV options are given for Parquet, or another
+                option is invalid.
             TypeError: If a ``schema`` value is not a pyarrow type, or
                 ``null_values`` is a single string.
         """

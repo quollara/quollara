@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from support.archives import GZIPPED_CSV, GzipCsv
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import SourceError
@@ -127,6 +128,17 @@ class TestFile:
     ) -> None:
         with pytest.raises(ValueError, match="unsupported compression"):
             File(location, **options)
+
+    @pytest.mark.parametrize("name", ["orders.csv.gz", "orders.csv.zst"])
+    def test_a_custom_reader_gets_compressed_bytes_as_they_are(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        path = write(tmp_path / name, GZIPPED_CSV)
+
+        snapshot = File(path, format=GzipCsv()).snapshot()
+
+        assert snapshot.table.to_pylist() == [{"id": 1}, {"id": 2}]
+        assert snapshot.info.sha256 == hashlib.sha256(GZIPPED_CSV).hexdigest()
 
     @pytest.mark.parametrize("name", ["orders.csv", "orders.parquet"])
     def test_gzip_content_is_rejected_whatever_the_name(

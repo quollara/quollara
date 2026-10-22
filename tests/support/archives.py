@@ -1,5 +1,6 @@
-"""ZIP archives and a reader of ZIP-container formats, for source tests."""
+"""Archives, and readers that open compressed bytes themselves, for source tests."""
 
+import gzip
 import io
 import zipfile
 from pathlib import Path
@@ -30,3 +31,14 @@ class Bundle:
 
 
 BUNDLE = archive_bytes({"rows.csv": b"id\n1\n2\n", "styles.xml": b"<styles/>"})
+
+
+class GzipCsv:
+    """A reader of gzip-compressed CSV, which decompresses it itself."""
+
+    def read(self, path: Path) -> ReadResult:
+        rows = pacsv.read_csv(io.BytesIO(gzip.decompress(path.read_bytes())))
+        return ReadResult(rows, {"format": "csv.gz"})
+
+
+GZIPPED_CSV = gzip.compress(b"id\n1\n2\n")

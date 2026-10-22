@@ -40,7 +40,9 @@ def read_file(path: Path, name: str, reading: Reading) -> ReadResult:
         SourceError: If the payload cannot be selected or parsed completely.
     """
     member, detect = reading.member, reading.opens_zip_bytes
-    with selected_payload(path, name, member, detect=detect) as payload:
+    with selected_payload(
+        path, name, member, detect=detect, built_in=reading.built_in
+    ) as payload:
         try:
             result = reading.reader_for(payload.name).read(payload.path)
         except ValueError as exc:
@@ -54,7 +56,12 @@ def read_file(path: Path, name: str, reading: Reading) -> ReadResult:
 
 @contextmanager
 def selected_payload(
-    path: Path, name: str, member: str | None, *, detect: bool = True
+    path: Path,
+    name: str,
+    member: str | None,
+    *,
+    detect: bool = True,
+    built_in: bool = True,
 ) -> Generator[Payload]:
     """Selects a ZIP member, or yields an uncompressed file unchanged.
 
@@ -68,6 +75,8 @@ def selected_payload(
         member: The archive member to select, if the caller chose one.
         detect: Whether ZIP bytes under another name are an archive even
             without ``member``.
+        built_in: Whether one of Quollara's own readers reads the payload;
+            only they refuse a compressed member, such as ``.gz``.
 
     Yields:
         The payload and its selected-member provenance, valid in the context.
@@ -104,7 +113,8 @@ def selected_payload(
                         f"found {len(matches)} matches"
                     )
                 selected = matches[0]
-            reject_compressed_name(selected.filename)
+            if built_in:
+                reject_compressed_name(selected.filename)
             # A member's path is only a label: its bytes go to a file name of
             # our own, never to a path the archive chooses. Reading to the end
             # verifies the member's CRC.

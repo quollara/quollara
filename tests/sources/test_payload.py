@@ -7,7 +7,7 @@ from typing import Literal
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from support.archives import BUNDLE, Bundle, archive_bytes
+from support.archives import BUNDLE, GZIPPED_CSV, Bundle, GzipCsv, archive_bytes
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import SourceError
@@ -171,6 +171,19 @@ class TestReadFile:
 
         assert snapshot.table.to_pylist() == [{"id": 1}, {"id": 2}]
         assert snapshot.info.details["member"] == "orders.bundle"
+
+    def test_only_a_custom_reader_reads_a_compressed_member(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "orders.zip"
+        path.write_bytes(archive_bytes({"orders.csv.gz": GZIPPED_CSV}))
+
+        snapshot = File(path, format=GzipCsv()).snapshot()
+
+        assert snapshot.table.to_pylist() == [{"id": 1}, {"id": 2}]
+        assert snapshot.info.details["member"] == "orders.csv.gz"
+        with pytest.raises(SourceError, match="unsupported compression"):
+            File(path, format="csv").snapshot()
 
     @pytest.mark.parametrize("reader", ["csv", Csv()], ids=["named", "object"])
     def test_quollaras_readers_open_zip_bytes_under_another_name(
