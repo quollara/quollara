@@ -1,7 +1,7 @@
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
@@ -343,6 +343,50 @@ class TestEvaluate:
         )
         assert without.verdicts == ("skipped: created is missing",)
 
+    @pytest.mark.parametrize("schema", [None, {"quantity": pa.int64()}])
+    def test_a_column_a_row_leaves_out_is_missing_in_that_row(
+        self, schema: Mapping[str, pa.DataType] | None
+    ) -> None:
+        rows: list[dict[str, Any]] = [{"id": 1}, {"id": 2, "quantity": 4}]
+
+        tried = qa.testing.evaluate(qa.rules.NotNull("quantity"), rows, schema=schema)
+
+        assert tried.columns == ("id", "quantity")
+        assert tried.rows == ({"id": 1, "quantity": None}, {"id": 2, "quantity": 4})
+        assert tried.verdicts == ("fails", "passes")
+
+    @pytest.mark.parametrize(
+        ("values", "declared", "seen"),
+        [
+            (
+                [datetime(2025, 5, 1), date(2025, 5, 2)],
+                pa.date32(),
+                [date(2025, 5, 1), date(2025, 5, 2)],
+            ),
+            ([2**64, 0], pa.decimal128(30, 0), [Decimal(2**64), Decimal(0)]),
+        ],
+        ids=["dates and timestamps", "beyond int64"],
+    )
+    def test_a_declared_type_holds_values_no_guessed_type_would(
+        self, values: list[Any], declared: pa.DataType, seen: list[Any]
+    ) -> None:
+        rows = [{"value": value} for value in values]
+
+        tried = qa.testing.evaluate(
+            qa.rules.NotNull("value"), rows, schema={"value": declared}
+        )
+
+        assert [row["value"] for row in tried.rows] == seen
+        assert tried.verdicts == ("passes", "passes")
+
+    def test_rows_without_columns_still_count(self) -> None:
+        tried = qa.testing.evaluate(
+            qa.rules.Satisfies(ir.lit(False), name="never"), [{}, {}]
+        )
+
+        assert tried.columns == ()
+        assert tried.failing == (0, 1)
+
     @pytest.mark.parametrize(
         ("rows", "schema", "error", "message"),
         [
@@ -365,13 +409,19 @@ class TestEvaluate:
                 [{"amount": "x"}],
                 {"amount": pa.int64()},
                 ValueError,
-                "don't fit their types",
+                "the values of 'amount' don't fit int64",
             ),
             (
                 [{"amount": 1}, {"amount": "x"}],
                 None,
                 ValueError,
-                "don't fit their types",
+                "the values of 'amount' don't fit one type .*; declare it with schema=",
+            ),
+            (
+                [{"amount": 2**64}],
+                None,
+                ValueError,
+                "the values of 'amount' don't fit one type .*; declare it with schema=",
             ),
         ],
         ids=[
@@ -382,6 +432,7 @@ class TestEvaluate:
             "schema-with-table",
             "value-of-wrong-type",
             "mixed-values",
+            "too-large-for-any-type",
         ],
     )
     def test_rows_that_cannot_be_typed_are_refused(

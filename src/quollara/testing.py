@@ -16,7 +16,7 @@ from typing import Any
 
 import pyarrow as pa
 
-from quollara.core import ir, reference, typecheck
+from quollara.core import arrow, ir, reference, typecheck
 from quollara.core.errors import IRTypeError
 from quollara.core.planning import CheckKeys, plan_checks
 from quollara.core.rule import Outcome, Rule, validate_ir
@@ -135,7 +135,8 @@ def evaluate(
     Args:
         rule: The rule to try.
         rows: Dicts of column names to values, with None for missing, or a
-            pyarrow ``Table``.
+            pyarrow ``Table``. A column a dict leaves out is missing in that
+            row.
         schema: Types for some columns of dict rows, such as
             ``{"created_at": pa.date32()}``. Other columns take their values'
             types.
@@ -149,8 +150,8 @@ def evaluate(
             a run gives.
         TypeError: If the rule hands no IR, its ``evaluate`` returns no
             ``Outcome``, or ``rows`` or ``schema`` has the wrong type.
-        ValueError: If the rows don't fit their types, or ``schema`` names a
-            column no row has.
+        ValueError: If a column's values don't fit its declared type, or one
+            type when it has none, or ``schema`` names a column no row has.
     """
     table = _table(rows, schema)
     validate_ir(rule, rule.metrics(), rule.failing_rows())
@@ -229,21 +230,27 @@ def _table(
                 f"schema[{column!r}] is a {type(data_type).__name__}, not a pyarrow "
                 "type such as pa.int64()"
             )
-    dicts = [dict(row) for row in rows]
-    try:
-        inferred = pa.Table.from_pylist(dicts)
-        unknown = [column for column in declared if column not in inferred.schema.names]
-        if unknown:
-            names = ", ".join(repr(column) for column in unknown)
-            raise ValueError(f"schema names {names}, which no row has")
-        if not declared:
-            return inferred
-        fields = [
-            pa.field(f.name, declared.get(f.name, f.type)) for f in inferred.schema
-        ]
-        return pa.Table.from_pylist(dicts, schema=pa.schema(fields))
-    except (pa.ArrowInvalid, pa.ArrowTypeError) as exc:
-        raise ValueError(f"the rows don't fit their types: {exc}") from exc
+    # Every row's columns, in the order they first appear; a row without
+    # one has a missing value there.
+    names = list(dict.fromkeys(name for row in rows for name in row))
+    unknown = [column for column in declared if column not in names]
+    if unknown:
+        listed = ", ".join(repr(column) for column in unknown)
+        raise ValueError(f"schema names {listed}, which no row has")
+    columns = {}
+    for name in names:
+        values = [row.get(name) for row in rows]
+        # A declared type is used as it is; only the other columns take
+        # their values' types.
+        try:
+            columns[name] = pa.array(values, type=declared.get(name))
+        except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError) as exc:
+            if name in declared:
+                problem = f"don't fit {declared[name]}: {exc}"
+            else:
+                problem = f"don't fit one type ({exc}); declare it with schema="
+            raise ValueError(f"the values of {name!r} {problem}") from exc
+    return pa.table(columns) if columns else arrow.without_columns(len(rows))
 
 
 def _decide(
