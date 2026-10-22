@@ -12,12 +12,14 @@ from decimal import Decimal
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.compute as pc
 
 
 def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
     """Returns the rows of ``table`` at ``indices``, with its exact schema.
 
-    Any column type works, including view types such as ``string_view``.
+    Any column type works, including view types such as ``string_view``
+    and run-end encoded types.
 
     Args:
         table: The table to take rows from.
@@ -28,6 +30,11 @@ def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
     """
     columns = []
     for column in table.columns:
+        if pa.types.is_run_end_encoded(column.type):
+            # pyarrow can neither take nor cast run-end encoded values, so
+            # they are decoded, taken, and encoded again.
+            columns.append(_run_end_encoded(decoded(column).take(indices), column))
+            continue
         # pyarrow cannot take view types, so they are taken as their plain
         # equivalents and converted back.
         plain = _without_views(column.type)
@@ -39,17 +46,56 @@ def take(table: pa.Table, indices: pa.Array[Any]) -> pa.Table:
 
 
 def value_type(arrow_type: pa.DataType) -> pa.DataType:
-    """Returns the type of a column's values, looking through dictionary encoding.
+    """Returns the type of a column's values, looking through their encoding.
 
     Args:
         arrow_type: A column's type.
 
     Returns:
-        The dictionary's value type for a dictionary-encoded type, otherwise
-        the type itself.
+        The value type of a dictionary-encoded or run-end encoded type,
+        otherwise the type itself.
     """
-    while pa.types.is_dictionary(arrow_type):
+    while pa.types.is_dictionary(arrow_type) or pa.types.is_run_end_encoded(arrow_type):
         arrow_type = arrow_type.value_type
+    return arrow_type
+
+
+def decoded(column: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
+    """Returns a column's values one per row, decoding run-end encoding.
+
+    Args:
+        column: A column of any type.
+
+    Returns:
+        The decoded values of a run-end encoded column, otherwise the column
+        itself.
+    """
+    if not pa.types.is_run_end_encoded(column.type):
+        return column
+    # pyarrow's type stubs leave out run_end_decode and run_end_encode, so
+    # they are called by name.
+    chunks = [pc.call_function("run_end_decode", [c]) for c in column.chunks]
+    return pa.chunked_array(chunks, type=column.type.value_type)
+
+
+def in_utc(arrow_type: pa.DataType) -> pa.DataType:
+    """Returns a zoned timestamp type labeled UTC; other types as they are.
+
+    A zoned timestamp stores instants in UTC, so the relabeled column holds
+    the same values.
+    """
+    if pa.types.is_timestamp(arrow_type) and arrow_type.tz is not None:
+        return pa.timestamp(arrow_type.unit, "UTC")
+    return arrow_type
+
+
+def as_decimal128(arrow_type: pa.DataType) -> pa.DataType:
+    """Returns a ``decimal256`` of up to 38 digits as the same ``decimal128``.
+
+    Other types, wider decimals included, are returned as they are.
+    """
+    if pa.types.is_decimal256(arrow_type) and arrow_type.precision <= 38:
+        return pa.decimal128(arrow_type.precision, arrow_type.scale)
     return arrow_type
 
 
@@ -84,6 +130,14 @@ def unused_name(name: str, taken: Collection[str]) -> str:
     while name in taken:
         name = f"_{name}"
     return name
+
+
+def _run_end_encoded(
+    values: pa.ChunkedArray[Any], like: pa.ChunkedArray[Any]
+) -> pa.ChunkedArray[Any]:
+    options = pc.RunEndEncodeOptions(like.type.run_end_type)
+    chunks = [pc.call_function("run_end_encode", [c], options) for c in values.chunks]
+    return pa.chunked_array(chunks, type=like.type)
 
 
 def _without_views(t: pa.DataType) -> pa.DataType:

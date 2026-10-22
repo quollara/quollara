@@ -65,6 +65,7 @@ class TestFamilyOf:
             (pa.large_string(), TypeFamily.STRING),
             (pa.string_view(), TypeFamily.STRING),
             (pa.dictionary(pa.int32(), pa.string()), TypeFamily.STRING),
+            (pa.run_end_encoded(pa.int32(), pa.int64()), TypeFamily.INTEGER),
             (pa.binary(), TypeFamily.BINARY),
             (pa.binary_view(), TypeFamily.BINARY),
             (pa.date32(), TypeFamily.DATE),

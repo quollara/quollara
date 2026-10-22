@@ -28,6 +28,11 @@ class TestTake:
                 pa.map_(pa.string_view(), pa.string_view()),
             ),
             pa.nulls(3),
+            pa.RunEndEncodedArray.from_arrays(
+                pa.array([2, 3], pa.int32()),
+                pa.array(["a", None]),
+                type=pa.run_end_encoded(pa.int32(), pa.string()),
+            ),
         ],
         ids=lambda a: str(a.type),
     )
@@ -77,3 +82,50 @@ class TestDecimalType:
         self, value: str, expected: pa.DataType | None
     ) -> None:
         assert arrow.decimal_type(Decimal(value)) == expected
+
+
+class TestValueType:
+    @pytest.mark.parametrize(
+        "arrow_type",
+        [
+            pa.string(),
+            pa.dictionary(pa.int32(), pa.string()),
+            pa.run_end_encoded(pa.int32(), pa.string()),
+        ],
+        ids=str,
+    )
+    def test_looks_through_every_encoding(self, arrow_type: pa.DataType) -> None:
+        assert arrow.value_type(arrow_type) == pa.string()
+
+
+class TestInUtc:
+    @pytest.mark.parametrize(
+        ("arrow_type", "expected"),
+        [
+            (pa.timestamp("ms", "+05:30"), pa.timestamp("ms", "UTC")),
+            (pa.timestamp("us", "America/Toronto"), pa.timestamp("us", "UTC")),
+            (pa.timestamp("us"), pa.timestamp("us")),
+            (pa.string(), pa.string()),
+        ],
+        ids=str,
+    )
+    def test_labels_zoned_timestamps_utc(
+        self, arrow_type: pa.DataType, expected: pa.DataType
+    ) -> None:
+        assert arrow.in_utc(arrow_type) == expected
+
+
+class TestAsDecimal128:
+    @pytest.mark.parametrize(
+        ("arrow_type", "expected"),
+        [
+            (pa.decimal256(38, 2), pa.decimal128(38, 2)),
+            (pa.decimal256(39, 2), pa.decimal256(39, 2)),
+            (pa.decimal128(10, 2), pa.decimal128(10, 2)),
+        ],
+        ids=str,
+    )
+    def test_narrows_a_decimal256_of_up_to_38_digits(
+        self, arrow_type: pa.DataType, expected: pa.DataType
+    ) -> None:
+        assert arrow.as_decimal128(arrow_type) == expected

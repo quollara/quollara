@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any
 
 import polars as pl
 import pyarrow as pa
@@ -25,6 +26,42 @@ LITERALS = pa.table(
         ),
     }
 )
+
+
+UNLOADABLE = [
+    pytest.param(
+        pa.array([Decimal("1.5"), None], pa.decimal256(76, 38)),
+        "it holds decimals in 128 bits, so of up to 38 digits",
+        id="wide decimal",
+    ),
+    pytest.param(
+        pa.array([(1, 2, 3), None], pa.month_day_nano_interval()),
+        "it has no type for intervals",
+        id="interval",
+    ),
+    pytest.param(
+        pa.UnionArray.from_sparse(pa.array([0, 0], pa.int8()), [pa.array([1, None])]),
+        "it has no type for unions",
+        id="union",
+    ),
+    pytest.param(
+        pa.array([[1], None], pa.list_view(pa.int64())),
+        "it has no type for list views",
+        id="list view",
+    ),
+    pytest.param(
+        pa.array(
+            [{"a": (1, 2, 3)}, None], pa.struct([("a", pa.month_day_nano_interval())])
+        ),
+        "it has no type for intervals",
+        id="interval in a struct",
+    ),
+    pytest.param(
+        pa.array([[Decimal("1")], None], pa.list_(pa.decimal256(20, 0))),
+        "it holds decimals in 128 bits, so of up to 38 digits",
+        id="decimal256 in a list",
+    ),
+]
 
 
 BEYOND_LIMITS = [
@@ -244,9 +281,96 @@ class TestCompute:
         assert result.failing_rows is not None
         assert result.failing_rows.check_ids == ("missing",)
 
-    def test_data_polars_cannot_load_fails_the_computation(self) -> None:
-        interval = pa.array([pa.scalar((1, 2, 3), pa.month_day_nano_interval())])
-        table = pa.table({"n": [1], "gap": interval})
+    @pytest.mark.parametrize(("column", "reason"), UNLOADABLE)
+    def test_a_column_polars_cannot_load_is_an_error_only_for_what_reads_it(
+        self, column: "pa.Array[Any]", reason: str
+    ) -> None:
+        table = pa.table({"n": [1, None], "x": column})
+        plan = Plan(
+            metrics={
+                "rows": ir.row_count(),
+                "missing_n": ir.count_where(ir.col("n").is_null()),
+                "missing_x": ir.count_where(ir.col("x").is_null()),
+            },
+            failing_rows={"n_rows": ir.col("n").is_null()},
+        )
 
-        with pytest.raises(ExecutionError, match=r"^polars could not load the data: "):
-            compute(PolarsRuntime(), table, Plan({"rows": ir.row_count()}))
+        result = compute(PolarsRuntime(), table, plan)
+
+        assert result.values == {"rows": 2, "missing_n": 1}
+        assert result.errors == {
+            "missing_x": f"polars cannot load column 'x' ({column.type}): {reason}"
+        }
+        # A failing row keeps every column, the one Polars cannot load too.
+        assert result.failing_rows is not None
+        assert result.failing_rows.rows.schema == table.schema
+        assert result.failing_rows.rows.num_rows == 1
+
+    def test_columns_are_loaded_exactly_in_a_form_polars_holds(self) -> None:
+        india = timezone(timedelta(hours=5, minutes=30))
+        table = pa.table(
+            {
+                "amount": pa.array(
+                    [Decimal("1.50"), Decimal("2.25"), None], pa.decimal256(20, 2)
+                ),
+                "region": pa.RunEndEncodedArray.from_arrays(
+                    pa.array([2, 3], pa.int32()),
+                    pa.array(["East", None]),
+                    type=pa.run_end_encoded(pa.int32(), pa.string()),
+                ),
+                "seen": pa.array(
+                    [datetime(2026, 10, 21, 9, tzinfo=india), None, None],
+                    pa.timestamp("us", "+05:30"),
+                ),
+            }
+        )
+        east = ir.col("region").eq("East")
+        plan = Plan(
+            metrics={
+                "over_2": ir.count_where(ir.col("amount").gt(Decimal("2"))),
+                "east": ir.count_where(east),
+                # 09:00 at +05:30 is 03:30 in UTC.
+                "before_4_utc": ir.count_where(
+                    ir.col("seen").lt(datetime(2026, 10, 21, 4, tzinfo=UTC))
+                ),
+            },
+            failing_rows={"east_rows": east},
+        )
+
+        result = compute(PolarsRuntime(), table, plan)
+
+        assert result.errors == {}
+        assert result.values == {"over_2": 1, "east": 2, "before_4_utc": 1}
+        assert result.failing_rows is not None
+        assert result.failing_rows.rows.schema == table.schema
+
+    def test_columns_no_key_reads_are_not_loaded(self) -> None:
+        # Two columns with one name cannot be loaded, but nothing reads them.
+        table = pa.Table.from_arrays(
+            [pa.array([1, None]), pa.array(["a", "b"]), pa.array(["c", "d"])],
+            names=["n", "notes", "notes"],
+        )
+
+        result = compute(
+            PolarsRuntime(),
+            table,
+            Plan({"missing": ir.count_where(ir.col("n").is_null())}),
+        )
+
+        assert (result.values, result.errors) == ({"missing": 1}, {})
+
+    def test_a_polars_panic_is_an_execution_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Stands in for a panic inside Polars, which no known input causes.
+        def panicking(table: pa.Table, plan: Plan) -> None:
+            raise pl.exceptions.PanicException("index out of bounds")
+
+        monkeypatch.setattr(_runtime, "_compute", panicking)
+
+        with pytest.raises(
+            ExecutionError, match=r"^polars failed: index out of bounds$"
+        ):
+            compute(
+                PolarsRuntime(), pa.table({"n": [1]}), Plan({"rows": ir.row_count()})
+            )

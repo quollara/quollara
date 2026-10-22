@@ -8,7 +8,6 @@ from decimal import Decimal
 from typing import Any, cast
 
 import polars as pl
-import polars.selectors as cs
 import pyarrow as pa
 import pyarrow.compute as pc
 
@@ -86,9 +85,13 @@ class _SnapshotExecution:
         """Computes a plan on the snapshot, as :class:`Execution` specifies.
 
         Raises:
-            ExecutionError: If Polars cannot load the data.
+            ExecutionError: If Polars fails as a whole, such as by panicking.
         """
-        return _compute(self._snapshot.table, plan)
+        try:
+            return _compute(self._snapshot.table, plan)
+        except pl.exceptions.PanicException as exc:
+            # A panic is a bug in Polars; it must not escape the run.
+            raise ExecutionError(f"polars failed: {exc}") from exc
 
 
 def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
@@ -102,7 +105,7 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
         The row count, and a value, failing rows, or an error for every key.
 
     Raises:
-        ExecutionError: If Polars cannot load the table.
+        ExecutionError: If Polars cannot load the columns the plan reads.
     """
     # Before loading anything, leave out what Polars cannot compute
     # faithfully, as that key's error. Each distinct scope is checked once,
@@ -110,13 +113,18 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
     names = {
         scope: f"_s{i}" for i, scope in enumerate(dict.fromkeys(plan.scopes.values()))
     }
-    scopes, scope_errors = _supported({name: scope for scope, name in names.items()})
-    metrics, errors = _supported(plan.metrics)
-    conditions, condition_errors = _supported(plan.failing_rows)
+    named_scopes = {name: scope for scope, name in names.items()}
+    scopes, scope_errors = _supported(named_scopes, table.schema)
+    metrics, errors = _supported(plan.metrics, table.schema)
+    conditions, condition_errors = _supported(plan.failing_rows, table.schema)
     errors.update(condition_errors)
-    frame = _load(table)
+    # Only the columns the plan reads are loaded, so no other column, of
+    # whatever type, can stop the run.
+    read = _loadable(table, _columns_read(scopes, metrics, conditions))
+    frame = _load(read)
+    schema = read.schema
 
-    filters = _translated(scopes, to_predicate, table.schema, frame, scope_errors)
+    filters = _translated(scopes, to_predicate, schema, frame, scope_errors)
     scope_of: dict[str, str] = {}
     for key, scope in plan.scopes.items():
         name = names[scope]
@@ -127,8 +135,8 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
             conditions.pop(key, None)
         else:
             scope_of[key] = name
-    exprs = _translated(metrics, to_polars, table.schema, frame, errors)
-    predicates = _translated(conditions, to_predicate, table.schema, frame, errors)
+    exprs = _translated(metrics, to_polars, schema, frame, errors)
+    predicates = _translated(conditions, to_predicate, schema, frame, errors)
 
     # Failing-row conditions read the rows with their positions.
     position = arrow.unused_name("_position", table.column_names)
@@ -244,12 +252,15 @@ def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
 
 
 def _supported[N: ir.Node](
-    nodes: Mapping[str, N],
+    nodes: Mapping[str, N], schema: pa.Schema
 ) -> tuple[dict[str, N], dict[str, str]]:
     """Splits nodes into those Polars computes faithfully, and errors for the rest."""
     valid: dict[str, N] = {}
     errors: dict[str, str] = {}
     for key, node in nodes.items():
+        if (column_error := _column_error(node, schema)) is not None:
+            errors[key] = column_error
+            continue
         if (pattern_error := _pattern_error(node)) is not None:
             errors[key] = pattern_error
             continue
@@ -352,17 +363,85 @@ def _failing_rows(
     )
 
 
+def _column_error(node: ir.Node, schema: pa.Schema) -> str | None:
+    """Names the first column a node reads that Polars cannot load, and why."""
+    for name in ir.referenced_columns(node):
+        column_type = schema.field(name).type
+        if (reason := _unloadable(column_type)) is not None:
+            return f"polars cannot load column {name!r} ({column_type}): {reason}"
+    return None
+
+
+def _unloadable(arrow_type: pa.DataType, *, nested: bool = False) -> str | None:
+    """Says why Polars cannot load a column of this type, after _loadable."""
+    t = arrow_type
+    if pa.types.is_run_end_encoded(t):
+        if nested:
+            return "it decodes run-end encoding only for a whole column"
+        return _unloadable(t.value_type)
+    if pa.types.is_decimal256(t) and (nested or t.precision > 38):
+        return "it holds decimals in 128 bits, so of up to 38 digits"
+    if pa.types.is_interval(t):
+        return "it has no type for intervals"
+    if pa.types.is_union(t):
+        return "it has no type for unions"
+    if pa.types.is_list_view(t) or pa.types.is_large_list_view(t):
+        return "it has no type for list views"
+    for child in _children(t):
+        if (reason := _unloadable(child, nested=True)) is not None:
+            return reason
+    return None
+
+
+def _children(t: pa.DataType) -> list[pa.DataType]:
+    """The types a nested or dictionary type holds."""
+    if pa.types.is_struct(t):
+        return [field.type for field in t.fields]
+    if pa.types.is_map(t):
+        return [t.key_type, t.item_type]
+    if pa.types.is_dictionary(t):
+        return [t.value_type]
+    if pa.types.is_list(t) or pa.types.is_large_list(t):
+        return [t.value_type]
+    if pa.types.is_fixed_size_list(t):
+        return [t.value_type]
+    return []
+
+
+def _columns_read(*keyed: Mapping[str, ir.Node]) -> list[str]:
+    columns = (
+        name
+        for nodes in keyed
+        for node in nodes.values()
+        for name in ir.referenced_columns(node)
+    )
+    return list(dict.fromkeys(columns))
+
+
+def _loadable(table: pa.Table, columns: list[str]) -> pa.Table:
+    """Returns the columns as Polars can load them, converted exactly.
+
+    A zoned timestamp is relabeled UTC, keeping its instants: Polars refuses
+    to compare timestamps in different zones, and cannot parse some, such as
+    ``+05:30``; zoned literals are converted to UTC likewise. A run-end
+    encoded column is decoded, and a ``decimal256`` of up to 38 digits
+    becomes the ``decimal128`` of the same precision and scale.
+    """
+    # Selecting keeps the row count, even of no columns.
+    loadable = table.select(columns)
+    for index, name in enumerate(columns):
+        column = arrow.decoded(loadable.column(index))
+        target = arrow.as_decimal128(arrow.in_utc(column.type))
+        loadable = loadable.set_column(index, name, column.cast(target))
+    return loadable
+
+
 def _load(table: pa.Table) -> pl.LazyFrame:
     try:
         # Keep the record batches as separate chunks; merging them would copy
         # the whole table, which matters for paginated and file sources.
         # from_arrow returns a DataFrame for a table; its type also allows Series.
         frame = cast(pl.DataFrame, pl.from_arrow(table, rechunk=False))
-        # Polars refuses to compare timestamps in different time zones, even
-        # though they are instants. Converting every zoned column to UTC, and
-        # zoned literals likewise, keeps comparisons and results correct.
-        return frame.lazy().with_columns(
-            cs.datetime(time_zone="*").dt.convert_time_zone("UTC")
-        )
     except pl.exceptions.PolarsError as exc:
         raise ExecutionError(f"polars could not load the data: {exc}") from exc
+    return frame.lazy()
