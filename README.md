@@ -345,6 +345,24 @@ mixed numeric families are rejected. Integer addition is checked for signed
 enough precision for an additional carry digit. Floating-point operands widen
 to Float64 and follow IEEE arithmetic. Null operands produce null.
 
+**Numbers.** Integers and decimals are exact within their supported ranges.
+Floats follow IEEE 754 arithmetic, so `0.1 + 0.2` is not `0.3`. Comparisons
+use the stored values, with no hidden tolerance; NaN equals NaN and sorts
+above other numbers. Only a mean is approximate: its allowed error grows
+with the number of values and their average magnitude, as `ir.Mean` defines.
+Errors are usually confined to the last few digits, but large positive and
+negative values can cancel and lose a small average entirely.
+Use an explicit tolerance for floats:
+
+```python
+reconciles = qa.rules.Satisfies(
+    (ir.col("subtotal") + ir.col("tax")).near(ir.col("total"), within=0.005)
+)
+```
+
+Row-level `.near()` accepts floating-point values only. Use decimal columns
+and `.eq()` for amounts whose arithmetic must be exact.
+
 `ir.count_true(predicate1, predicate2, ...)` counts true predicates across the
 current row; false and null predicates contribute zero. This is distinct from
 `ir.count_where(predicate)`, which aggregates across rows. Use completeness
@@ -536,6 +554,10 @@ result = qa.run(qa.Suite("orders", dataset=orders, checks=[Positive("order_id")]
 
 `Outcome.within()` decides by a range, so reports show it beside the observed
 value, here `≤ 0`; `Outcome.passed_if()` takes any other condition.
+For a numeric target with an absolute tolerance, use
+`Outcome.near(average, 61800666026.49, within=0.005)`. It builds the inclusive
+range `61800666026.485 to 61800666026.495` from the numbers' decimal text.
+Neither `Outcome.within()` nor an equality comparison adds a tolerance.
 
 - **Comparisons are methods:** `.eq()`, `.ne()`, `.lt()`, `.le()`, `.gt()`,
   and `.ge()`. Python's `==` compares two expressions as values and gives
@@ -577,6 +599,12 @@ The check fails on these rows: 1 of 2 rows do not satisfy it
 
 Row 1 shows that a missing amount is skipped, not failed. If it should
 fail, add `NotNull("amount", where=paid)`, and try that too.
+
+The quick test computes the exact mean of the stored values, rounded once
+to a float. A run's mean may differ in its last digits within `ir.Mean`'s
+accuracy; cancellation can make the difference large relative to a small
+mean. A check with bounds tighter than that accuracy can therefore pass in
+the quick test and fail in a run. Choose a tolerance suited to your data.
 
 - **Verdicts:** a row is out of scope where `where=` does not select it.
   Otherwise it fails, is skipped because a value the check needs is

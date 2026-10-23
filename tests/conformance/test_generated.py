@@ -4,14 +4,25 @@ from hypothesis import strategies as st
 from support.runtime import compute
 
 from quollara.core import arrow, ir, typecheck
-from quollara.core.reference import aggregate, failing_positions, rows_where
+from quollara.core.reference import aggregate, evaluate, failing_positions, rows_where
 from quollara.core.runtime import Plan, Runtime
 
-from .strategies import aggregations, predicates, tables
-from .values import same, same_rows
+from .strategies import aggregations, mean_tables, predicates, tables
+from .values import same, same_rows, within_mean_accuracy
 
 
 class TestGeneratedPlans:
+    @given(table=mean_tables())
+    def test_means_meet_the_accuracy_over_the_numeric_storage_ranges(
+        self, runtime: Runtime, table: pa.Table
+    ) -> None:
+        result = compute(runtime, table, Plan({"mean": ir.mean(ir.col("x"))}))
+
+        assert result.errors == {}
+        assert within_mean_accuracy(
+            result.values["mean"], table.column("x").to_pylist()
+        )
+
     @given(table=tables(), metrics=st.lists(aggregations, min_size=1, max_size=4))
     def test_runtime_matches_the_reference(
         self, runtime: Runtime, table: pa.Table, metrics: list[ir.Agg]
@@ -22,13 +33,17 @@ class TestGeneratedPlans:
         result = compute(runtime, table, plan)
 
         assert result.errors == {}
-        expected = {
-            key: aggregate(typecheck.resolve(m, table.schema), rows)
-            for key, m in plan.metrics.items()
+        resolved = {
+            key: typecheck.resolve(m, table.schema) for key, m in plan.metrics.items()
         }
-        assert result.values.keys() == expected.keys()
-        for key, value in expected.items():
-            assert same(result.values[key], value), (str(plan.metrics[key]), value)
+        assert result.values.keys() == resolved.keys()
+        for key, metric in resolved.items():
+            if isinstance(metric, ir.Mean):
+                values = (evaluate(metric.operand, rows, i) for i in range(len(rows)))
+                assert within_mean_accuracy(result.values[key], values), str(metric)
+            else:
+                expected = aggregate(metric, rows)
+                assert same(result.values[key], expected), (str(metric), expected)
         assert result.row_count == len(rows)
 
     @given(
@@ -101,7 +116,15 @@ class TestGeneratedPlans:
         assert result.values["rows"] == len(subset)
         for key, metric in measured.items():
             resolved = typecheck.resolve(metric, table.schema)
-            assert same(result.values[key], aggregate(resolved, subset)), str(metric)
+            if isinstance(resolved, ir.Mean):
+                values = (
+                    evaluate(resolved.operand, subset, i) for i in range(len(subset))
+                )
+                assert within_mean_accuracy(result.values[key], values), str(metric)
+            else:
+                assert same(result.values[key], aggregate(resolved, subset)), str(
+                    metric
+                )
         if keys:
             failing = result.failing_rows
             assert failing is not None

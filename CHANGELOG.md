@@ -2,14 +2,31 @@
 
 ## Unreleased
 
+- Define a shared accuracy contract for approximate means. Polars widens
+  Float32 operands before averaging; quick tests compute the exact mean of
+  stored integer, decimal and float values, rounded once. Runtime means may
+  differ within the contract, particularly when large opposite values cancel.
+- Add explicit absolute tolerances with `Outcome.near(..., within=...)` and
+  floating row expressions' `.near(..., within=...)`. Comparisons and
+  `Outcome.within` retain their exact thresholds. Reports write a tolerance
+  in words, and columns added together as a column wherever a number is
+  compared: `subtotal + tax is within 0.005 of total`, `current = proactive +
+  reactive`.
+- Human reports retain required values' digits and explain small floating
+  misses that agree through 15 significant digits. JSON results are unchanged.
+- Keep simple float values compact beside high-precision required bounds.
+  Row-level `near` raises `TypeError` for unsupported tolerance types and
+  `ValueError` for invalid numeric tolerances, matching `Outcome.near`'s
+  distinction.
+
 - Fixes from user acceptance testing.
   - `qa.testing.evaluate` reads every row's columns: a key a row leaves out
     is missing in that row, and `schema=` types a column before its values
     are guessed. A column whose values fit no type is a `ValueError` naming
     it, never an `OverflowError`.
-  - The mean of finite values is finite, however large they are, and the
-    same from run to run; infinities follow IEEE 754. The quick test and
-    the Polars runtime agree on every such mean.
+  - The mean of finite values is finite, however large they are; infinities
+    follow the IR's stated policy. The quick test and Polars runtime follow
+    the mean's accuracy contract, rather than promising identical digits.
   - The failing rows of a dataset with no columns keep their count in every
     destination.
   - A destination whose `receive` returns no mapping of the columns it left

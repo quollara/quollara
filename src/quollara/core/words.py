@@ -53,29 +53,38 @@ def in_words(condition: ir.Expr) -> str:
     """Returns a condition in words, or as builder code if it is not simple.
 
     Simple conditions are a column compared with a value or another column,
-    one of a set of values, between two values, matching a pattern, missing
-    or present, and these joined with ``&`` and ``|``.
+    one of a set of values, between two values, within a tolerance of a value
+    or another column, matching a pattern, missing or present, and these
+    joined with ``&`` and ``|``. Where a number is compared, columns added
+    together read as a column does: ``subtotal + tax``.
 
     Example::
 
         in_words(col("status").eq("paid"))          # "status is 'paid'"
         in_words(col("amount").gt(0) & col("ts").is_not_null())
         # "amount > 0 and ts is present"
+        in_words((col("subtotal") + col("tax")).near(col("total"), within=0.005))
+        # "subtotal + tax is within 0.005 of total"
         in_words(col("sku").str_len().eq(8))       # "col('sku').str_len().eq(8)"
 
     Args:
         condition: A boolean IR expression.
     """
     match condition:
-        case ir.Compare(op, ir.Col(name), ir.Lit(value)):
-            return f"{name} {_COMPARED_WITH_A_VALUE[op]} {written(value)}"
-        case ir.Compare(op, ir.Col(left), ir.Col(right)):
-            return f"{left} {_COMPARED_WITH_A_COLUMN[op]} {right}"
-        case ir.IsIn(ir.Col(name), values):
+        case ir.Compare(op, left, right):
+            term = _sum(left)
+            if term is not None and isinstance(right, ir.Lit):
+                return f"{term} {_COMPARED_WITH_A_VALUE[op]} {written(right.value)}"
+            other = _sum(right)
+            if term is not None and other is not None:
+                return f"{term} {_COMPARED_WITH_A_COLUMN[op]} {other}"
+        case ir.IsIn(operand, values) if (term := _sum(operand)) is not None:
             listed = ", ".join(written(value.value) for value in values)
-            return f"{name} is one of {listed}"
-        case ir.Between(ir.Col(name), ir.Lit(low), ir.Lit(high)):
-            return f"{name} is between {written(low)} and {written(high)}"
+            return f"{term} is one of {listed}"
+        case ir.Between(operand, ir.Lit(low), ir.Lit(high)) if (
+            term := _sum(operand)
+        ) is not None:
+            return f"{term} is between {written(low)} and {written(high)}"
         case ir.RegexMatch(ir.Col(name), pattern):
             return f"{name} matches {written(pattern)}"
         case ir.IsValidDate(ir.Col(name), format):
@@ -84,6 +93,11 @@ def in_words(condition: ir.Expr) -> str:
             return f"{name} is missing"
         case ir.Not(ir.IsNull(ir.Col(name))):
             return f"{name} is present"
+        case ir.Near(left, right, within):
+            term = _sum(left)
+            other = written(right.value) if isinstance(right, ir.Lit) else _sum(right)
+            if term is not None and other is not None:
+                return f"{term} is within {written(within)} of {other}"
         case ir.And(left, right):
             return f"{_joined(left, ir.Or)} and {_joined(right, ir.Or)}"
         case ir.Or(left, right):
@@ -108,6 +122,18 @@ def definition(rule: Rule) -> str:
     if rule.where is None:
         return statement
     return f"{statement}, where {in_words(rule.where)}"
+
+
+def _sum(operand: ir.Expr) -> str | None:
+    # A column, or columns added together, such as "subtotal + tax".
+    match operand:
+        case ir.Col(name):
+            return name
+        case ir.Add(left, right):
+            first, second = _sum(left), _sum(right)
+            if first is not None and second is not None:
+                return f"{first} + {second}"
+    return None
 
 
 def _joined(operand: ir.Expr, other: type[ir.And | ir.Or]) -> str:

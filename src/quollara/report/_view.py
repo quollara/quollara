@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal, assert_never
 
 from quollara.core.result import CheckResult, RunResult, Status
-from quollara.report._values import duration, shown, shown_measure
+from quollara.report._values import duration, rounding_only, shown, shown_measure
 
 type DetailKind = Literal["error", "message", "note"]
 """Why a detail line is shown: an error, a problem found, or a note."""
@@ -237,6 +237,7 @@ def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:
         _skipped_note(check),
         _applies_note(check, read),
         _export_note(check),
+        _rounding_note(check),
     )
     return Row(
         status=check.status,
@@ -246,6 +247,19 @@ def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:
         observed=observed,
         required=required,
         failing=shown(check.failing_count),
+    )
+
+
+def _rounding_note(check: CheckResult) -> Detail | None:
+    if check.status not in (Status.FAILED, Status.WARNED) or not rounding_only(
+        check.observed, check.unit, check.required
+    ):
+        return None
+    return Detail(
+        "Differs from the required value only after the 15th digit, which "
+        "floating-point rounding can change. To allow for rounding, give "
+        "the check a tolerance.",
+        "note",
     )
 
 

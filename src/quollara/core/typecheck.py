@@ -319,6 +319,9 @@ def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
         operator = str(resolved.op)
         left, right = _comparable(resolved.left, resolved.right, operator, schema)
         return replace(resolved, left=left, right=right)
+    if isinstance(resolved, ir.Near):
+        left, right = _near_operands(resolved, schema)
+        return replace(resolved, left=left, right=right)
     if isinstance(resolved, ir.Between):
         low, high = _between_bounds(resolved, schema)
         return replace(resolved, low=low, high=high)
@@ -433,6 +436,12 @@ def _(node: ir.Or, schema: pa.Schema) -> TypeFamily:
 @_infer.register
 def _(node: ir.Compare, schema: pa.Schema) -> TypeFamily:
     _comparable(node.left, node.right, str(node.op), schema)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
+def _(node: ir.Near, schema: pa.Schema) -> TypeFamily:
+    _near_operands(node, schema)
     return TypeFamily.BOOLEAN
 
 
@@ -648,6 +657,29 @@ def _comparable[L: ir.Expr, R: ir.Expr](
         right, schema
     ):
         raise IRTypeError(f"{cannot}: only one of them has a time zone")
+    return left, right
+
+
+def _near_operands(node: ir.Near, schema: pa.Schema) -> tuple[ir.Expr, ir.Expr]:
+    """Resolves numeric literals and requires floating-point operands."""
+    message = (
+        "near compares floating-point numbers; integers and decimals are "
+        "exact, so use eq"
+    )
+    # Reject non-floating columns before ordinary comparison resolution can
+    # suggest declaring another number family, which near would also reject.
+    for operand in (node.left, node.right):
+        family = _infer(operand, schema)
+        if family not in (TypeFamily.FLOATING, TypeFamily.NULL) and not (
+            isinstance(operand, ir.Lit) and family in _NUMERIC
+        ):
+            raise IRTypeError(message)
+    left, right = _comparable(node.left, node.right, "near", schema)
+    if any(
+        _infer(operand, schema) not in (TypeFamily.FLOATING, TypeFamily.NULL)
+        for operand in (left, right)
+    ):
+        raise IRTypeError(message)
     return left, right
 
 

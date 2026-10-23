@@ -1,5 +1,6 @@
 import itertools
 import math
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
@@ -10,12 +11,13 @@ import pytest
 from support.runtime import compute
 
 from quollara.core import ir
-from quollara.core.dataset import Dataset
+from quollara.core.dataset import Dataset, SnapshotDataset
+from quollara.core.reference import evaluate
 from quollara.core.runtime import Plan, Runtime
 from quollara.sources import InMemory
 
-from .means import EXTREME_MEANS
-from .values import same
+from .means import EXTREME_MEANS, TYPED_MEANS
+from .values import same, within_mean_accuracy
 
 LICENCES = pa.table(
     {
@@ -300,10 +302,18 @@ class TestAggregations:
         metric: ir.Agg,
         expected: object,
     ) -> None:
-        result = compute(runtime, dataset(), Plan(metrics={"m": metric}))
+        source = dataset()
+        assert isinstance(source, SnapshotDataset)
+        table = source.snapshot().table
+        result = compute(runtime, table, Plan(metrics={"m": metric}))
 
         assert result.errors == {}
-        assert same(result.values["m"], expected)
+        if isinstance(metric, ir.Mean):
+            rows = table.to_pylist()
+            values = (evaluate(metric.operand, rows, i) for i in range(len(rows)))
+            assert within_mean_accuracy(result.values["m"], values)
+        else:
+            assert same(result.values["m"], expected)
 
     @pytest.mark.parametrize(("values", "expected"), EXTREME_MEANS)
     def test_mean_of_extreme_values(
@@ -314,9 +324,29 @@ class TestAggregations:
         result = compute(runtime, dataset, Plan(metrics={"m": ir.mean(ir.col("x"))}))
 
         assert result.errors == {}
-        assert same(result.values["m"], expected)
+        assert within_mean_accuracy(result.values["m"], values)
 
-    def test_a_mean_whose_sums_overflow_is_the_same_every_run(
+    @pytest.mark.parametrize(("dtype", "values"), TYPED_MEANS)
+    @pytest.mark.parametrize("chunk_size", [1, 100])
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_numeric_storage_types_meet_the_mean_accuracy(
+        self,
+        runtime: Runtime,
+        dtype: pa.DataType,
+        values: list[object],
+        chunk_size: int,
+        reverse: bool,
+    ) -> None:
+        table = pa.table({"x": pa.array(values[::-1] if reverse else values, dtype)})
+        table = pa.Table.from_batches(
+            table.to_batches(max_chunksize=chunk_size), schema=table.schema
+        )
+        result = compute(runtime, table, Plan({"m": ir.mean(ir.col("x"))}))
+
+        assert result.errors == {}
+        assert within_mean_accuracy(result.values["m"], table.column("x").to_pylist())
+
+    def test_a_mean_whose_sums_overflow_meets_the_accuracy_on_every_run(
         self, runtime: Runtime
     ) -> None:
         values = [1e308, 1e308, -1e308, -1e308]
@@ -327,4 +357,22 @@ class TestAggregations:
             for _ in range(20)
         }
 
-        assert means == {0.0}
+        assert all(math.isfinite(mean) for mean in means)
+        assert all(within_mean_accuracy(mean, values) for mean in means)
+
+    @pytest.mark.parametrize("count", [1, 2, 3, 7, 31, 257])
+    @pytest.mark.parametrize("sign", [1, -1])
+    @pytest.mark.parametrize("chunk_size", [1, 300])
+    def test_means_at_the_finite_limit_stay_finite(
+        self, runtime: Runtime, count: int, sign: int, chunk_size: int
+    ) -> None:
+        values = [sign * sys.float_info.max] * count + [None]
+        table = pa.table({"x": values})
+        table = pa.Table.from_batches(
+            table.to_batches(max_chunksize=chunk_size), schema=table.schema
+        )
+        result = compute(runtime, table, Plan({"mean": ir.mean(ir.col("x"))}))
+
+        assert result.errors == {}
+        assert math.isfinite(result.values["mean"])
+        assert within_mean_accuracy(result.values["mean"], values)

@@ -10,7 +10,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import MAX_EMAX, MIN_EMIN, Decimal, localcontext
 from typing import Any, ClassVar, Self, assert_never
 
 from quollara.core import ir
@@ -171,6 +171,66 @@ class Outcome:
         )
 
     @classmethod
+    def near(
+        cls,
+        observed: Scalar,
+        target: int | float | Decimal,
+        *,
+        within: int | float | Decimal,
+        unit: Unit | None = None,
+        failing_count: int | None = None,
+        skipped: int | None = None,
+        missing_columns: Sequence[str] = (),
+        message: str | None = None,
+    ) -> Outcome:
+        """Returns an outcome that passed within a tolerance of ``target``.
+
+        Both ends are inclusive. They are computed from the numbers' decimal
+        text, so ``61800666026.49`` with ``within=0.005`` requires
+        ``61800666026.485`` to ``61800666026.495``. Float and Decimal targets
+        keep their type; an integer target uses the tolerance's numeric type.
+        A float end beyond Float64's range becomes an infinity, as in
+        :meth:`within` with an infinite end.
+
+        Example::
+
+            Outcome.near(average_order_total, 42.50, within=0.005)
+
+        Args:
+            observed: The value the rule observed. None never passes.
+            target: The finite number the observed value should be near.
+            within: A finite, non-negative absolute tolerance.
+            unit: What kind of quantity ``observed`` and the ends are.
+            failing_count: The number of failing values or rows.
+            skipped: How many rows the rule skipped because a value it needs
+                is missing.
+            missing_columns: The columns missing in the skipped rows.
+            message: Additional detail about the decision.
+
+        Returns:
+            An outcome requiring ``target - within`` through ``target + within``.
+
+        Raises:
+            TypeError: If ``target`` or ``within`` is not an int, float or
+                Decimal (bool is excluded), or the observation cannot be
+                compared with the ends.
+            ValueError: If ``target`` or ``within`` is not finite, ``within``
+                is negative, a value does not fit ``unit``, or the skipped
+                rows and their columns don't agree.
+        """
+        low, high = _near_ends(target, within)
+        return cls.within(
+            observed,
+            minimum=low,
+            maximum=high,
+            unit=unit,
+            failing_count=failing_count,
+            skipped=skipped,
+            missing_columns=missing_columns,
+            message=message,
+        )
+
+    @classmethod
     def vacuous_pass(
         cls,
         message: str = "no values to check",
@@ -195,6 +255,39 @@ class Outcome:
             missing_columns=tuple(missing_columns),
             message=message,
         )
+
+
+def _near_ends(
+    target: int | float | Decimal, within: int | float | Decimal
+) -> tuple[int | float | Decimal, int | float | Decimal]:
+    """Builds exact decimal-text bounds without using the ambient context."""
+    decimals = []
+    for name, value in (("target", target), ("within", within)):
+        if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+            raise TypeError(f"{name} must be an int, float or Decimal, not {value!r}")
+        number = Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
+        if not number.is_finite():
+            raise ValueError(f"{name} must be finite, got {value!r}")
+        decimals.append(number)
+    center, tolerance = decimals
+    if tolerance < 0:
+        raise ValueError(f"within must be non-negative, got {within!r}")
+    if isinstance(target, int) and isinstance(within, int):
+        return target - within, target + within
+    # Align the decimal places and leave one digit for a carry. Even a
+    # caller's low Decimal precision must not round the required range.
+    exponent = min(int(number.as_tuple().exponent) for number in decimals)
+    precision = max(number.adjusted() for number in decimals) - exponent + 2
+    with localcontext() as context:
+        context.prec = max(1, precision)
+        context.Emax = MAX_EMAX
+        context.Emin = MIN_EMIN
+        low, high = center - tolerance, center + tolerance
+    if isinstance(target, Decimal) or (
+        isinstance(target, int) and isinstance(within, Decimal)
+    ):
+        return low, high
+    return float(low), float(high)
 
 
 @dataclass(frozen=True, kw_only=True)

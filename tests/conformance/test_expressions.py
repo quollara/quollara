@@ -316,6 +316,78 @@ class TestComparisons:
         assert_predicate(runtime, table, predicate, expected)
 
 
+class TestNear:
+    @pytest.mark.parametrize("dtype", [pa.float32(), pa.float64()])
+    def test_tolerance_truth_table_includes_nonfinite_and_missing_values(
+        self, runtime: Runtime, dtype: pa.DataType
+    ) -> None:
+        table = pa.table(
+            {
+                "left": pa.array(
+                    [1, 1, 1, 1, math.nan, math.nan, math.inf, math.inf, None, 1, None],
+                    dtype,
+                ),
+                "right": pa.array(
+                    [1, 1.5, 0.5, 2, math.nan, 1, math.inf, -math.inf, 1, None, None],
+                    pa.float64(),
+                ),
+            }
+        )
+        assert_predicate(
+            runtime,
+            table,
+            ir.col("left").near(ir.col("right"), within=0.5),
+            [True, True, True, False, True, False, True, False, None, None, None],
+        )
+
+    def test_zero_tolerance_keeps_exact_equality(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {
+                "left": [0.1 + 0.2, 0.3, math.nan, math.inf, None],
+                "right": [0.3, 0.3, math.nan, math.inf, 0.3],
+            }
+        )
+        assert_predicate(
+            runtime,
+            table,
+            ir.col("left").near(ir.col("right"), within=0),
+            [False, True, True, True, None],
+        )
+
+    def test_tolerance_applies_to_computed_float_values(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {"a": [0.1, 0.1, None], "b": [0.2, 0.3, 0.2], "total": [0.3, 0.3, 0.3]}
+        )
+        assert_predicate(
+            runtime,
+            table,
+            (ir.col("a") + ir.col("b")).near(ir.col("total"), within=1e-9),
+            [True, False, None],
+        )
+
+    def test_float32_values_and_float64_literal_are_not_narrowed(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table({"x": pa.array([2**24, None], pa.float32())})
+        assert_predicate(
+            runtime, table, ir.col("x").near(2**24 + 1, within=0.5), [False, None]
+        )
+        assert_predicate(
+            runtime, table, ir.col("x").near(2**24 + 1, within=1), [True, None]
+        )
+
+    def test_subtraction_overflow_is_outside_every_finite_tolerance(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table({"left": [1e308], "right": [-1e308]})
+        assert_predicate(
+            runtime,
+            table,
+            ir.col("left").near(ir.col("right"), within=1e308),
+            [False],
+        )
+
+
 class TestRegexMatch:
     @pytest.mark.parametrize(
         ("pattern", "value"),

@@ -206,11 +206,53 @@ class TestExpr:
         with pytest.raises(TypeError, match="cannot compare a row expression"):
             ir.col("Ward").eq(ir.row_count())  # type: ignore[arg-type]
 
+    def test_near_builds_a_node_and_wraps_a_literal(self) -> None:
+        assert a.near(0.3, within=1e-9) == ir.Near(a, ir.lit(0.3), 1e-9)
+
     def test_is_in_rejects_a_single_string_and_null_values(self) -> None:
         with pytest.raises(TypeError, match="not a string"):
             ir.col("Category").is_in("AB")
         with pytest.raises(ValueError, match="use is_null"):
             ir.col("Category").is_in(["A", None])  # type: ignore[list-item]
+
+
+class TestNear:
+    @pytest.mark.parametrize(
+        "within",
+        [True, False, "0.1", None, decimal.Decimal("0.1"), decimal.Decimal("NaN")],
+        ids=["true", "false", "string", "none", "decimal", "decimal-nan"],
+    )
+    def test_rejects_unsupported_tolerance_types(self, within: object) -> None:
+        with pytest.raises(TypeError, match="int or float"):
+            ir.Near(a, b, within)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "within",
+        [-1, -0.1, math.nan, math.inf, -math.inf, 10**1000],
+        ids=[
+            "negative-int",
+            "negative-float",
+            "nan",
+            "inf",
+            "negative-inf",
+            "overflow",
+        ],
+    )
+    def test_rejects_invalid_numeric_tolerances(self, within: object) -> None:
+        with pytest.raises(ValueError, match="finite, nonnegative int or float"):
+            ir.Near(a, b, within)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("within", [0, 0.0, -0.0, 1, 0.005])
+    def test_renders_builder_code_and_retains_operands(
+        self, within: int | float
+    ) -> None:
+        node = (a + b).near(c, within=within)
+        text = f"col('a').add(col('b')).near(col('c'), within={within!r})"
+
+        assert str(node) == text
+        assert eval(text, BUILDERS) == node
+        assert ir.referenced_columns(node) == ("a", "b", "c")
+        ir.validate(node)
 
 
 class TestBuilders:

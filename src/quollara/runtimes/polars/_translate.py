@@ -131,6 +131,13 @@ def _(node: ir.Compare, schema: pa.Schema) -> pl.Expr:
     )
 
 
+@to_polars.register
+def _(node: ir.Near, schema: pa.Schema) -> pl.Expr:
+    left = to_polars(node.left, schema).cast(pl.Float64)
+    right = to_polars(node.right, schema).cast(pl.Float64)
+    return left.eq(right) | (left - right).abs().le(float(node.within))
+
+
 def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
     """Translates a comparison's operand, widening a column so its literal is kept."""
     # Polars converts a literal to the column's type: it rounds a float to
@@ -285,13 +292,15 @@ def _(node: ir.Maximum, schema: pa.Schema) -> pl.Expr:
 @to_polars.register
 def _(node: ir.Mean, schema: pa.Schema) -> pl.Expr:
     values = _row_expression(node.operand, schema)
-    mean = values.mean()
     if typecheck.check(node.operand, schema) is not typecheck.TypeFamily.FLOATING:
-        return mean  # integer and decimal sums stay far below Float64's limit
+        return values.mean()  # integer and decimal sums stay below Float64's limit
+    # Polars returns a Float32 column's mean as Float32; widening first keeps
+    # Float64 precision.
+    values = values.cast(pl.Float64)
+    mean = values.mean()
     # The sum of finite values can overflow, though their mean cannot. Then
     # the values are scaled to at most 1 by their largest magnitude, whose
-    # mean scaled back is at most that magnitude. Polars adds Float32 values
-    # as Float64, so only Float64 ones overflow.
+    # mean scaled back is at most that magnitude.
     overflowed = ~mean.is_finite() & values.is_finite().all()
     largest = values.abs().max()
     scaled = (values / largest).sum() / values.count() * largest

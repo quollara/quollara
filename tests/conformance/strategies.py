@@ -207,6 +207,17 @@ def string_predicates(draw: st.DrawFn) -> ir.Expr:
     return ir.Compare(op, column.str_len(), ir.lit(draw(st.integers(0, 3))))
 
 
+@st.composite
+def near_predicates(draw: st.DrawFn) -> ir.Expr:
+    """Explicit tolerances between floating columns and readable literals."""
+    left = ir.col(draw(st.sampled_from(["float", "float32"])))
+    right = draw(
+        st.sampled_from(["float", "float32"]).map(ir.col) | _finite_floats.map(ir.lit)
+    )
+    within = draw(st.sampled_from([0, 1e-9, 0.005, 1.0]))
+    return left.near(right, within=within)
+
+
 NUMERIC_COLUMNS = ["int", "float", "float32", "decimal"]
 
 
@@ -224,6 +235,7 @@ _leaves = st.one_of(
     memberships(),
     cross_family_predicates(),
     string_predicates(),
+    near_predicates(),
     duplicates(),
 )
 predicates: st.SearchStrategy[ir.Expr] = st.recursive(
@@ -246,13 +258,39 @@ aggregations: st.SearchStrategy[ir.Agg] = st.one_of(
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.n_unique(ir.col(name))),
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.minimum(ir.col(name))),
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.maximum(ir.col(name))),
-    # Means retain their existing float64 precision coverage; float32 is added
-    # here to exercise exact comparisons, independently of approximate means.
-    st.sampled_from(["int", "float", "decimal", "untyped"]).map(
+    st.sampled_from([*NUMERIC_COLUMNS, "untyped"]).map(
         lambda name: ir.mean(ir.col(name))
+    ),
+    st.sampled_from(NUMERIC_COLUMNS).map(
+        lambda name: ir.mean(ir.col(name) + ir.col(name))
     ),
 )
 """Well-typed aggregations over the generated columns."""
+
+
+@st.composite
+def mean_tables(draw: st.DrawFn) -> pa.Table:
+    """Small chunked tables spanning the storage range of every numeric family."""
+    families: list[tuple[pa.DataType, st.SearchStrategy[Any]]] = [
+        (pa.float32(), st.floats(width=32)),
+        (pa.float64(), st.floats(width=64)),
+        (pa.int64(), st.integers(-(2**63), 2**63 - 1)),
+        (
+            pa.decimal128(38, 10),
+            st.decimals(
+                min_value=Decimal("-9999999999999999999999999999.9999999999"),
+                max_value=Decimal("9999999999999999999999999999.9999999999"),
+                places=10,
+            ),
+        ),
+    ]
+    dtype, values = draw(st.sampled_from(families))
+    data = draw(st.lists(st.none() | values, max_size=20))
+    table = pa.table({"x": pa.array(data, dtype)})
+    chunk_size = draw(st.integers(1, max(len(data), 1)))
+    return pa.Table.from_batches(
+        table.to_batches(max_chunksize=chunk_size), schema=table.schema
+    )
 
 
 @st.composite

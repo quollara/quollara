@@ -18,7 +18,7 @@ class Satisfies(Rule):
 
     For comparisons a column rule can't make, such as one column against
     another. Build the condition with the comparison methods, ``.eq()``,
-    ``.ge()``, ``.is_in()``, and the like, joined with ``&`` and ``|``.
+    ``.near()``, ``.ge()``, ``.is_in()``, and the like, joined with ``&`` and ``|``.
 
     A row where the condition can't be decided, because a value it needs is
     missing, is skipped, and reported with the columns that were missing;

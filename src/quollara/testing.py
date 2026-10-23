@@ -3,8 +3,11 @@
 :func:`evaluate` shows, row by row, whether each example fails, passes, is
 skipped, or is out of the check's ``where=`` scope: a unit test for a
 declaration, in a notebook or in a team's tests. It needs no source and no
-engine, and shows what every runtime must compute. It is meant for a few
-rows; use ``qa.run`` for data.
+engine, and shows the value every runtime must compute; a run's mean may
+differ from it within the accuracy :class:`~quollara.core.ir.Mean` allows.
+Differences usually affect the last digits, but cancellation of large
+opposite values can lose a small mean. It is meant for a few rows; use
+``qa.run`` for data.
 """
 
 from __future__ import annotations
@@ -45,7 +48,9 @@ class Evaluation:
         failing: The positions of the rows that fail.
         skipped: The positions of the rows skipped because a value the rule
             needs is missing.
-        outcome: The rule's decision, as a run on these rows would make it.
+        outcome: The rule's decision on the reference values. A run's mean
+            can differ within the IR's accuracy, so a tight bound can give
+            a different decision.
     """
 
     rule: Rule
@@ -121,7 +126,8 @@ def evaluate(
     - ``"passes"``: none of these.
 
     A custom rule without a failing-row condition gives no verdicts, only its
-    outcome.
+    outcome. Means use the exact stored values, rounded once to a float;
+    a runtime may differ within :class:`~quollara.core.ir.Mean`'s accuracy.
 
     Example::
 
@@ -256,7 +262,7 @@ def _table(
 def _decide(
     rule: Rule, metrics: Mapping[str, ir.Agg], rows: list[reference.Row]
 ) -> Outcome:
-    """Decides the rule on some rows, as a run on them would."""
+    """Decides the rule on the reference values of some rows."""
     values = {
         name: reference.aggregate(metric, rows) for name, metric in metrics.items()
     }

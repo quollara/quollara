@@ -10,6 +10,10 @@ that:
   ``false & missing`` is false, ``true | missing`` is true, and
   :func:`count_where` counts only the rows where its condition is true.
 - NaN equals NaN, and is greater than every other number.
+- Integers and decimals are exact. Float32 values are widened to Float64,
+  and float arithmetic follows IEEE 754 binary64. Comparisons are exact,
+  with the NaN ordering above: ``0.1 + 0.2`` is not ``0.3`` anywhere. Only
+  a mean is approximate, as :class:`Mean` states.
 - A pattern matches anywhere unless anchored with ``^`` and ``$``, which
   mean the start and end of the whole string, and uses only constructs
   every regex engine reads the same way.
@@ -21,6 +25,7 @@ code that creates a node.
 from __future__ import annotations
 
 import dataclasses
+import math
 import typing
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -89,6 +94,25 @@ class Expr(Node):
     def ne(self, other: Expr | LiteralValue) -> Compare:
         """Returns an expression that is true where this differs from ``other``."""
         return Compare(CompareOp.NE, self, _as_expr(other))
+
+    def near(self, other: Expr | LiteralValue, *, within: int | float) -> Near:
+        """Returns whether floating values differ by at most ``within``.
+
+        Equal values also match, including NaN with NaN and infinities of
+        the same sign. A missing operand makes the result missing.
+
+        Args:
+            other: A floating-point expression or numeric literal read as
+                a float by the type rules.
+            within: An inclusive, finite, nonnegative tolerance, read as
+                Float64. Integers and decimals use exact ``eq`` instead.
+
+        Raises:
+            TypeError: If ``within`` is not an int or float, or is a bool.
+            ValueError: If ``within`` is negative or cannot be represented
+                as a finite Float64.
+        """
+        return Near(self, _as_expr(other), within)
 
     def lt(self, other: Expr | LiteralValue) -> Compare:
         """Returns an expression that is true where this is less than ``other``."""
@@ -356,6 +380,54 @@ class Compare(Expr):
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
         return f"{_receiver(self.left)}.{self.op}({_argument(self.right)})"
+
+
+@dataclass(frozen=True, slots=True)
+class Near(Expr):
+    """Compares floating values using an explicit absolute tolerance.
+
+    True if the operands compare equal, including NaN with NaN and an
+    infinity with itself, or if ``abs(left - right) <= within``. Null if
+    either operand is null. The subtraction and tolerance use Float64,
+    widening Float32 values first. Integers and decimals use :class:`Compare`
+    with ``eq`` instead.
+
+    Attributes:
+        left: The left floating-point operand.
+        right: The right floating-point operand.
+        within: A finite, nonnegative int or float, interpreted as Float64.
+    """
+
+    left: Expr
+    right: Expr
+    within: int | float
+
+    def __post_init__(self) -> None:
+        """Checks that the tolerance is a finite, nonnegative number.
+
+        Raises:
+            TypeError: If the tolerance is not an int or float, or is a bool.
+            ValueError: If the tolerance is negative or cannot be represented
+                as a finite Float64.
+        """
+        message = "near within must be a finite, nonnegative int or float"
+        if isinstance(self.within, bool) or not isinstance(self.within, int | float):
+            raise TypeError(
+                f"near within must be an int or float, not {type(self.within).__name__}"
+            )
+        try:
+            finite = math.isfinite(self.within)
+        except OverflowError:
+            finite = False
+        if not finite or self.within < 0:
+            raise ValueError(message)
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return (
+            f"{_receiver(self.left)}.near({_argument(self.right)}, "
+            f"within={self.within!r})"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -658,10 +730,16 @@ class Maximum(Agg):
 class Mean(Agg):
     """The mean of the non-null values, as a float; null if there are none.
 
-    The mean of finite values is finite, however large they are. It is NaN
-    if any value is NaN, or if the values include both infinities, and
-    otherwise the infinity they include. Floating-point means are
-    approximate, and can differ in their last digits from run to run.
+    Its value is the exact mean of the stored values, rounded to a float.
+    Runs, thread counts, and evaluators may use different orders of
+    addition. Each result differs from this value by at most
+    ``(n + 4) * 2**-53 * mean(abs(values)) + n * 2**-1074``, where ``n`` is
+    the number of non-null values. The last term allows underflow when
+    scaling very small values. When large values of opposite sign cancel,
+    the allowed error can be all of a small mean.
+
+    Finite values have a finite mean. It is NaN if any value is NaN or the
+    values include both infinities, and otherwise the infinity they include.
 
     Attributes:
         operand: A numeric expression.

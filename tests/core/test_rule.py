@@ -2,6 +2,7 @@ import dataclasses
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
 from typing import Any, ClassVar
 
 import pytest
@@ -73,6 +74,133 @@ class AlwaysPass(Rule):
 
 
 class TestOutcome:
+    @pytest.mark.parametrize(
+        ("observed", "passed"),
+        [
+            (61800666026.485, True),
+            (61800666026.495, True),
+            (61800666026.48499, False),
+            (61800666026.49501, False),
+            (None, False),
+            (math.nan, False),
+        ],
+    )
+    def test_near_uses_inclusive_decimal_text_bounds(
+        self, observed: float | None, passed: bool
+    ) -> None:
+        outcome = Outcome.near(observed, 61800666026.49, within=0.005)
+
+        assert outcome.required == Requirement(
+            float("61800666026.485"), float("61800666026.495")
+        )
+        assert outcome.passed is passed
+
+    def test_near_carries_outcome_details(self) -> None:
+        assert Outcome.near(
+            10,
+            10,
+            within=0,
+            unit=Unit.COUNT,
+            failing_count=0,
+            skipped=1,
+            missing_columns=["total"],
+            message="orders",
+        ) == Outcome(
+            passed=True,
+            observed=10,
+            unit=Unit.COUNT,
+            required=Requirement(10, 10),
+            failing_count=0,
+            skipped=1,
+            missing_columns=("total",),
+            message="orders",
+        )
+
+    def test_near_preserves_large_integer_ends(self) -> None:
+        target = 10**40
+        outcome = Outcome.near(target, target, within=1)
+
+        assert outcome.required == Requirement(target - 1, target + 1)
+        assert outcome.required is not None
+        assert isinstance(outcome.required.minimum, int)
+
+    def test_near_decimal_ends_ignore_the_ambient_precision(self) -> None:
+        with localcontext() as context:
+            context.prec = 4
+            outcome = Outcome.near(
+                Decimal("1234567890123456789012345678.125"),
+                Decimal("1234567890123456789012345678.12"),
+                within=Decimal("0.005"),
+            )
+
+        assert outcome.passed
+        assert outcome.required == Requirement(
+            Decimal("1234567890123456789012345678.115"),
+            Decimal("1234567890123456789012345678.125"),
+        )
+
+    @pytest.mark.parametrize(
+        ("target", "within", "expected"),
+        [
+            (1, 0.1, Requirement(0.9, 1.1)),
+            (1.0, 1, Requirement(0.0, 2.0)),
+            (Decimal("1"), 0.1, Requirement(Decimal("0.9"), Decimal("1.1"))),
+            (1.0, Decimal("0.1"), Requirement(0.9, 1.1)),
+        ],
+    )
+    def test_near_accepts_mixed_numeric_types(
+        self,
+        target: int | float | Decimal,
+        within: int | float | Decimal,
+        expected: Requirement,
+    ) -> None:
+        assert Outcome.near(target, target, within=within).required == expected
+
+    def test_near_zero_decimal_tolerance_keeps_a_float_target(self) -> None:
+        outcome = Outcome.near(0.1, 0.1, within=Decimal("0"))
+
+        assert outcome.passed
+        assert outcome.required is not None
+        assert type(outcome.required.minimum) is float
+        assert outcome.required == Requirement(0.1, 0.1)
+
+    def test_near_float_bounds_beyond_the_range_become_infinite(self) -> None:
+        outcome = Outcome.near(math.inf, 1e308, within=1e308)
+
+        assert outcome.required == Requirement(0.0, math.inf)
+        assert outcome.passed
+
+    @pytest.mark.parametrize("name", ["target", "within"])
+    @pytest.mark.parametrize("value", [True, False, "1", None, 1j])
+    def test_near_rejects_non_numbers(self, name: str, value: Any) -> None:
+        arguments = {"target": 1, "within": 0, name: value}
+        with pytest.raises(TypeError, match=name):
+            Outcome.near(1, **arguments)
+
+    @pytest.mark.parametrize("name", ["target", "within"])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            math.nan,
+            math.inf,
+            -math.inf,
+            Decimal("NaN"),
+            Decimal("sNaN"),
+            Decimal("Infinity"),
+        ],
+    )
+    def test_near_rejects_non_finite_numbers(self, name: str, value: Any) -> None:
+        arguments = {"target": 1, "within": 0, name: value}
+        with pytest.raises(ValueError, match=f"{name} must be finite"):
+            Outcome.near(1, **arguments)
+
+    @pytest.mark.parametrize("value", [-1, -0.1, Decimal("-0.01")])
+    def test_near_rejects_negative_tolerances(
+        self, value: int | float | Decimal
+    ) -> None:
+        with pytest.raises(ValueError, match="within must be non-negative"):
+            Outcome.near(1, 1, within=value)
+
     @pytest.mark.parametrize("condition", [True, False])
     def test_passed_if_carries_condition_and_details(self, condition: bool) -> None:
         outcome = Outcome.passed_if(

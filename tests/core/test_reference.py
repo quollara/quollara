@@ -14,6 +14,42 @@ x = ir.col("x")
 
 
 class TestEvaluate:
+    @pytest.mark.parametrize(
+        ("left", "right", "within", "expected"),
+        [
+            (1.0, 1.0, 0, True),
+            (1.0, 1.25, 0.25, True),
+            (1.0, 1.25, 0.2, False),
+            (1.0, math.nextafter(1.0, 2.0), 0, False),
+            (math.nan, math.nan, 0, True),
+            (math.nan, 1.0, 1, False),
+            (1.0, math.nan, 1, False),
+            (math.inf, math.inf, 0, True),
+            (-math.inf, -math.inf, 0, True),
+            (math.inf, -math.inf, 1, False),
+            (math.inf, 1.0, 1, False),
+            (None, 1.0, 1, None),
+            (1.0, None, 1, None),
+            (None, None, 1, None),
+            (1e308, -1e308, 1e308, False),
+        ],
+    )
+    def test_near_truth_table(
+        self,
+        left: float | None,
+        right: float | None,
+        within: int | float,
+        expected: bool | None,
+    ) -> None:
+        node = ir.col("a").near(ir.col("b"), within=within)
+
+        assert evaluate(node, [{"a": left, "b": right}], 0) is expected
+
+    def test_near_allows_rounding_in_a_float_addition(self) -> None:
+        node = (ir.col("a") + ir.col("b")).near(0.3, within=1e-9)
+
+        assert evaluate(node, [{"a": 0.1, "b": 0.2}], 0) is True
+
     def test_decimal_addition_ignores_the_callers_rounding_context(
         self,
     ) -> None:
@@ -74,6 +110,38 @@ class TestEvaluate:
 
 
 class TestAggregate:
+    @pytest.mark.parametrize(
+        ("values", "expected"),
+        [
+            ([2**53 + 1, 2**53 + 2], 9007199254740994.0),
+            (
+                [
+                    Decimal("9007199254740993.0000000000"),
+                    Decimal("9007199254740994.0000000000"),
+                ],
+                9007199254740994.0,
+            ),
+            ([1.0, 1e16, 1e16, -1e16, -1e16], 0.2),
+            ([1.0, 1e308, 1e308, -1e308, -1e308], 0.2),
+            ([1.0, 1.0, 1e-16], 0.6666666666666667),
+        ],
+        ids=[
+            "integers",
+            "decimals",
+            "cancellation",
+            "overflow-cancellation",
+            "round-once",
+        ],
+    )
+    def test_mean_rounds_the_exact_stored_values_once(
+        self, values: list[int | float | Decimal], expected: float
+    ) -> None:
+        with localcontext() as context:
+            context.prec = 2
+            actual = aggregate(ir.mean(x), [{"x": value} for value in values])
+
+        assert actual == expected
+
     @pytest.mark.parametrize(
         ("agg", "values", "expected"),
         [

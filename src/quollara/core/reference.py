@@ -1,18 +1,19 @@
 """What every expression means, written as plain Python, row by row.
 
-This is the IR's executable definition: where a runtime disagrees with it,
-the runtime is wrong. Rows are dicts, with None for a missing value. It is
-meant for a few rows, as ``qa.testing.evaluate`` and the conformance tests
-use it; runs never do.
+This is the IR's executable definition. Exact operations must agree with
+it; a runtime's mean may differ within the accuracy :class:`ir.Mean`
+allows. Rows are dicts, with None for a missing value. It is meant for a
+few rows, as ``qa.testing.evaluate`` and the conformance tests use it; runs
+never do.
 """
 
 from __future__ import annotations
 
 import math
 import re
-import statistics
 from datetime import date
 from decimal import Decimal, localcontext
+from fractions import Fraction
 from typing import Any, assert_never
 
 from quollara.core import _patterns, ir
@@ -62,6 +63,14 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
         case ir.Compare(op, left, right):
             return _compare(
                 op, evaluate(left, rows, index), evaluate(right, rows, index)
+            )
+        case ir.Near(left, right, within):
+            a, b = evaluate(left, rows, index), evaluate(right, rows, index)
+            if a is None or b is None:
+                return None
+            return bool(
+                _compare(ir.CompareOp.EQ, a, b)
+                or abs(float(a) - float(b)) <= float(within)
             )
         case ir.IsIn(operand, values):
             value = evaluate(operand, rows, index)
@@ -156,9 +165,12 @@ def aggregate(node: ir.Agg, rows: list[Row]) -> Any:
                 return None
             if any(_is_nan(v) for v in values):
                 return math.nan
-            # An exact mean, rounded once: it never overflows, and treats
-            # infinities as IEEE 754 does.
-            return float(statistics.mean([float(v) for v in values]))
+            infinities = {v for v in values if isinstance(v, float) and math.isinf(v)}
+            if infinities:
+                return math.nan if len(infinities) == 2 else infinities.pop()
+            # Preserve the stored integer, decimal, and floating values
+            # exactly; converting individual inputs to float loses digits.
+            return float(sum(map(Fraction, values)) / len(values))
     raise NotImplementedError(f"no reference semantics for {type(node).__name__}")
 
 

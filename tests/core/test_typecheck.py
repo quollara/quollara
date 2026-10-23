@@ -109,6 +109,51 @@ class TestLiteralFamily:
 
 class TestCheck:
     @pytest.mark.parametrize(
+        "dtype", [pa.int64(), pa.decimal128(7, 2), pa.string(), pa.bool_()]
+    )
+    @pytest.mark.parametrize("literal_first", [False, True])
+    def test_near_rejects_nonfloating_operands(
+        self, dtype: pa.DataType, literal_first: bool
+    ) -> None:
+        column = ir.col("x")
+        node = (
+            ir.lit(1.0).near(column, within=0.1)
+            if literal_first
+            else column.near(1.0, within=0.1)
+        )
+
+        with pytest.raises(IRTypeError, match="near compares floating-point numbers"):
+            typecheck.check(node, pa.schema([("x", dtype)]))
+
+    @pytest.mark.parametrize("dtype", [pa.float32(), pa.float64(), pa.null()])
+    def test_near_accepts_floats_and_missing_values(self, dtype: pa.DataType) -> None:
+        schema = pa.schema([("x", dtype)])
+
+        assert typecheck.check(ir.col("x").near(1.0, within=0), schema) is (
+            TypeFamily.BOOLEAN
+        )
+
+    @pytest.mark.parametrize("value", [1, Decimal("1.5")])
+    @pytest.mark.parametrize("literal_first", [False, True])
+    def test_near_reads_numeric_literals_as_floats(
+        self, value: int | Decimal, literal_first: bool
+    ) -> None:
+        schema = pa.schema([("x", pa.float32())])
+        node = (
+            ir.lit(value).near(ir.col("x"), within=0.1)
+            if literal_first
+            else ir.col("x").near(value, within=0.1)
+        )
+
+        assert typecheck.check(node, schema) is TypeFamily.BOOLEAN
+
+    def test_near_rejects_an_inexact_numeric_literal(self) -> None:
+        node = ir.col("x").near(2**53 + 1, within=0.1)
+
+        with pytest.raises(IRTypeError, match="a double cannot hold it exactly"):
+            typecheck.check(node, pa.schema([("x", pa.float64())]))
+
+    @pytest.mark.parametrize(
         ("node", "message"),
         [
             (
@@ -602,6 +647,23 @@ class TestCheckPlan:
 
 
 class TestResolve:
+    @pytest.mark.parametrize("literal_first", [False, True])
+    def test_near_reads_a_literal_as_a_float(self, literal_first: bool) -> None:
+        column = ir.col("x")
+        node = (
+            ir.lit(1).near(column, within=0.1)
+            if literal_first
+            else column.near(1, within=0.1)
+        )
+        resolved = typecheck.resolve(node, pa.schema([("x", pa.float32())]))
+
+        assert resolved == (
+            ir.lit(1.0).near(column, within=0.1)
+            if literal_first
+            else column.near(1.0, within=0.1)
+        )
+        assert ir.referenced_columns(resolved) == ("x",)
+
     @pytest.mark.parametrize(
         ("dtype", "value", "expected"),
         [
