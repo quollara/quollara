@@ -19,8 +19,10 @@ class Destination(ABC):
     :meth:`all` and :meth:`for_check`. To keep rows somewhere new, subclass
     and implement :attr:`location`, :meth:`_store`, and :meth:`_load`.
 
-    A destination holds the rows of the most recent run it was given;
-    :attr:`run_id` says which run.
+    A destination holds the rows of the last run that saved to it, and
+    :attr:`run_id` says which run. A run that cannot read its data saves
+    nothing, so the destination keeps the earlier run's rows; the run's
+    ``result.failing_rows.saved`` says whether it saved.
     """
 
     def __init__(self, *, limit: int | None = None) -> None:
@@ -41,7 +43,7 @@ class Destination(ABC):
     @property
     @abstractmethod
     def location(self) -> str:
-        """Where the most recent run's rows are kept.
+        """Where the held run's rows are kept.
 
         Recorded in ``RunResult.failing_rows``: for example ``"memory"``, a
         file's path, or a dataset partition's URI.
@@ -59,7 +61,10 @@ class Destination(ABC):
 
     @property
     def check_ids(self) -> tuple[str, ...]:
-        """The checks that exported rows, in suite order."""
+        """The checks whose failing rows the held run looked for, in suite order.
+
+        A check whose rows all passed is included, with no rows.
+        """
         return self._load().check_ids if self._run_id is not None else ()
 
     def receive(self, result: RunResult, failing: FailingRows) -> Mapping[str, str]:
@@ -90,10 +95,12 @@ class Destination(ABC):
         """Returns every failing row once, with the checks it failed.
 
         Returns:
-            The dataset's columns, plus a ``failed_checks`` column listing
-            the IDs of the checks each row failed, in suite order. If the
-            dataset has a column of that name, the added one gets leading
-            underscores until it differs.
+            The dataset's columns that this destination holds, plus a
+            ``failed_checks`` column listing the IDs of the checks each row
+            failed, in suite order. If the dataset has a column of that
+            name, the added one gets leading underscores until it differs.
+            Columns the destination cannot hold are left out, and listed in
+            the run's ``result.failing_rows.left_out``.
 
         Raises:
             LookupError: If no run has used this destination yet, or its
@@ -103,7 +110,9 @@ class Destination(ABC):
         return self._held().combined()
 
     def for_check(self, check: str | HasCheckId) -> pa.Table:
-        """Returns one check's failing rows, with the dataset's own schema.
+        """Returns one check's failing rows, in the dataset's columns and types.
+
+        Columns this destination cannot hold are left out, as in :meth:`all`.
 
         Args:
             check: A check ID, such as ``"not_null:order_id"`` or the

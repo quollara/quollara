@@ -20,8 +20,9 @@ class CkanDatastore:
 
     It reads the dump as CSV, applies CKAN's types, and drops CKAN's own
     ``_id`` column. A ``numeric`` column is read as ``float64`` only if no
-    value changes; otherwise the read fails, naming the column. It contacts
-    nothing: the source supplies the declared fields and the dump.
+    value changes; otherwise it is read as text, and recorded as unreadable
+    with why. It contacts nothing: the source supplies the declared fields
+    and the dump.
     """
 
     def __init__(

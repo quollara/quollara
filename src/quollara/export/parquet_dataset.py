@@ -32,16 +32,19 @@ MANIFEST = "_manifest.json"
 class ParquetDataset(Destination):
     """Keeps each run's failing rows as a new partition of a Parquet dataset.
 
-    Each run writes its own directory under the root, and never touches
-    earlier runs:
+    Each run that reads its data writes its own directory under the root,
+    and never touches earlier runs; a run that cannot read its data writes
+    nothing:
 
     ``<root>/run_date=2026-10-19/run_id=3f2a…/part-0.parquet``
 
     An engine that reads partitioned Parquet reads the root as one table
     across runs, with the partition keys as columns. Each part holds
-    failing rows in the dataset's exact schema, plus a ``failed_checks``
-    column, with leading underscores if the dataset has a column of that
-    name, and the run's provenance in its metadata. A ``_manifest.json``,
+    failing rows in the dataset's columns and types, plus a
+    ``failed_checks`` column, with leading underscores if the dataset has a
+    column of that name, and the run's provenance in its metadata. A column
+    Parquet cannot hold is left out, and listed in the run's
+    ``result.failing_rows.left_out``. A ``_manifest.json``,
     written last, marks a partition complete; a partition without one, as
     from a crashed run, is never read back. Removing old partitions is up to
     the storage's retention policy.
@@ -110,7 +113,7 @@ class ParquetDataset(Destination):
 
     @property
     def location(self) -> str:
-        """The most recent run's partition, or the root before any run.
+        """The held run's partition, or the root before any run has saved.
 
         Recorded in ``RunResult.failing_rows``.
         """

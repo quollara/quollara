@@ -428,8 +428,8 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 
 ## Failing rows
 
-Reports show counts, never data. To act on the rows themselves, pass a
-destination:
+Reports hold no rows, though they can show a single value, such as a
+column's largest. To act on the rows themselves, pass a destination:
 
 ```python
 failures = qa.export.Memory(limit=100)
@@ -448,7 +448,7 @@ qa.run(suite, failing_rows=qa.export.Parquet("failures/orders.parquet"))
 qa.run(suite, failing_rows=qa.export.ParquetDataset("s3://lake/quality/orders/"))
 ```
 
-- **`Parquet`** writes one file, replaced by each run.
+- **`Parquet`** writes one file, replaced by each run that saves.
 - **`ParquetDataset`** adds a partition per run, such as
   `run_date=2026-10-20/run_id=…/`, which lake engines read as one table across
   runs. A `_manifest.json`, written last, marks a run's partition as
@@ -646,10 +646,13 @@ quollara/
   formats/
     csv.py              CSV table settings and reading
     parquet.py          Parquet reading
-    _ckan.py            CKAN's default datastore interpretation
+    _common.py          Checks shared by readers of uncompressed payloads
   sources/
     file.py             Local/HTTP file acquisition
-    ckan.py             CKAN discovery, acquisition, and consistency checks
+    memory.py           Data already in memory
+    ckan/
+      _portal.py        CKAN discovery, acquisition, and consistency checks
+      _datastore.py     CKAN's default datastore interpretation
     _fetch.py           Verified byte retrieval
     _payload.py         Archive selection and shared read pipeline
     _reading.py         Format selection and shorthand option resolution

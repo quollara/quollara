@@ -24,17 +24,22 @@ from quollara.export.destination import Destination
 
 
 class Parquet(Destination):
-    """Keeps a run's failing rows in one Parquet file, replaced by each run.
+    """Keeps a run's failing rows in one Parquet file, replaced by each run that saves.
 
-    The file holds every failing row once, with the dataset's exact schema,
-    plus a ``failed_checks`` column listing the checks each row failed,
-    with leading underscores if the dataset has a column of that name. Its
-    Parquet metadata, under the key ``quollara``, ties the rows to the run
-    and the snapshot they came from. Any Parquet reader can read it.
+    The file holds every failing row once, in the dataset's columns and
+    types, plus a ``failed_checks`` column listing the checks each row
+    failed, with leading underscores if the dataset has a column of that
+    name. A column Parquet cannot hold is left out, and listed in the run's
+    ``result.failing_rows.left_out``. Its Parquet metadata, under the key
+    ``quollara``, ties the rows to the run and the snapshot they came from.
+    Any Parquet reader can read it.
 
-    Every run writes the file, even when nothing failed, so it never holds
-    an older run's rows, and replaces it all at once, never half written. To
-    keep every run, give each run its own path, or use
+    Each run that reads its data writes the file, even when nothing failed,
+    and replaces it all at once, never half written. A run that saves
+    nothing, because it could not read its data or write the file, leaves
+    the earlier run's rows in place: check the run's
+    ``result.failing_rows.saved``, or compare :attr:`run_id` with the run's.
+    To keep every run, give each run its own path, or use
     :class:`~quollara.export.ParquetDataset`.
 
     Example::

@@ -37,6 +37,11 @@
     numbers them, without quoting them. Reports hold no rows; the docs no
     longer say they hold no values, since an observed maximum, or a value
     a column's type cannot hold, is one.
+  - The docs say what a destination saves: the columns it can hold, the
+    rest listed in `failing_rows.left_out`, and nothing from a run that
+    cannot read its data, which leaves the earlier run's rows in place.
+    CKAN's say a `numeric` column Float64 would change is read as text,
+    not that the run fails. The README's module layout is current.
 - Valid data never blocks unrelated checks.
   - A CSV value its declared type cannot hold, or a CKAN `numeric` value
     Float64 would change, sets only that column aside as text, recorded in

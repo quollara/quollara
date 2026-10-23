@@ -198,7 +198,8 @@ class CkanResource:
     - **A datastore table** is downloaded whole from the portal's dump, with
       the portal's column types, without CKAN's ``_id`` column. A
       ``numeric`` column is read as ``float64`` only if no value changes;
-      otherwise the run fails, naming the column to declare in ``schema=``.
+      otherwise it is read as text, and only the checks that use it error,
+      naming the column to declare in ``schema=``.
       The table's row count, read before and after the download, must match
       the rows read. The run records the dump's URL and SHA-256.
 
