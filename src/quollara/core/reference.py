@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
@@ -20,6 +21,9 @@ from quollara.core import _patterns, ir
 
 type Row = dict[str, Any]
 """One row: column names to plain Python values, with None for missing."""
+
+
+_elements: ContextVar[tuple[Any, ...]] = ContextVar("reference_elements", default=())
 
 
 def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
@@ -56,6 +60,25 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
             if value is None or not -len(value) <= offset < len(value):
                 return None
             return value[offset]
+        case ir.Element(depth):
+            if node.binding is not None or depth >= len(_elements.get()):
+                raise ValueError("element is outside its list predicate binding")
+            return _elements.get()[depth]
+        case ir.ListAll(operand, predicate) | ir.ListAny(operand, predicate):
+            items = evaluate(operand, rows, index)
+            if items is None:
+                return None
+            results = []
+            for item in items:
+                token = _elements.set((item, *_elements.get()))
+                try:
+                    results.append(evaluate(predicate, rows, index))
+                finally:
+                    _elements.reset(token)
+            decisive = not isinstance(node, ir.ListAll)
+            if decisive in results:
+                return decisive
+            return None if None in results else not decisive
         case ir.IsNull(operand):
             return evaluate(operand, rows, index) is None
         case ir.Not(operand):

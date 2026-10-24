@@ -352,8 +352,40 @@ IR operations. Reports identify missing selections, and exports retain the
 original parent rows and nested schema. Several checks using the same root
 column need distinct `name=` values, as with other `Satisfies` checks.
 
-This navigation increment does not add per-element any/all predicates,
-whole-collection comparison, or dynamic JSON/map access.
+Use `list_all` and `list_any` to check every element without selecting a
+particular index:
+
+```python
+all_positive = items.list_all(lambda item: item.field("quantity").gt(0))
+any_positive = items.list_any(lambda item: item.field("quantity").gt(0))
+strict = items.list_all(lambda item:
+    item.field("quantity").is_not_null() & item.field("quantity").gt(0)
+)
+# Bindings compose through further lists and can refer to enclosing elements.
+groups_valid = ir.col("groups").list_all(lambda group:
+    group.field("items").list_any(lambda item:
+        item.field("quantity").gt(group.field("minimum"))
+    )
+)
+```
+
+The callback constructs shared IR once; runtimes evaluate its predicate on data.
+A missing list gives null. Empty lists give true for `list_all` and false for
+`list_any`. For nonempty lists, false defeats null in `list_all`; true defeats
+null in `list_any`. Otherwise a null element verdict makes the result null.
+Use explicit presence checks, as in `strict`, to make missing quantities fail.
+Every actual element is evaluated: an early verdict cannot hide arithmetic
+errors in later elements. Parent columns and enclosing elements are available;
+dataset window operations such as `is_duplicated` are invalid inside an element
+predicate. They can be applied to the resulting parent-row verdict instead.
+
+Each predicate produces one verdict per original row. Unknown verdicts are
+reported as missing predicate inputs, and failing-row exports retain complete
+parent rows. Polars uses native list evaluation for simple element predicates
+and vectorized expansion/reduction for nested or correlated predicates;
+BigQuery evaluates correlated array subqueries remotely. Costs grow with the
+number of visited elements and predicate depth. Whole-collection comparison
+and dynamic JSON/map access are not supported.
 
 ### Checks on some of the rows
 

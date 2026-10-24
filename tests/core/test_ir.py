@@ -533,3 +533,81 @@ class TestListGet:
     def test_refuses_nonexpression_operands(self) -> None:
         with pytest.raises(TypeError, match="expression"):
             ir.ListGet(True, 0)  # type: ignore[arg-type]
+
+
+class TestElement:
+    @pytest.mark.parametrize("depth", [-1, True, 1.5])
+    def test_rejects_invalid_depths(self, depth: int) -> None:
+        with pytest.raises((ValueError, TypeError)):
+            ir.Element(depth)
+
+    def test_rejects_unbound_and_escaped_elements(self) -> None:
+        with pytest.raises(TypeError, match="outside"):
+            ir.validate(ir.Element())
+        captured: list[ir.Expr] = []
+
+        def predicate(item: ir.Expr) -> ir.Expr:
+            captured.append(item)
+            return item.gt(0)
+
+        ir.col("x").list_all(predicate)
+        with pytest.raises(TypeError, match="outside"):
+            ir.validate(captured[0])
+
+
+class TestListAll:
+    def test_builds_immutable_alpha_equivalent_ir_once(self) -> None:
+        calls: list[ir.Expr] = []
+
+        def predicate(item: ir.Expr) -> ir.Expr:
+            calls.append(item)
+            return item.gt(0)
+
+        expression = ir.col("x").list_all(predicate)
+        assert len(calls) == 1
+        assert expression == ir.col("x").list_all(lambda other: other.gt(0))
+        assert hash(expression) == hash(ir.ListAll(ir.col("x"), ir.Element().gt(0)))
+        assert ir.referenced_columns(expression) == ("x",)
+        assert ir.referenced_values(expression) == (expression,)
+        ir.validate(expression)
+        assert eval(str(expression), BUILDERS) == expression
+
+    def test_nested_bindings_round_trip_without_capturing_other_elements(self) -> None:
+        expression = ir.col("x").list_all(
+            lambda outer: outer.field("values").list_any(
+                lambda inner: inner.gt(outer.field("cut")) & inner.gt(ir.col("floor"))
+            )
+        )
+        assert ir.referenced_columns(expression) == ("x", "floor")
+        assert eval(str(expression), BUILDERS) == expression
+        ir.validate(expression)
+        elements = [
+            node.depth for node in ir.walk(expression) if isinstance(node, ir.Element)
+        ]
+        assert elements == [0, 0, 1, 0]
+
+    def test_nested_operand_preserves_outer_scope(self) -> None:
+        expression = ir.col("x").list_all(
+            lambda outer: outer.field("values").list_any(
+                lambda inner: inner.list_get(0).gt(outer.field("cut"))
+            )
+        )
+        rebuilt = ir.rebuild(expression, lambda child: child)
+        assert eval(str(rebuilt), BUILDERS) == expression
+
+    def test_rejects_non_expression_predicates(self) -> None:
+        with pytest.raises(TypeError, match="compare with"):
+            ir.col("x").list_all(lambda _: True)  # type: ignore[arg-type,return-value]
+        with pytest.raises(TypeError, match="expects"):
+            ir.ListAll(True, ir.lit(True))  # type: ignore[arg-type]
+
+
+class TestListAny:
+    def test_string_round_trips_and_validates(self) -> None:
+        expression = ir.col("x").list_any(lambda x: x.is_in(["a", "b"]))
+        assert eval(str(expression), BUILDERS) == expression
+        ir.validate(expression)
+
+    def test_rejects_non_expression_operands(self) -> None:
+        with pytest.raises(TypeError, match="expects"):
+            ir.ListAny(ir.col("x"), False)  # type: ignore[arg-type]

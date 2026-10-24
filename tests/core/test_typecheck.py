@@ -969,3 +969,45 @@ class TestAdditionType:
     def test_out_of_range_literals_are_rejected(self, literal: int | Decimal) -> None:
         with pytest.raises(IRTypeError, match="literals must fit"):
             typecheck.check(ir.lit(literal) + literal, pa.schema([]))
+
+
+class TestListPredicates:
+    @pytest.mark.parametrize("method", ["list_all", "list_any"])
+    @pytest.mark.parametrize(
+        "dtype", [pa.int64(), pa.null(), pa.struct([("a", pa.int64())])]
+    )
+    def test_rejects_non_list_operands(self, method: str, dtype: pa.DataType) -> None:
+        node = getattr(ir.col("x"), method)(lambda item: item.is_not_null())
+        with pytest.raises(IRTypeError, match="expects a list"):
+            typecheck.check(node, pa.schema([("x", dtype)]))
+
+    @pytest.mark.parametrize("method", ["list_all", "list_any"])
+    def test_rejects_non_boolean_bodies(self, method: str) -> None:
+        node = getattr(ir.col("x"), method)(lambda item: item)
+        with pytest.raises(IRTypeError, match="boolean"):
+            typecheck.check(node, pa.schema([("x", pa.list_(pa.int64()))]))
+
+    def test_rejects_windows_inside_element_scope(self) -> None:
+        node = ir.col("x").list_all(lambda x: ir.is_duplicated(x))
+        with pytest.raises(IRTypeError, match="window operations"):
+            typecheck.check(node, pa.schema([("x", pa.list_(pa.int64()))]))
+
+    def test_rejects_free_elements_and_unknown_struct_members(self) -> None:
+        with pytest.raises(IRTypeError, match="outside"):
+            typecheck.check(ir.Element(), pa.schema([]))
+        node = ir.col("x").list_any(lambda item: item.field("absent").gt(0))
+        with pytest.raises(IRTypeError, match="not found"):
+            typecheck.check(
+                node, pa.schema([("x", pa.list_(pa.struct([("a", pa.int64())])))])
+            )
+
+    def test_resolves_literals_in_nested_decimal_element_scope(self) -> None:
+        schema = pa.schema([("x", pa.list_(pa.list_(pa.decimal128(10, 2))))])
+        node = ir.col("x").list_all(
+            lambda outer: outer.list_any(lambda inner: inner.eq(0.1))
+        )
+        resolved = typecheck.resolve(node, schema)
+        literals = [n.value for n in ir.walk(resolved) if isinstance(n, ir.Lit)]
+        assert literals == [Decimal("0.1")]
+        assert isinstance(literals[0], Decimal)
+        assert typecheck.check(resolved, schema) == typecheck.TypeFamily.BOOLEAN

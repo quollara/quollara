@@ -187,6 +187,71 @@ class TestSqlCompiler:
         with pytest.raises(UnsupportedSqlError, match="literal"):
             compiler().predicate(ir.lit(10**100).eq(1))
 
+    @pytest.mark.parametrize("all_", [False, True])
+    def test_element_scopes_preserve_nulls_identity_and_parent_references(
+        self, connection: sqlite3.Connection, all_: bool
+    ) -> None:
+        connection.execute("CREATE TABLE arrays (_id INTEGER, x TEXT, cutoff INTEGER)")
+        connection.executemany(
+            "INSERT INTO arrays VALUES (?, ?, ?)",
+            [
+                (0, None, 0),
+                (1, "[]", 0),
+                (2, "[null]", 0),
+                (3, "[1,null]", 0),
+                (4, "[-1,null]", 0),
+                (5, "[1,-1]", 0),
+                (6, "[1]", 2),
+            ],
+        )
+        x = ir.col("x")
+
+        def predicate(item: ir.Expr) -> ir.Expr:
+            return item.gt(ir.col("cutoff"))
+
+        expression = x.list_all(predicate) if all_ else x.list_any(predicate)
+        schema = pa.schema([("x", pa.list_(pa.int64())), ("cutoff", pa.int64())])
+        sql = SqlCompiler(SQLiteDialect(), schema, ("arrays",), "_id")
+        query = sql.metrics(
+            [ir.count_where(expression), ir.count_where(expression.is_null())]
+        )
+        assert connection.execute(query.text).fetchone() == (
+            (1, 0, 3, 0) if all_ else (2, 0, 3, 0)
+        )
+
+    @pytest.mark.parametrize("depth", [1, 4, 12])
+    def test_nested_predicates_preserve_bindings_without_exponential_sql(
+        self, connection: sqlite3.Connection, depth: int
+    ) -> None:
+        import json
+
+        dtype: pa.DataType = pa.int64()
+        value: Any = 1
+        for _ in range(depth):
+            dtype = pa.list_(pa.struct([("values", dtype)]))
+            value = [{"values": value}]
+        connection.execute("CREATE TABLE arrays (_id INTEGER, x TEXT)")
+        connection.executemany(
+            "INSERT INTO arrays VALUES (?, ?)", [(0, json.dumps(value)), (1, None)]
+        )
+
+        def predicate(operand: ir.Expr, remaining: int) -> ir.Expr:
+            if not remaining:
+                return operand.gt(0)
+            return operand.list_all(
+                lambda item: predicate(item.field("values"), remaining - 1)
+            )
+
+        query = SqlCompiler(
+            SQLiteDialect(), pa.schema([("x", dtype)]), ("arrays",), "_id"
+        ).predicate(predicate(ir.col("x"), depth))
+        # This literal is bound only once and appears only once regardless of
+        # nesting depth: the reduction reuses its body's projected verdict.
+        assert query.text.count(":p0") == 1
+        assert connection.execute(
+            query.text, {p.name: p.value for p in query.parameters}
+        ).fetchone() == (1, 0)
+
 
 class TestUnusedIdentifier:
     def test_case_folding_and_repeated_collisions_are_avoided(self) -> None:

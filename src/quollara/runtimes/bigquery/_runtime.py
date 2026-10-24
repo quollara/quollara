@@ -85,14 +85,32 @@ class _Execution:
         )
 
     def _problem(self, node: ir.Node) -> str:
-        for child in ir.walk(node):
+        def integer_add(child: ir.Node) -> bool:
             if isinstance(child, ir.Add) and pa.types.is_integer(
                 typecheck.addition_type(child, self.schema)
             ):
-                return (
-                    "bigquery could not compute expression: "
-                    "add result does not fit signed Int64"
-                )
+                return True
+            if isinstance(child, (ir.ListAll, ir.ListAny)):
+                if integer_add(child.operand):
+                    return True
+                with typecheck.element_scope(
+                    typecheck.list_element(child.operand, self.schema)
+                ):
+                    return integer_add(child.predicate)
+            children: list[ir.Node] = []
+
+            def remember(value: ir.Node) -> ir.Node:
+                children.append(value)
+                return value
+
+            ir.rebuild(child, remember)
+            return any(integer_add(value) for value in children)
+
+        if integer_add(node):
+            return (
+                "bigquery could not compute expression: "
+                "add result does not fit signed Int64"
+            )
         return (
             "bigquery could not compute expression: "
             "numeric result cannot be represented exactly"

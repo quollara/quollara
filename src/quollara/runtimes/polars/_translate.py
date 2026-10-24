@@ -6,15 +6,19 @@ assume the core type rules have passed.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from contextvars import ContextVar
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import singledispatch
+from typing import cast
 
 import polars as pl
 import pyarrow as pa
 
 from quollara.core import arrow, ir, typecheck
 from quollara.core.errors import QuollaraError
+from quollara.core.sql import unused_identifier
 
 
 class UnsupportedNodeError(QuollaraError):
@@ -85,6 +89,157 @@ def _(node: ir.ListLen, schema: pa.Schema) -> pl.Expr:
     return value.list.len().cast(pl.Int64)
 
 
+_elements: ContextVar[tuple[pl.Expr, ...]] = ContextVar("polars_elements", default=())
+
+
+@to_polars.register
+def _(node: ir.Element, schema: pa.Schema) -> pl.Expr:
+    if node.binding is not None or node.depth >= len(_elements.get()):
+        raise UnsupportedNodeError("element is outside its list predicate binding")
+    return _navigation_value(node, _elements.get()[node.depth], schema)
+
+
+@to_polars.register
+def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> pl.Expr:
+    operand = to_polars(node.operand, schema)
+    field = typecheck.list_element(node.operand, schema)
+    dtype = arrow.value_type(typecheck.access_field(node.operand, schema).type)
+    if pa.types.is_fixed_size_list(dtype):
+        operand = operand.arr.to_list()
+    descendants = tuple(ir.walk(node.predicate))
+    # list.eval cannot resolve named outer columns. Correlated and nested
+    # bodies use a vectorized explode/group path rather than per-row Python.
+    simple = (
+        any(isinstance(child, ir.Element) for child in descendants)
+        and not any(
+            isinstance(child, (ir.Col, ir.ListAll, ir.ListAny)) for child in descendants
+        )
+        and all(
+            not isinstance(child, ir.Element) or child.depth == 0
+            for child in descendants
+        )
+    )
+    if simple:
+        token = _elements.set((pl.element(), *_elements.get()))
+        try:
+            with typecheck.element_scope(field):
+                body = _boolean(node.predicate, schema)
+        finally:
+            _elements.reset(token)
+        evaluated = operand.list.eval(body)
+        return (
+            evaluated.list.all(ignore_nulls=False)
+            if isinstance(node, ir.ListAll)
+            else evaluated.list.any(ignore_nulls=False)
+        )
+
+    outer = _elements.get()
+    names = list(schema.names)
+
+    def name(stem: str) -> str:
+        unique = unused_identifier(stem, names)
+        names.append(unique)
+        return unique
+
+    array_name, item_name, row_name = name("_array"), name("_item"), name("_row")
+    result_name, length_name = name("_result"), name("_length")
+    captures: dict[ir.Expr, tuple[str, pl.Expr, pa.Field[pa.DataType]]] = {}
+
+    def capture(child: ir.Node, depth: int = 0) -> ir.Node:
+        root = child
+        while isinstance(root, (ir.Field, ir.ListGet)):
+            root = root.operand
+        if isinstance(root, ir.Col) or (
+            isinstance(root, ir.Element) and root.depth > depth
+        ):
+            # This path belongs to a parent row or an enclosing element.
+            # Evaluate just its selected leaf once per parent, before explode;
+            # capturing an entire struct can duplicate its unused inner lists.
+            def shift(value: ir.Node) -> ir.Node:
+                if isinstance(value, ir.Element):
+                    return replace(value, depth=value.depth - depth - 1)
+                return ir.rebuild(value, shift)
+
+            selected = cast(ir.Expr, shift(child))
+            if selected not in captures:
+                alias = name("_capture")
+                captures[selected] = (
+                    alias,
+                    to_polars(selected, schema),
+                    typecheck.access_field(selected, schema).with_name(alias),
+                )
+            return ir.col(captures[selected][0])
+        if isinstance(child, (ir.ListAll, ir.ListAny)):
+            return replace(
+                child,
+                operand=cast(ir.Expr, capture(child.operand, depth)),
+                predicate=cast(ir.Expr, capture(child.predicate, depth + 1)),
+            )
+        return ir.rebuild(child, lambda value: capture(value, depth))
+
+    rewritten = cast(ir.Expr, capture(node.predicate))
+    columns = tuple(value[0] for value in captures.values())
+    body_schema = pa.schema([*schema, *(value[2] for value in captures.values())])
+    token = _elements.set((pl.col(item_name), *outer))
+    try:
+        with typecheck.element_scope(field):
+            body = _row_expression(rewritten, body_schema).cast(pl.Boolean)
+    finally:
+        _elements.reset(token)
+    identity = isinstance(node, ir.ListAll)
+
+    def evaluate_batch(series: Sequence[pl.Series]) -> pl.Series:
+        frame = pl.DataFrame(dict(zip((array_name, *columns), series, strict=True)))
+        parents = frame.with_row_index(row_name).with_columns(
+            pl.col(array_name).list.len().alias(length_name)
+        )
+        # Keep only the element and the columns its body needs. Carrying
+        # the original list through explode duplicates it per element and
+        # turns a linear traversal into quadratic intermediate storage.
+        elements = (
+            parents.filter(pl.col(length_name) > 0)
+            .select(
+                pl.col(row_name),
+                *(pl.col(n) for n in columns),
+                pl.col(array_name).alias(item_name),
+            )
+            .explode(item_name)
+        )
+        # Empty and missing arrays have no actual elements: do not evaluate
+        # even constant checked arithmetic on their placeholder explode rows.
+        if elements.height:
+            evaluated = elements.with_columns(body.alias(result_name))
+            predicate = pl.col(result_name)
+            reduction = (
+                predicate.all(ignore_nulls=False)
+                if identity
+                else predicate.any(ignore_nulls=False)
+            )
+            reduced = evaluated.group_by(row_name).agg(reduction)
+            parents = parents.join(
+                reduced, on=row_name, how="left", maintain_order="left"
+            )
+        else:
+            parents = parents.with_columns(
+                pl.lit(None, dtype=pl.Boolean).alias(result_name)
+            )
+        return parents.select(
+            pl.when(pl.col(length_name).is_null())
+            .then(None)
+            .when(pl.col(length_name) == 0)
+            .then(identity)
+            .otherwise(pl.col(result_name))
+            .alias(result_name)
+        ).to_series()
+
+    return pl.map_batches(
+        [operand, *(value[1] for value in captures.values())],
+        evaluate_batch,
+        return_dtype=pl.Boolean,
+        is_elementwise=True,
+    )
+
+
 @to_polars.register
 def _(node: ir.IsNull, schema: pa.Schema) -> pl.Expr:
     return to_polars(node.operand, schema).is_null()
@@ -108,7 +263,10 @@ def _is_scalar(node: ir.Expr) -> bool:
     # row cardinality even with constant keys, and Add deliberately computes
     # once per row so checked arithmetic never executes on an empty input.
     return not any(
-        isinstance(n, (ir.Col, ir.IsDuplicated, ir.Add)) for n in ir.walk(node)
+        isinstance(
+            n, (ir.Col, ir.Element, ir.ListAll, ir.ListAny, ir.IsDuplicated, ir.Add)
+        )
+        for n in ir.walk(node)
     )
 
 
@@ -185,7 +343,7 @@ def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
     # Widening to Float64 or to microseconds is exact, and holds every
     # Python literal of that family.
     expression = to_polars(node, schema)
-    if isinstance(node, (ir.Col, ir.Field, ir.ListGet)):
+    if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
         dtype = arrow.value_type(typecheck.access_field(node, schema).type)
         if pa.types.is_float32(dtype):
             # Add already returns Float64.

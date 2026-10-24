@@ -1,3 +1,4 @@
+import pyarrow as pa
 import pytest
 from support.datasets import CountingDataset
 from support.sql import ScriptedDataset, ScriptedRelation
@@ -177,3 +178,24 @@ class TestBigQueryRuntime:
         )
         assert result.checks[0].status is qa.Status.NOT_RUN
         assert result.runtime_error == "service unavailable"
+
+    def test_overflow_diagnostic_resolves_bound_element_types(self) -> None:
+        relation = ScriptedRelation(
+            [
+                [{"n": 2}],
+                [{"value_0": 0, "errors_0": 1, "value_1": 2, "errors_1": 0}],
+            ]
+        )
+        relation.schema = pa.schema([("x", pa.list_(pa.list_(pa.int64())))])
+        predicate = ir.col("x").list_any(
+            lambda outer: outer.list_all(lambda inner: (inner + inner).gt(0))
+        )
+        with BigQueryRuntime().bind(ScriptedDataset(relation)) as execution:
+            result = execution.compute(
+                Plan({"bad": ir.count_where(predicate), "good": ir.row_count()})
+            )
+        assert result.values == {"good": 2}
+        assert result.errors == {
+            "bad": "bigquery could not compute expression: "
+            "add result does not fit signed Int64"
+        }

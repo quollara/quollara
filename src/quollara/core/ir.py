@@ -29,6 +29,7 @@ import math
 import typing
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -127,6 +128,44 @@ class Expr(Node):
             ValueError: If the index cannot fit signed Int64.
         """
         return ListGet(self, index)
+
+    def list_all(self, predicate: Callable[[Expr], Expr]) -> ListAll:
+        """Tests whether every element satisfies a portable predicate.
+
+        The callback builds IR once; it does not run on data. Empty lists are
+        true, missing lists are unknown. False defeats unknown element results;
+        otherwise any unknown makes the result unknown. Every element is
+        evaluated, including checked arithmetic, even after a false result.
+
+        Args:
+            predicate: Builds a Boolean expression using its bound element.
+                Nested predicates may also reference outer elements and columns.
+
+        Returns:
+            One Boolean or null per parent row.
+
+        Raises:
+            TypeError: If the callback does not return an expression.
+        """
+        return ListAll(self, _bind_predicate(predicate))
+
+    def list_any(self, predicate: Callable[[Expr], Expr]) -> ListAny:
+        """Tests whether any element satisfies a portable predicate.
+
+        Empty lists are false, missing lists are unknown. True defeats unknown
+        element results; otherwise any unknown makes the result unknown.
+        All actual elements are evaluated, including checked arithmetic.
+
+        Args:
+            predicate: Called once to build IR using its bound element.
+
+        Returns:
+            One Boolean or null per parent row.
+
+        Raises:
+            TypeError: If the callback does not return an expression.
+        """
+        return ListAny(self, _bind_predicate(predicate))
 
     def eq(self, other: Expr | LiteralValue) -> Compare:
         """Returns an expression that is true where this equals ``other``."""
@@ -362,6 +401,117 @@ class ListGet(Expr):
     def __str__(self) -> str:
         """Renders builder code that rebuilds this selection."""
         return f"{_receiver(self.operand)}.list_get({self.index})"
+
+
+@dataclass(frozen=True, slots=True)
+class Element(Expr):
+    """A lexically bound list element, never a dataset column.
+
+    Attributes:
+        depth: Zero for the nearest enclosing predicate, one for its parent.
+        binding: Temporary builder identity, removed when its callback closes.
+            Completed IR always has None here; escaped builder values fail
+            validation. Use list_all/list_any callbacks to create bindings.
+    """
+
+    depth: int = 0
+    binding: object | None = dataclass_field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        """Rejects invalid lexical depths."""
+        if not isinstance(self.depth, int) or isinstance(self.depth, bool):
+            raise TypeError("element depth must be an integer")
+        if self.depth < 0:
+            raise ValueError("element depth must be nonnegative")
+
+    def __str__(self) -> str:
+        """Renders a diagnostic name outside its enclosing predicate."""
+        return f"Element({self.depth})"
+
+
+@dataclass(frozen=True, slots=True)
+class ListAll(Expr):
+    """Kleene conjunction of a predicate over every actual list element.
+
+    Empty lists yield true; missing lists yield null. The predicate is Boolean
+    and scoped to its element. Dataset window operations inside it are invalid.
+    """
+
+    operand: Expr
+    predicate: Expr
+
+    def __post_init__(self) -> None:
+        """Validates expression operands; element types are checked later."""
+        _expression(self.operand, "list_all")
+        _expression(self.predicate, "list_all")
+
+    def __str__(self) -> str:
+        """Renders reusable lambda builder code."""
+        return _quantifier_text(self, ())
+
+
+@dataclass(frozen=True, slots=True)
+class ListAny(Expr):
+    """Kleene disjunction of a predicate over every actual list element.
+
+    Empty lists yield false; missing lists yield null. Every element is
+    evaluated, so a true result never hides arithmetic errors elsewhere.
+    """
+
+    operand: Expr
+    predicate: Expr
+
+    def __post_init__(self) -> None:
+        """Validates expression operands; element types are checked later."""
+        _expression(self.operand, "list_any")
+        _expression(self.predicate, "list_any")
+
+    def __str__(self) -> str:
+        """Renders reusable lambda builder code."""
+        return _quantifier_text(self, ())
+
+
+def _bind_predicate(predicate: Callable[[Expr], Expr]) -> Expr:
+    token = object()
+    result = _expression(predicate(Element(binding=token)), "list predicate")
+
+    def bind(node: Node, depth: int = 0) -> Node:
+        if isinstance(node, Element) and node.binding is token:
+            return Element(depth)
+        if isinstance(node, (ListAll, ListAny)):
+            return dataclasses.replace(
+                node,
+                operand=typing.cast(Expr, bind(node.operand, depth)),
+                predicate=typing.cast(Expr, bind(node.predicate, depth + 1)),
+            )
+        return rebuild(node, lambda child: bind(child, depth))
+
+    return typing.cast(Expr, bind(result))
+
+
+def _quantifier_text(node: ListAll | ListAny, names: tuple[str, ...]) -> str:
+    # Local only: a rendering aid, not a new IR node or supported operation.
+    @dataclass(frozen=True, slots=True)
+    class Rendered(Expr):
+        text: str
+
+        def __str__(self) -> str:
+            return self.text
+
+    def render(child: Node, bound: tuple[str, ...]) -> Node:
+        if isinstance(child, Element):
+            return Rendered(
+                bound[child.depth] if child.depth < len(bound) else str(child)
+            )
+        if isinstance(child, (ListAll, ListAny)):
+            return Rendered(_quantifier_text(child, bound))
+        return rebuild(child, lambda value: render(value, bound))
+
+    name = f"item{len(names)}"
+    operand = render(node.operand, names)
+    body = render(node.predicate, (name, *names))
+    method = "list_all" if isinstance(node, ListAll) else "list_any"
+    return f"{_receiver(typing.cast(Expr, operand))}.{method}(lambda {name}: {body})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1025,7 +1175,7 @@ def mean(operand: Expr) -> Mean:
     return Mean(_expression(operand, "mean"))
 
 
-def validate(node: object, kind: type[Node] = Node) -> None:
+def validate(node: object, kind: type[Node] = Node, *, _depth: int = 0) -> None:
     """Checks that a tree holds IR nodes wherever its node types require them.
 
     A tree built with the builders always does. This catches, for example,
@@ -1042,6 +1192,8 @@ def validate(node: object, kind: type[Node] = Node) -> None:
     """
     if not isinstance(node, kind):
         raise TypeError(f"{_described(node)} is not {_kind_name(kind)}{_hint(node)}")
+    if isinstance(node, Element) and (node.binding is not None or node.depth >= _depth):
+        raise TypeError("element is outside its list predicate binding")
     for name, required, many in _operand_fields(type(node)):
         value = getattr(node, name)
         for operand in value if many and isinstance(value, tuple) else (value,):
@@ -1051,7 +1203,10 @@ def validate(node: object, kind: type[Node] = Node) -> None:
                     f"{place} of {node} is {_described(operand)}, not "
                     f"{_kind_name(required)}{_hint(operand)}"
                 )
-            validate(operand, required)
+            depth = _depth + int(
+                isinstance(node, (ListAll, ListAny)) and name == "predicate"
+            )
+            validate(operand, required, _depth=depth)
 
 
 type _OperandFields = tuple[tuple[str, type[Node], bool], ...]
@@ -1205,7 +1360,7 @@ def referenced_values(*nodes: Node) -> tuple[Expr, ...]:
     """
 
     def inputs(node: Node) -> Iterator[Expr]:
-        if isinstance(node, (Col, Field, ListGet)):
+        if isinstance(node, (Col, Field, ListGet, ListAll, ListAny)):
             yield node
             return
         for field in dataclasses.fields(node):

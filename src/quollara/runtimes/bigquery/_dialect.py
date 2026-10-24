@@ -87,6 +87,19 @@ class BigQueryDialect:
             raise UnsupportedSqlError("bigquery has no portable duration type")
         return f"@{parameter.name}"
 
+    def elements(self, array: str, name: str) -> str:
+        """Expands actual array elements; empty and null arrays yield no rows."""
+        return f"UNNEST({array}) AS {self.quote(name)}"
+
+    def list_reduce(self, node: ir.ListAll | ir.ListAny, predicate: str) -> str:
+        """Preserves unknowns and the IR's identities for empty arrays."""
+        decisive = "FALSE" if isinstance(node, ir.ListAll) else "TRUE"
+        identity = "TRUE" if isinstance(node, ir.ListAll) else "FALSE"
+        return (
+            f"CASE WHEN COUNTIF({predicate} IS {decisive}) > 0 THEN {decisive} "
+            f"WHEN COUNTIF({predicate} IS NULL) > 0 THEN NULL ELSE {identity} END"
+        )
+
     def expression(
         self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
     ) -> SqlValue:

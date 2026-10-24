@@ -115,6 +115,14 @@ class SqlDialect(Protocol):
         """Counts true rows, returning zero on empty input."""
         ...
 
+    def elements(self, array: str, name: str) -> str:
+        """Returns a FROM relation exposing one column per actual list element."""
+        ...
+
+    def list_reduce(self, node: ir.ListAll | ir.ListAny, predicate: str) -> str:
+        """Reduces Boolean elements with Kleene logic and empty identities."""
+        ...
+
 
 class SqlRelation(Protocol):
     """One stable remote read, valid only inside its source context."""
@@ -198,6 +206,8 @@ class SqlCompiler:
         self._parameters: list[SqlParameter] = []
         self._cache: dict[ir.Expr, SqlValue] = {}
         self._names: list[str] = []
+        self._inline = False
+        self._elements: tuple[SqlValue, ...] = ()
 
     def metric(self, node: ir.Agg, scope: ir.Expr | None = None) -> SqlQuery:
         """Returns a scalar ``value`` and count of row ``errors``.
@@ -282,6 +292,8 @@ class SqlCompiler:
 
     @property
     def _last(self) -> str:
+        if self._inline:
+            return f"({self._ctes[-1]})"
         return f"_q{len(self._ctes) - 1}"
 
     def _start(self, scope: ir.Expr | None) -> None:
@@ -305,7 +317,7 @@ class SqlCompiler:
         return quoted
 
     def _lower(self, node: ir.Expr, *, container: bool = False) -> SqlValue:
-        if isinstance(node, (ir.Col, ir.Field, ir.ListGet)):
+        if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
             selected = typecheck.access_field(node, self.schema)
             if (
                 selected.metadata
@@ -322,6 +334,10 @@ class SqlCompiler:
             value = SqlValue(
                 self.dialect.quote(node.name), arrow.value_type(field.type)
             )
+        elif isinstance(node, ir.Element):
+            value = self._elements[node.depth]
+        elif isinstance(node, (ir.ListAll, ir.ListAny)):
+            value = self._quantifier(node)
         elif isinstance(node, ir.Lit):
             value = self._literal(node)
         else:
@@ -338,13 +354,74 @@ class SqlCompiler:
             value = SqlValue(lowered.text, lowered.type, error)
         # Even literals become columns: window partition keys cannot be
         # constants in some engines, and all expressions must have cardinality.
-        result = SqlValue(
-            self._project(value.text),
-            value.type,
-            self._project(value.error) if value.error != "FALSE" else "FALSE",
+        # Element bodies cannot contain dataset windows. Inline their scalar
+        # operations instead of building a derived table for every node; that
+        # keeps deeply nested predicates small and avoids needless SQL stages.
+        result = (
+            value
+            if self._inline
+            else SqlValue(
+                self._project(value.text),
+                value.type,
+                self._project(value.error) if value.error != "FALSE" else "FALSE",
+            )
         )
         self._cache[node] = result
         return result
+
+    def _quantifier(self, node: ir.ListAll | ir.ListAny) -> SqlValue:
+        array = self._lower(node.operand, container=True)
+        field = typecheck.list_element(node.operand, self.schema)
+        child = SqlCompiler(self.dialect, self.schema, self.table, self.row_id)
+        # Correlation is visible through derived tables, but SQL engines may
+        # not expose outer bindings inside a WITH definition.
+        child._inline = True
+        child._parameters = self._parameters
+        child._names = list(self._names)
+        item = unused_identifier("_element", child._names)
+        child._names.append(item)
+        quoted = self.dialect.quote(item)
+        columns = [f"{quoted} AS {quoted}"]
+        # Root columns and outer elements remain lexically visible. They are
+        # copied into this element relation so later projections cannot shadow
+        # their bindings, including through another nested predicate.
+        for name in ir.referenced_columns(node.predicate):
+            selected = self.dialect.quote(name)
+            columns.append(f"{selected} AS {selected}")
+        bindings = [SqlValue(quoted, field.type)]
+        for outer in self._elements:
+            name = unused_identifier("_outer_element", child._names)
+            child._names.append(name)
+            alias = self.dialect.quote(name)
+            columns.append(f"{outer.text} AS {alias}")
+            bindings.append(SqlValue(alias, outer.type))
+        child._elements = tuple(bindings)
+        child._ctes = [
+            f"SELECT {', '.join(columns)} "
+            f"FROM {self.dialect.elements(array.text, item)}"
+        ]
+        with typecheck.element_scope(field):
+            body = child._lower(node.predicate)
+        # Evaluate the body once before testing both decisive and null cases.
+        # Inlining a nested predicate twice at every level would double query
+        # text at each nesting step. Keep its error query separate so neither
+        # branch duplicates the other's recursive computation.
+        predicate = self.dialect.quote(unused_identifier("_predicate", child._names))
+        reduced = child._finish(
+            f"SELECT {self.dialect.list_reduce(node, predicate)} FROM "
+            f"(SELECT {body.text} AS {predicate} FROM {child._last})"
+        ).text
+        error = array.error
+        if body.error != "FALSE":
+            errors = child._finish(
+                f"SELECT {self.dialect.count_where(body.error)} > 0 FROM {child._last}"
+            ).text
+            error = f"({error}) OR ({errors})"
+        return SqlValue(
+            f"CASE WHEN {array.text} IS NULL THEN NULL ELSE ({reduced}) END",
+            pa.bool_(),
+            error,
+        )
 
     def _literal(self, node: ir.Lit) -> SqlValue:
         value = node.value
@@ -394,5 +471,7 @@ class SqlCompiler:
         return children
 
     def _finish(self, select: str) -> SqlQuery:
+        if self._inline:
+            return SqlQuery(select, tuple(self._parameters))
         ctes = ",\n".join(f"_q{i} AS ({sql})" for i, sql in enumerate(self._ctes))
         return SqlQuery(f"WITH {ctes}\n{select}", tuple(self._parameters))

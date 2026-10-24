@@ -32,6 +32,18 @@ class SQLiteDialect:
     def literal(self, parameter: SqlParameter) -> str:
         return f":{parameter.name}"
 
+    def elements(self, array: str, name: str) -> str:
+        return f"(SELECT value AS {self.quote(name)} FROM json_each({array}))"
+
+    def list_reduce(self, node: ir.ListAll | ir.ListAny, predicate: str) -> str:
+        decisive = "FALSE" if isinstance(node, ir.ListAll) else "TRUE"
+        identity = "TRUE" if isinstance(node, ir.ListAll) else "FALSE"
+        return (
+            f"CASE WHEN {self.count_where(f'{predicate} IS {decisive}')} > 0 "
+            f"THEN {decisive} WHEN {self.count_where(f'{predicate} IS NULL')} > 0 "
+            f"THEN NULL ELSE {identity} END"
+        )
+
     def expression(
         self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
     ) -> SqlValue:

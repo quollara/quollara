@@ -13,7 +13,9 @@ means the decimal it prints as.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -28,6 +30,47 @@ from quollara.core import arrow, ir
 from quollara.core.errors import IRTypeError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.words import written
+
+_elements: ContextVar[tuple[pa.Field[pa.DataType], ...]] = ContextVar(
+    "element_types", default=()
+)
+
+
+@contextmanager
+def element_scope(field: pa.Field[pa.DataType]) -> Iterator[None]:
+    """Binds an element's exact declared type while compiling its predicate.
+
+    Args:
+        field: Declared element type, nullability and logical metadata.
+
+    Yields:
+        None while this binding is the nearest enclosing element. The previous
+        scope is restored on exit, including on compilation failure.
+    """
+    token = _elements.set((field, *_elements.get()))
+    try:
+        yield
+    finally:
+        _elements.reset(token)
+
+
+def list_element(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
+    """Returns a list operand's declared element type, rejecting other types.
+
+    Args:
+        node: A list-valued column, selected field or selected element.
+        schema: Declared root columns; enclosing elements use element_scope.
+
+    Returns:
+        The exact declared value field, including metadata and nullability.
+
+    Raises:
+        IRTypeError: If the path is invalid or its type is not a declared list.
+    """
+    dtype = arrow.value_type(access_field(node, schema).type)
+    if not arrow.is_list(dtype):
+        raise IRTypeError(f"list predicate expects a list, but {node} is {dtype}")
+    return cast("pa.Field[pa.DataType]", cast(Any, dtype).value_field)
 
 
 class TypeFamily(StrEnum):
@@ -315,6 +358,11 @@ def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
         IRTypeError: If a comparison's numeric literal cannot be read exactly
             in the other operand's family.
     """
+    if isinstance(node, (ir.ListAll, ir.ListAny)):
+        operand = resolve(node.operand, schema)
+        with element_scope(list_element(operand, schema)):
+            predicate = resolve(node.predicate, schema)
+        return replace(node, operand=operand, predicate=predicate)
     resolved = ir.rebuild(node, lambda child: resolve(child, schema))
     if isinstance(resolved, ir.Compare):
         operator = str(resolved.op)
@@ -405,6 +453,10 @@ def access_field(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
         IRTypeError: If a name is missing/ambiguous or a container has the
             wrong type. Untyped null columns need a declared container type.
     """
+    if isinstance(node, ir.Element):
+        if node.binding is not None or node.depth >= len(_elements.get()):
+            raise IRTypeError("element is outside its list predicate binding")
+        return _elements.get()[node.depth]
     if isinstance(node, ir.Col):
         matches = schema.names.count(node.name)
         if not matches:
@@ -451,6 +503,23 @@ def _(node: ir.Col, schema: pa.Schema) -> TypeFamily:
             "columns with that name"
         )
     return family_of(schema.field(node.name).type)
+
+
+@_infer.register
+def _(node: ir.Element, schema: pa.Schema) -> TypeFamily:
+    return family_of(access_field(node, schema).type)
+
+
+@_infer.register
+def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> TypeFamily:
+    field = list_element(node.operand, schema)
+    if any(isinstance(child, ir.IsDuplicated) for child in ir.walk(node.predicate)):
+        raise IRTypeError(
+            "dataset window operations are not allowed inside list predicates"
+        )
+    with element_scope(field):
+        _expect_boolean(node.predicate, "list predicate", schema)
+    return TypeFamily.BOOLEAN
 
 
 @_infer.register
@@ -644,7 +713,7 @@ def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
     family = _expect(node, _NUMERIC, "a number", "add", schema)
     if family is TypeFamily.NULL:
         return pa.null()
-    if isinstance(node, (ir.Col, ir.Field, ir.ListGet)):
+    if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
         return arrow.value_type(access_field(node, schema).type)
     if isinstance(node, ir.Lit):
         if isinstance(node.value, int):
@@ -822,7 +891,7 @@ def _shown(operand: ir.Expr) -> str:
 
 def _type_of(operand: ir.Expr, family: TypeFamily, schema: pa.Schema) -> str:
     """Names an operand's type: a column's Arrow type, otherwise its family."""
-    if isinstance(operand, (ir.Col, ir.Field, ir.ListGet)):
+    if isinstance(operand, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
         return str(access_field(operand, schema).type)
     if family is TypeFamily.TIMESTAMP and isinstance(operand, ir.Lit):
         aware = _has_time_zone(operand, schema)
@@ -834,7 +903,7 @@ def _type_of(operand: ir.Expr, family: TypeFamily, schema: pa.Schema) -> str:
 
 def _has_time_zone(operand: ir.Expr, schema: pa.Schema) -> bool | None:
     """Whether a timestamp operand has a time zone; None if unknown."""
-    if isinstance(operand, (ir.Col, ir.Field, ir.ListGet)):
+    if isinstance(operand, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
         dtype = arrow.value_type(access_field(operand, schema).type)
         return pa.types.is_timestamp(dtype) and dtype.tz is not None
     if isinstance(operand, ir.Lit) and isinstance(operand.value, datetime):
