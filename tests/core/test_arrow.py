@@ -18,6 +18,27 @@ RUN_END_ENCODED: "pa.Array[Any]" = pa.RunEndEncodedArray.from_arrays(
 """Three values, a, a, and a missing one, which pyarrow cannot take."""
 
 
+class TestIsList:
+    @pytest.mark.parametrize(
+        "dtype",
+        [
+            pa.list_(pa.int64()),
+            pa.large_list(pa.int64()),
+            pa.list_(pa.int64(), 2),
+            pa.list_view(pa.int64()),
+            pa.large_list_view(pa.int64()),
+        ],
+    )
+    def test_accepts_ordered_list_families(self, dtype: pa.DataType) -> None:
+        assert arrow.is_list(dtype)
+
+    @pytest.mark.parametrize(
+        "dtype", [pa.int64(), pa.struct([]), pa.map_(pa.string(), pa.int64())]
+    )
+    def test_rejects_other_nested_and_scalar_types(self, dtype: pa.DataType) -> None:
+        assert not arrow.is_list(dtype)
+
+
 class TestTake:
     @pytest.mark.parametrize(
         "array",

@@ -46,6 +46,46 @@ def _(node: ir.Col, schema: pa.Schema) -> pl.Expr:
 
 
 @to_polars.register
+def _(node: ir.Field, schema: pa.Schema) -> pl.Expr:
+    expression = to_polars(node.operand, schema).struct.field(node.name)
+    return _navigation_value(node, expression, schema)
+
+
+@to_polars.register
+def _(node: ir.ListGet, schema: pa.Schema) -> pl.Expr:
+    value = to_polars(node.operand, schema)
+    if pa.types.is_fixed_size_list(
+        arrow.value_type(typecheck.access_field(node.operand, schema).type)
+    ):
+        value = value.arr.to_list()
+    offset: int | pl.Expr = node.index
+    if node.index < 0:
+        # Normalize negatives ourselves: Polars' native absolute-value path
+        # panics on Int64 minimum. Invalid normalized offsets use a safe,
+        # out-of-range positive index and still produce null.
+        normalized = value.list.len().cast(pl.Int64) + node.index
+        offset = pl.when(normalized.ge(0)).then(normalized).otherwise(2**63 - 1)
+    expression = value.list.get(offset, null_on_oob=True)
+    return _navigation_value(node, expression, schema)
+
+
+def _navigation_value(node: ir.Expr, expression: pl.Expr, schema: pa.Schema) -> pl.Expr:
+    dtype = arrow.value_type(typecheck.access_field(node, schema).type)
+    if pa.types.is_timestamp(dtype) and dtype.tz is not None:
+        return expression.dt.convert_time_zone("UTC")
+    return expression
+
+
+@to_polars.register
+def _(node: ir.ListLen, schema: pa.Schema) -> pl.Expr:
+    value = to_polars(node.operand, schema)
+    dtype = arrow.value_type(typecheck.access_field(node.operand, schema).type)
+    if pa.types.is_fixed_size_list(dtype):
+        value = value.arr.to_list()
+    return value.list.len().cast(pl.Int64)
+
+
+@to_polars.register
 def _(node: ir.IsNull, schema: pa.Schema) -> pl.Expr:
     return to_polars(node.operand, schema).is_null()
 
@@ -145,8 +185,8 @@ def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
     # Widening to Float64 or to microseconds is exact, and holds every
     # Python literal of that family.
     expression = to_polars(node, schema)
-    if isinstance(node, ir.Col):
-        dtype = arrow.value_type(schema.field(node.name).type)
+    if isinstance(node, (ir.Col, ir.Field, ir.ListGet)):
+        dtype = arrow.value_type(typecheck.access_field(node, schema).type)
         if pa.types.is_float32(dtype):
             # Add already returns Float64.
             return expression.cast(pl.Float64)

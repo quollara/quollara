@@ -45,6 +45,17 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
             return rows[index][name]
         case ir.Lit(value):
             return value
+        case ir.Field(operand, name):
+            parent = evaluate(operand, rows, index)
+            return None if parent is None else parent.get(name)
+        case ir.ListLen(operand):
+            value = evaluate(operand, rows, index)
+            return None if value is None else len(value)
+        case ir.ListGet(operand, offset):
+            value = evaluate(operand, rows, index)
+            if value is None or not -len(value) <= offset < len(value):
+                return None
+            return value[offset]
         case ir.IsNull(operand):
             return evaluate(operand, rows, index) is None
         case ir.Not(operand):

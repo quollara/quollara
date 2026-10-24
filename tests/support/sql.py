@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -9,7 +10,7 @@ from typing import Any
 
 import pyarrow as pa
 
-from quollara.core import ir
+from quollara.core import ir, typecheck
 from quollara.core.errors import ExportError
 from quollara.core.result import SnapshotInfo
 from quollara.core.sql import (
@@ -36,6 +37,12 @@ class SQLiteDialect:
     ) -> SqlValue:
         text = [o.text for o in operands]
         match node:
+            case ir.Field():
+                path = ("$." + json.dumps(node.name)).replace("'", "''")
+                return SqlValue(
+                    f"json_extract({text[0]}, '{path}')",
+                    typecheck.access_field(node, schema).type,
+                )
             case ir.IsNull():
                 return SqlValue(f"{text[0]} IS NULL", pa.bool_())
             case ir.Not():

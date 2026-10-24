@@ -64,8 +64,8 @@ class Satisfies(Rule):
             "failing": ir.count_where(self.failing_rows()),
             "undecided": ir.count_where(undecided),
         }
-        for index, column in enumerate(self._columns()):
-            missing = undecided & ir.col(column).is_null()
+        for index, value in enumerate(ir.referenced_values(self.condition)):
+            missing = undecided & value.is_null()
             metrics[f"missing_{index}"] = ir.count_where(missing)
         return metrics
 
@@ -94,4 +94,7 @@ class Satisfies(Rule):
         return f"{in_words(self.condition)}{mostly_suffix(self.mostly, of='rows')}"
 
     def _columns(self) -> tuple[str, ...]:
-        return ir.referenced_columns(self.condition)
+        return tuple(
+            value.name if isinstance(value, ir.Col) else str(value)
+            for value in ir.referenced_values(self.condition)
+        )

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add recursive shared-IR struct-field access, list length and safe indexed
+  access, implemented by the reference, Polars and BigQuery. Nested leaves
+  retain exact declared types; missing parents and out-of-range offsets
+  propagate null. Reports identify missing selections, while failing-row
+  exports retain original parent rows and nested schemas.
+
 - Add optional `quollara[bigquery]`, native `sources.BigQuery(...).table(...)`,
   and `runtimes.bigquery.BigQueryRuntime`. Checks run on a stable server-side
   read, preserve declared decimal types, and export only requested evidence

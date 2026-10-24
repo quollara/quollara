@@ -100,3 +100,11 @@ class TestDeclaredSchema:
         ).field("records")
         assert field.metadata is not None
         assert b"JSON" in field.metadata[b"quollara:unsupported"]
+
+    def test_repeated_unsupported_values_keep_element_metadata(self) -> None:
+        field = declared_schema(
+            [{"name": "items", "type": "JSON", "mode": "REPEATED"}]
+        ).field("items")
+        metadata = field.type.value_field.metadata
+        assert metadata is not None
+        assert b"JSON" in metadata[b"quollara:unsupported"]

@@ -129,6 +129,55 @@ class TestSqlCompiler:
         assert query.parameters[0].value == Decimal(2**100)
         assert pa.types.is_decimal256(query.parameters[0].type)
 
+    def test_supported_leaf_can_be_checked_beside_an_unsupported_sibling(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        connection.execute("ALTER TABLE data ADD COLUMN nested TEXT")
+        connection.execute("UPDATE data SET nested = ?", ('{"good": 3, "bad": {}}',))
+        schema = pa.schema(
+            [
+                pa.field(
+                    "nested",
+                    pa.struct(
+                        [
+                            pa.field("good", pa.int64()),
+                            pa.field(
+                                "bad",
+                                pa.string(),
+                                metadata={b"quollara:unsupported": b"JSON"},
+                            ),
+                        ]
+                    ),
+                    metadata={b"quollara:unsupported": b"JSON"},
+                )
+            ]
+        )
+        compiler = SqlCompiler(SQLiteDialect(), schema, ("data",), "_id")
+        good = ir.col("nested").field("good")
+        query = compiler.metric(ir.count_where(good.eq(3)))
+        assert connection.execute(
+            query.text, {p.name: p.value for p in query.parameters}
+        ).fetchone() == (4, 0)
+        for operand in (ir.col("nested").field("bad"), ir.col("nested")):
+            with pytest.raises(UnsupportedSqlError, match="JSON"):
+                compiler.metrics([ir.count(good), ir.count(operand)])
+
+    def test_indexed_unsupported_values_keep_their_logical_marker(self) -> None:
+        marker = {b"quollara:unsupported": b"JSON"}
+        schema = pa.schema(
+            [
+                pa.field(
+                    "items",
+                    pa.list_(pa.field("item", pa.string(), metadata=marker)),
+                    metadata=marker,
+                )
+            ]
+        )
+        with pytest.raises(UnsupportedSqlError, match="JSON"):
+            SqlCompiler(SQLiteDialect(), schema, ("data",), "_id").metric(
+                ir.count(ir.col("items").list_get(0))
+            )
+
     def test_decimal_exponents_are_normalized_without_rounding(self) -> None:
         query = compiler().predicate(ir.lit(Decimal("1E+3")).eq(Decimal("1000")))
         assert query.parameters[0].type == pa.decimal128(4, 0)

@@ -20,7 +20,7 @@ from decimal import Decimal
 from enum import StrEnum
 from functools import singledispatch
 from math import ceil, floor, isfinite
-from typing import assert_never
+from typing import Any, assert_never, cast
 
 import pyarrow as pa
 
@@ -387,6 +387,56 @@ def has_rule(node_type: type[ir.Node]) -> bool:
     return _infer.dispatch(node_type) is not _infer.dispatch(ir.Node)
 
 
+def access_field(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
+    """Resolves a column/field/element path to its exact declared value type.
+
+    Navigation composes recursively. No field name is parsed as a path. Field
+    nullability includes its parent; element access is nullable because its
+    offset can be out of range. Metadata belongs to the selected field only.
+
+    Args:
+        node: A column, struct-field selection, or list-element selection.
+        schema: Declared root columns.
+
+    Returns:
+        The selected field, with its exact type and metadata.
+
+    Raises:
+        IRTypeError: If a name is missing/ambiguous or a container has the
+            wrong type. Untyped null columns need a declared container type.
+    """
+    if isinstance(node, ir.Col):
+        matches = schema.names.count(node.name)
+        if not matches:
+            raise IRTypeError(f"column {node.name!r} not found")
+        if matches > 1:
+            raise IRTypeError(
+                f"column {node.name!r} is ambiguous: the dataset has {matches} "
+                "columns with that name"
+            )
+        return schema.field(node.name)
+    if isinstance(node, ir.Field):
+        parent = access_field(node.operand, schema)
+        dtype = arrow.value_type(parent.type)
+        if not pa.types.is_struct(dtype):
+            raise IRTypeError(f"field expects a struct, but {node.operand} is {dtype}")
+        indices = dtype.get_all_field_indices(node.name)
+        if not indices:
+            raise IRTypeError(f"field {node.name!r} not found in {node.operand}")
+        if len(indices) > 1:
+            raise IRTypeError(f"field {node.name!r} is ambiguous in {node.operand}")
+        child: pa.Field[pa.DataType] = dtype.field(indices[0])
+        return child.with_nullable(parent.nullable or child.nullable)
+    if isinstance(node, ir.ListGet):
+        parent = access_field(node.operand, schema)
+        dtype = arrow.value_type(parent.type)
+        if not arrow.is_list(dtype):
+            raise IRTypeError(f"list_get expects a list, but {node.operand} is {dtype}")
+        element: pa.Field[pa.DataType] = cast(Any, dtype).value_field
+        return element.with_nullable(True)
+    raise IRTypeError(f"{node} is not a column, struct field, or list element")
+
+
 @singledispatch
 def _infer(node: ir.Node, schema: pa.Schema) -> TypeFamily:
     raise IRTypeError(f"IR node {type(node).__name__!r} has no type rule")
@@ -401,6 +451,24 @@ def _(node: ir.Col, schema: pa.Schema) -> TypeFamily:
             "columns with that name"
         )
     return family_of(schema.field(node.name).type)
+
+
+@_infer.register
+def _(node: ir.Field, schema: pa.Schema) -> TypeFamily:
+    return family_of(access_field(node, schema).type)
+
+
+@_infer.register
+def _(node: ir.ListGet, schema: pa.Schema) -> TypeFamily:
+    return family_of(access_field(node, schema).type)
+
+
+@_infer.register
+def _(node: ir.ListLen, schema: pa.Schema) -> TypeFamily:
+    dtype = arrow.value_type(access_field(node.operand, schema).type)
+    if not arrow.is_list(dtype):
+        raise IRTypeError(f"list_len expects a list, but {node.operand} is {dtype}")
+    return TypeFamily.INTEGER
 
 
 @_infer.register
@@ -576,8 +644,8 @@ def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
     family = _expect(node, _NUMERIC, "a number", "add", schema)
     if family is TypeFamily.NULL:
         return pa.null()
-    if isinstance(node, ir.Col):
-        return arrow.value_type(schema.field(node.name).type)
+    if isinstance(node, (ir.Col, ir.Field, ir.ListGet)):
+        return arrow.value_type(access_field(node, schema).type)
     if isinstance(node, ir.Lit):
         if isinstance(node.value, int):
             if not -(2**63) <= node.value < 2**63:
@@ -592,7 +660,7 @@ def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
             return decimal
     if isinstance(node, ir.Add):
         return addition_type(node, schema)
-    if isinstance(node, (ir.StrLen, ir.CountTrue)):
+    if isinstance(node, (ir.StrLen, ir.CountTrue, ir.ListLen)):
         return pa.int64()
     raise IRTypeError(f"add cannot determine the exact numeric type of {node}")
 
@@ -754,8 +822,8 @@ def _shown(operand: ir.Expr) -> str:
 
 def _type_of(operand: ir.Expr, family: TypeFamily, schema: pa.Schema) -> str:
     """Names an operand's type: a column's Arrow type, otherwise its family."""
-    if isinstance(operand, ir.Col):
-        return str(schema.field(operand.name).type)
+    if isinstance(operand, (ir.Col, ir.Field, ir.ListGet)):
+        return str(access_field(operand, schema).type)
     if family is TypeFamily.TIMESTAMP and isinstance(operand, ir.Lit):
         aware = _has_time_zone(operand, schema)
         return (
@@ -766,8 +834,9 @@ def _type_of(operand: ir.Expr, family: TypeFamily, schema: pa.Schema) -> str:
 
 def _has_time_zone(operand: ir.Expr, schema: pa.Schema) -> bool | None:
     """Whether a timestamp operand has a time zone; None if unknown."""
-    if isinstance(operand, ir.Col):
-        return schema.field(operand.name).type.tz is not None
+    if isinstance(operand, (ir.Col, ir.Field, ir.ListGet)):
+        dtype = arrow.value_type(access_field(operand, schema).type)
+        return pa.types.is_timestamp(dtype) and dtype.tz is not None
     if isinstance(operand, ir.Lit) and isinstance(operand.value, datetime):
         return operand.value.utcoffset() is not None
     return None

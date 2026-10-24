@@ -172,6 +172,18 @@ class TestExpr:
         assert a.is_null() == ir.IsNull(a)
         assert a.is_not_null() == ir.Not(ir.IsNull(a))
 
+    def test_navigation_composes_and_roundtrips_builder_code(self) -> None:
+        path = ir.col("root").field("a.b").list_get(-1).field("leaf")
+        assert str(path) == "col('root').field('a.b').list_get(-1).field('leaf')"
+        assert eval(str(path), BUILDERS) == path
+        assert ir.referenced_columns(path) == ("root",)
+        assert ir.referenced_values(path) == (path,)
+        assert eval(str(path.list_len()), BUILDERS) == path.list_len()
+        ir.validate(path)
+        assert hash(path) == hash(
+            ir.col("root").field("a.b").list_get(-1).field("leaf")
+        )
+
     def test_boolean_operators_build_expected_trees(self) -> None:
         p, q = ir.col("a").is_null(), ir.col("b").is_null()
 
@@ -484,3 +496,40 @@ class TestValidate:
             ir.validate(tree, kind)
 
         assert str(excinfo.value) == message
+
+
+class TestField:
+    @pytest.mark.parametrize("name", [None, 1, True])
+    def test_refuses_nontext_names(self, name: object) -> None:
+        with pytest.raises(TypeError, match="field name"):
+            ir.col("x").field(name)  # type: ignore[arg-type]
+
+    def test_refuses_empty_names(self) -> None:
+        with pytest.raises(ValueError, match="non-empty"):
+            ir.col("x").field("")
+
+    def test_refuses_nonexpression_operands(self) -> None:
+        with pytest.raises(TypeError, match="expression"):
+            ir.Field(True, "x")  # type: ignore[arg-type]
+
+
+class TestListLen:
+    def test_refuses_nonexpression_operands(self) -> None:
+        with pytest.raises(TypeError, match="expression"):
+            ir.ListLen(True)  # type: ignore[arg-type]
+
+
+class TestListGet:
+    @pytest.mark.parametrize("index", [True, 1.5, "0", None])
+    def test_refuses_noninteger_offsets(self, index: object) -> None:
+        with pytest.raises(TypeError, match="integer"):
+            ir.col("x").list_get(index)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("index", [-(2**63) - 1, 2**63])
+    def test_refuses_offsets_outside_portable_range(self, index: int) -> None:
+        with pytest.raises(ValueError, match="signed Int64"):
+            ir.col("x").list_get(index)
+
+    def test_refuses_nonexpression_operands(self) -> None:
+        with pytest.raises(TypeError, match="expression"):
+            ir.ListGet(True, 0)  # type: ignore[arg-type]

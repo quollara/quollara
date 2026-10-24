@@ -15,6 +15,55 @@ from quollara.sources.bigquery import BigQueryTable
 
 
 @pytest.fixture(scope="module")
+def nested_table(native_table: BigQueryTable) -> Iterator[BigQueryTable]:
+    """Seed recursive structures through SQL, without any SDK upload path."""
+    client = native_table.source.client
+    table_id = native_table.table_id + "_nested"
+    config = bigquery.QueryJobConfig(maximum_bytes_billed=50 * 1024**2)
+    deep_type = "INT64"
+    deep_value = "7"
+    # BigQuery's 15 field levels include the root column and scalar leaf.
+    for _ in range(14):
+        deep_type = f"STRUCT<child {deep_type}>"
+        deep_value = f"STRUCT({deep_value} AS child)"
+    payload = (
+        "STRUCT<customer STRUCT<email STRING, amount NUMERIC, created_at TIMESTAMP>, "
+        "`groups` ARRAY<STRUCT<entries ARRAY<STRUCT<quantity INT64>>>>>"
+    )
+    declared = payload.replace("amount NUMERIC", "amount NUMERIC(10,2)")
+    try:
+        client.query(
+            f"CREATE TABLE `{table_id}` "
+            f"(id INT64, payload {declared}, deep {deep_type}) "
+            "OPTIONS(expiration_timestamp="
+            "TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 DAY))",
+            job_config=config,
+        ).result(timeout=60)
+        client.query(
+            f"""INSERT INTO `{table_id}` VALUES
+            (1, NULL, NULL),
+            (2, {payload}(NULL, []), {deep_value}),
+            (3, {payload}(STRUCT(NULL, NUMERIC '1.10',
+                 TIMESTAMP '2024-02-29 12:00:00+00'),
+                 [STRUCT(ARRAY<STRUCT<quantity INT64>>[])]), {deep_value}),
+            (4, {payload}(STRUCT('a', NUMERIC '2.20',
+                 TIMESTAMP '2024-02-29 12:00:00+00'),
+                 [STRUCT([STRUCT(2), STRUCT(3)])]), {deep_value}),
+            (5, {payload}(STRUCT('b', NULL, NULL),
+                 [STRUCT([STRUCT(-1)])]), {deep_value})""",
+            job_config=config,
+        ).result(timeout=60)
+        yield qa.sources.BigQuery(
+            client=client,
+            project=native_table.source.project,
+            location=native_table.source.location,
+            maximum_bytes_billed=50 * 1024**2,
+        ).table(table_id, order_by=["id"])
+    finally:
+        client.delete_table(table_id, not_found_ok=True)
+
+
+@pytest.fixture(scope="module")
 def native_table() -> Iterator[BigQueryTable]:
     project = os.environ.get("QUOLLARA_BIGQUERY_PROJECT")
     if project is None:

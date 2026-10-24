@@ -313,6 +313,48 @@ remain available as result metadata and for source completeness verification.
   Two columns or expressions of different number types cannot be compared;
   declare one type for both, for example with `schema=`.
 
+### Nested structs and lists
+
+Use explicit field and list access to build checks inside typed structures:
+
+```python
+email = ir.col("customer").field("contact").field("email")
+items = ir.col("order").field("items")
+quantity = items.list_get(0).field("quantity")
+
+checks = [
+    qa.rules.Satisfies(email.is_not_null(), name="contact_email"),
+    qa.rules.Satisfies(items.list_len().gt(0), name="has_items"),
+    qa.rules.Satisfies(quantity.gt(0), name="first_quantity"),
+]
+```
+
+Field and element selections compose recursively through structures the
+source and runtime can represent. The SDK imposes no fixed one- or two-level
+navigation limit. Engine and source schema limits still apply;
+[BigQuery supports up to 15 nested record levels](https://docs.cloud.google.com/bigquery/docs/nested-repeated).
+
+Names are literal: `col("customer.email")` selects that root column name;
+`col("customer").field("email")` selects a struct field. A missing or
+ambiguous schema field is a type error. Declare a struct/list type when a
+column contains only untyped nulls.
+
+`list_len()` returns Int64, zero for an empty list and null for a missing
+list; null elements count toward its length. `list_get(0)` selects the first
+element, and `list_get(-1)` the last. Indices must fit signed Int64. Missing
+parents, null elements, and out-of-range indices produce null. Subsequent
+field and element selections keep that null. To require a value, use
+`Satisfies(selection.is_not_null())`; other undecidable conditions skip it.
+
+Selections retain the leaf's exact declared type, including decimal precision
+and scale and timestamp timezone/unit. Polars and BigQuery implement the same
+IR operations. Reports identify missing selections, and exports retain the
+original parent rows and nested schema. Several checks using the same root
+column need distinct `name=` values, as with other `Satisfies` checks.
+
+This navigation increment does not add per-element any/all predicates,
+whole-collection comparison, or dynamic JSON/map access.
+
 ### Checks on some of the rows
 
 `where=` limits any check to the rows a condition selects, like a filter:

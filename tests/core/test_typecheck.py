@@ -26,6 +26,10 @@ FIELDS: list[tuple[str, pa.DataType]] = [
 
 
 SCHEMA = pa.schema(FIELDS)
+AMBIGUOUS_FIELDS: list[tuple[str, pa.DataType]] = [
+    ("x", pa.int64()),
+    ("x", pa.string()),
+]
 
 
 ward, active, untyped = ir.col("Ward"), ir.col("Active"), ir.col("Untyped")
@@ -50,6 +54,96 @@ QUANTITY, STATUS = ir.col("quantity"), ir.col("status")
 
 
 PAID = STATUS.eq("paid")
+
+
+class TestAccessField:
+    def test_mixed_paths_keep_leaf_constraints_and_parent_nullability(self) -> None:
+        schema = pa.schema(
+            [
+                pa.field(
+                    "root",
+                    pa.struct(
+                        [
+                            pa.field(
+                                "items",
+                                pa.list_(
+                                    pa.struct(
+                                        [
+                                            pa.field(
+                                                "amount",
+                                                pa.decimal128(10, 2),
+                                                nullable=False,
+                                            )
+                                        ]
+                                    )
+                                ),
+                                nullable=False,
+                            )
+                        ]
+                    ),
+                    nullable=True,
+                )
+            ]
+        )
+        selected = ir.col("root").field("items").list_get(0).field("amount")
+        field = typecheck.access_field(selected, schema)
+        assert field.type == pa.decimal128(10, 2)
+        assert field.nullable is True
+        assert typecheck.addition_type(selected + selected, schema) == pa.decimal128(
+            11, 2
+        )
+
+    @pytest.mark.parametrize(
+        ("node", "schema", "message"),
+        [
+            (ir.col("missing"), pa.schema([]), "not found"),
+            (
+                ir.col("x"),
+                pa.schema(AMBIGUOUS_FIELDS),
+                "ambiguous",
+            ),
+            (
+                ir.col("x").field("a"),
+                pa.schema([("x", pa.int64())]),
+                "expects a struct",
+            ),
+            (
+                ir.col("x").field("a"),
+                pa.schema([("x", pa.struct([("b", pa.int64())]))]),
+                "not found",
+            ),
+            (
+                ir.col("x").field("a"),
+                pa.schema([("x", pa.struct([("a", pa.int64()), ("a", pa.string())]))]),
+                "ambiguous",
+            ),
+            (ir.col("x").list_get(0), pa.schema([("x", pa.int64())]), "expects a list"),
+            (ir.col("x").list_len(), pa.schema([("x", pa.int64())]), "expects a list"),
+            (ir.lit(1).field("a"), pa.schema([]), "not a column"),
+        ],
+    )
+    def test_invalid_paths_are_type_errors(
+        self, node: ir.Expr, schema: pa.Schema, message: str
+    ) -> None:
+        with pytest.raises(IRTypeError, match=message):
+            typecheck.check(node, schema)
+
+    def test_leaf_metadata_does_not_inherit_unsupported_siblings(self) -> None:
+        field = pa.field(
+            "x",
+            pa.struct(
+                [
+                    pa.field("ok", pa.int64()),
+                    pa.field(
+                        "bad", pa.string(), metadata={b"quollara:unsupported": b"JSON"}
+                    ),
+                ]
+            ),
+            metadata={b"quollara:unsupported": b"JSON"},
+        )
+        selected = typecheck.access_field(ir.col("x").field("ok"), pa.schema([field]))
+        assert selected.metadata is None
+        assert selected.type == pa.int64()
 
 
 class TestFamilyOf:

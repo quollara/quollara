@@ -87,6 +87,47 @@ class Expr(Node):
         """Returns an expression that is true where this expression is not null."""
         return Not(IsNull(self))
 
+    def field(self, name: str) -> Field:
+        """Selects a named struct field, preserving null parents.
+
+        Names are literal, including dots and punctuation. Chain field and
+        list access for deeper structures; no path string is interpreted.
+
+        Args:
+            name: Nonempty field name in the operand's declared struct type.
+
+        Returns:
+            A field selection, null where its parent or its value is missing.
+
+        Raises:
+            TypeError: If the name is not text.
+            ValueError: If the name is empty.
+        """
+        return Field(self, name)
+
+    def list_len(self) -> ListLen:
+        """Returns list length as Int64, zero for empty and null for missing.
+
+        Returns:
+            A length expression; null elements still count toward the length.
+        """
+        return ListLen(self)
+
+    def list_get(self, index: int) -> ListGet:
+        """Selects a list element; missing or out-of-range values return null.
+
+        Args:
+            index: Zero-based signed Int64 offset; negatives count from the end.
+
+        Returns:
+            An element selection retaining the exact declared element type.
+
+        Raises:
+            TypeError: If the index is not an int, or is a bool.
+            ValueError: If the index cannot fit signed Int64.
+        """
+        return ListGet(self, index)
+
     def eq(self, other: Expr | LiteralValue) -> Compare:
         """Returns an expression that is true where this equals ``other``."""
         return Compare(CompareOp.EQ, self, _as_expr(other))
@@ -235,6 +276,92 @@ class Col(Expr):
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
         return f"col({self.name!r})"
+
+
+@dataclass(frozen=True, slots=True)
+class Field(Expr):
+    """A declared struct field, null where its parent or its value is null.
+
+    Attributes:
+        operand: Struct-valued expression, including another navigation node.
+        name: Exact field name; dots have no special meaning.
+    """
+
+    operand: Expr
+    name: str
+
+    def __post_init__(self) -> None:
+        """Validates the operand and field name.
+
+        Raises:
+            TypeError: If the operand is not an expression or name is not text.
+            ValueError: If the field name is empty.
+        """
+        _expression(self.operand, "field")
+        if not isinstance(self.name, str):
+            raise TypeError("field name must be a string")
+        if not self.name:
+            raise ValueError("field name must be non-empty")
+
+    def __str__(self) -> str:
+        """Renders builder code that rebuilds this selection."""
+        return f"{_receiver(self.operand)}.field({self.name!r})"
+
+
+@dataclass(frozen=True, slots=True)
+class ListLen(Expr):
+    """The Int64 length of a list; null for missing, zero for empty.
+
+    Attributes:
+        operand: List-valued expression; null elements still count.
+    """
+
+    operand: Expr
+
+    def __post_init__(self) -> None:
+        """Validates that the operand is an expression.
+
+        Raises:
+            TypeError: If the operand is not an expression.
+        """
+        _expression(self.operand, "list_len")
+
+    def __str__(self) -> str:
+        """Renders builder code that rebuilds this length."""
+        return f"{_receiver(self.operand)}.list_len()"
+
+
+@dataclass(frozen=True, slots=True)
+class ListGet(Expr):
+    """One list element, null for missing lists or out-of-range offsets.
+
+    Negative indices count backward from the end: -1 selects the last item.
+    The result retains the element's exact type, including nested containers.
+
+    Attributes:
+        operand: List-valued expression.
+        index: Signed Int64 offset, zero-based when nonnegative.
+    """
+
+    operand: Expr
+    index: int
+
+    def __post_init__(self) -> None:
+        """Validates the operand and portable index.
+
+        Raises:
+            TypeError: If the operand is not an expression or index is not an int.
+            ValueError: If the index cannot fit signed Int64.
+        """
+        _expression(self.operand, "list_get")
+        if not isinstance(self.index, int) or isinstance(self.index, bool):
+            raise TypeError("list_get index must be an integer")
+        if not -(2**63) <= self.index < 2**63:
+            raise ValueError("list_get index must fit signed Int64")
+
+    def __str__(self) -> str:
+        """Renders builder code that rebuilds this selection."""
+        return f"{_receiver(self.operand)}.list_get({self.index})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1061,3 +1188,30 @@ def referenced_columns(*nodes: Node) -> tuple[str, ...]:
         node.name for root in nodes for node in walk(root) if isinstance(node, Col)
     )
     return tuple(names)
+
+
+def referenced_values(*nodes: Node) -> tuple[Expr, ...]:
+    """Returns selected value paths, without their intermediate containers.
+
+    Unlike root columns used for loading, these paths identify the values
+    whose absence can make a check undecidable. A leaf can be missing while
+    its parent struct is present. Repeated paths appear once, in tree order.
+
+    Args:
+        *nodes: Trees to inspect.
+
+    Returns:
+        Column, field, and element selections used as inputs.
+    """
+
+    def inputs(node: Node) -> Iterator[Expr]:
+        if isinstance(node, (Col, Field, ListGet)):
+            yield node
+            return
+        for field in dataclasses.fields(node):
+            value = getattr(node, field.name)
+            for child in value if isinstance(value, tuple) else (value,):
+                if isinstance(child, Node):
+                    yield from inputs(child)
+
+    return tuple(dict.fromkeys(value for root in nodes for value in inputs(root)))

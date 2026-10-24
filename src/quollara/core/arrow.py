@@ -102,6 +102,27 @@ def value_type(arrow_type: pa.DataType) -> pa.DataType:
     return arrow_type
 
 
+def is_list(arrow_type: pa.DataType) -> bool:
+    """Reports whether a type is an ordered list, including Arrow list views.
+
+    Args:
+        arrow_type: A logical value type, without dictionary encoding.
+
+    Returns:
+        True for variable, large, fixed-size and view lists; false for maps.
+    """
+    return any(
+        matches(arrow_type)
+        for matches in (
+            pa.types.is_list,
+            pa.types.is_large_list,
+            pa.types.is_fixed_size_list,
+            pa.types.is_list_view,
+            pa.types.is_large_list_view,
+        )
+    )
+
+
 def decoded(column: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
     """Returns a column's values one per row, decoding run-end encoding.
 

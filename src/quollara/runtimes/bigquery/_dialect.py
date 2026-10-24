@@ -94,6 +94,17 @@ class BigQueryDialect:
         boolean, integer = pa.bool_(), pa.int64()
         texts = [operand.text for operand in operands]
         match node:
+            case ir.Field():
+                dtype = typecheck.access_field(node, schema).type
+                return SqlValue(f"({texts[0]}).{self.quote(node.name)}", dtype)
+            case ir.ListLen():
+                return SqlValue(f"ARRAY_LENGTH({texts[0]})", integer)
+            case ir.ListGet():
+                offset = str(node.index)
+                if node.index < 0:
+                    offset = f"ARRAY_LENGTH({texts[0]}) + ({offset})"
+                dtype = typecheck.access_field(node, schema).type
+                return SqlValue(f"{texts[0]}[SAFE_OFFSET({offset})]", dtype)
             case ir.IsNull():
                 return SqlValue(f"{texts[0]} IS NULL", boolean)
             case ir.Not():

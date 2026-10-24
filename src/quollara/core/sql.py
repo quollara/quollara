@@ -14,7 +14,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import pyarrow as pa
 
-from quollara.core import arrow, ir
+from quollara.core import arrow, ir, typecheck
 from quollara.core.dataset import Dataset
 from quollara.core.errors import ExecutionError, QuollaraError
 from quollara.core.result import SnapshotInfo
@@ -304,22 +304,32 @@ class SqlCompiler:
         self._ctes.append(f"SELECT *, {text} AS {quoted} FROM {self._last}")
         return quoted
 
-    def _lower(self, node: ir.Expr) -> SqlValue:
+    def _lower(self, node: ir.Expr, *, container: bool = False) -> SqlValue:
+        if isinstance(node, (ir.Col, ir.Field, ir.ListGet)):
+            selected = typecheck.access_field(node, self.schema)
+            if (
+                selected.metadata
+                and b"quollara:unsupported" in selected.metadata
+                and not (container and pa.types.is_nested(selected.type))
+            ):
+                raise UnsupportedSqlError(
+                    selected.metadata[b"quollara:unsupported"].decode()
+                )
         if node in self._cache:
             return self._cache[node]
         if isinstance(node, ir.Col):
             field = self.schema.field(node.name)
-            if field.metadata and b"quollara:unsupported" in field.metadata:
-                raise UnsupportedSqlError(
-                    field.metadata[b"quollara:unsupported"].decode()
-                )
             value = SqlValue(
                 self.dialect.quote(node.name), arrow.value_type(field.type)
             )
         elif isinstance(node, ir.Lit):
             value = self._literal(node)
         else:
-            operands = [self._lower(child) for child in self._children(node)]
+            navigation = isinstance(node, (ir.Field, ir.ListGet, ir.ListLen))
+            operands = [
+                self._lower(child, container=navigation)
+                for child in self._children(node)
+            ]
             if isinstance(node, ir.RegexMatch):
                 operands.append(self._literal(ir.lit(node.pattern)))
             lowered = self.dialect.expression(node, operands, self.schema)

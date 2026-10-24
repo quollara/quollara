@@ -73,7 +73,9 @@ def _field(field: Mapping[str, Any]) -> pa.Field[pa.DataType]:
         metadata = {b"quollara:unsupported": reason.encode()}
     repeated = field.get("mode") == "REPEATED"
     if repeated:
-        dtype = pa.list_(dtype)
+        # Preserve unsupported logical metadata on the element too, so an
+        # indexed access cannot mistake a placeholder for a portable value.
+        dtype = pa.list_(pa.field("item", dtype, metadata=metadata))
     return pa.field(
         name,
         dtype,
