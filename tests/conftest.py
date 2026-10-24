@@ -24,7 +24,12 @@ settings.load_profile("fast")
 # Each integration's tests carry its marker, so a change to one integration
 # can run just them, as in pytest -m ckan. Tests of an integration outside its
 # folder mark themselves.
-FOLDER_MARKERS = {"sources/ckan": "ckan", "runtimes/polars": "polars"}
+FOLDER_MARKERS = {
+    "sources/ckan": "ckan",
+    "runtimes/polars": "polars",
+    "sources/bigquery": "bigquery",
+    "runtimes/bigquery": "bigquery",
+}
 
 
 @pytest.hookimpl(tryfirst=True)  # before -m selects by marker

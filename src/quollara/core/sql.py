@@ -1,0 +1,388 @@
+"""Reusable SQL planning and remote-relation contracts, without engine imports.
+
+The compiler builds ordered projections so window-dependent row expressions
+can be nested and aggregated. A dialect defines operations' exact semantics;
+the compiler carries per-row error flags independently of nullable values.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from typing import Any, Protocol, runtime_checkable
+
+import pyarrow as pa
+
+from quollara.core import arrow, ir
+from quollara.core.dataset import Dataset
+from quollara.core.errors import ExecutionError, QuollaraError
+from quollara.core.result import SnapshotInfo
+
+
+class UnsupportedSqlError(QuollaraError):
+    """An expression cannot be represented faithfully by a SQL dialect."""
+
+
+class SqlQueryError(ExecutionError):
+    """A query was rejected; unrelated queries may still succeed."""
+
+
+def unused_identifier(stem: str, names: Iterable[str]) -> str:
+    """Returns an internal identifier distinct even under case folding.
+
+    Args:
+        stem: Desired internal column name.
+        names: Existing columns, including user names and other projections.
+
+    Returns:
+        The stem with leading underscores added until it is distinct.
+    """
+    existing = {name.casefold() for name in names}
+    while stem.casefold() in existing:
+        stem = "_" + stem
+    return stem
+
+
+@dataclass(frozen=True)
+class SqlParameter:
+    """A typed value bound separately from SQL text.
+
+    Attributes:
+        name: Generated parameter name without a placeholder prefix.
+        value: Python literal value.
+        type: Exact Arrow type used for transport.
+    """
+
+    name: str
+    value: ir.LiteralValue
+    type: pa.DataType
+
+
+@dataclass(frozen=True)
+class SqlQuery:
+    """Executable SQL and its parameters, with no client-library objects."""
+
+    text: str
+    parameters: tuple[SqlParameter, ...] = ()
+
+
+@dataclass(frozen=True)
+class SqlValue:
+    """A row value, its error flag, and its exact logical type.
+
+    ``error`` is non-null boolean SQL. Missing values remain distinct from
+    arithmetic failure; parents carry child errors even through Boolean logic.
+    """
+
+    text: str
+    type: pa.DataType
+    error: str = "FALSE"
+
+
+class SqlDialect(Protocol):
+    """Engine-specific SQL with the IR's semantics."""
+
+    def quote(self, name: str) -> str:
+        """Quotes one identifier, including punctuation or reserved words."""
+        ...
+
+    def table(self, path: tuple[str, ...]) -> str:
+        """Quotes a structured relation name."""
+        ...
+
+    def literal(self, parameter: SqlParameter) -> str:
+        """Returns the placeholder for a typed parameter."""
+        ...
+
+    def expression(
+        self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
+    ) -> SqlValue:
+        """Lowers an expression whose operands are already projected columns."""
+        ...
+
+    def prepare(self, node: ir.Agg, value: SqlValue) -> Mapping[str, str]:
+        """Returns auxiliary row projections needed before aggregation."""
+        ...
+
+    def aggregate(
+        self, node: ir.Agg, value: SqlValue | None, prepared: Mapping[str, str]
+    ) -> str:
+        """Reduces row values to a scalar with the IR's semantics."""
+        ...
+
+    def count_where(self, predicate: str) -> str:
+        """Counts true rows, returning zero on empty input."""
+        ...
+
+
+class SqlRelation(Protocol):
+    """One stable remote read, valid only inside its source context."""
+
+    @property
+    def schema(self) -> pa.Schema:
+        """Declared source schema, excluding generated identity columns."""
+        ...
+
+    @property
+    def snapshot(self) -> SnapshotInfo:
+        """Provenance of the stable read."""
+        ...
+
+    @property
+    def table(self) -> tuple[str, ...]:
+        """The structured name of the held relation."""
+        ...
+
+    @property
+    def row_id(self) -> str:
+        """A unique row identity, assigned once and ordered within this read."""
+        ...
+
+    def query(self, query: SqlQuery) -> list[dict[str, Any]]:
+        """Executes SQL and returns plain Python rows.
+
+        Raises:
+            SqlQueryError: If this query is rejected.
+            ExecutionError: If the service or held read is unavailable.
+        """
+        ...
+
+    def fetch(self, query: SqlQuery) -> pa.Table:
+        """Downloads selected evidence, without changing the held read."""
+        ...
+
+
+@runtime_checkable
+class SqlDataset(Dataset, Protocol):
+    """A dataset offering a remote SQL read rather than a local snapshot."""
+
+    @property
+    def dialect(self) -> str:
+        """The SQL backend name, available without reading."""
+        ...
+
+    def open_sql(self) -> AbstractContextManager[SqlRelation]:
+        """Returns a context that establishes and releases one stable read."""
+        ...
+
+
+class SqlCompiler:
+    """Builds staged, parameterized queries from type-checked IR.
+
+    Each public method starts a new query. A scope is evaluated on the whole
+    relation before filtering; row-dependent expressions are then rebuilt on
+    only that subset. Callers validate the scope's errors before its queries.
+    """
+
+    def __init__(
+        self,
+        dialect: SqlDialect,
+        schema: pa.Schema,
+        table: tuple[str, ...],
+        row_id: str,
+    ) -> None:
+        """Binds query construction to a dialect and declared relation schema.
+
+        Args:
+            dialect: Backend's semantic SQL implementation.
+            schema: Declared source types used by core type checking.
+            table: Structured name of the stable remote read.
+            row_id: Identity column owned by the read.
+        """
+        self.dialect = dialect
+        self.schema = schema
+        self.table = table
+        self.row_id = row_id
+        self._ctes: list[str] = []
+        self._parameters: list[SqlParameter] = []
+        self._cache: dict[ir.Expr, SqlValue] = {}
+        self._names: list[str] = []
+
+    def metric(self, node: ir.Agg, scope: ir.Expr | None = None) -> SqlQuery:
+        """Returns a scalar ``value`` and count of row ``errors``.
+
+        Args:
+            node: Type-checked aggregation.
+            scope: Optional, separately validated subset condition.
+
+        Raises:
+            UnsupportedSqlError: If a node or literal has no faithful lowering.
+        """
+        self._start(scope)
+        result, error = self._aggregation(node)
+        return self._finish(
+            f"SELECT {result} AS value, "
+            f"{self.dialect.count_where(error)} AS errors FROM {self._last}"
+        )
+
+    def metrics(
+        self, nodes: Sequence[ir.Agg], scope: ir.Expr | None = None
+    ) -> SqlQuery:
+        """Batches compatible metrics with ``value_i`` and ``errors_i`` columns.
+
+        Args:
+            nodes: Nonempty sequence of separately supported aggregations.
+            scope: Their shared, separately validated subset condition.
+
+        Raises:
+            ValueError: If no metrics were supplied.
+            UnsupportedSqlError: If a node has no faithful lowering.
+        """
+        if not nodes:
+            raise ValueError("a SQL metric batch must not be empty")
+        self._start(scope)
+        columns = []
+        for index, node in enumerate(nodes):
+            result, error = self._aggregation(node)
+            columns.extend(
+                [
+                    f"{result} AS value_{index}",
+                    f"{self.dialect.count_where(error)} AS errors_{index}",
+                ]
+            )
+        return self._finish(f"SELECT {', '.join(columns)} FROM {self._last}")
+
+    def _aggregation(self, node: ir.Agg) -> tuple[str, str]:
+        children = [n for n in self._children(node) if isinstance(n, ir.Expr)]
+        value = self._lower(children[0]) if children else None
+        prepared: dict[str, str] = {}
+        if value is not None:
+            for key, sql in self.dialect.prepare(node, value).items():
+                prepared[key] = self._project(sql)
+        result = self.dialect.aggregate(node, value, prepared)
+        error = value.error if value is not None else "FALSE"
+        return result, error
+
+    def predicate(self, node: ir.Expr, scope: ir.Expr | None = None) -> SqlQuery:
+        """Returns matching-row ``value`` and error counts, before any limit."""
+        self._start(scope)
+        value = self._lower(node)
+        return self._finish(
+            f"SELECT {self.dialect.count_where(value.text)} AS value, "
+            f"{self.dialect.count_where(value.error)} AS errors FROM {self._last}"
+        )
+
+    def positions(
+        self, node: ir.Expr, scope: ir.Expr | None = None, limit: int | None = None
+    ) -> SqlQuery:
+        """Returns matching identities in run order after separate validation."""
+        self._start(scope)
+        value = self._lower(node)
+        identity = self.dialect.quote(self.row_id)
+        sql = (
+            f"SELECT {identity} FROM {self._last} WHERE {value.text} IS TRUE "
+            f"ORDER BY {identity}"
+        )
+        if limit is not None:
+            if limit < 0:
+                raise ValueError("limit must not be negative")
+            sql += f" LIMIT {limit}"
+        return self._finish(sql)
+
+    @property
+    def _last(self) -> str:
+        return f"_q{len(self._ctes) - 1}"
+
+    def _start(self, scope: ir.Expr | None) -> None:
+        self._ctes = [f"SELECT * FROM {self.dialect.table(self.table)}"]
+        self._parameters = []
+        self._cache = {}
+        self._names = [*self.schema.names, self.row_id]
+        if scope is not None:
+            selected = self._lower(scope)
+            self._ctes.append(
+                f"SELECT * FROM {self._last} WHERE {selected.text} IS TRUE"
+            )
+            # Windows and wholly scalar expressions now see the subset's rows.
+            self._cache = {}
+
+    def _project(self, text: str) -> str:
+        name = unused_identifier("_sql_value", self._names)
+        self._names.append(name)
+        quoted = self.dialect.quote(name)
+        self._ctes.append(f"SELECT *, {text} AS {quoted} FROM {self._last}")
+        return quoted
+
+    def _lower(self, node: ir.Expr) -> SqlValue:
+        if node in self._cache:
+            return self._cache[node]
+        if isinstance(node, ir.Col):
+            field = self.schema.field(node.name)
+            if field.metadata and b"quollara:unsupported" in field.metadata:
+                raise UnsupportedSqlError(
+                    field.metadata[b"quollara:unsupported"].decode()
+                )
+            value = SqlValue(
+                self.dialect.quote(node.name), arrow.value_type(field.type)
+            )
+        elif isinstance(node, ir.Lit):
+            value = self._literal(node)
+        else:
+            operands = [self._lower(child) for child in self._children(node)]
+            if isinstance(node, ir.RegexMatch):
+                operands.append(self._literal(ir.lit(node.pattern)))
+            lowered = self.dialect.expression(node, operands, self.schema)
+            errors = [operand.error for operand in operands] + [lowered.error]
+            error = " OR ".join(f"({e})" for e in errors if e != "FALSE") or "FALSE"
+            value = SqlValue(lowered.text, lowered.type, error)
+        # Even literals become columns: window partition keys cannot be
+        # constants in some engines, and all expressions must have cardinality.
+        result = SqlValue(
+            self._project(value.text),
+            value.type,
+            self._project(value.error) if value.error != "FALSE" else "FALSE",
+        )
+        self._cache[node] = result
+        return result
+
+    def _literal(self, node: ir.Lit) -> SqlValue:
+        value = node.value
+        dtype: pa.DataType | None
+        try:
+            dtype = pa.scalar(value).type
+        except (OverflowError, pa.ArrowException) as exc:
+            if isinstance(value, int) and not isinstance(value, bool):
+                dtype = (
+                    pa.decimal256(len(str(abs(value))), 0)
+                    if len(str(abs(value))) <= 76
+                    else None
+                )
+                if dtype is not None:
+                    from decimal import Decimal
+
+                    value = Decimal(value)
+            else:
+                dtype = None
+            if dtype is None:
+                raise UnsupportedSqlError(
+                    f"SQL cannot represent literal {node}"
+                ) from exc
+        if pa.types.is_decimal(dtype) and dtype.scale < 0:
+            precision = dtype.precision - dtype.scale
+            if precision > 76:
+                raise UnsupportedSqlError(f"SQL cannot represent literal {node}")
+            dtype = (
+                pa.decimal128(precision, 0)
+                if precision <= 38
+                else pa.decimal256(precision, 0)
+            )
+        parameter = SqlParameter(f"p{len(self._parameters)}", value, dtype)
+        self._parameters.append(parameter)
+        return SqlValue(self.dialect.literal(parameter), dtype)
+
+    @staticmethod
+    def _children(node: ir.Node) -> list[ir.Expr]:
+        children: list[ir.Expr] = []
+
+        def remember(child: ir.Node) -> ir.Node:
+            if isinstance(child, ir.Expr):
+                children.append(child)
+            return child
+
+        ir.rebuild(node, remember)
+        return children
+
+    def _finish(self, select: str) -> SqlQuery:
+        ctes = ",\n".join(f"_q{i} AS ({sql})" for i, sql in enumerate(self._ctes))
+        return SqlQuery(f"WITH {ctes}\n{select}", tuple(self._parameters))

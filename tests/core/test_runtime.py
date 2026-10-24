@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
@@ -13,6 +13,18 @@ from quollara.core.errors import UnsupportedDatasetError
 from quollara.core.export import FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
+
+
+class EmptyPendingRows:
+    @property
+    def counts(self) -> Mapping[str, int]:
+        return {"c": 0}
+
+    def materialize(self) -> FailingRows:
+        return FailingRows(
+            pa.table({"n": pa.array([], pa.int64())}), {"c": pa.array([], pa.int64())}
+        )
+
 
 ROWS = ir.row_count()
 
@@ -77,6 +89,16 @@ class TestPlan:
 
 
 class TestComputeResult:
+    def test_remote_and_materialized_evidence_are_exclusive(self) -> None:
+        with pytest.raises(ValueError, match="both materialized and pending"):
+            ComputeResult(
+                0, failing_rows=FailingRows.none(), pending_rows=EmptyPendingRows()
+            )
+
+    def test_pending_condition_cannot_also_be_an_error(self) -> None:
+        with pytest.raises(ValueError, match="'c'"):
+            ComputeResult(0, errors={"c": "bad"}, pending_rows=EmptyPendingRows())
+
     def test_rejects_key_in_both_values_and_errors(self) -> None:
         with pytest.raises(ValueError, match="'m1'"):
             ComputeResult(

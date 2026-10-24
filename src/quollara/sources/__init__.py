@@ -1,11 +1,12 @@
-"""Where data comes from: each source is read as one snapshot per run."""
+"""Where data comes from, through local snapshots or stable remote reads."""
 
 # Sources depend on core and the format readers, never on rules, runtimes,
 # or reports, and connectors never import each other; the import contracts
 # enforce it.
 
+from quollara.sources.bigquery import BigQuery, BigQueryTable
 from quollara.sources.ckan import Ckan, CkanResource
 from quollara.sources.file import File
 from quollara.sources.memory import InMemory
 
-__all__ = ["Ckan", "CkanResource", "File", "InMemory"]
+__all__ = ["BigQuery", "BigQueryTable", "Ckan", "CkanResource", "File", "InMemory"]

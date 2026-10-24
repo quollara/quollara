@@ -94,6 +94,31 @@ class FailingRows:
         return arrow.take(self.rows, self.indices[check_id])
 
 
+class PendingFailingRows(Protocol):
+    """Evidence captured remotely and transferable while execution is held.
+
+    Counts describe successfully captured rows, keyed by plan key, including
+    zero counts. Selection errors belong to the compute result; transfer
+    errors belong to export and must not discard completed check outcomes.
+    """
+
+    @property
+    def counts(self) -> Mapping[str, int]:
+        """The number of captured rows per successful condition."""
+        ...
+
+    def materialize(self) -> FailingRows:
+        """Transfers the captured rows, preserving their schema and memberships.
+
+        Returns:
+            Captured rows keyed by the same plan keys as ``counts``.
+
+        Raises:
+            ExportError: If transfer fails or execution has been released.
+        """
+        ...
+
+
 class FailingRowDestination(Protocol):
     """Where a run sends the rows that failed its checks."""
 

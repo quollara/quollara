@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime
 from typing import assert_never
@@ -169,6 +169,7 @@ def run(
 
     snapshot: SnapshotInfo | None = None
     read_error = runtime_error = None
+    completed: RunResult | None = None
     try:
         # bind() reads nothing; entering its context reads the data.
         with runtime.bind(suite.dataset) as execution:
@@ -183,14 +184,29 @@ def run(
                 for index, check in enumerate(suite.checks)
             )
             result = result_of(checks, snapshot, computed.row_count)
+
             # Failing rows are valid until the context ends, so they are
             # exported inside it.
-            captured = by_check_id(suite.checks, computed.failing_rows)
-            return _saved(result, failing_rows, captured)
+            def captured() -> FailingRows:
+                rows = (
+                    computed.pending_rows.materialize()
+                    if computed.pending_rows is not None
+                    else computed.failing_rows
+                )
+                return by_check_id(suite.checks, rows)
+
+            completed = _saved(result, failing_rows, captured)
+            return completed
     except (UnsupportedDatasetError, SourceError) as exc:
         read_error = str(exc)
     except ExecutionError as exc:
         runtime_error = str(exc)
+        if completed is not None:
+            # A release failure cannot undo already computed checks or a
+            # successful export. Keep them and expose the runtime failure.
+            return replace(
+                completed, runtime_error=runtime_error, finished_at=_utc_now()
+            )
     # No check ran, so there are no failing rows to save, and any rows saved
     # before stay as they are.
     checks = tuple(_not_run(check) for check in suite.checks)
@@ -207,7 +223,9 @@ def run(
 
 
 def _saved(
-    result: RunResult, destination: FailingRowDestination | None, failing: FailingRows
+    result: RunResult,
+    destination: FailingRowDestination | None,
+    captured: Callable[[], FailingRows],
 ) -> RunResult:
     """Saves the failing rows, if asked, and records when the run finished."""
     if destination is None:
@@ -216,6 +234,7 @@ def _saved(
     # result rather than escape run() or pass silently. The checks' results
     # stand: only saving their rows failed.
     try:
+        failing = captured()
         left_out = destination.receive(result, failing)
     except Exception as exc:
         reason = f"could not write failing rows to {destination.location}: {exc}"
@@ -307,6 +326,8 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
     if computed.failing_rows is not None:
         exported = computed.failing_rows.indices.get(keys.failing_rows)
     exported_rows = len(exported) if exported is not None else None
+    if computed.pending_rows is not None:
+        exported_rows = computed.pending_rows.counts.get(keys.failing_rows)
     if errors:
         return _errored(check, "; ".join(dict.fromkeys(errors)), exported_rows)
 

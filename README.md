@@ -9,7 +9,7 @@ reports an `ERROR` that says why.
 - **A library, not a service.** It runs in notebooks, scripts, pipelines,
   and scheduled jobs.
 - **Every run checks a snapshot.** The data is read once, verified complete,
-  and recorded: where it came from, when, and a fingerprint of its bytes.
+  and recorded: where it came from, when, and a byte fingerprint when available.
 - **Nothing is guessed.** CSV columns are text unless you declare their
   types, and only empty fields are missing values.
 - **Reports for people and machines:** the terminal, HTML, notebooks, and
@@ -201,6 +201,72 @@ values. A column with a value Float64 would change is read as text instead,
 and its checks are `ERROR`, as for any value its type cannot hold. Declare an
 appropriate decimal type with `schema=` when exact numeric precision is
 required, or use an explicit `Csv()` reader to preserve the text.
+
+### Native BigQuery tables
+
+Install the optional client libraries with `uv add 'quollara[bigquery]'`.
+For local Python access, configure Application Default Credentials using
+`gcloud auth application-default login`.
+
+<!-- skip: needs Google Cloud credentials and the network -->
+```python
+from quollara.runtimes.bigquery import BigQueryRuntime
+
+words = qa.sources.BigQuery(
+    project="your-execution-project",
+    location="US",
+    maximum_bytes_billed=50 * 1024**2,
+).table(
+    "bigquery-public-data.samples.shakespeare",
+    order_by=["corpus", "word"],
+)
+suite = qa.Suite(
+    "words",
+    dataset=words,
+    checks=[qa.rules.NotNull("word"), qa.rules.Unique("word")],
+)
+failures = qa.export.Parquet("word_failures.parquet", limit=5)
+result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=failures)
+```
+
+The source accepts fully qualified **native tables**. It creates a stable
+temporary copy inside BigQuery at a server timestamp and verifies that source
+metadata did not change during acquisition. Declared decimal precision and
+scale are preserved separately from query-result metadata. The source table
+is never downloaded to run checks; scalar results and requested failing rows
+are returned. Files, views, external tables, and automatic uploads are outside
+this source's current capabilities.
+
+Rules, `where=`, results, and export destinations have the same interfaces as
+with Polars. The runtime implements the IR's null, NaN, exact arithmetic, and
+mean-accuracy semantics. Unsupported types or expressions produce explicit
+errors for affected checks. Unparameterized BIGNUMERIC, GEOGRAPHY, JSON, and
+INTERVAL have no supported exact logical mapping in this release; requesting
+evidence containing unsupported columns reports an export error.
+
+`order_by` names source columns used to assign row identity once per read.
+Choose a unique ordering key for repeatable evidence across runs. Without
+ordering, the selected evidence has a stable order only within its run.
+Identical source rows stay separate; one row failing several checks is
+captured once with its check memberships. A destination's limit applies per
+check, while metrics always describe the entire applicable dataset. `None`
+captures all matching rows and materializes that evidence in client memory.
+
+Evidence transfer and destination writes finish before the temporary session
+is released. Transfer failures preserve completed check outcomes and appear
+in `result.failing_rows.error`. A release failure also preserves completed
+results and is recorded as a runtime error. Reports remain independent of
+BigQuery and never contain the failing rows themselves.
+
+`maximum_bytes_billed` caps **each job**, including materialization, rather
+than the whole run. It defaults to one GiB; `timeout` defaults to 60 seconds.
+Source materialization can scan every column. Query jobs execute in the
+configured project/location. You can provide an existing Google BigQuery
+`client=`; caller-owned clients are not closed. Otherwise the source owns
+its client and discovers credentials from the environment when read.
+
+The runnable example and retained live evidence are in
+[`examples/bigquery/`](examples/bigquery/README.md).
 
 ## Rules
 
@@ -643,6 +709,7 @@ The modules follow the acquisition and interpretation boundary:
 quollara/
   core/format.py         Format protocol and ReadResult (table, details)
   core/dataset.py        Dataset and Snapshot contracts
+  core/sql.py            Remote SQL read contracts and reusable query planning
   formats/
     csv.py              CSV table settings and reading
     parquet.py          Parquet reading
@@ -650,6 +717,7 @@ quollara/
   sources/
     file.py             Local/HTTP file acquisition
     memory.py           Data already in memory
+    bigquery/           Native tables, declared types, stable remote reads
     ckan/
       _portal.py        CKAN discovery, acquisition, and consistency checks
       _datastore.py     CKAN's default datastore interpretation

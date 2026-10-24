@@ -47,9 +47,10 @@ class Dataset(Protocol):
 class SnapshotDataset(Dataset, Protocol):
     """A dataset that can be read completely, now, into one snapshot.
 
-    Every built-in source is one. A runtime that reads snapshots takes one
-    per run and computes every check on it, so sources and runtimes never
-    depend on each other.
+    Local and file sources offer this capability. A runtime that reads
+    snapshots takes one per run and computes every check on it. Native SQL
+    sources can instead offer a remote read through ``core.sql.SqlDataset``;
+    sources and runtimes never depend on each other.
     """
 
     def snapshot(self) -> Snapshot:

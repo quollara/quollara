@@ -1,0 +1,219 @@
+from datetime import UTC, date, datetime, time
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import Mock, create_autospec
+
+import pyarrow as pa
+import pytest
+from google.api_core.exceptions import BadRequest, Forbidden, ServiceUnavailable
+from google.cloud import bigquery
+
+from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
+from quollara.sources.bigquery import BigQuery
+from quollara.sources.bigquery._client import _parameter
+
+
+@pytest.fixture
+def mock_client() -> Any:
+    client = create_autospec(bigquery.Client, instance=True)
+    table = bigquery.Table(
+        "project.dataset.table",
+        schema=[bigquery.SchemaField("amount", "NUMERIC", precision=10, scale=2)],
+    )
+    table._properties.update(
+        {"type": "TABLE", "etag": "stable", "lastModifiedTime": "1760000000000"}
+    )
+    client.get_table.return_value = table
+    job = create_autospec(bigquery.QueryJob, instance=True)
+    job.session_info = SimpleNamespace(session_id="session")
+    job.result.return_value = [
+        bigquery.Row((datetime(2026, 1, 1, tzinfo=UTC),), {"read_at": 0})
+    ]
+    client.query.return_value = job
+    return client
+
+
+class TestOpenTable:
+    def test_declared_types_and_provenance_survive_acquisition(
+        self, mock_client: Any
+    ) -> None:
+        source = BigQuery(
+            client=mock_client, location="US", maximum_bytes_billed=1024, timeout=7
+        )
+        with source.table("project.dataset.table").open_sql() as relation:
+            assert relation.schema.field("amount").type == pa.decimal128(10, 2)
+            assert relation.snapshot.source == "bigquery://project.dataset.table"
+            assert relation.snapshot.details["read_at"] == "2026-01-01T00:00:00+00:00"
+            assert relation.row_id not in relation.schema.names
+            config = mock_client.query.call_args_list[0].kwargs["job_config"]
+            assert config.maximum_bytes_billed == 1024
+            assert int(config.job_timeout_ms) == 7000
+            assert config.to_api_repr()["query"]["destinationTable"] is None
+            assert config.use_legacy_sql is False
+            assert config.dry_run is False
+        mock_client.close.assert_not_called()
+        assert "ABORT_SESSION" in mock_client.query.call_args.args[0]
+        with pytest.raises(ExecutionError, match="released"):
+            relation.query(SqlQuery("SELECT 1"))
+
+    def test_metadata_changes_abort_instead_of_guessing_types(
+        self, mock_client: Any
+    ) -> None:
+        before = mock_client.get_table.return_value
+        after = bigquery.Table.from_api_repr(
+            {**before.to_api_repr(), "etag": "changed"}
+        )
+        mock_client.get_table.side_effect = [before, after]
+        with (
+            pytest.raises(SourceError, match="changed while acquiring"),
+            BigQuery(client=mock_client).table("project.dataset.table").open_sql(),
+        ):
+            pytest.fail("must not acquire an inconsistent read")
+        assert "ABORT_SESSION" in mock_client.query.call_args.args[0]
+
+    def test_views_are_refused(self, mock_client: Any) -> None:
+        mock_client.get_table.return_value._properties["type"] = "VIEW"
+        with (
+            pytest.raises(SourceError, match="native tables only"),
+            BigQuery(client=mock_client).table("project.dataset.table").open_sql(),
+        ):
+            pytest.fail("views have no native-table guarantee")
+        mock_client.query.assert_not_called()
+
+    def test_missing_order_columns_are_refused_before_jobs(
+        self, mock_client: Any
+    ) -> None:
+        with (
+            pytest.raises(SourceError, match="order_by columns"),
+            BigQuery(client=mock_client)
+            .table("project.dataset.table", order_by=["missing"])
+            .open_sql(),
+        ):
+            pytest.fail("ordering must reference a declared column")
+        mock_client.query.assert_not_called()
+
+    def test_owned_clients_are_closed(
+        self, mock_client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "google.cloud.bigquery.Client", lambda **kwargs: mock_client
+        )
+        with BigQuery(project="project").table("project.dataset.table").open_sql():
+            pass
+        mock_client.close.assert_called_once()
+
+    def test_failed_acquisition_closes_owned_clients(
+        self, mock_client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mock_client.get_table.side_effect = cast(Any, Forbidden)("no access")
+        monkeypatch.setattr(
+            "google.cloud.bigquery.Client", lambda **kwargs: mock_client
+        )
+        with (
+            pytest.raises(SourceError, match="no access"),
+            BigQuery(project="project").table("project.dataset.table").open_sql(),
+        ):
+            pytest.fail("permission failure must be a source error")
+        mock_client.close.assert_called_once()
+
+
+class TestRelation:
+    def test_rejected_queries_do_not_release_the_read(self, mock_client: Any) -> None:
+        with (
+            BigQuery(client=mock_client)
+            .table("project.dataset.table")
+            .open_sql() as relation
+        ):
+            mock_client.query.side_effect = [
+                cast(Any, BadRequest)("invalid expression"),
+                mock_client.query.return_value,
+            ]
+            with pytest.raises(SqlQueryError, match="invalid expression"):
+                relation.query(SqlQuery("SELECT broken"))
+            assert relation.query(SqlQuery("SELECT good"))[0]["read_at"].year == 2026
+            mock_client.query.side_effect = None
+
+    @pytest.mark.parametrize(
+        "failure", [cast(Any, ServiceUnavailable)("offline"), TimeoutError("late")]
+    )
+    def test_job_failures_are_execution_errors(
+        self, mock_client: Any, failure: Exception
+    ) -> None:
+        with (
+            BigQuery(client=mock_client)
+            .table("project.dataset.table")
+            .open_sql() as relation
+        ):
+            mock_client.query.return_value.result.side_effect = [failure, []]
+            with pytest.raises(ExecutionError, match="job failed"):
+                relation.query(SqlQuery("SELECT 1"))
+            mock_client.query.return_value.cancel.assert_called_once()
+
+    def test_fetch_uses_arrow_without_storage_api(self, mock_client: Any) -> None:
+        with (
+            BigQuery(client=mock_client)
+            .table("project.dataset.table")
+            .open_sql() as relation
+        ):
+            mock_rows = Mock()
+            expected = pa.table({"amount": [Decimal("1.10")]})
+            mock_rows.to_arrow.return_value = expected
+            mock_client.query.return_value.result.return_value = mock_rows
+            assert relation.fetch(SqlQuery("SELECT amount")) is expected
+            mock_rows.to_arrow.assert_called_once_with(
+                create_bqstorage_client=False, timeout=60
+            )
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            bigquery.SchemaField("geo", "GEOGRAPHY"),
+            bigquery.SchemaField(
+                "geo",
+                "RECORD",
+                mode="REPEATED",
+                fields=[bigquery.SchemaField("value", "GEOGRAPHY")],
+            ),
+        ],
+    )
+    def test_unsupported_types_fail_export_explicitly(
+        self, mock_client: Any, field: bigquery.SchemaField
+    ) -> None:
+        mock_client.get_table.return_value.schema = [field]
+        with (
+            BigQuery(client=mock_client)
+            .table("project.dataset.table")
+            .open_sql() as relation,
+            pytest.raises(ExecutionError, match="unsupported BigQuery"),
+        ):
+            relation.fetch(SqlQuery("SELECT geo"))
+
+
+class TestParameter:
+    @pytest.mark.parametrize(
+        ("dtype", "value", "kind"),
+        [
+            (pa.bool_(), True, "BOOL"),
+            (pa.int64(), 1, "INT64"),
+            (pa.float64(), 1.0, "FLOAT64"),
+            (pa.decimal128(10, 2), Decimal("1.10"), "BIGNUMERIC"),
+            (pa.date32(), date(2026, 1, 1), "DATE"),
+            (pa.timestamp("us"), datetime(2026, 1, 1), "DATETIME"),
+            (
+                pa.timestamp("us", tz="UTC"),
+                datetime(2026, 1, 1, tzinfo=UTC),
+                "TIMESTAMP",
+            ),
+            (pa.time64("us"), time(12), "TIME"),
+            (pa.string(), "quoted'\\", "STRING"),
+        ],
+    )
+    def test_transport_keeps_type_and_value(
+        self, dtype: pa.DataType, value: Any, kind: str
+    ) -> None:
+        parameter = _parameter(SqlParameter("p0", value, dtype))
+        assert parameter.type_ == kind
+        assert parameter.value == value
+        assert "parameterValue" in parameter.to_api_repr()

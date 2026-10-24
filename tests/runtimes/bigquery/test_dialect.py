@@ -1,0 +1,70 @@
+from datetime import UTC, datetime, time, timedelta, timezone
+from decimal import Decimal
+
+import pyarrow as pa
+import pytest
+
+from quollara.core import ir
+from quollara.core.sql import SqlCompiler, SqlParameter, UnsupportedSqlError
+from quollara.runtimes.bigquery._dialect import BigQueryDialect
+
+
+class TestBigQueryDialect:
+    def test_time_offsets_are_not_silently_discarded(self) -> None:
+        with pytest.raises(UnsupportedSqlError, match="UTC offset"):
+            BigQueryDialect().literal(
+                SqlParameter("p", time(12, tzinfo=UTC), pa.time64("us"))
+            )
+
+    def test_identifiers_are_quoted_as_identifiers(self) -> None:
+        dialect = BigQueryDialect()
+        assert dialect.quote("select") == "`select`"
+        assert dialect.quote("a`b\\c") == "`a\\`b\\\\c`"
+        assert (
+            dialect.table(("project", "dataset", "table")) == "`project.dataset.table`"
+        )
+
+    def test_literal_values_cannot_change_query_structure(self) -> None:
+        value = "O'Reilly'); DROP TABLE customers; --"
+        compiler = SqlCompiler(
+            BigQueryDialect(),
+            pa.schema([("select", pa.string())]),
+            ("_SESSION", "data"),
+            "id",
+        )
+        query = compiler.predicate(ir.col("select").eq(value))
+        assert value not in query.text
+        assert [parameter.value for parameter in query.parameters] == [value]
+        assert "@p0" in query.text
+        assert "`select`" in query.text
+
+    @pytest.mark.parametrize(
+        "dtype", [pa.decimal256(76, 38), pa.decimal128(38, 0), pa.decimal128(20, 15)]
+    )
+    def test_exact_decimal_parameters_keep_their_transport_type(
+        self, dtype: pa.DataType
+    ) -> None:
+        parameter = SqlParameter("p7", Decimal("1"), dtype)
+        assert BigQueryDialect().literal(parameter) == "@p7"
+
+    @pytest.mark.parametrize(
+        "dtype",
+        [
+            pa.decimal256(76, 0),
+            pa.decimal256(76, 39),
+            pa.decimal128(10, -1),
+            pa.duration("us"),
+        ],
+    )
+    def test_unrepresentable_parameter_types_fail_explicitly(
+        self, dtype: pa.DataType
+    ) -> None:
+        with pytest.raises(UnsupportedSqlError):
+            BigQueryDialect().literal(SqlParameter("p", 1, dtype))
+
+    def test_zoned_time_outside_utc_calendar_is_an_explicit_error(self) -> None:
+        timestamp = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5)))
+        with pytest.raises(UnsupportedSqlError, match="timestamp in UTC"):
+            BigQueryDialect().literal(
+                SqlParameter("p", timestamp, pa.timestamp("us", tz="+05:00"))
+            )

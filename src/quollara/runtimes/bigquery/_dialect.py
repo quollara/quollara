@@ -1,0 +1,257 @@
+"""GoogleSQL translations preserving Quollara's expression semantics."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, time
+
+import pyarrow as pa
+
+from quollara.core import ir, typecheck
+from quollara.core.sql import SqlParameter, SqlValue, UnsupportedSqlError
+
+
+def _string(value: SqlValue) -> str:
+    return (
+        f"COLLATE({value.text}, '')" if pa.types.is_string(value.type) else value.text
+    )
+
+
+def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
+    left, right = _string(a), _string(b)
+    symbol = {
+        ir.CompareOp.EQ: "=",
+        ir.CompareOp.NE: "!=",
+        ir.CompareOp.LT: "<",
+        ir.CompareOp.LE: "<=",
+        ir.CompareOp.GT: ">",
+        ir.CompareOp.GE: ">=",
+    }[op]
+    if not (pa.types.is_floating(a.type) or pa.types.is_floating(b.type)):
+        return f"({left} {symbol} {right})"
+    nan_a, nan_b = f"IS_NAN({left})", f"IS_NAN({right})"
+    nan_result = {
+        ir.CompareOp.EQ: nan_b,
+        ir.CompareOp.NE: f"NOT {nan_b}",
+        ir.CompareOp.LT: "FALSE",
+        ir.CompareOp.LE: nan_b,
+        ir.CompareOp.GT: f"NOT {nan_b}",
+        ir.CompareOp.GE: "TRUE",
+    }[op]
+    right_nan = (
+        "TRUE" if op in (ir.CompareOp.NE, ir.CompareOp.LT, ir.CompareOp.LE) else "FALSE"
+    )
+    return (
+        f"CASE WHEN {left} IS NULL OR {right} IS NULL THEN NULL "
+        f"WHEN {nan_a} THEN {nan_result} WHEN {nan_b} THEN {right_nan} "
+        f"ELSE {left} {symbol} {right} END"
+    )
+
+
+class BigQueryDialect:
+    """GoogleSQL rendering, independent of the Google client library."""
+
+    def quote(self, name: str) -> str:
+        """Quotes an identifier without treating punctuation as SQL."""
+        return "`" + name.replace("\\", "\\\\").replace("`", "\\`") + "`"
+
+    def table(self, path: tuple[str, ...]) -> str:
+        """Quotes a complete, structured BigQuery table path."""
+        return self.quote(".".join(path))
+
+    def literal(self, parameter: SqlParameter) -> str:
+        """Validates exact transport ranges and returns a typed placeholder."""
+        dtype = parameter.type
+        if (
+            isinstance(parameter.value, time)
+            and parameter.value.utcoffset() is not None
+        ):
+            raise UnsupportedSqlError("bigquery TIME literals cannot have a UTC offset")
+        if (
+            isinstance(parameter.value, datetime)
+            and parameter.value.utcoffset() is not None
+        ):
+            try:
+                parameter.value.astimezone(UTC)
+            except (ValueError, OverflowError) as exc:
+                raise UnsupportedSqlError(
+                    "bigquery cannot represent this timestamp in UTC"
+                ) from exc
+        if pa.types.is_decimal(dtype) and (
+            dtype.scale < 0 or dtype.scale > 38 or dtype.precision - dtype.scale > 38
+        ):
+            raise UnsupportedSqlError(
+                "bigquery cannot represent this decimal literal exactly"
+            )
+        if pa.types.is_duration(dtype):
+            raise UnsupportedSqlError("bigquery has no portable duration type")
+        return f"@{parameter.name}"
+
+    def expression(
+        self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
+    ) -> SqlValue:
+        """Lowers a type-checked row expression into SQL and an error flag."""
+        boolean, integer = pa.bool_(), pa.int64()
+        texts = [operand.text for operand in operands]
+        match node:
+            case ir.IsNull():
+                return SqlValue(f"{texts[0]} IS NULL", boolean)
+            case ir.Not():
+                return SqlValue(f"NOT {texts[0]}", boolean)
+            case ir.And() | ir.Or():
+                op = "AND" if isinstance(node, ir.And) else "OR"
+                return SqlValue(f"({texts[0]} {op} {texts[1]})", boolean)
+            case ir.Compare(op):
+                return SqlValue(_compare(op, operands[0], operands[1]), boolean)
+            case ir.Near():
+                a, b = texts
+                equal = _compare(ir.CompareOp.EQ, operands[0], operands[1])
+                tolerance = repr(float(node.within))
+                return SqlValue(
+                    f"CASE WHEN {a} IS NULL OR {b} IS NULL THEN NULL "
+                    f"WHEN ({equal}) THEN TRUE "
+                    f"WHEN IS_NAN({a}) OR IS_NAN({b}) THEN FALSE "
+                    f"WHEN SAFE_SUBTRACT({a}, {b}) IS NULL THEN FALSE "
+                    f"ELSE ABS(SAFE_SUBTRACT({a}, {b})) <= {tolerance} END",
+                    boolean,
+                )
+            case ir.IsIn():
+                comparisons = [
+                    _compare(ir.CompareOp.EQ, operands[0], other)
+                    for other in operands[1:]
+                ]
+                joined = " OR ".join(f"({c})" for c in comparisons) or "FALSE"
+                return SqlValue(
+                    f"CASE WHEN {texts[0]} IS NULL THEN NULL ELSE {joined} END", boolean
+                )
+            case ir.Between():
+                low = _compare(ir.CompareOp.GE, operands[0], operands[1])
+                high = _compare(ir.CompareOp.LE, operands[0], operands[2])
+                return SqlValue(f"({low}) AND ({high})", boolean)
+            case ir.RegexMatch():
+                return SqlValue(
+                    f"REGEXP_CONTAINS({_string(operands[0])}, {texts[1]})", boolean
+                )
+            case ir.StrLen():
+                return SqlValue(f"LENGTH({_string(operands[0])})", integer)
+            case ir.IsValidDate():
+                a = _string(operands[0])
+                return SqlValue(
+                    f"CASE WHEN {a} IS NULL THEN NULL ELSE "
+                    f"REGEXP_CONTAINS({a}, r'^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$') "
+                    f"AND SAFE.PARSE_DATE('%Y-%m-%d', {a}) IS NOT NULL "
+                    f"AND SUBSTR({a}, 1, 4) != '0000' END",
+                    boolean,
+                )
+            case ir.Add():
+                return self._add(node, operands, schema)
+            case ir.CountTrue():
+                count = " + ".join(f"IF({text}, 1, 0)" for text in texts) or "0"
+                return SqlValue(count, integer)
+            case ir.IsDuplicated():
+                keys = []
+                for operand in operands:
+                    key = _string(operand)
+                    if pa.types.is_floating(operand.type):
+                        # Seventeen significant decimal digits uniquely encode
+                        # finite binary64 values; normalize equal special cases.
+                        key = (
+                            f"CASE WHEN IS_NAN({key}) THEN 'NaN' WHEN {key} = 0 "
+                            f"THEN '0' ELSE FORMAT('%.17g', {key}) END"
+                        )
+                    keys.append(key)
+                missing = " OR ".join(f"{text} IS NULL" for text in texts)
+                return SqlValue(
+                    f"CASE WHEN {missing} THEN NULL ELSE "
+                    f"COUNT(*) OVER (PARTITION BY {', '.join(keys)}) > 1 END",
+                    boolean,
+                )
+        raise UnsupportedSqlError(
+            f"bigquery does not support IR node {type(node).__name__!r}"
+        )
+
+    def _add(
+        self, node: ir.Add, values: Sequence[SqlValue], schema: pa.Schema
+    ) -> SqlValue:
+        dtype = typecheck.addition_type(node, schema)
+        a, b = (v.text for v in values)
+        if pa.types.is_floating(dtype):
+            safe = f"SAFE_ADD(CAST({a} AS FLOAT64), CAST({b} AS FLOAT64))"
+            return SqlValue(
+                f"CASE WHEN {a} IS NULL OR {b} IS NULL THEN NULL "
+                f"WHEN {safe} IS NULL THEN IF({a} > 0, CAST('inf' AS FLOAT64), "
+                f"CAST('-inf' AS FLOAT64)) ELSE {safe} END",
+                dtype,
+            )
+        if pa.types.is_integer(dtype):
+            safe = f"SAFE_ADD({a}, {b})"
+        else:
+            # BIGNUMERIC holds every permitted decimal128 result exactly,
+            # including scales beyond NUMERIC's nine fractional digits.
+            safe = f"SAFE_ADD(CAST({a} AS BIGNUMERIC), CAST({b} AS BIGNUMERIC))"
+        return SqlValue(
+            safe, dtype, f"{a} IS NOT NULL AND {b} IS NOT NULL AND {safe} IS NULL"
+        )
+
+    def prepare(self, node: ir.Agg, value: SqlValue) -> Mapping[str, str]:
+        """Projects a floating mean's scale before aggregate evaluation."""
+        if isinstance(node, ir.Mean):
+            x = f"CAST({value.text} AS FLOAT64)"
+            return {
+                "scale": f"MAX(IF(IS_NAN({x}) OR IS_INF({x}), NULL, ABS({x}))) OVER ()"
+            }
+        return {}
+
+    def count_where(self, predicate: str) -> str:
+        """Counts only true values, including on an empty relation."""
+        return f"COUNTIF({predicate})"
+
+    def aggregate(
+        self, node: ir.Agg, value: SqlValue | None, prepared: Mapping[str, str]
+    ) -> str:
+        """Lowers aggregations with exact counts and the IR's numeric contract."""
+        if isinstance(node, ir.RowCount):
+            return "COUNT(*)"
+        if value is None:
+            raise UnsupportedSqlError(
+                f"bigquery does not support aggregation {type(node).__name__!r}"
+            )
+        x = _string(value)
+        match node:
+            case ir.Count():
+                return f"COUNT({x})"
+            case ir.CountWhere():
+                return self.count_where(x)
+            case ir.NUnique():
+                return f"COUNT(DISTINCT {x})"
+            case ir.Minimum():
+                if pa.types.is_floating(value.type):
+                    return (
+                        f"CASE WHEN COUNTIF({x} IS NOT NULL AND NOT IS_NAN({x})) > 0 "
+                        f"THEN MIN(IF(IS_NAN({x}), NULL, {x})) "
+                        f"WHEN COUNTIF(IS_NAN({x})) > 0 THEN CAST('NaN' AS FLOAT64) "
+                        "ELSE NULL END"
+                    )
+                return f"MIN({x})"
+            case ir.Maximum():
+                return f"MAX({x})"
+            case ir.Mean():
+                x = f"CAST({x} AS FLOAT64)"
+                scale = prepared["scale"]
+                return (
+                    f"CASE WHEN COUNT({x}) = 0 THEN NULL "
+                    f"WHEN COUNTIF(IS_NAN({x})) > 0 THEN CAST('NaN' AS FLOAT64) "
+                    f"WHEN COUNTIF({x} = CAST('inf' AS FLOAT64)) > 0 "
+                    f"AND COUNTIF({x} = CAST('-inf' AS FLOAT64)) > 0 "
+                    "THEN CAST('NaN' AS FLOAT64) "
+                    f"WHEN COUNTIF({x} = CAST('inf' AS FLOAT64)) > 0 "
+                    "THEN CAST('inf' AS FLOAT64) "
+                    f"WHEN COUNTIF({x} = CAST('-inf' AS FLOAT64)) > 0 "
+                    "THEN CAST('-inf' AS FLOAT64) "
+                    f"WHEN MAX({scale}) = 0 THEN 0.0 "
+                    f"ELSE SUM(IEEE_DIVIDE({x}, {scale})) / COUNT({x}) "
+                    f"* MAX({scale}) END"
+                )
+        raise UnsupportedSqlError(
+            f"bigquery does not support aggregation {type(node).__name__!r}"
+        )

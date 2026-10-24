@@ -11,7 +11,7 @@ import pyarrow as pa
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset
-from quollara.core.export import FailingRows
+from quollara.core.export import FailingRows, PendingFailingRows
 from quollara.core.result import SnapshotInfo
 
 
@@ -69,7 +69,7 @@ class ComputeResult:
 
     Every metric key in the plan appears in exactly one of ``values`` or
     ``errors``, and every failing-row key in exactly one of
-    ``failing_rows.indices`` or ``errors``.
+    ``failing_rows.indices``, ``pending_rows.counts``, or ``errors``.
 
     Attributes:
         row_count: The total number of rows in the table.
@@ -81,21 +81,34 @@ class ComputeResult:
         failing_rows: The captured failing rows, with indices keyed by plan
             key and rows in the table's own schema. None if the plan asked
             for none.
+        pending_rows: Captured remote evidence to transfer during export.
+            Mutually exclusive with ``failing_rows``. Its counts describe
+            capture, not transfer success; a failed transfer preserves metrics.
     """
 
     row_count: int
     values: Mapping[str, Any] = field(default_factory=dict)
     errors: Mapping[str, str] = field(default_factory=dict)
     failing_rows: FailingRows | None = None
+    pending_rows: PendingFailingRows | None = None
 
     def __post_init__(self) -> None:
         """Rejects keys that were both computed and failed.
 
         Raises:
             ValueError: If a key appears in ``errors`` and also in ``values``
-                or ``failing_rows.indices``.
+                or captured evidence, or both pending and materialized
+                evidence are supplied.
         """
-        captured = self.failing_rows.indices.keys() if self.failing_rows else set()
+        if self.failing_rows is not None and self.pending_rows is not None:
+            raise ValueError("evidence cannot be both materialized and pending")
+        captured = (
+            self.pending_rows.counts.keys()
+            if self.pending_rows is not None
+            else self.failing_rows.indices.keys()
+            if self.failing_rows
+            else set()
+        )
         overlap = (self.values.keys() | captured) & self.errors.keys()
         if overlap:
             raise ValueError(f"keys both computed and failed: {sorted(overlap)}")

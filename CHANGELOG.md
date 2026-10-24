@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add optional `quollara[bigquery]`, native `sources.BigQuery(...).table(...)`,
+  and `runtimes.bigquery.BigQueryRuntime`. Checks run on a stable server-side
+  read, preserve declared decimal types, and export only requested evidence
+  through existing destinations. Uploads remain outside the SDK.
+- Add reusable SQL relation, parameter, and staged compilation contracts in
+  core. GoogleSQL translations preserve the IR's null, NaN, scoped uniqueness,
+  checked arithmetic, and approximate-mean semantics.
+- Defer remote evidence transfer until export. Transfer and remote-release
+  failures retain completed check outcomes and report their separate failure.
+
 - Define a shared accuracy contract for approximate means. Polars widens
   Float32 operands before averaging; quick tests compute the exact mean of
   stored integer, decimal and float values, rounded once. Runtime means may
