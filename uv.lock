@@ -1960,6 +1960,15 @@ wheels = [
 ]
 
 [[package]]
+name = "py4j"
+version = "0.10.9.9"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/38/31/0b210511177070c8d5d3059556194352e5753602fa64b85b7ab81ec1a009/py4j-0.10.9.9.tar.gz", hash = "sha256:f694cad19efa5bd1dee4f3e5270eb406613c974394035e5bfc4ec1aba870b879", size = 761089, upload-time = "2025-01-15T03:53:18.624Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bd/db/ea0203e495be491c85af87b66e37acfd3bf756fd985f87e46fc5e3bf022c/py4j-0.10.9.9-py2.py3-none-any.whl", hash = "sha256:c7c26e4158defb37b0bb124933163641a2ff6e3a3913f7811b0ddbe07ed61533", size = 203008, upload-time = "2025-01-15T03:53:15.648Z" },
+]
+
+[[package]]
 name = "pyarrow"
 version = "26.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2206,6 +2215,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pyspark"
+version = "4.0.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "py4j" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9a/c8/27b5316543a4d724efef4ecc1cfcb42a9afcb8af33cfdff989164b9a4487/pyspark-4.0.4.tar.gz", hash = "sha256:7e119366364d48e3cda1b1efd1ebc6cd672949500667c9cabbeef858daba700f", size = 434312230, upload-time = "2026-07-15T11:15:10.721Z" }
+
+[[package]]
 name = "pytest"
 version = "9.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2335,6 +2353,9 @@ bigquery = [
     { name = "google-api-core" },
     { name = "google-cloud-bigquery" },
 ]
+spark = [
+    { name = "pyspark" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -2350,6 +2371,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pre-commit-hooks" },
     { name = "pyarrow-stubs" },
+    { name = "pyspark" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -2361,9 +2383,10 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "polars", specifier = ">=2.0.0" },
     { name = "pyarrow", specifier = ">=26.0.0" },
+    { name = "pyspark", marker = "extra == 'spark'", specifier = ">=4.0.1,<4.1" },
     { name = "rich", specifier = ">=15.0.0" },
 ]
-provides-extras = ["bigquery"]
+provides-extras = ["bigquery", "spark"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2379,6 +2402,7 @@ dev = [
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pre-commit-hooks", specifier = ">=6.0.0" },
     { name = "pyarrow-stubs", specifier = ">=20.0.0.20260819" },
+    { name = "pyspark", specifier = ">=4.0.1,<4.1" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "ruff", specifier = ">=0.17.1" },
 ]

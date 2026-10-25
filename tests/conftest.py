@@ -29,6 +29,8 @@ FOLDER_MARKERS = {
     "runtimes/polars": "polars",
     "sources/bigquery": "bigquery",
     "runtimes/bigquery": "bigquery",
+    "sources/spark": "spark",
+    "runtimes/spark": "spark",
 }
 
 

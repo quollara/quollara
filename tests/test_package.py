@@ -9,6 +9,19 @@ import quollara
 
 
 class TestPackage:
+    @pytest.mark.spark
+    def test_importing_spark_handles_does_not_load_pyspark(self) -> None:
+        code = (
+            "import sys, quollara; "
+            "from quollara.runtimes.spark import SparkRuntime; "
+            "quollara.sources.SparkDataFrame(object()); "
+            "print('pyspark' in sys.modules)"
+        )
+        loaded = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        )
+        assert loaded.stdout.strip() == "False"
+
     @pytest.mark.bigquery
     def test_importing_bigquery_handles_does_not_load_google_client(self) -> None:
         code = (

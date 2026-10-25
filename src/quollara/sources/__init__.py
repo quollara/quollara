@@ -8,5 +8,14 @@ from quollara.sources.bigquery import BigQuery, BigQueryTable
 from quollara.sources.ckan import Ckan, CkanResource
 from quollara.sources.file import File
 from quollara.sources.memory import InMemory
+from quollara.sources.spark import SparkDataFrame
 
-__all__ = ["BigQuery", "BigQueryTable", "Ckan", "CkanResource", "File", "InMemory"]
+__all__ = [
+    "BigQuery",
+    "BigQueryTable",
+    "Ckan",
+    "CkanResource",
+    "File",
+    "InMemory",
+    "SparkDataFrame",
+]

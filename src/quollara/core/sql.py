@@ -80,6 +80,17 @@ class SqlValue:
     error: str = "FALSE"
 
 
+@dataclass(frozen=True)
+class SqlAggregate:
+    """An auxiliary aggregate broadcast back to the current relation's rows.
+
+    Unlike an unpartitioned window, a scalar aggregate permits distributed
+    partial aggregation without gathering the input rows on one worker.
+    """
+
+    text: str
+
+
 class SqlDialect(Protocol):
     """Engine-specific SQL with the IR's semantics."""
 
@@ -101,7 +112,9 @@ class SqlDialect(Protocol):
         """Lowers an expression whose operands are already projected columns."""
         ...
 
-    def prepare(self, node: ir.Agg, value: SqlValue) -> Mapping[str, str]:
+    def prepare(
+        self, node: ir.Agg, value: SqlValue
+    ) -> Mapping[str, str | SqlAggregate]:
         """Returns auxiliary row projections needed before aggregation."""
         ...
 
@@ -115,12 +128,28 @@ class SqlDialect(Protocol):
         """Counts true rows, returning zero on empty input."""
         ...
 
+
+@runtime_checkable
+class SqlSubqueryLists(Protocol):
+    """A dialect reducing list predicates through correlated subqueries."""
+
     def elements(self, array: str, name: str) -> str:
         """Returns a FROM relation exposing one column per actual list element."""
         ...
 
     def list_reduce(self, node: ir.ListAll | ir.ListAny, predicate: str) -> str:
         """Reduces Boolean elements with Kleene logic and empty identities."""
+        ...
+
+
+@runtime_checkable
+class SqlLambdaLists(Protocol):
+    """A dialect reducing list predicates with native higher-order functions."""
+
+    def list_lambda(
+        self, node: ir.ListAll | ir.ListAny, array: SqlValue, name: str, body: SqlValue
+    ) -> SqlValue:
+        """Binds ``name`` to actual elements, preserving nulls and body errors."""
         ...
 
 
@@ -206,6 +235,7 @@ class SqlCompiler:
         self._parameters: list[SqlParameter] = []
         self._cache: dict[ir.Expr, SqlValue] = {}
         self._names: list[str] = []
+        self._broadcasts: list[str] = []
         self._inline = False
         self._elements: tuple[SqlValue, ...] = ()
 
@@ -221,6 +251,7 @@ class SqlCompiler:
         """
         self._start(scope)
         result, error = self._aggregation(node)
+        self._apply_broadcasts()
         return self._finish(
             f"SELECT {result} AS value, "
             f"{self.dialect.count_where(error)} AS errors FROM {self._last}"
@@ -251,6 +282,7 @@ class SqlCompiler:
                     f"{self.dialect.count_where(error)} AS errors_{index}",
                 ]
             )
+        self._apply_broadcasts()
         return self._finish(f"SELECT {', '.join(columns)} FROM {self._last}")
 
     def _aggregation(self, node: ir.Agg) -> tuple[str, str]:
@@ -259,7 +291,11 @@ class SqlCompiler:
         prepared: dict[str, str] = {}
         if value is not None:
             for key, sql in self.dialect.prepare(node, value).items():
-                prepared[key] = self._project(sql)
+                prepared[key] = (
+                    self._broadcast(sql.text)
+                    if isinstance(sql, SqlAggregate)
+                    else self._project(sql)
+                )
         result = self.dialect.aggregate(node, value, prepared)
         error = value.error if value is not None else "FALSE"
         return result, error
@@ -299,6 +335,7 @@ class SqlCompiler:
     def _start(self, scope: ir.Expr | None) -> None:
         self._ctes = [f"SELECT * FROM {self.dialect.table(self.table)}"]
         self._parameters = []
+        self._broadcasts = []
         self._cache = {}
         self._names = [*self.schema.names, self.row_id]
         if scope is not None:
@@ -315,6 +352,24 @@ class SqlCompiler:
         quoted = self.dialect.quote(name)
         self._ctes.append(f"SELECT *, {text} AS {quoted} FROM {self._last}")
         return quoted
+
+    def _broadcast(self, text: str) -> str:
+        name = unused_identifier("_sql_aggregate", self._names)
+        self._names.append(name)
+        quoted = self.dialect.quote(name)
+        self._broadcasts.append(f"{text} AS {quoted}")
+        return quoted
+
+    def _apply_broadcasts(self) -> None:
+        if not self._broadcasts:
+            return
+        # Auxiliary aggregates share one reduction and one join. Nesting a
+        # separate join per metric would repeatedly expand the input CTEs.
+        source = self._last
+        self._ctes.append(f"SELECT {', '.join(self._broadcasts)} FROM {source}")
+        aggregate = self._last
+        self._ctes.append(f"SELECT * FROM {source} CROSS JOIN {aggregate}")
+        self._broadcasts = []
 
     def _lower(self, node: ir.Expr, *, container: bool = False) -> SqlValue:
         if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
@@ -381,6 +436,13 @@ class SqlCompiler:
         item = unused_identifier("_element", child._names)
         child._names.append(item)
         quoted = self.dialect.quote(item)
+        if isinstance(self.dialect, SqlLambdaLists):
+            child._elements = (SqlValue(quoted, field.type), *self._elements)
+            with typecheck.element_scope(field):
+                body = child._lower(node.predicate)
+            return self.dialect.list_lambda(node, array, item, body)
+        if not isinstance(self.dialect, SqlSubqueryLists):
+            raise UnsupportedSqlError("SQL dialect does not support list predicates")
         columns = [f"{quoted} AS {quoted}"]
         # Root columns and outer elements remain lexically visible. They are
         # copied into this element relation so later projections cannot shadow

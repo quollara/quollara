@@ -268,6 +268,33 @@ its client and discovers credentials from the environment when read.
 The runnable example and retained live evidence are in
 [`examples/bigquery/`](examples/bigquery/README.md).
 
+### Native Spark DataFrames
+
+Use an existing classic PySpark 4.0.x session and a batch DataFrame. Spark
+owns readers, connectors, credentials, storage options, and distributed
+execution. Quollara runs the same IR-defined checks in that application.
+
+```python
+from quollara.runtimes.spark import SparkRuntime
+
+frame = spark.read.parquet("/data/orders")  # or any configured Spark reader
+suite = qa.Suite(
+    "orders",
+    dataset=qa.sources.SparkDataFrame(frame, name="orders", order_by=["order_id"]),
+    checks=[qa.rules.NotNull("order_id"), qa.rules.Between("amount", low=0)],
+)
+failures = qa.export.Memory(limit=100)
+result = qa.run(suite, runtime=SparkRuntime(), failing_rows=failures)
+qa.report.show(result)
+```
+
+Install `quollara[spark]` when PySpark is not already supplied by your
+environment. The source retains one native materialized read through checks
+and export, then releases its resources without stopping your SparkSession.
+Input rows remain in Spark. Selected failing rows still collect to Arrow on
+the driver, so use an export limit for large data. Spark Connect and streaming
+are outside this first integration.
+
 ## Rules
 
 The built-in rules are **row-level data checks**: they evaluate values in one
