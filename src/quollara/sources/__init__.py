@@ -9,6 +9,7 @@ from quollara.sources.ckan import Ckan, CkanResource
 from quollara.sources.file import File
 from quollara.sources.memory import InMemory
 from quollara.sources.spark import SparkDataFrame
+from quollara.sources.sqlserver import SQLServer, SQLServerTable
 
 __all__ = [
     "BigQuery",
@@ -17,5 +18,7 @@ __all__ = [
     "CkanResource",
     "File",
     "InMemory",
+    "SQLServer",
+    "SQLServerTable",
     "SparkDataFrame",
 ]

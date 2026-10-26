@@ -31,6 +31,8 @@ FOLDER_MARKERS = {
     "runtimes/bigquery": "bigquery",
     "sources/spark": "spark",
     "runtimes/spark": "spark",
+    "sources/sqlserver": "sqlserver",
+    "runtimes/sqlserver": "sqlserver",
 }
 
 

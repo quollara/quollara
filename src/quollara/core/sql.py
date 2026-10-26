@@ -91,6 +91,25 @@ class SqlAggregate:
     text: str
 
 
+class SqlSyntax:
+    """Standard Boolean and row-selection syntax, overridable by a dialect."""
+
+    def predicate(self, value: str) -> str:
+        """Tests a nullable Boolean value for truth."""
+        return f"{value} IS TRUE"
+
+    def boolean(self, predicate: str) -> str:
+        """Makes a predicate usable as a projected Boolean value."""
+        return predicate
+
+    def positions(
+        self, source: str, identity: str, predicate: str, limit: int | None
+    ) -> str:
+        """Selects matching identities in read order, optionally bounded."""
+        query = f"SELECT {identity} FROM {source} WHERE {predicate} ORDER BY {identity}"
+        return query if limit is None else f"{query} LIMIT {limit}"
+
+
 class SqlDialect(Protocol):
     """Engine-specific SQL with the IR's semantics."""
 
@@ -126,6 +145,20 @@ class SqlDialect(Protocol):
 
     def count_where(self, predicate: str) -> str:
         """Counts true rows, returning zero on empty input."""
+        ...
+
+    def predicate(self, value: str) -> str:
+        """Tests a nullable Boolean value for truth."""
+        ...
+
+    def boolean(self, predicate: str) -> str:
+        """Makes a predicate usable as a projected Boolean value."""
+        ...
+
+    def positions(
+        self, source: str, identity: str, predicate: str, limit: int | None
+    ) -> str:
+        """Selects ordered matching identities with an optional limit."""
         ...
 
 
@@ -305,7 +338,8 @@ class SqlCompiler:
         self._start(scope)
         value = self._lower(node)
         return self._finish(
-            f"SELECT {self.dialect.count_where(value.text)} AS value, "
+            f"SELECT {self.dialect.count_where(self.dialect.predicate(value.text))} "
+            "AS value, "
             f"{self.dialect.count_where(value.error)} AS errors FROM {self._last}"
         )
 
@@ -316,14 +350,11 @@ class SqlCompiler:
         self._start(scope)
         value = self._lower(node)
         identity = self.dialect.quote(self.row_id)
-        sql = (
-            f"SELECT {identity} FROM {self._last} WHERE {value.text} IS TRUE "
-            f"ORDER BY {identity}"
+        if limit is not None and limit < 0:
+            raise ValueError("limit must not be negative")
+        sql = self.dialect.positions(
+            self._last, identity, self.dialect.predicate(value.text), limit
         )
-        if limit is not None:
-            if limit < 0:
-                raise ValueError("limit must not be negative")
-            sql += f" LIMIT {limit}"
         return self._finish(sql)
 
     @property
@@ -341,7 +372,8 @@ class SqlCompiler:
         if scope is not None:
             selected = self._lower(scope)
             self._ctes.append(
-                f"SELECT * FROM {self._last} WHERE {selected.text} IS TRUE"
+                f"SELECT * FROM {self._last} WHERE "
+                f"{self.dialect.predicate(selected.text)}"
             )
             # Windows and wholly scalar expressions now see the subset's rows.
             self._cache = {}
@@ -418,7 +450,9 @@ class SqlCompiler:
             else SqlValue(
                 self._project(value.text),
                 value.type,
-                self._project(value.error) if value.error != "FALSE" else "FALSE",
+                self.dialect.predicate(self._project(self.dialect.boolean(value.error)))
+                if value.error != "FALSE"
+                else "FALSE",
             )
         )
         self._cache[node] = result
@@ -490,7 +524,7 @@ class SqlCompiler:
         dtype: pa.DataType | None
         try:
             dtype = pa.scalar(value).type
-        except (OverflowError, pa.ArrowException) as exc:
+        except (OverflowError, UnicodeError, pa.ArrowException) as exc:
             if isinstance(value, int) and not isinstance(value, bool):
                 dtype = (
                     pa.decimal256(len(str(abs(value))), 0)

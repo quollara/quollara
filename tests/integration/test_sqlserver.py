@@ -1,0 +1,225 @@
+"""SQL Server lifecycle, evidence and failure isolation against a real server."""
+
+import mssql_python
+import pytest
+from support.sqlserver import native_table
+from support.sqlserver import sqlserver_connection_string as sqlserver_connection_string
+
+import quollara as qa
+from quollara.core import ir, typecheck
+from quollara.core.errors import ExportError
+from quollara.core.runtime import Plan
+from quollara.core.sql import SqlQuery
+from quollara.runtimes.sqlserver import SQLServerRuntime
+
+pytestmark = [pytest.mark.integration, pytest.mark.sqlserver]
+
+
+class TestSQLServer:
+    def test_server_numeric_errors_leave_unrelated_metrics_available(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        with (
+            native_table(
+                sqlserver_connection_string,
+                "id int, f float, d decimal(38,0)",
+                [(1, 1e308, 1)],
+            ) as dataset,
+            SQLServerRuntime().bind(dataset) as execution,
+        ):
+            plan = Plan(
+                {
+                    "rows": ir.row_count(),
+                    "float_overflow": ir.maximum(ir.col("f") + ir.col("f")),
+                    "wide_decimal": ir.maximum(ir.col("d") + ir.col("d")),
+                }
+            )
+            checked = typecheck.check_plan(plan, execution.schema)
+            result = checked.completed(execution.compute(checked.plan))
+            assert result.values == {"rows": 1}
+            assert set(result.errors) == {"float_overflow", "wide_decimal"}
+
+    def test_exact_unicode_evidence_preserves_identical_source_rows(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        rows = [(1, "😀\x00 "), (1, "😀\x00 "), (2, "é")]
+        with (
+            native_table(
+                sqlserver_connection_string, "id int, s nvarchar(max)", rows
+            ) as dataset,
+            SQLServerRuntime().bind(dataset) as execution,
+        ):
+            result = execution.compute(
+                Plan(
+                    {},
+                    failing_rows={
+                        "all": ir.lit(True),
+                        "duplicates": ir.is_duplicated(ir.col("s")),
+                    },
+                )
+            )
+            assert result.errors == {}
+            assert result.pending_rows is not None
+            evidence = result.pending_rows.materialize()
+            assert evidence.rows.to_pylist() == [{"id": i, "s": s} for i, s in rows]
+            assert evidence.indices["all"].to_pylist() == [0, 1, 2]
+            assert evidence.indices["duplicates"].to_pylist() == [0, 1]
+
+    def test_invalid_unicode_is_reported_without_replacement(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        with native_table(
+            sqlserver_connection_string, "id int, s nvarchar(max)", [(0, None)]
+        ) as dataset:
+            writer = mssql_python.connect(sqlserver_connection_string)
+            writer.autocommit = True
+            cursor = writer.cursor()
+            try:
+                cursor.execute(
+                    f"UPDATE dbo.[{dataset.table_name}] "
+                    "SET s=CONVERT(nvarchar(max), 0x00D8)"
+                )
+            finally:
+                cursor.close()
+                writer.close()
+            result = qa.run(
+                qa.Suite(
+                    "unicode",
+                    dataset=dataset,
+                    checks=[qa.rules.NotNull("s"), qa.rules.Between("id", low=1)],
+                ),
+                runtime=SQLServerRuntime(),
+                failing_rows=qa.export.Memory(),
+            )
+            assert [c.status for c in result.checks] == [
+                qa.Status.ERROR,
+                qa.Status.FAILED,
+            ]
+            assert result.failing_rows is not None
+            assert result.failing_rows.error is not None
+
+    @pytest.mark.parametrize("limit", [None, 0, 1])
+    def test_evidence_is_same_read_with_scopes_duplicates_and_limits(
+        self, sqlserver_connection_string: str, limit: int | None
+    ) -> None:
+        with native_table(
+            sqlserver_connection_string,
+            "id int, s nvarchar(40), active bit",
+            [
+                (1, "A", True),
+                (2, "A", False),
+                (3, "B", True),
+                (4, "B", True),
+                (5, None, True),
+            ],
+        ) as dataset:
+            destination = qa.export.Memory(limit=limit)
+            checks = [
+                qa.rules.Unique("s"),
+                qa.rules.Unique("s", name="active", where=ir.col("active")),
+                qa.rules.NotNull("s"),
+            ]
+            result = qa.run(
+                qa.Suite("native", dataset=dataset, checks=checks),
+                runtime=SQLServerRuntime(),
+                failing_rows=destination,
+            )
+            assert result.runtime_error is None
+            assert result.read_error is None
+            assert result.failing_rows is not None
+            assert result.failing_rows.error is None
+            assert [c.failing_count for c in result.checks] == [4, 2, 1]
+            assert [c.exported_rows for c in result.checks] == (
+                [4, 2, 1] if limit is None else [limit] * 3
+            )
+            assert destination.all().num_rows == (5 if limit is None else 3 * limit)
+
+    def test_updates_after_acquisition_do_not_change_metrics_or_evidence(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        with native_table(
+            sqlserver_connection_string, "id int, n bigint", [(1, 1), (2, 1)]
+        ) as dataset:
+            with SQLServerRuntime().bind(dataset) as execution:
+                writer = mssql_python.connect(sqlserver_connection_string)
+                writer.autocommit = True
+                cursor = writer.cursor()
+                cursor.execute(f"UPDATE dbo.[{dataset.table_name}] SET n=2 WHERE id=1")
+                cursor.close()
+                writer.close()
+                result = execution.compute(
+                    Plan(
+                        {"dups": ir.count_where(ir.is_duplicated(ir.col("n")))},
+                        failing_rows={"rows": ir.col("n").eq(1)},
+                    )
+                )
+                assert result.values == {"dups": 2}
+                assert result.pending_rows is not None
+                assert result.pending_rows.materialize().rows["n"].to_pylist() == [1, 1]
+            with pytest.raises(ExportError, match="released"):
+                result.pending_rows.materialize()
+
+    def test_unsupported_and_overflow_checks_leave_other_keys_running(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        with (
+            native_table(
+                sqlserver_connection_string,
+                "id int, n bigint, s nvarchar(40), precise datetime2(7)",
+                [(1, 2**63 - 1, "a", "2024-01-01T00:00:00.0000001")],
+            ) as dataset,
+            SQLServerRuntime().bind(dataset) as execution,
+        ):
+            plan = Plan(
+                {
+                    "rows": ir.row_count(),
+                    "overflow": ir.maximum(ir.col("n") + 1),
+                    "regex": ir.count_where(ir.col("s").matches("a")),
+                    "precision": ir.minimum(ir.col("precise")),
+                }
+            )
+            checked = typecheck.check_plan(plan, execution.schema)
+            result = checked.completed(execution.compute(checked.plan))
+            assert result.values == {"rows": 1}
+            assert set(result.errors) == {"overflow", "regex", "precision"}
+            assert "Int64" in result.errors["overflow"]
+
+    def test_quoted_identifiers_and_parameter_values_are_literal(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        value = "'; DROP TABLE dbo.anything; --"
+        with (
+            native_table(
+                sqlserver_connection_string,
+                "id int, [a]]b] nvarchar(100), [_SQL_VALUE] int",
+                [(1, value, 1)],
+            ) as dataset,
+            SQLServerRuntime().bind(dataset) as execution,
+        ):
+            result = execution.compute(
+                Plan(
+                    {
+                        "match": ir.count_where(ir.col("a]b").eq(value)),
+                        "rows": ir.row_count(),
+                    }
+                )
+            )
+            assert result.errors == {}
+            assert result.values == {"match": 1, "rows": 1}
+
+    def test_rejected_query_does_not_destroy_the_held_read(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        from quollara.core.sql import SqlQueryError
+
+        with (
+            native_table(sqlserver_connection_string, "id int", [(1,)]) as dataset,
+            dataset.open_sql() as relation,
+        ):
+            with pytest.raises(SqlQueryError):
+                relation.query(
+                    SqlQuery("SELECT nonexistent FROM " + "[" + relation.table[0] + "]")
+                )
+            assert relation.query(
+                SqlQuery("SELECT COUNT_BIG(*) AS n FROM [" + relation.table[0] + "]")
+            ) == [{"n": 1}]

@@ -1,0 +1,281 @@
+"""Microsoft driver boundary for snapshot acquisition and result transport."""
+
+from __future__ import annotations
+
+import sys
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, date, datetime, time
+from typing import Any
+
+import pyarrow as pa
+
+from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.result import SnapshotInfo
+from quollara.core.sql import SqlQuery, SqlQueryError, SqlRelation, unused_identifier
+from quollara.sources.sqlserver._schema import declared_schema
+from quollara.sources.sqlserver._source import SQLServerTable
+
+
+def _quote(name: str) -> str:
+    return "[" + name.replace("]", "]]") + "]"
+
+
+def _parameter(value: Any) -> str:
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    return str(value)
+
+
+def _execute(connection: Any, query: SqlQuery) -> list[dict[str, Any]]:
+    # Bind values as Unicode, then cast explicitly in the dialect. This avoids
+    # driver inference of decimal precision, floating width and local timezones.
+    declarations = "".join(
+        f"DECLARE @_quollara_{p.name} nvarchar(max) = CONVERT(nvarchar(max), ?);\n"
+        for p in query.parameters
+    )
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            declarations + query.text,
+            tuple(_parameter(p.value).encode("utf-16-le") for p in query.parameters),
+        )
+        if cursor.description is None:
+            return []
+        names = [column[0] for column in cursor.description]
+        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+    finally:
+        cursor.close()
+
+
+class _Relation:
+    def __init__(
+        self,
+        connection: Any,
+        table: str,
+        row_id: str,
+        schema: pa.Schema,
+        snapshot: SnapshotInfo,
+    ) -> None:
+        self.connection = connection
+        self.table = (table,)
+        self.row_id = row_id
+        self.schema = schema
+        self.snapshot = snapshot
+        self.active = True
+
+    def query(self, query: SqlQuery) -> list[dict[str, Any]]:
+        if not self.active:
+            raise ExecutionError("SQL Server read has been released")
+        from mssql_python import (
+            DatabaseError,
+            DataError,
+            IntegrityError,
+            ProgrammingError,
+        )
+
+        try:
+            return _execute(self.connection, query)
+        except DatabaseError as exc:
+            # Report the category only: driver diagnostics can contain credentials,
+            # connection strings or values from the user's data.
+            category = type(exc).__name__
+            if isinstance(exc, (DataError, IntegrityError, ProgrammingError)):
+                raise SqlQueryError(
+                    f"sqlserver rejected expression ({category})"
+                ) from exc
+            raise ExecutionError(
+                f"sqlserver session or query failed ({category})"
+            ) from exc
+
+    def fetch(self, query: SqlQuery) -> pa.Table:
+        unsupported = [
+            f.name
+            for f in self.schema
+            if f.metadata and b"quollara:unsupported" in f.metadata
+        ]
+        if unsupported:
+            raise ExecutionError(
+                f"cannot export unsupported SQL Server types: {unsupported}"
+            )
+        if self.snapshot.unreadable_columns:
+            raise ExecutionError(
+                "cannot export SQL Server columns with invalid Unicode"
+            )
+        rows = self.query(query)
+        # Source fields use declared types, even when every returned value is
+        # null. Internal identity/membership columns are always explicitly typed.
+        extras = []
+        if rows:
+            extras = [
+                pa.field(n, pa.int64()) for n in rows[0] if n not in self.schema.names
+            ]
+        return pa.Table.from_pylist(rows, schema=pa.schema([*self.schema, *extras]))
+
+
+@contextmanager
+def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
+    """Hold a server-side copy acquired in a short snapshot transaction.
+
+    Args:
+        dataset: Native table and connection configuration.
+
+    Yields:
+        A stable relation, valid until this context exits.
+
+    Raises:
+        SourceError: If access, metadata, isolation or acquisition fails.
+        ExecutionError: If releasing the dedicated connection fails.
+    """
+    try:
+        from mssql_python import connect
+    except ImportError as exc:
+        raise SourceError(
+            "install quollara[sqlserver] to read SQL Server tables"
+        ) from exc
+    connection = relation = None
+    try:
+        try:
+            source = dataset.source
+            connection = (
+                source._connect()
+                if source._connect is not None
+                else connect(source._connection_string or "", timeout=source.timeout)
+            )
+            connection.timeout = source.timeout
+            connection.autocommit = True
+            _execute(
+                connection,
+                SqlQuery(
+                    "SET NOCOUNT ON; SET XACT_ABORT ON; SET ANSI_WARNINGS ON; "
+                    "SET ARITHABORT ON;"
+                ),
+            )
+            info = _execute(
+                connection,
+                SqlQuery(
+                    "SELECT DB_NAME() AS db, "
+                    "CAST(SERVERPROPERTY('ProductMajorVersion') AS int) AS version, "
+                    "snapshot_isolation_state AS isolation, "
+                    "compatibility_level AS compatibility "
+                    "FROM sys.databases WHERE database_id=DB_ID()"
+                ),
+            )[0]
+            if int(info["version"]) not in (15, 16):
+                raise SourceError(
+                    "SQL Server 2019 or 2022 is required by this integration"
+                )
+            if info["isolation"] != 1:
+                raise SourceError(
+                    "enable ALLOW_SNAPSHOT_ISOLATION on this database before "
+                    "running checks"
+                )
+            table = f"{_quote(dataset.schema_name)}.{_quote(dataset.table_name)}"
+            # The quoted object name is still a bound value in catalog queries.
+            from quollara.core.sql import SqlParameter
+
+            params = (SqlParameter("object", table, pa.string()),)
+            metadata = SqlQuery(
+                "SELECT c.name, t.name AS type, c.precision, c.scale, "
+                "c.is_nullable AS nullable "
+                "FROM sys.columns c JOIN sys.types t ON c.user_type_id=t.user_type_id "
+                "JOIN sys.tables o ON c.object_id=o.object_id "
+                "WHERE c.object_id=OBJECT_ID(@_quollara_object, 'U') AND "
+                "o.is_memory_optimized=0 "
+                "ORDER BY c.column_id",
+                params,
+            )
+            _execute(
+                connection,
+                SqlQuery(
+                    "SET TRANSACTION ISOLATION LEVEL SNAPSHOT; BEGIN TRANSACTION;"
+                ),
+            )
+            before = _execute(connection, metadata)
+            if not before:
+                raise SourceError(
+                    "table not found, not visible, or not a supported native disk table"
+                )
+            schema = declared_schema(before)
+            unknown = set(dataset.order_by) - set(schema.names)
+            if unknown:
+                raise SourceError(f"order_by columns not found: {sorted(unknown)}")
+            row_id = unused_identifier("_quollara_row_id", schema.names)
+            held = f"#quollara_{uuid.uuid4().hex}"
+            order = ", ".join(_quote(c) for c in dataset.order_by) or "(SELECT NULL)"
+            _execute(
+                connection,
+                SqlQuery(
+                    f"SELECT ROW_NUMBER() OVER (ORDER BY {order}) AS "
+                    f"{_quote(row_id)}, source.* "
+                    f"INTO {_quote(held)} FROM {table} AS source;"
+                ),
+            )
+            if _execute(connection, metadata) != before:
+                raise SourceError(
+                    "table metadata changed during acquisition; retry the run"
+                )
+            _execute(
+                connection,
+                SqlQuery(
+                    "COMMIT; SET TRANSACTION ISOLATION LEVEL READ COMMITTED; "
+                    "SET XACT_ABORT OFF;"
+                ),
+            )
+            unreadable = {}
+            for field in schema:
+                if not pa.types.is_string(field.type) or field.metadata:
+                    continue
+                value = f"CONVERT(nvarchar(max), {_quote(field.name)})"
+                restored = (
+                    f"CONVERT(nvarchar(max), CONVERT(varchar(max), "
+                    f"{value} COLLATE Latin1_General_100_BIN2_UTF8))"
+                )
+                invalid = _execute(
+                    connection,
+                    SqlQuery(
+                        "SELECT COUNT_BIG(*) AS n "
+                        f"FROM {_quote(held)} WHERE CONVERT(varbinary(max), {value}) "
+                        f"<> CONVERT(varbinary(max), {restored})"
+                    ),
+                )[0]["n"]
+                if invalid:
+                    unreadable[field.name] = "SQL Server text contains invalid Unicode"
+            snapshot = SnapshotInfo(
+                source=f"sqlserver://{info['db']}/{dataset.schema_name}/{dataset.table_name}",
+                taken_at=datetime.now(UTC),
+                unreadable_columns=unreadable,
+                details={
+                    "consistency": (
+                        "server-side temporary copy acquired under SNAPSHOT isolation"
+                    ),
+                    "ordering": ", ".join(dataset.order_by)
+                    or "run-local arbitrary order",
+                    "server_major_version": str(info["version"]),
+                    "compatibility_level": str(info["compatibility"]),
+                },
+            )
+            relation = _Relation(connection, held, row_id, schema, snapshot)
+        except SourceError:
+            raise
+        except Exception as exc:
+            raise SourceError(
+                f"could not read dataset {dataset.name!r}: SQL Server "
+                f"acquisition failed "
+                f"({type(exc).__name__}); verify connectivity, permissions and "
+                f"declared types"
+            ) from exc
+        yield relation
+    finally:
+        failed = sys.exception() is not None
+        if relation is not None:
+            relation.active = False
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception as exc:
+                if not failed:
+                    raise ExecutionError("could not release SQL Server read") from exc

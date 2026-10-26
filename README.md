@@ -295,6 +295,68 @@ Input rows remain in Spark. Selected failing rows still collect to Arrow on
 the driver, so use an export limit for large data. Spark Connect and streaming
 are outside this first integration.
 
+### Native SQL Server tables
+
+Install `quollara[sqlserver]` and use a SQL Server 2019 or 2022 table directly:
+
+```python
+import os
+
+from quollara.runtimes.sqlserver import SQLServerRuntime
+
+source = qa.sources.SQLServer(
+    connection_string=os.environ["QUOLLARA_SQLSERVER_CONNECTION_STRING"],
+)
+suite = qa.Suite(
+    "orders",
+    dataset=source.table("orders", schema="dbo", order_by=["order_id"]),
+    checks=[qa.rules.NotNull("order_id"), qa.rules.Between("amount", low=0)],
+)
+result = qa.run(
+    suite,
+    runtime=SQLServerRuntime(),
+    failing_rows=qa.export.Memory(limit=100),
+)
+qa.report.show(result)
+```
+
+Use a Microsoft `mssql-python` connection string that selects the database.
+For example, `Server=tcp:sql.example.com,1433;Database=warehouse;UID=reader;`
+`PWD=...;Encrypt=yes;TrustServerCertificate=no`. Keep credentials outside code.
+The driver's [installation instructions](https://learn.microsoft.com/en-us/sql/connect/python/mssql-python/installation)
+describe required system libraries. Alternatively, supply `connect=` with a
+factory returning a **new dedicated connection** for each read; Quollara owns
+and closes that connection. `timeout=` defaults to 60 seconds for login and
+statements; a factory controls its own login timeout.
+
+The database must have `ALLOW_SNAPSHOT_ISOLATION ON`, configured by its
+administrator. The reader needs permission to select the table, see its column
+metadata, and create session-local temporary tables. Each run copies the table
+inside SQL Server under snapshot isolation, then checks and exports from that
+same copy. This scans the source and uses `tempdb` space proportional to the
+input. Source tables are not modified. Only scalar results and selected failing
+rows cross to Python; failing rows use the usual Arrow export boundary. Input
+loading is an explicit operation outside the runtime. File and in-memory
+datasets cannot bind to `SQLServerRuntime`.
+
+Use a unique `order_by` key for repeatable evidence samples. Without one, row
+identities are stable within the run, with arbitrary order between runs.
+Column types come from SQL Server's declared schema, including empty tables
+and all-null columns. Strings use exact Unicode semantics, independent of the
+database's case, accent, and trailing-space comparison rules.
+
+Supported operations include null checks, comparisons, membership, ranges,
+Boolean expressions, duplicate detection, addition, string length, strict ISO
+date validation, and scalar counts, distinct counts, extrema, and means.
+Unsupported operations produce check errors while independent checks continue;
+the runtime never silently substitutes SQL Server semantics or executes locally.
+In particular, regular expressions, nested values, and timezone-aware values
+are outside this release. `datetime2` and `time` support at most six fractional
+digits; legacy `datetime`, `datetimeoffset`, seven-digit temporal precision,
+XML, spatial, and variant types are reported as unsupported. Unrepresentable
+numeric results are errors. Exporting a row with an unsupported type or invalid
+Unicode fails explicitly and preserves the completed check results.
+
 ## Rules
 
 The built-in rules are **row-level data checks**: they evaluate values in one

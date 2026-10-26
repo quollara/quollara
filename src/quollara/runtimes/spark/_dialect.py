@@ -12,6 +12,7 @@ from quollara.core import ir, typecheck
 from quollara.core.sql import (
     SqlAggregate,
     SqlParameter,
+    SqlSyntax,
     SqlValue,
     UnsupportedSqlError,
 )
@@ -88,7 +89,7 @@ def _java_pattern(pattern: str) -> str:
     return "".join(out)
 
 
-class SparkDialect:
+class SparkDialect(SqlSyntax):
     """Spark 4.0 SQL, with no Spark imports or application configuration."""
 
     def quote(self, name: str) -> str:

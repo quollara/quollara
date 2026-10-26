@@ -17,12 +17,13 @@ from quollara.core.sql import (
     SqlParameter,
     SqlQuery,
     SqlRelation,
+    SqlSyntax,
     SqlValue,
     UnsupportedSqlError,
 )
 
 
-class SQLiteDialect:
+class SQLiteDialect(SqlSyntax):
     def quote(self, name: str) -> str:
         return '"' + name.replace('"', '""') + '"'
 

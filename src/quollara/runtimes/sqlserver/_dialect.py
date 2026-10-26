@@ -1,0 +1,279 @@
+"""T-SQL translations preserving the supported portable scalar semantics."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+
+import pyarrow as pa
+
+from quollara.core import ir, typecheck
+from quollara.core.sql import (
+    SqlAggregate,
+    SqlParameter,
+    SqlSyntax,
+    SqlValue,
+    UnsupportedSqlError,
+)
+
+_UTF8 = "Latin1_General_100_BIN2_UTF8"
+
+
+def _text_key(value: str) -> str:
+    # Hex UTF-8 is injective, code-point ordered, and contains no padding spaces.
+    # It preserves trailing spaces, NULs and supplementary Unicode characters in
+    # equality, ordering, DISTINCT and window partitioning alike.
+    return (
+        f"CONVERT(varchar(max), CONVERT(varbinary(max), "
+        f"CONVERT(varchar(max), {value} COLLATE {_UTF8})), 2) "
+        "COLLATE Latin1_General_100_BIN2"
+    )
+
+
+def _operand(value: SqlValue) -> str:
+    if pa.types.is_string(value.type):
+        return _text_key(value.text)
+    if pa.types.is_floating(value.type):
+        return f"CAST({value.text} AS float(53))"
+    if pa.types.is_boolean(value.type):
+        return f"CAST({value.text} AS int)"
+    return value.text
+
+
+def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
+    symbol = {"eq": "=", "ne": "<>", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[op]
+    return f"({_operand(a)} {symbol} {_operand(b)})"
+
+
+class SQLServerDialect(SqlSyntax):
+    """SQL Server 2019/2022 syntax without importing a database driver."""
+
+    def quote(self, name: str) -> str:
+        """Quote a literal identifier, including closing brackets."""
+        return "[" + name.replace("]", "]]") + "]"
+
+    def table(self, path: tuple[str, ...]) -> str:
+        """Quote each component of a structured table name."""
+        return ".".join(self.quote(p) for p in path)
+
+    def predicate(self, value: str) -> str:
+        """Test a nullable scalar Boolean for truth."""
+        return f"({value} = 1)"
+
+    def boolean(self, predicate: str) -> str:
+        """Project three-valued predicate results without losing unknowns."""
+        return (
+            f"CASE WHEN {predicate} THEN 1 WHEN NOT ({predicate}) THEN 0 ELSE NULL END"
+        )
+
+    def positions(
+        self, source: str, identity: str, predicate: str, limit: int | None
+    ) -> str:
+        """Select ordered identities, including an explicit zero-row limit."""
+        top = "" if limit is None else f"TOP ({limit}) "
+        return (
+            f"SELECT {top}{identity} FROM {source} WHERE {predicate} "
+            f"ORDER BY {identity}"
+        )
+
+    def literal(self, parameter: SqlParameter) -> str:
+        """Cast bound Unicode transport to the exact supported logical type."""
+        dtype = parameter.type
+        if pa.types.is_boolean(dtype):
+            kind = "bit"
+        elif pa.types.is_integer(dtype):
+            kind = "bigint"
+        elif pa.types.is_floating(dtype):
+            if not isinstance(parameter.value, float) or not math.isfinite(
+                parameter.value
+            ):
+                raise UnsupportedSqlError(
+                    "sqlserver cannot represent NaN or infinity literals"
+                )
+            kind = "float(53)"
+        elif pa.types.is_decimal(dtype) and dtype.precision <= 38 and dtype.scale >= 0:
+            kind = f"decimal({dtype.precision},{dtype.scale})"
+        elif pa.types.is_string(dtype):
+            try:
+                str(parameter.value).encode("utf-16-le")
+            except UnicodeEncodeError as exc:
+                raise UnsupportedSqlError(
+                    "sqlserver cannot represent invalid Unicode literals"
+                ) from exc
+            kind = "nvarchar(max)"
+        elif pa.types.is_date(dtype):
+            kind = "date"
+        elif pa.types.is_timestamp(dtype) and dtype.tz is None:
+            kind = "datetime2(6)"
+        elif (
+            pa.types.is_time(dtype) and getattr(parameter.value, "tzinfo", None) is None
+        ):
+            kind = "time(6)"
+        else:
+            raise UnsupportedSqlError(
+                f"sqlserver cannot represent literal type {dtype} exactly"
+            )
+        return f"CAST(@_quollara_{parameter.name} AS {kind})"
+
+    def expression(
+        self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
+    ) -> SqlValue:
+        """Lower a supported expression with nulls distinct from errors."""
+        texts = [v.text for v in operands]
+        boolean, integer = pa.bool_(), pa.int64()
+        predicate: str
+        match node:
+            case ir.IsNull():
+                predicate = f"{texts[0]} IS NULL"
+            case ir.Not():
+                predicate = f"NOT ({self.predicate(texts[0])})"
+            case ir.And() | ir.Or():
+                op = "AND" if isinstance(node, ir.And) else "OR"
+                predicate = (
+                    f"{self.predicate(texts[0])} {op} {self.predicate(texts[1])}"
+                )
+            case ir.Compare(op):
+                predicate = _compare(op, operands[0], operands[1])
+            case ir.Between():
+                low = _compare(ir.CompareOp.GE, operands[0], operands[1])
+                high = _compare(ir.CompareOp.LE, operands[0], operands[2])
+                predicate = f"{low} AND {high}"
+            case ir.IsIn():
+                predicate = (
+                    " OR ".join(
+                        _compare(ir.CompareOp.EQ, operands[0], o) for o in operands[1:]
+                    )
+                    or "1=0"
+                )
+                return SqlValue(
+                    f"CASE WHEN {texts[0]} IS NULL THEN NULL "
+                    f"ELSE {self.boolean(predicate)} END",
+                    boolean,
+                )
+            case ir.Near():
+                a, b = (_operand(v) for v in operands)
+                predicate = f"({a} = {b}) OR ABS({a} - {b}) <= {float(node.within)!r}"
+            case ir.StrLen():
+                return SqlValue(
+                    f"CAST(LEN(CONVERT(nvarchar(max), {texts[0]}) "
+                    "COLLATE Latin1_General_100_CI_AS_SC + N'#') - 1 AS bigint)",
+                    integer,
+                )
+            case ir.IsValidDate():
+                a = texts[0]
+                predicate = (
+                    f"DATALENGTH(CONVERT(nvarchar(max), {a})) = 20 AND "
+                    f"{a} COLLATE Latin1_General_100_BIN2 LIKE "
+                    "N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND "
+                    f"TRY_CONVERT(date, {a}, 23) IS NOT NULL"
+                )
+                return SqlValue(
+                    f"CASE WHEN {a} IS NULL THEN NULL "
+                    f"ELSE {self.boolean(predicate)} END",
+                    boolean,
+                )
+            case ir.CountTrue():
+                count = (
+                    " + ".join(
+                        f"CASE WHEN {self.predicate(t)} THEN CAST(1 AS bigint) "
+                        f"ELSE CAST(0 AS bigint) END"
+                        for t in texts
+                    )
+                    or "CAST(0 AS bigint)"
+                )
+                return SqlValue(count, integer)
+            case ir.IsDuplicated():
+                keys = ", ".join(_operand(v) for v in operands)
+                missing = " OR ".join(f"{t} IS NULL" for t in texts)
+                return SqlValue(
+                    f"CASE WHEN {missing} THEN NULL WHEN COUNT_BIG(*) "
+                    f"OVER (PARTITION BY {keys}) > 1 THEN 1 ELSE 0 END",
+                    boolean,
+                )
+            case ir.Add():
+                dtype = typecheck.addition_type(node, schema)
+                a, b = texts
+                if pa.types.is_integer(dtype):
+                    exact = f"CAST({a} AS decimal(20,0)) + CAST({b} AS decimal(20,0))"
+                    safe = f"TRY_CONVERT(bigint, {exact})"
+                    return SqlValue(
+                        safe,
+                        dtype,
+                        f"{a} IS NOT NULL AND {b} IS NOT NULL AND {safe} IS NULL",
+                    )
+                if pa.types.is_decimal(dtype):
+                    return SqlValue(
+                        f"CAST(({a} + {b}) AS "
+                        f"decimal({dtype.precision},{dtype.scale}))",
+                        dtype,
+                    )
+                return SqlValue(
+                    f"CAST({a} AS float(53)) + CAST({b} AS float(53))", dtype
+                )
+            case _:
+                raise UnsupportedSqlError(
+                    f"sqlserver does not support IR node "
+                    f"{type(node).__name__!r} on SQL Server 2019/2022"
+                )
+        return SqlValue(self.boolean(predicate), boolean)
+
+    def prepare(
+        self, node: ir.Agg, value: SqlValue
+    ) -> Mapping[str, str | SqlAggregate]:
+        """Prepare a scale that avoids overflow in finite floating means."""
+        if isinstance(node, ir.Mean):
+            return {"scale": SqlAggregate(f"MAX(ABS(CAST({value.text} AS float(53))))")}
+        if isinstance(node, (ir.Minimum, ir.Maximum)) and pa.types.is_string(
+            value.type
+        ):
+            direction = "ASC" if isinstance(node, ir.Minimum) else "DESC"
+            return {
+                "extreme": f"FIRST_VALUE({value.text}) OVER (ORDER BY "
+                f"CASE WHEN {value.text} IS NULL THEN 1 ELSE 0 END, "
+                f"{_text_key(value.text)} {direction} "
+                "ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)"
+            }
+        return {}
+
+    def count_where(self, predicate: str) -> str:
+        """Count true predicates with Int64 cardinality and empty identity zero."""
+        predicate = "1=0" if predicate == "FALSE" else predicate
+        return f"COUNT_BIG(CASE WHEN {predicate} THEN 1 END)"
+
+    def aggregate(
+        self, node: ir.Agg, value: SqlValue | None, prepared: Mapping[str, str]
+    ) -> str:
+        """Reduce values while preserving supported exact operations."""
+        if isinstance(node, ir.RowCount):
+            return "COUNT_BIG(*)"
+        if value is None:
+            raise UnsupportedSqlError(
+                f"sqlserver cannot aggregate {type(node).__name__}"
+            )
+        x = _operand(value)
+        match node:
+            case ir.Count():
+                return f"COUNT_BIG({value.text})"
+            case ir.CountWhere():
+                return self.count_where(self.predicate(value.text))
+            case ir.NUnique():
+                return f"COUNT_BIG(DISTINCT {x})"
+            case ir.Minimum() | ir.Maximum():
+                op = "MIN" if isinstance(node, ir.Minimum) else "MAX"
+                result = f"{op}({x})"
+                if pa.types.is_string(value.type):
+                    result = f"MIN({prepared['extreme']})"
+                if pa.types.is_boolean(value.type):
+                    result = f"CAST({result} AS bit)"
+                return result
+            case ir.Mean():
+                scale = prepared["scale"]
+                return (
+                    f"CASE WHEN COUNT_BIG({x}) = 0 THEN NULL "
+                    f"WHEN MAX({scale}) = 0 THEN CAST(0 AS float(53)) ELSE "
+                    f"(SUM(CAST({x} AS float(53)) / NULLIF({scale}, 0)) / "
+                    f"COUNT_BIG({x})) * MAX({scale}) END"
+                )
+        raise UnsupportedSqlError(
+            f"sqlserver does not support aggregation {type(node).__name__!r}"
+        )

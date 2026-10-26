@@ -8,7 +8,7 @@ from datetime import UTC, datetime, time
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
-from quollara.core.sql import SqlParameter, SqlValue, UnsupportedSqlError
+from quollara.core.sql import SqlParameter, SqlSyntax, SqlValue, UnsupportedSqlError
 
 
 def _string(value: SqlValue) -> str:
@@ -48,7 +48,7 @@ def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
     )
 
 
-class BigQueryDialect:
+class BigQueryDialect(SqlSyntax):
     """GoogleSQL rendering, independent of the Google client library."""
 
     def quote(self, name: str) -> str:

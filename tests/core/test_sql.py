@@ -187,6 +187,10 @@ class TestSqlCompiler:
         with pytest.raises(UnsupportedSqlError, match="literal"):
             compiler().predicate(ir.lit(10**100).eq(1))
 
+    def test_invalid_unicode_literals_are_unsupported_expressions(self) -> None:
+        with pytest.raises(UnsupportedSqlError, match="literal"):
+            compiler().predicate(ir.lit("\ud800").eq("x"))
+
     @pytest.mark.parametrize("all_", [False, True])
     def test_element_scopes_preserve_nulls_identity_and_parent_references(
         self, connection: sqlite3.Connection, all_: bool

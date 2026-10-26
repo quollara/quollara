@@ -1,0 +1,182 @@
+from datetime import date, datetime, time
+from typing import Any
+from unittest.mock import Mock, create_autospec
+
+import mssql_python
+import pyarrow as pa
+import pytest
+
+from quollara.core import ir
+from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
+from quollara.sources.sqlserver import SQLServer
+
+
+@pytest.fixture
+def mock_connection(monkeypatch: pytest.MonkeyPatch) -> Any:
+    connection = create_autospec(mssql_python.Connection, instance=True)
+    cursor = create_autospec(mssql_python.Cursor, instance=True)
+    connection.cursor.return_value = cursor
+    connection.catalog = [
+        dict(name="n", type="bigint", precision=19, scale=0, nullable=True)
+    ]
+    connection.info = dict(db="test", version=16, isolation=1, compatibility=160)
+    connection.metadata_changed = False
+    connection.query_error = None
+    connection.invalid_unicode = 0
+    connection.calls = []
+
+    def execute(sql: str, parameters: tuple[bytes, ...] = ()) -> None:
+        connection.calls.append((sql, parameters))
+        rows: list[dict[str, Any]] = []
+        if "SERVERPROPERTY" in sql:
+            rows = [connection.info]
+        elif "sys.columns" in sql:
+            rows = connection.catalog
+            if (
+                connection.metadata_changed
+                and sum("sys.columns" in q for q, _ in connection.calls) > 1
+            ):
+                rows = [
+                    dict(
+                        name="changed", type="int", precision=10, scale=0, nullable=True
+                    )
+                ]
+        elif "CONVERT(varbinary(max)" in sql:
+            rows = [{"n": connection.invalid_unicode}]
+        elif sql.endswith("SELECT test"):
+            if connection.query_error:
+                raise connection.query_error
+            rows = [{"n": None}]
+        cursor.description = [(name,) for name in rows[0]] if rows else None
+        cursor.fetchall.return_value = [tuple(r.values()) for r in rows]
+
+    cursor.execute.side_effect = execute
+    monkeypatch.setattr(
+        mssql_python,
+        "connect",
+        create_autospec(mssql_python.connect, return_value=connection),
+    )
+    return connection
+
+
+class TestOpenTable:
+    def test_snapshot_lifetime_declared_schema_and_exact_parameters(
+        self, mock_connection: Any
+    ) -> None:
+        source = SQLServer(connection_string="sensitive")
+        with source.table("a]b").open_sql() as relation:
+            assert relation.schema == pa.schema([("n", pa.int64())])
+            assert relation.snapshot.source == "sqlserver://test/dbo/a]b"
+            assert relation.query(SqlQuery("SELECT test")) == [{"n": None}]
+            values: list[ir.LiteralValue] = [
+                True,
+                date(2024, 1, 1),
+                datetime(2024, 1, 1, 12),
+                time(12),
+                "😀\x00 ",
+            ]
+            for value in values:
+                relation.query(
+                    SqlQuery(
+                        "SELECT test",
+                        (SqlParameter("x", value, pa.scalar(value).type),),
+                    )
+                )
+            assert mock_connection.calls[-1][1] == ("😀\x00 ".encode("utf-16-le"),)
+        mock_connection.close.assert_called_once()
+        with pytest.raises(ExecutionError, match="released"):
+            relation.query(SqlQuery("SELECT test"))
+
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            ("version", "2019 or 2022"),
+            ("isolation", "ALLOW_SNAPSHOT_ISOLATION"),
+            ("missing", "table not found"),
+            ("order", "order_by"),
+            ("metadata", "metadata changed"),
+        ],
+    )
+    def test_acquisition_failures_release_the_connection(
+        self, mock_connection: Any, change: str, reason: str
+    ) -> None:
+        if change in ("version", "isolation"):
+            mock_connection.info[change] = 0
+        if change == "missing":
+            mock_connection.catalog = []
+        if change == "metadata":
+            mock_connection.metadata_changed = True
+        source = SQLServer(connect=lambda: mock_connection).table(
+            "x", order_by=["unknown"] if change == "order" else []
+        )
+        with pytest.raises(SourceError, match=reason), source.open_sql():
+            pytest.fail("acquisition must fail")
+        mock_connection.close.assert_called_once()
+
+    def test_connection_failure_does_not_expose_secrets(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mock_connect = Mock(side_effect=RuntimeError("password=secret"))
+        monkeypatch.setattr(mssql_python, "connect", mock_connect)
+        with (
+            pytest.raises(SourceError) as error,
+            SQLServer(connection_string="secret").table("x").open_sql(),
+        ):
+            pytest.fail("connection must fail")
+        assert "secret" not in str(error.value)
+
+    @pytest.mark.parametrize(
+        ("error", "fatal"),
+        [
+            (mssql_python.ProgrammingError("syntax", "sensitive"), False),
+            (mssql_python.DataError("range", "sensitive"), False),
+            (mssql_python.OperationalError("lost", "sensitive"), True),
+        ],
+    )
+    def test_query_failures_are_classified_without_sensitive_diagnostics(
+        self, mock_connection: Any, error: Exception, fatal: bool
+    ) -> None:
+        with SQLServer(connection_string="x").table("x").open_sql() as relation:
+            mock_connection.query_error = error
+            with pytest.raises(ExecutionError if fatal else SqlQueryError) as caught:
+                relation.query(SqlQuery("SELECT test"))
+            assert "sensitive" not in str(caught.value)
+
+    def test_fetch_uses_declared_types_for_all_null_values(
+        self, mock_connection: Any
+    ) -> None:
+        with SQLServer(connection_string="x").table("x").open_sql() as relation:
+            assert relation.fetch(SqlQuery("SELECT test")).schema == pa.schema(
+                [("n", pa.int64())]
+            )
+
+    @pytest.mark.parametrize("invalid", [False, True])
+    def test_lossy_columns_cannot_be_exported(
+        self, mock_connection: Any, invalid: bool
+    ) -> None:
+        mock_connection.catalog = [
+            dict(
+                name="x",
+                type="nvarchar" if invalid else "xml",
+                precision=0,
+                scale=0,
+                nullable=True,
+            )
+        ]
+        mock_connection.invalid_unicode = 1
+        with (
+            SQLServer(connection_string="x").table("x").open_sql() as relation,
+            pytest.raises(ExecutionError, match="cannot export"),
+        ):
+            relation.fetch(SqlQuery("SELECT test"))
+
+    def test_release_failure_does_not_mask_an_existing_failure(
+        self, mock_connection: Any
+    ) -> None:
+        source = SQLServer(connection_string="x").table("x")
+        mock_connection.close.side_effect = RuntimeError("release")
+        with pytest.raises(ExecutionError, match="release"), source.open_sql():
+            pass
+        with pytest.raises(ValueError, match="original"), source.open_sql():
+            raise ValueError("original")

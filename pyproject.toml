@@ -40,6 +40,9 @@ bigquery = ["google-api-core>=2.11.1,<3", "google-cloud-bigquery>=3.46.2,<4"]
 spark = [
     "pyspark>=4.0.1,<4.1",
 ]
+sqlserver = [
+    "mssql-python>=1.16.0,<2",
+]
 
 [dependency-groups]
 dev = [
@@ -58,6 +61,7 @@ dev = [
     "pytest>=9.1.1",
     "ruff>=0.17.1",
     "pyspark>=4.0.1,<4.1",
+    "mssql-python>=1.16.0,<2",
 ]
 
 [tool.ruff.lint]
@@ -87,6 +91,7 @@ markers = [
     "polars: tests of the Polars runtime",
     "bigquery: tests of the BigQuery source and runtime",
     "spark: tests of the Spark source and runtime",
+    "sqlserver: tests of the SQL Server source and runtime",
 ]
 xfail_strict = true
 
@@ -116,7 +121,7 @@ modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.
 name = "Source connectors are independent of each other"
 # They share only the sources package's private fetching and reading modules.
 type = "independence"
-modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark"]
+modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver"]
 
 [[tool.importlinter.contracts]]
 name = "Core imports no other Quollara package"
@@ -193,5 +198,12 @@ forbidden_modules = ["pandas"]
 name = "PySpark access stays in the Spark source adapter"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.sqlserver"]
 forbidden_modules = ["pyspark"]
+
+[[tool.importlinter.contracts]]
+name = "SQL Server driver access stays in the SQL Server source adapter"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark"]
+forbidden_modules = ["mssql_python"]
