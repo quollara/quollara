@@ -10,6 +10,7 @@ from quollara.sources.file import File
 from quollara.sources.memory import InMemory
 from quollara.sources.spark import SparkDataFrame
 from quollara.sources.sqlserver import SQLServer, SQLServerTable
+from quollara.sources.trino import Trino, TrinoTable
 
 __all__ = [
     "BigQuery",
@@ -21,4 +22,6 @@ __all__ = [
     "SQLServer",
     "SQLServerTable",
     "SparkDataFrame",
+    "Trino",
+    "TrinoTable",
 ]

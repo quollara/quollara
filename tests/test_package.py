@@ -9,6 +9,21 @@ import quollara
 
 
 class TestPackage:
+    @pytest.mark.trino
+    def test_importing_trino_handles_does_not_load_driver(self) -> None:
+        code = (
+            "import sys, quollara; "
+            "from quollara.runtimes.trino import TrinoRuntime; "
+            "quollara.sources.Trino(connect=lambda: None, "
+            "working_catalog='scratch', working_schema='work')"
+            ".table('orders', catalog='lake', schema='sales'); "
+            "print('trino' in sys.modules)"
+        )
+        loaded = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        )
+        assert loaded.stdout.strip() == "False"
+
     @pytest.mark.spark
     def test_importing_spark_handles_does_not_load_pyspark(self) -> None:
         code = (

@@ -1,0 +1,224 @@
+"""Real Trino lifecycle, isolation, evidence and failure behavior."""
+
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+
+import pytest
+from support.trino import native_table
+from support.trino import trino_connect as trino_connect
+
+import quollara as qa
+from quollara.core import ir, typecheck
+from quollara.core.errors import ExportError
+from quollara.core.runtime import Plan
+from quollara.core.sql import SqlQuery, SqlQueryError
+from quollara.runtimes.trino import TrinoRuntime
+
+pytestmark = [pytest.mark.trino, pytest.mark.integration]
+
+
+class TestTrinoRuntime:
+    def test_working_copy_keeps_counts_and_evidence_stable_after_source_changes(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        with native_table(
+            trino_connect, "id bigint, n bigint", [(1, 1), (2, 1)], order_by=["id"]
+        ) as dataset:
+            with TrinoRuntime().bind(dataset) as execution:
+                with trino_connect() as writer:
+                    writer.cursor().execute(
+                        f"INSERT INTO memory.quollara_tests.{dataset.path[-1]} "
+                        "VALUES (3, 1)"
+                    ).fetchall()
+                result = execution.compute(
+                    Plan(
+                        {"duplicates": ir.count_where(ir.is_duplicated(ir.col("n")))},
+                        failing_rows={"rows": ir.col("n").eq(1)},
+                    )
+                )
+                assert result.row_count == 2
+                assert result.values == {"duplicates": 2}
+                assert result.pending_rows is not None
+                assert result.pending_rows.materialize().rows["id"].to_pylist() == [
+                    1,
+                    2,
+                ]
+                held = execution.snapshot.details["working_table"]
+            with pytest.raises(ExportError, match="released"):
+                result.pending_rows.materialize()
+            with trino_connect() as reader:
+                rows = (
+                    reader.cursor()
+                    .execute("SHOW TABLES FROM memory.quollara_work")
+                    .fetchall()
+                )
+                assert held.rsplit(".", 1)[-1] not in {r[0] for r in rows}
+
+    @pytest.mark.parametrize("limit", [None, 0, 1, 10])
+    def test_evidence_limits_keep_equal_rows_and_shared_membership(
+        self, trino_connect: Callable[[], Any], limit: int | None
+    ) -> None:
+        with native_table(trino_connect, "n bigint", [(1,), (1,), (None,)]) as dataset:
+            destination = qa.export.Memory(limit=limit)
+            result = qa.run(
+                qa.Suite(
+                    "s",
+                    dataset=dataset,
+                    checks=[qa.rules.Unique("n"), qa.rules.Between("n", low=2)],
+                ),
+                runtime=TrinoRuntime(),
+                failing_rows=destination,
+            )
+            assert result.read_error is None
+            assert result.runtime_error is None
+            assert all(check.status == qa.Status.FAILED for check in result.checks)
+            expected = 2 if limit is None else min(limit, 2)
+            assert destination.all().num_rows == expected
+            for check in result.checks:
+                assert check.failing_count == 2
+                assert check.exported_rows == expected
+                assert (
+                    destination.for_check(check.check_id)["n"].to_pylist()
+                    == [1] * expected
+                )
+
+    def test_scoped_duplicates_and_arithmetic_failures_are_independent(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        with (
+            native_table(
+                trino_connect,
+                "id bigint, n bigint, active boolean",
+                [(1, 1, True), (2, 1, False), (3, 2**63 - 1, False)],
+            ) as dataset,
+            TrinoRuntime().bind(dataset) as execution,
+        ):
+            c = ir.col
+            plan = Plan(
+                {
+                    "scoped": ir.count_where(ir.is_duplicated(c("n"))),
+                    "overflow": ir.maximum(c("n") + 1),
+                    "rows": ir.row_count(),
+                    "bad_scope": ir.row_count(),
+                },
+                failing_rows={"hidden": ((c("n") + 1).gt(0)) & ir.lit(False)},
+                failing_rows_limit=0,
+                scopes={"scoped": c("active"), "bad_scope": (c("n") + 1).gt(0)},
+            )
+            result = execution.compute(plan)
+            assert result.values == {"scoped": 0, "rows": 3}
+            assert set(result.errors) == {"overflow", "hidden", "bad_scope"}
+            assert "where=:" in result.errors["bad_scope"]
+
+    def test_list_short_circuit_cannot_hide_later_arithmetic_errors(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        with (
+            native_table(
+                trino_connect, "a array(bigint)", [([1, 2**63 - 1],)]
+            ) as dataset,
+            TrinoRuntime().bind(dataset) as execution,
+        ):
+            result = execution.compute(
+                Plan(
+                    {
+                        "bad": ir.count_where(
+                            ir.col("a").list_any(lambda x: (x + 1).gt(0))
+                        ),
+                        "rows": ir.row_count(),
+                    }
+                )
+            )
+            assert result.values == {"rows": 1}
+            assert "signed Int64" in result.errors["bad"]
+
+    def test_unsupported_columns_leave_other_checks_running(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        with (
+            native_table(
+                trino_connect,
+                "n bigint, precise timestamp(9), payload row(good bigint, bad uuid)",
+                [(1, None, (2, None))],
+            ) as dataset,
+            TrinoRuntime().bind(dataset) as execution,
+        ):
+            plan = Plan(
+                {
+                    "rows": ir.row_count(),
+                    "precise": ir.minimum(ir.col("precise")),
+                    "nested": ir.minimum(ir.col("payload").field("good")),
+                    "bad": ir.count(ir.col("payload").field("bad")),
+                }
+            )
+            checked = typecheck.check_plan(plan, execution.schema)
+            result = checked.completed(execution.compute(checked.plan))
+            assert result.values == {"rows": 1, "nested": 2}
+            assert set(result.errors) == {"precise", "bad"}
+
+    def test_views_are_materialized_once_and_export_nested_values(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        with native_table(
+            trino_connect,
+            'id bigint, payload row("a.b" array(bigint))',
+            [(1, ([1, None],)), (2, None)],
+            order_by=["id"],
+        ) as dataset:
+            name = dataset.path[-1] + "_view"
+            with trino_connect() as connection:
+                cursor = connection.cursor()
+                cursor.execute(
+                    f"CREATE VIEW memory.quollara_tests.{name} AS "
+                    f"SELECT * FROM memory.quollara_tests.{dataset.path[-1]}"
+                ).fetchall()
+                try:
+                    view = replace(dataset, path=(*dataset.path[:-1], name))
+                    with TrinoRuntime().bind(view) as execution:
+                        result = execution.compute(
+                            Plan({}, failing_rows={"all": ir.lit(True)})
+                        )
+                        assert result.pending_rows is not None
+                        assert result.pending_rows.materialize().rows.to_pylist() == [
+                            {"id": 1, "payload": {"a.b": [1, None]}},
+                            {"id": 2, "payload": None},
+                        ]
+                finally:
+                    cursor.execute(f"DROP VIEW memory.quollara_tests.{name}").fetchall()
+                    cursor.close()
+
+    def test_rejected_query_does_not_destroy_the_working_copy(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        with (
+            native_table(trino_connect, "n bigint", [(1,)]) as dataset,
+            dataset.open_sql() as relation,
+        ):
+            with pytest.raises(SqlQueryError):
+                relation.query(SqlQuery("SELECT nonexistent"))
+            assert relation.query(
+                SqlQuery("SELECT count(*) AS n FROM " + ".".join(relation.table))
+            ) == [{"n": 1}]
+
+    def test_quoted_names_and_parameter_values_remain_literal(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        value = "'; DROP TABLE anything; --"
+        with (
+            native_table(
+                trino_connect, '"a""b:p0" varchar, "_SQL_VALUE" bigint', [(value, 1)]
+            ) as dataset,
+            TrinoRuntime().bind(dataset) as execution,
+        ):
+            result = execution.compute(
+                Plan(
+                    {"match": ir.count_where(ir.col('a"b:p0').eq(value))},
+                    failing_rows={"rows": ir.col('a"b:p0').eq(value)},
+                )
+            )
+            assert result.values == {"match": 1}
+            assert result.pending_rows is not None
+            assert result.pending_rows.materialize().rows['a"b:p0'].to_pylist() == [
+                value
+            ]

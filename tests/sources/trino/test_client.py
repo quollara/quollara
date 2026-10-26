@@ -1,0 +1,237 @@
+import sys
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
+from unittest.mock import create_autospec
+
+import pyarrow as pa
+import pytest
+from trino.dbapi import Connection, Cursor
+from trino.exceptions import TrinoDataError, TrinoUserError
+from trino.transaction import IsolationLevel
+
+from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
+from quollara.sources.trino import Trino
+
+
+@pytest.fixture
+def mock_connection() -> Any:
+    connection = create_autospec(Connection, instance=True)
+    cursor = create_autospec(Cursor, instance=True)
+    connection.cursor.return_value = cursor
+    connection.isolation_level = IsolationLevel.AUTOCOMMIT
+    connection.columns = [("n", "bigint")]
+    connection.changed = False
+    connection.lossy = False
+    connection.query_error = None
+    connection.drop_error = None
+    connection.create_error = None
+    connection.calls = []
+    connection.download = [[None]]
+
+    def execute(sql: str, params: list[Any] | None = None) -> None:
+        connection.calls.append((sql, params))
+        columns, rows = [], []
+        if sql == "SELECT version()":
+            columns, rows = [("version", "varchar")], [["484"]]
+        elif sql.startswith("SELECT *"):
+            columns = list(connection.columns)
+            if "_quollara_read_" in sql:
+                columns.insert(0, ("_quollara_row_id", "bigint"))
+                if connection.lossy:
+                    columns[-1] = ("n", "double")
+            elif (
+                connection.changed
+                and sum(s.startswith("SELECT *") for s, _ in connection.calls) > 1
+            ):
+                columns = [("changed", "bigint")]
+        elif sql.startswith("CREATE TABLE") and connection.create_error:
+            raise connection.create_error
+        elif sql.startswith("DROP TABLE") and connection.drop_error:
+            raise connection.drop_error
+        elif sql.startswith("SELECT test"):
+            if connection.query_error:
+                raise connection.query_error
+            columns, rows = connection.columns, connection.download
+        cursor.description = columns
+        cursor.fetchall.return_value = rows
+
+    cursor.execute.side_effect = execute
+    return connection
+
+
+def _source(connection: Any) -> Trino:
+    return Trino(
+        connect=lambda: connection, working_catalog="memory", working_schema="work"
+    )
+
+
+class TestOpenTable:
+    def test_holds_declared_schema_and_releases_only_its_working_table(
+        self, mock_connection: Any
+    ) -> None:
+        dataset = _source(mock_connection).table('a"b', catalog="c", schema="s")
+        with dataset.open_sql() as relation:
+            assert relation.schema.field("n").type == pa.int64()
+            assert relation.snapshot.source == 'trino://c/s/a"b'
+            assert relation.snapshot.details["trino_version"] == "484"
+            assert relation.query(SqlQuery("SELECT test")) == [{"n": None}]
+            held = relation.table[-1]
+        assert held in mock_connection.calls[-1][0]
+        assert mock_connection.calls[-1][0].startswith("DROP TABLE IF EXISTS")
+        assert any('"a""b"' in sql for sql, _ in mock_connection.calls)
+        mock_connection.close.assert_called_once()
+        with pytest.raises(ExecutionError, match="released"):
+            relation.query(SqlQuery("SELECT test"))
+
+    def test_parameters_expand_each_occurrence_without_rewriting_identifiers(
+        self, mock_connection: Any
+    ) -> None:
+        value = "'); DROP TABLE example; --"
+        aware = datetime(2024, 1, 1, tzinfo=timezone(timedelta(hours=5)))
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation
+        ):
+            relation.query(
+                SqlQuery(
+                    """SELECT test, :p, ":p", ':p', :p, :t""",
+                    (
+                        SqlParameter("p", value, pa.string()),
+                        SqlParameter("t", aware, pa.timestamp("us", tz="UTC")),
+                    ),
+                )
+            )
+            sql, params = mock_connection.calls[-1]
+        assert sql == """SELECT test, ?, ":p", ':p', ?, ?"""
+        assert params == [value, value, datetime(2023, 12, 31, 19, tzinfo=UTC)]
+
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            ("isolation", "autocommit"),
+            ("changed", "metadata changed"),
+            ("lossy", "changed source column types"),
+            ("order", "order_by"),
+            ("create", "acquisition failed"),
+        ],
+    )
+    def test_acquisition_failures_close_owned_resources(
+        self, mock_connection: Any, change: str, reason: str
+    ) -> None:
+        if change == "isolation":
+            mock_connection.isolation_level = IsolationLevel.REPEATABLE_READ
+        elif change == "create":
+            mock_connection.create_error = RuntimeError("secret data")
+        elif change != "order":
+            setattr(mock_connection, change, True)
+        dataset = _source(mock_connection).table(
+            "x",
+            catalog="c",
+            schema="s",
+            order_by=["absent"] if change == "order" else [],
+        )
+        with pytest.raises(SourceError, match=reason), dataset.open_sql():
+            pytest.fail("acquisition should fail")
+        mock_connection.close.assert_called_once()
+        if change in ("create", "changed", "lossy"):
+            assert mock_connection.calls[-1][0].startswith("DROP TABLE")
+
+    @pytest.mark.parametrize(
+        ("error", "expected"),
+        [
+            (
+                TrinoUserError({"errorName": "SYNTAX_ERROR", "message": "secret"}),
+                SqlQueryError,
+            ),
+            (
+                TrinoUserError({"errorName": "TABLE_NOT_FOUND", "message": "secret"}),
+                ExecutionError,
+            ),
+            (TrinoDataError("secret"), SqlQueryError),
+            (ValueError("secret"), SqlQueryError),
+            (ConnectionError("secret"), ExecutionError),
+        ],
+    )
+    def test_classifies_failures_without_leaking_driver_diagnostics(
+        self, mock_connection: Any, error: Exception, expected: type[Exception]
+    ) -> None:
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation
+        ):
+            mock_connection.query_error = error
+            with pytest.raises(expected) as caught:
+                relation.query(SqlQuery("SELECT test"))
+            assert "secret" not in str(caught.value)
+
+    @pytest.mark.parametrize("empty", [False, True])
+    def test_evidence_uses_declared_types_even_without_non_null_rows(
+        self, mock_connection: Any, empty: bool
+    ) -> None:
+        mock_connection.download = [] if empty else [[None]]
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation
+        ):
+            table = relation.fetch(SqlQuery("SELECT test"))
+            assert table.schema == relation.schema
+            assert table["n"].to_pylist() == ([] if empty else [None])
+
+    def test_unsupported_types_do_not_silently_round_during_export(
+        self, mock_connection: Any
+    ) -> None:
+        mock_connection.columns = [("precise", "timestamp(9)")]
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation,
+            pytest.raises(ExecutionError, match="cannot export"),
+        ):
+            relation.fetch(SqlQuery("SELECT test"))
+
+    @pytest.mark.parametrize("boundary", ["drop", "close"])
+    def test_cleanup_failure_is_reported_without_masking_existing_failure(
+        self, mock_connection: Any, boundary: str
+    ) -> None:
+        if boundary == "drop":
+            mock_connection.drop_error = RuntimeError("secret")
+        else:
+            mock_connection.close.side_effect = RuntimeError("secret")
+        dataset = _source(mock_connection).table("x", catalog="c", schema="s")
+        with pytest.raises(ExecutionError, match="release"), dataset.open_sql():
+            pass
+        with pytest.raises(ValueError, match="original"), dataset.open_sql():
+            raise ValueError("original")
+
+    def test_missing_optional_dependency_has_actionable_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "trino.transaction", None)
+        with (
+            pytest.raises(SourceError, match=r"quollara\[trino\]"),
+            _source(None).table("x", catalog="c", schema="s").open_sql(),
+        ):
+            pytest.fail("dependency is absent")
+
+    def test_cursor_cleanup_failure_is_reported_without_hiding_query_failure(
+        self, mock_connection: Any
+    ) -> None:
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation
+        ):
+            cursor = mock_connection.cursor.return_value
+            cursor.close.side_effect = RuntimeError("secret")
+            try:
+                with pytest.raises(ExecutionError, match="close Trino query"):
+                    relation.query(SqlQuery("SELECT test"))
+                mock_connection.query_error = ValueError("secret")
+                with pytest.raises(SqlQueryError, match="represented exactly"):
+                    relation.query(SqlQuery("SELECT test"))
+            finally:
+                cursor.close.side_effect = None

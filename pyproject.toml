@@ -43,6 +43,9 @@ spark = [
 sqlserver = [
     "mssql-python>=1.16.0,<2",
 ]
+trino = [
+    "trino>=0.331,<1",
+]
 
 [dependency-groups]
 dev = [
@@ -62,6 +65,7 @@ dev = [
     "ruff>=0.17.1",
     "pyspark>=4.0.1,<4.1",
     "mssql-python>=1.16.0,<2",
+    "trino>=0.331,<1",
 ]
 
 [tool.ruff.lint]
@@ -92,6 +96,7 @@ markers = [
     "bigquery: tests of the BigQuery source and runtime",
     "spark: tests of the Spark source and runtime",
     "sqlserver: tests of the SQL Server source and runtime",
+    "trino: tests of the Trino source and runtime",
 ]
 xfail_strict = true
 
@@ -121,7 +126,7 @@ modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.
 name = "Source connectors are independent of each other"
 # They share only the sources package's private fetching and reading modules.
 type = "independence"
-modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver"]
+modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver", "quollara.sources.trino"]
 
 [[tool.importlinter.contracts]]
 name = "Core imports no other Quollara package"
@@ -198,12 +203,19 @@ forbidden_modules = ["pandas"]
 name = "PySpark access stays in the Spark source adapter"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.sqlserver"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.sqlserver", "quollara.sources.trino"]
 forbidden_modules = ["pyspark"]
 
 [[tool.importlinter.contracts]]
 name = "SQL Server driver access stays in the SQL Server source adapter"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.trino"]
 forbidden_modules = ["mssql_python"]
+
+[[tool.importlinter.contracts]]
+name = "Trino driver access stays in the Trino source adapter"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver"]
+forbidden_modules = ["trino"]

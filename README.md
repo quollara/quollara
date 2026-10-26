@@ -357,6 +357,76 @@ XML, spatial, and variant types are reported as unsupported. Unrepresentable
 numeric results are errors. Exporting a row with an unsupported type or invalid
 Unicode fails explicitly and preserves the completed check results.
 
+### Native Trino tables and views
+
+Install `quollara[trino]` and select a relation already exposed by your Trino
+server. Quollara leaves catalog, metastore, storage, and input loading to your
+environment.
+
+<!-- skip: needs a configured Trino server -->
+```python
+from trino.dbapi import connect
+from quollara.runtimes.trino import TrinoRuntime
+
+source = qa.sources.Trino(
+    connect=lambda: connect(host="trino.example.com", port=443,
+                            user="quality", http_scheme="https"),
+    working_catalog="lake",
+    working_schema="quality_work",
+)
+orders = source.table("orders", catalog="lake", schema="sales",
+                      order_by=["order_id"])
+result = qa.run(
+    qa.Suite("orders", dataset=orders, checks=[
+        qa.rules.NotNull("order_id"), qa.rules.Between("amount", low=0),
+    ]),
+    runtime=TrinoRuntime(),
+    failing_rows=qa.export.Memory(limit=100),
+)
+qa.report.show(result)
+```
+
+The factory must return a new dedicated autocommit connection for each read;
+Quollara closes it. Configure authentication, TLS and HTTP request timeouts
+there. The source's `timeout` defaults to 60 seconds **per server query**.
+
+Each run uses `CREATE TABLE AS SELECT` to hold a server-side working copy with
+fixed row identities, checks it, exports selected evidence, then drops it.
+Both `working_catalog` and `working_schema` must already exist. The working
+catalog must support lossless CTAS of the source's column types, and the schema
+must allow create, select and drop. Missing locations cause a read error;
+Quollara does not create them. This scans and copies every source row and
+column and needs storage proportional to the input. CTAS writes the query
+result; it does not merely register metadata pointing to existing data. An
+`order_by` can also require sorting the full input. Rule scopes and evidence
+limits apply after acquisition and do not reduce this copy. A unique
+`order_by` key makes evidence samples repeatable across runs; otherwise order
+is fixed only within the run. The input connector's consistency guarantees
+apply while acquiring the copy; Quollara does not claim an atomic snapshot
+across catalogs. Interrupted processes can leave `_quollara_read_*` tables
+for administrators to clean up after confirming their runs are no longer active.
+
+Only metadata, scalar results and selected failing rows reach Python. Checks
+never download the input to Arrow or fall back to local execution. Failing
+rows use the existing Arrow export boundary, so set a limit for large data.
+Files and in-memory datasets cannot bind to `TrinoRuntime`.
+
+The dialect implements portable null/NaN comparisons, exact checked addition,
+scopes, duplicate detection, strict regex/date validation, nested ROW/ARRAY
+expressions, and aggregate/mean semantics. Unsupported types affect only checks
+that use them; evidence containing such columns reports an export error.
+Supported declared types include booleans, integers, REAL/DOUBLE, VARCHAR,
+VARBINARY, DECIMAL up to precision 38, DATE, TIME without a time zone and
+TIMESTAMP with or without a time zone at precision up to six, plus supported
+ROW/ARRAY children. CHAR, MAP, JSON, UUID, intervals, TIME WITH TIME ZONE and
+higher temporal precision are unsupported. Lossy working-table type mappings are
+rejected during acquisition. This integration has been tested on Trino 484.
+
+Connector-specific pinned Iceberg/Delta snapshots are a future extension;
+the initial implementation requires a writable working schema. The local
+Toronto UAT deployment, loader, reproduction guide and evidence are in the
+Git-ignored [`examples/trino/`](examples/trino/README.md) directory.
+
 ## Rules
 
 The built-in rules are **row-level data checks**: they evaluate values in one

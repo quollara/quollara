@@ -33,6 +33,8 @@ FOLDER_MARKERS = {
     "runtimes/spark": "spark",
     "sources/sqlserver": "sqlserver",
     "runtimes/sqlserver": "sqlserver",
+    "sources/trino": "trino",
+    "runtimes/trino": "trino",
 }
 
 
