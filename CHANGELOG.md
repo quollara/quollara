@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- Add optional `quollara[trino]`, native `sources.Trino(...).table(...)`, and
+  `runtimes.trino.TrinoRuntime`, tested on Trino 484. Each run copies the
+  table or view into an existing working catalog and schema, checks and
+  exports from that copy, then drops it. Intervals, `MAP`, `JSON` and
+  temporal precision above six digits are reported as unsupported by the
+  checks that use them.
+
+- Add optional `quollara[sqlserver]`, native `sources.SQLServer(...).table(...)`,
+  and `runtimes.sqlserver.SQLServerRuntime` for SQL Server 2019 and 2022.
+  Each run copies the table inside SQL Server under snapshot isolation and
+  checks that copy. Strings compare by Unicode code point, whatever the
+  column's collation. Regular expressions, nested values and time-zone-aware
+  values are reported as unsupported by the checks that use them.
+
+- Add optional `quollara[spark]`, native `sources.SparkDataFrame(...)`, and
+  `runtimes.spark.SparkRuntime` for classic PySpark 4.0 sessions. Checks run
+  in the caller's Spark application on one materialized read held through
+  export. Input rows stay in Spark; only scalar results and selected failing
+  rows reach Python.
+
+- Add `list_all` and `list_any` element predicates to the shared IR,
+  implemented by the reference, Polars and BigQuery. A missing list gives
+  null, an empty list gives true and false respectively, and every element
+  is evaluated, so an early verdict never hides a later arithmetic error.
+  Predicates can use parent columns and enclosing elements; dataset-wide
+  operations such as `is_duplicated` are refused inside them.
+
 - Add recursive shared-IR struct-field access, list length and safe indexed
   access, implemented by the reference, Polars and BigQuery. Nested leaves
   retain exact declared types; missing parents and out-of-range offsets
