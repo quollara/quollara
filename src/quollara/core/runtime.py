@@ -11,7 +11,7 @@ import pyarrow as pa
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset
-from quollara.core.export import FailingRows, PendingFailingRows
+from quollara.core.export import CapturedRows
 from quollara.core.result import SnapshotInfo
 
 
@@ -69,7 +69,7 @@ class ComputeResult:
 
     Every metric key in the plan appears in exactly one of ``values`` or
     ``errors``, and every failing-row key in exactly one of
-    ``failing_rows.indices``, ``pending_rows.counts``, or ``errors``.
+    ``failing_rows.counts`` or ``errors``.
 
     Attributes:
         row_count: The number of rows read: the table's, or those the run's
@@ -79,37 +79,27 @@ class ComputeResult:
             never engine-specific types.
         errors: Messages for metrics or conditions that could not be
             computed, by key.
-        failing_rows: The captured failing rows, with indices keyed by plan
-            key and rows in the table's own schema. None if the plan asked
-            for none.
-        pending_rows: Captured remote evidence to transfer during export.
-            Mutually exclusive with ``failing_rows``. Its counts describe
-            capture, not transfer success; a failed transfer preserves metrics.
+        failing_rows: The captured failing rows, by plan key, which
+            ``materialize()`` gives in the table's own schema while the
+            binding is held. Their counts describe capture, not transfer: a
+            failed transfer keeps the metrics. None if the plan asked for
+            none.
     """
 
     row_count: int
     values: Mapping[str, Any] = field(default_factory=dict)
     errors: Mapping[str, str] = field(default_factory=dict)
-    failing_rows: FailingRows | None = None
-    pending_rows: PendingFailingRows | None = None
+    failing_rows: CapturedRows | None = None
 
     def __post_init__(self) -> None:
         """Rejects keys that were both computed and failed.
 
         Raises:
             ValueError: If a key appears in ``errors`` and also in ``values``
-                or captured evidence, or both pending and materialized
-                evidence are supplied.
+                or the captured rows' counts.
         """
-        if self.failing_rows is not None and self.pending_rows is not None:
-            raise ValueError("evidence cannot be both materialized and pending")
-        captured = (
-            self.pending_rows.counts.keys()
-            if self.pending_rows is not None
-            else self.failing_rows.indices.keys()
-            if self.failing_rows
-            else set()
-        )
+        rows = self.failing_rows
+        captured = rows.counts.keys() if rows is not None else set()
         overlap = (self.values.keys() | captured) & self.errors.keys()
         if overlap:
             raise ValueError(f"keys both computed and failed: {sorted(overlap)}")

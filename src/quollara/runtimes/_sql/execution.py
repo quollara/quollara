@@ -219,7 +219,7 @@ class _Execution:
             row_count=int(values[_ROWS]),
             values={key: values[key] for key in plan.metrics if key in values},
             errors=errors,
-            pending_rows=pending,
+            failing_rows=pending,
         )
 
     def _measure(

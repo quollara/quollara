@@ -25,7 +25,7 @@ from quollara.core.errors import (
     SourceError,
     UnsupportedDatasetError,
 )
-from quollara.core.export import FailingRows
+from quollara.core.export import FailingRows, InMemoryRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
 from quollara.core.words import written
@@ -240,7 +240,9 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
         row_count=table.num_rows,
         values={key: computed[key].item() for key in exprs if key in computed},
         errors=errors,
-        failing_rows=_failing_rows(table, positions) if plan.failing_rows else None,
+        failing_rows=(
+            InMemoryRows(_failing_rows(table, positions)) if plan.failing_rows else None
+        ),
     )
 
 

@@ -59,8 +59,8 @@ class TestSQLServer:
                 )
             )
             assert result.errors == {}
-            assert result.pending_rows is not None
-            evidence = result.pending_rows.materialize()
+            assert result.failing_rows is not None
+            evidence = result.failing_rows.materialize()
             assert evidence.rows.to_pylist() == [{"id": i, "s": s} for i, s in rows]
             assert evidence.indices["all"].to_pylist() == [0, 1, 2]
             assert evidence.indices["duplicates"].to_pylist() == [0, 1]
@@ -189,10 +189,10 @@ class TestSQLServer:
                     )
                 )
                 assert result.values == {"dups": 2}
-                assert result.pending_rows is not None
-                assert result.pending_rows.materialize().rows["n"].to_pylist() == [1, 1]
+                assert result.failing_rows is not None
+                assert result.failing_rows.materialize().rows["n"].to_pylist() == [1, 1]
             with pytest.raises(ExportError, match="released"):
-                result.pending_rows.materialize()
+                result.failing_rows.materialize()
 
     def test_unsupported_and_overflow_checks_leave_other_keys_running(
         self, sqlserver_connection_string: str

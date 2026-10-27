@@ -43,14 +43,14 @@ class TestTrinoRuntime:
                 )
                 assert result.row_count == 2
                 assert result.values == {"duplicates": 2}
-                assert result.pending_rows is not None
-                assert result.pending_rows.materialize().rows["id"].to_pylist() == [
+                assert result.failing_rows is not None
+                assert result.failing_rows.materialize().rows["id"].to_pylist() == [
                     1,
                     2,
                 ]
                 held = execution.snapshot.details["working_table"]
             with pytest.raises(ExportError, match="released"):
-                result.pending_rows.materialize()
+                result.failing_rows.materialize()
             with trino_connect() as reader:
                 rows = (
                     reader.cursor()
@@ -103,8 +103,8 @@ class TestTrinoRuntime:
                 )
                 assert result.row_count == 2
                 assert result.values == {"duplicates": 2, "first": 1}
-                assert result.pending_rows is not None
-                rows = result.pending_rows.materialize().rows
+                assert result.failing_rows is not None
+                rows = result.failing_rows.materialize().rows
                 assert rows["id"].to_pylist() == [1, 2]
         finally:
             with trino_connect() as connection:
@@ -234,8 +234,8 @@ class TestTrinoRuntime:
                         result = execution.compute(
                             Plan({}, failing_rows={"all": ir.lit(True)})
                         )
-                        assert result.pending_rows is not None
-                        assert result.pending_rows.materialize().rows.to_pylist() == [
+                        assert result.failing_rows is not None
+                        assert result.failing_rows.materialize().rows.to_pylist() == [
                             {"id": 1, "payload": {"a.b": [1, None]}},
                             {"id": 2, "payload": None},
                         ]
@@ -273,8 +273,8 @@ class TestTrinoRuntime:
                 )
             )
             assert result.values == {"match": 1}
-            assert result.pending_rows is not None
-            assert result.pending_rows.materialize().rows['a"b:p0'].to_pylist() == [
+            assert result.failing_rows is not None
+            assert result.failing_rows.materialize().rows['a"b:p0'].to_pylist() == [
                 value
             ]
 

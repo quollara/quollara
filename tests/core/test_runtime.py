@@ -10,12 +10,14 @@ from support.datasets import CountingDataset, Letters
 from quollara.core import ir
 from quollara.core.dataset import Dataset
 from quollara.core.errors import UnsupportedDatasetError
-from quollara.core.export import FailingRows
+from quollara.core.export import FailingRows, InMemoryRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 
 
-class EmptyPendingRows:
+class RemoteRows:
+    """Captured rows a runtime would transfer only at export."""
+
     @property
     def counts(self) -> Mapping[str, int]:
         return {"c": 0}
@@ -93,15 +95,9 @@ class TestPlan:
 
 
 class TestComputeResult:
-    def test_remote_and_materialized_evidence_are_exclusive(self) -> None:
-        with pytest.raises(ValueError, match="both materialized and pending"):
-            ComputeResult(
-                0, failing_rows=FailingRows.none(), pending_rows=EmptyPendingRows()
-            )
-
-    def test_pending_condition_cannot_also_be_an_error(self) -> None:
+    def test_a_condition_captured_remotely_cannot_also_be_an_error(self) -> None:
         with pytest.raises(ValueError, match="'c'"):
-            ComputeResult(0, errors={"c": "bad"}, pending_rows=EmptyPendingRows())
+            ComputeResult(0, errors={"c": "bad"}, failing_rows=RemoteRows())
 
     def test_rejects_key_in_both_values_and_errors(self) -> None:
         with pytest.raises(ValueError, match="'m1'"):
@@ -113,7 +109,9 @@ class TestComputeResult:
         failing = FailingRows(rows=pa.table({"a": [1]}), indices={"c": pa.array([0])})
 
         with pytest.raises(ValueError, match="'c'"):
-            ComputeResult(row_count=1, errors={"c": "boom"}, failing_rows=failing)
+            ComputeResult(
+                row_count=1, errors={"c": "boom"}, failing_rows=InMemoryRows(failing)
+            )
 
 
 class TestRuntime:

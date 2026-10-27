@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from typing import Any
 
 import pyarrow as pa
 import pytest
@@ -12,11 +13,21 @@ from hypothesis import assume
 
 from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset, SnapshotDataset
-from quollara.core.export import FailingRows, PendingFailingRows
+from quollara.core.export import CapturedRows, FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
+
+
+@dataclass(frozen=True)
+class Computed:
+    """What a runtime computed for a plan, with its failing rows transferred."""
+
+    row_count: int
+    values: Mapping[str, Any]
+    errors: Mapping[str, str]
+    failing_rows: FailingRows | None
 
 
 def compute(
@@ -24,14 +35,14 @@ def compute(
     data: pa.Table | Dataset,
     plan: Plan,
     where: ir.Expr | None = None,
-) -> ComputeResult:
+) -> Computed:
     """Binds the data, reads it, and computes the plan on it, as a run does.
 
     The plan is type-checked against what was read before the runtime sees
     it, so type errors carry the checker's message, as in a run. The result
-    is returned after the binding ends. Failing rows that a runtime transfers
-    only on export are transferred inside the binding, as a run does, so
-    every runtime's rows stay readable afterwards.
+    is returned after the binding ends. Failing rows are transferred inside
+    the binding, as a run does, so every runtime's rows stay readable
+    afterwards.
 
     Args:
         runtime: The runtime under test.
@@ -43,10 +54,13 @@ def compute(
     with runtime.bind(dataset, where) as execution:
         checked = typecheck.check_plan(plan, execution.schema)
         result = checked.completed(execution.compute(checked.plan))
-        if result.pending_rows is None:
-            return result
-        rows = result.pending_rows.materialize()
-        return replace(result, failing_rows=rows, pending_rows=None)
+        captured = result.failing_rows
+        return Computed(
+            result.row_count,
+            result.values,
+            result.errors,
+            None if captured is None else captured.materialize(),
+        )
 
 
 Storage = Callable[[pa.DataType], pa.DataType | None]
@@ -163,10 +177,10 @@ class _NativeExecution:
                     f"{self._runtime.name} does not support {type(node).__name__}"
                 )
         result = self._execution.compute(plan)
-        if result.pending_rows is None:
+        if result.failing_rows is None:
             return result
         return replace(
-            result, pending_rows=_Restored(result.pending_rows, self._schema)
+            result, failing_rows=_Restored(result.failing_rows, self._schema)
         )
 
 
@@ -176,7 +190,7 @@ class _Restored:
     A loader can add a column that orders the rows; it is not returned.
     """
 
-    def __init__(self, pending: PendingFailingRows, schema: pa.Schema) -> None:
+    def __init__(self, pending: CapturedRows, schema: pa.Schema) -> None:
         self._pending = pending
         self._schema = schema
 

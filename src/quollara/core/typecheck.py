@@ -275,7 +275,6 @@ class CheckedPlan:
             values=computed.values,
             errors={**self.errors, **computed.errors},
             failing_rows=computed.failing_rows,
-            pending_rows=computed.pending_rows,
         )
 
 

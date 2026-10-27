@@ -67,7 +67,7 @@ class TestSparkRuntime:
             )
             assert result.errors == {}
             assert result.values == {"count": 4}
-            pending = result.pending_rows
+            pending = result.failing_rows
             assert pending is not None
             assert pending.counts == {"a": 2, "b": 2, "none": 0, "missing": 1}
             failing = pending.materialize()
@@ -114,9 +114,9 @@ class TestSparkRuntime:
             assert set(result.errors) == {"bad", "bad_scope", "zero_limit"}
             assert all("signed Int64" in text for text in result.errors.values())
             assert "where" in result.errors["bad_scope"]
-            assert result.pending_rows is not None
-            assert result.pending_rows.counts == {}
-            assert result.pending_rows.materialize().rows.num_rows == 0
+            assert result.failing_rows is not None
+            assert result.failing_rows.counts == {}
+            assert result.failing_rows.materialize().rows.num_rows == 0
 
     @pytest.mark.parametrize("limit", [None, 0, 1])
     def test_scoped_duplicates_see_only_selected_rows(
@@ -142,8 +142,8 @@ class TestSparkRuntime:
             )
             assert result.errors == {}
             assert result.values == {"all": 4, "scoped": 2}
-            assert result.pending_rows is not None
-            failing = result.pending_rows.materialize()
+            assert result.failing_rows is not None
+            failing = result.failing_rows.materialize()
             expected = [2, 3] if limit is None else [2, 3][:limit]
             assert failing.rows["id"].to_pylist() == expected
 
@@ -184,9 +184,9 @@ class TestSparkRuntime:
             )
             assert result.values == {"good": 1}
             assert "unsupported" in result.errors
-            assert result.pending_rows is not None
+            assert result.failing_rows is not None
             with pytest.raises(ExportError, match="unsupported Spark logical"):
-                result.pending_rows.materialize()
+                result.failing_rows.materialize()
 
     def test_unrepresentable_python_scalar_is_isolated_from_other_metrics(
         self, spark_session: SparkSession

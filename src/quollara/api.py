@@ -212,12 +212,10 @@ def run(
             # Failing rows are valid until the context ends, so they are
             # exported inside it.
             def captured() -> FailingRows:
-                rows = (
-                    computed.pending_rows.materialize()
-                    if computed.pending_rows is not None
-                    else computed.failing_rows
+                rows = computed.failing_rows
+                return by_check_id(
+                    suite.checks, None if rows is None else rows.materialize()
                 )
-                return by_check_id(suite.checks, rows)
 
             completed = _saved(result, failing_rows, captured)
             return completed
@@ -367,12 +365,8 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
     rows_error = computed.errors.get(keys.failing_rows)
     if rows_error is not None and rows_error not in errors:
         errors.append(f"could not find the failing rows: {rows_error}")
-    exported = None
-    if computed.failing_rows is not None:
-        exported = computed.failing_rows.indices.get(keys.failing_rows)
-    exported_rows = len(exported) if exported is not None else None
-    if computed.pending_rows is not None:
-        exported_rows = computed.pending_rows.counts.get(keys.failing_rows)
+    captured = computed.failing_rows
+    exported_rows = None if captured is None else captured.counts.get(keys.failing_rows)
     if errors:
         return _errored(check, "; ".join(dict.fromkeys(errors)), exported_rows)
 

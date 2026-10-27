@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import pyarrow as pa
 import pytest
 
-from quollara.core.export import FailingRows
+from quollara.core.export import FailingRows, InMemoryRows
 
 ROWS = pa.table(
     {
@@ -99,3 +99,16 @@ class TestFailingRows:
 
         assert none.rows.num_rows == 0
         assert dict(none.indices) == {}
+
+
+class TestInMemoryRows:
+    def test_counts_each_conditions_rows_and_gives_them_back(self) -> None:
+        rows = FailingRows(
+            rows=pa.table({"n": [1, 2]}),
+            indices={"low": pa.array([0, 1]), "none": pa.array([], pa.int64())},
+        )
+
+        captured = InMemoryRows(rows)
+
+        assert captured.counts == {"low": 2, "none": 0}
+        assert captured.materialize() is rows

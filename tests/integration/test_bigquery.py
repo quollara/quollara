@@ -38,8 +38,8 @@ class TestBigQuery:
                     Plan({"rows": ir.row_count()}, failing_rows={"all": ir.lit(True)})
                 )
                 assert result.values == {"rows": 4}
-                assert result.pending_rows is not None
-                rows = result.pending_rows.materialize().for_check("all")
+                assert result.failing_rows is not None
+                rows = result.failing_rows.materialize().for_check("all")
                 assert rows.column("id").to_pylist() == [1, 2, 3, 4]
         finally:
             client.query(

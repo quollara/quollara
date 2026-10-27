@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- For runtime authors: `ComputeResult.failing_rows` is the one field for
+  captured failing rows, a `core.export.CapturedRows` with counts and
+  `materialize()`; `pending_rows` is gone. Rows already in memory are
+  returned as `InMemoryRows`.
+
 - Every read error names its dataset: BigQuery, Spark, SQL Server and Trino
   now say "could not read dataset 'x': …" as snapshot sources do, through
   one place (`core.sql.open_read`). A SQL source written outside Quollara

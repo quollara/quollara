@@ -61,8 +61,8 @@ class TestBind:
 
         with bind(SQLITE, dataset, ir.col("s").eq("a")) as execution:
             result = execution.compute(plan)
-            assert result.pending_rows is not None
-            rows = result.pending_rows.materialize()
+            assert result.failing_rows is not None
+            rows = result.failing_rows.materialize()
 
         assert dataset.condition is not None
         assert [p.name for p in dataset.condition.parameters] == ["w0"]
@@ -135,8 +135,8 @@ class TestBind:
             "a counted": 2,
             "big rows": 2,
         }
-        assert result.pending_rows is not None
-        assert result.pending_rows.counts == {"not a": 1, "big not a": 1}
+        assert result.failing_rows is not None
+        assert result.failing_rows.counts == {"not a": 1, "big not a": 1}
         assert len(dataset.relation.queries) == 1
 
     def test_a_rejected_metric_is_found_by_halving_the_query(self) -> None:
@@ -233,9 +233,9 @@ class TestBind:
         with bind(SQLITE, dataset) as execution:
             result = execution.compute(plan)
             computing = len(dataset.relation.queries)
-            assert result.pending_rows is not None
-            assert result.pending_rows.counts == {"small": 1, "a": 1, "big b": 1}
-            rows = result.pending_rows.materialize()
+            assert result.failing_rows is not None
+            assert result.failing_rows.counts == {"small": 1, "a": 1, "big b": 1}
+            rows = result.failing_rows.materialize()
 
         assert len(dataset.relation.queries) == computing + 1
         # The first small and first a row is row 0; the first b row of the
@@ -254,8 +254,8 @@ class TestBind:
         with bind(SQLITE, dataset) as execution:
             result = execution.compute(plan)
             computing = len(dataset.relation.queries)
-            assert result.pending_rows is not None
-            rows = result.pending_rows.materialize()
+            assert result.failing_rows is not None
+            rows = result.failing_rows.materialize()
 
         assert len(dataset.relation.queries) == computing
         assert rows.rows.num_rows == 0
@@ -267,15 +267,15 @@ class TestBind:
             SQLiteDataset(numbers()),
             Plan({}, failing_rows={"a": ir.col("s").eq("a")}),
         )
-        assert result.pending_rows is not None
+        assert result.failing_rows is not None
         with pytest.raises(ExportError, match="SQLite read has been released"):
-            result.pending_rows.materialize()
+            result.failing_rows.materialize()
 
     def test_transfer_failures_keep_only_safe_messages(self) -> None:
         dataset = SQLiteDataset(numbers())
         plan = Plan({}, failing_rows={"a": ir.col("s").eq("a")})
         with bind(SQLITE, dataset) as execution:
-            pending = execution.compute(plan).pending_rows
+            pending = execution.compute(plan).failing_rows
             assert pending is not None
             dataset.relation.connection.execute("DROP TABLE data")
             with pytest.raises(ExportError, match="rows: sqlite rejected query: no"):
@@ -285,7 +285,7 @@ class TestBind:
         dataset = SQLiteDataset(numbers())
         dataset.relation.connection.execute("UPDATE data SET n = 'secret'")
         with bind(SQLITE, dataset) as execution:
-            pending = execution.compute(plan).pending_rows
+            pending = execution.compute(plan).failing_rows
             assert pending is not None
             with pytest.raises(ExportError) as raised:
                 pending.materialize()

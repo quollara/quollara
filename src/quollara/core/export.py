@@ -94,8 +94,11 @@ class FailingRows:
         return arrow.take(self.rows, self.indices[check_id])
 
 
-class PendingFailingRows(Protocol):
-    """Evidence captured remotely and transferable while execution is held.
+class CapturedRows(Protocol):
+    """The failing rows a runtime captured, transferable while it holds the read.
+
+    A runtime that reads into memory has them already (:class:`InMemoryRows`);
+    one that reads in place transfers them only when asked, at export.
 
     Counts describe successfully captured rows, keyed by plan key, including
     zero counts. Selection errors belong to the compute result; transfer
@@ -117,6 +120,26 @@ class PendingFailingRows(Protocol):
             ExportError: If transfer fails or execution has been released.
         """
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class InMemoryRows:
+    """Captured rows that are already in memory, such as a snapshot's.
+
+    Attributes:
+        rows: The captured rows, keyed by plan key.
+    """
+
+    rows: FailingRows
+
+    @property
+    def counts(self) -> Mapping[str, int]:
+        """The number of captured rows per condition: its number of indices."""
+        return {key: len(indices) for key, indices in self.rows.indices.items()}
+
+    def materialize(self) -> FailingRows:
+        """Returns the rows; there is nothing to transfer."""
+        return self.rows
 
 
 class FailingRowDestination(Protocol):
