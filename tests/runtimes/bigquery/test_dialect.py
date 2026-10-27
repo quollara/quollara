@@ -5,7 +5,8 @@ import pyarrow as pa
 import pytest
 
 from quollara.core import ir
-from quollara.core.sql import SqlCompiler, SqlParameter, UnsupportedSqlError
+from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql.compiler import SqlCompiler, UnsupportedSqlError
 from quollara.runtimes.bigquery._dialect import BigQueryDialect
 
 
@@ -32,7 +33,7 @@ class TestBigQueryDialect:
             ("_SESSION", "data"),
             "id",
         )
-        query = compiler.predicate(ir.col("select").eq(value))
+        query = compiler.metric(ir.count_where(ir.col("select").eq(value)))
         assert value not in query.text
         assert [parameter.value for parameter in query.parameters] == [value]
         assert "@p0" in query.text

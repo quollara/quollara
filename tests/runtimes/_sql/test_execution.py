@@ -1,0 +1,252 @@
+from typing import Any
+
+import pyarrow as pa
+import pytest
+from support.datasets import CountingDataset
+from support.sql import SQLITE, SQLiteDataset, SQLiteRuntime
+
+import quollara as qa
+from quollara.core import ir
+from quollara.core.errors import ExecutionError, ExportError, UnsupportedDatasetError
+from quollara.core.runtime import ComputeResult, Plan
+from quollara.core.sql import SqlQueryError
+from quollara.runtimes._sql.execution import bind
+
+OVERFLOW = "sqlite could not compute expression: add result does not fit signed Int64"
+REJECTED = "sqlite rejected query: no such function: REGEXP"
+
+
+def numbers() -> pa.Table:
+    return pa.table({"n": [1, 2, 3, None], "s": ["a", "b", "a", None]})
+
+
+def computed(dataset: SQLiteDataset, plan: Plan) -> ComputeResult:
+    with bind(SQLITE, dataset) as execution:
+        return execution.compute(plan)
+
+
+class TestBind:
+    def test_refuses_other_datasets_before_reading(self) -> None:
+        dataset = CountingDataset({"n": [1]})
+        with pytest.raises(UnsupportedDatasetError, match="SQLite SQL relation; load"):
+            bind(SQLITE, dataset)
+        assert dataset.snapshots == 0
+        other = SQLiteDataset(numbers())
+        other.dialect = "trino"
+        with pytest.raises(UnsupportedDatasetError, match="'sqlite table'"):
+            bind(SQLITE, other)
+
+    def test_holds_the_read_only_inside_the_binding(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        binding = bind(SQLITE, dataset)
+        assert dataset.relation.held is False
+        with binding as execution:
+            assert dataset.relation.held is True
+            result = execution.compute(Plan({"rows": ir.row_count()}))
+        assert dataset.relation.held is False
+        assert result.values == {"rows": 4}
+
+    def test_takes_one_query_for_the_table_and_one_per_scope(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        a, big = ir.col("s").eq("a"), ir.col("n").gt(1)
+        plan = Plan(
+            {
+                "rows": ir.row_count(),
+                "missing": ir.count_where(ir.col("n").is_null()),
+                "a rows": ir.row_count(),
+                "a counted": ir.count(ir.col("n")),
+                "big rows": ir.row_count(),
+            },
+            failing_rows={"not a": ~a, "big not a": ~a},
+            scopes={"a rows": a, "a counted": a, "big rows": big, "big not a": big},
+        )
+
+        result = computed(dataset, plan)
+
+        assert result.errors == {}
+        assert result.row_count == 4
+        assert result.values == {
+            "rows": 4,
+            "missing": 1,
+            "a rows": 2,
+            "a counted": 2,
+            "big rows": 2,
+        }
+        assert result.pending_rows is not None
+        assert result.pending_rows.counts == {"not a": 1, "big not a": 1}
+        assert len(dataset.relation.queries) == 3
+
+    def test_a_rejected_metric_is_found_by_halving_the_query(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        metrics: dict[str, ir.Agg] = {
+            f"is {i}": ir.count_where(ir.col("n").eq(i)) for i in range(62)
+        }
+        metrics["regex"] = ir.count_where(ir.col("s").matches("a"))
+
+        result = computed(dataset, Plan(metrics))
+
+        assert result.errors == {"regex": REJECTED}
+        assert result.values == {
+            f"is {i}": 1 if i in (1, 2, 3) else 0 for i in range(62)
+        }
+        # 64 metrics with the row count: the whole query, then both halves of
+        # the rejected half at each of six levels. One query per key is 65.
+        assert len(dataset.relation.queries) == 13
+
+    def test_a_scope_with_errors_is_the_error_of_its_keys(self) -> None:
+        dataset = SQLiteDataset(pa.table({"n": [2**63 - 1, 0]}))
+        overflow = (ir.col("n") + 1).gt(0)
+        plan = Plan(
+            {"scoped": ir.row_count(), "whole": ir.row_count()},
+            scopes={"scoped": overflow},
+        )
+
+        result = computed(dataset, plan)
+
+        assert result.values == {"whole": 2}
+        assert result.errors == {"scoped": f"where=: {OVERFLOW}"}
+        assert len(dataset.relation.queries) == 1
+
+    def test_a_scope_the_engine_rejects_is_the_error_of_its_keys(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        plan = Plan(
+            {"scoped": ir.row_count(), "whole": ir.row_count()},
+            scopes={"scoped": ir.col("s").matches("a")},
+        )
+
+        result = computed(dataset, plan)
+
+        assert result.values == {"whole": 4}
+        assert result.errors == {"scoped": f"where=: {REJECTED}"}
+
+    def test_an_error_in_any_row_is_the_error_of_its_metric(self) -> None:
+        dataset = SQLiteDataset(pa.table({"n": [2**63 - 1, 0]}))
+        plan = Plan(
+            {"bad": ir.count_where((ir.col("n") + 1).gt(0)), "rows": ir.row_count()}
+        )
+
+        result = computed(dataset, plan)
+
+        assert result.values == {"rows": 2}
+        assert result.errors == {"bad": OVERFLOW}
+
+    def test_an_error_inside_list_elements_names_its_cause(self) -> None:
+        dtype = pa.list_(pa.list_(pa.int64()))
+        dataset = SQLiteDataset(pa.table({"x": pa.array([[[2**62]]], dtype)}))
+        predicate = ir.col("x").list_any(
+            lambda outer: outer.list_all(lambda inner: (inner + inner).gt(0))
+        )
+        plan = Plan({"bad": ir.count_where(predicate), "rows": ir.row_count()})
+
+        result = computed(dataset, plan)
+
+        assert result.values == {"rows": 1}
+        assert result.errors == {"bad": OVERFLOW}
+
+    def test_a_node_the_dialect_cannot_lower_is_the_error_of_its_key(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        plan = Plan({"mean": ir.mean(ir.col("n")), "rows": ir.row_count()})
+
+        result = computed(dataset, plan)
+
+        assert result.values == {"rows": 4}
+        assert result.errors == {"mean": "test dialect cannot aggregate this node"}
+
+    def test_a_table_the_engine_cannot_read_fails_the_computation(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        dataset.relation.connection.execute("DROP TABLE data")
+        with pytest.raises(SqlQueryError, match="no such table"):
+            computed(dataset, Plan({"rows": ir.row_count()}))
+
+    def test_failing_rows_wait_for_export_and_come_once_each(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        n, s = ir.col("n"), ir.col("s")
+        plan = Plan(
+            {},
+            failing_rows={"small": n.lt(3), "a": s.eq("a"), "big b": s.eq("b")},
+            failing_rows_limit=1,
+            scopes={"big b": n.gt(1)},
+        )
+        with bind(SQLITE, dataset) as execution:
+            result = execution.compute(plan)
+            computing = len(dataset.relation.queries)
+            assert result.pending_rows is not None
+            assert result.pending_rows.counts == {"small": 1, "a": 1, "big b": 1}
+            rows = result.pending_rows.materialize()
+
+        assert len(dataset.relation.queries) == computing + 1
+        # The first small and first a row is row 0; the first b row of the
+        # big rows is row 1.
+        assert rows.rows.to_pylist() == [{"n": 1, "s": "a"}, {"n": 2, "s": "b"}]
+        assert rows.rows.schema == numbers().schema
+        assert {key: v.to_pylist() for key, v in rows.indices.items()} == {
+            "small": [0],
+            "a": [0],
+            "big b": [1],
+        }
+
+    def test_a_limit_of_zero_transfers_nothing(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        plan = Plan({}, failing_rows={"a": ir.col("s").eq("a")}, failing_rows_limit=0)
+        with bind(SQLITE, dataset) as execution:
+            result = execution.compute(plan)
+            computing = len(dataset.relation.queries)
+            assert result.pending_rows is not None
+            rows = result.pending_rows.materialize()
+
+        assert len(dataset.relation.queries) == computing
+        assert rows.rows.num_rows == 0
+        assert rows.rows.schema == numbers().schema
+        assert {key: v.to_pylist() for key, v in rows.indices.items()} == {"a": []}
+
+    def test_failing_rows_are_not_transferred_after_the_binding(self) -> None:
+        result = computed(
+            SQLiteDataset(numbers()),
+            Plan({}, failing_rows={"a": ir.col("s").eq("a")}),
+        )
+        assert result.pending_rows is not None
+        with pytest.raises(ExportError, match="SQLite read has been released"):
+            result.pending_rows.materialize()
+
+    def test_transfer_failures_keep_only_safe_messages(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        plan = Plan({}, failing_rows={"a": ir.col("s").eq("a")})
+        with bind(SQLITE, dataset) as execution:
+            pending = execution.compute(plan).pending_rows
+            assert pending is not None
+            dataset.relation.connection.execute("DROP TABLE data")
+            with pytest.raises(ExportError, match="rows: sqlite rejected query: no"):
+                pending.materialize()
+
+        # Arrow quotes the value it cannot convert, which can be the user's.
+        dataset = SQLiteDataset(numbers())
+        dataset.relation.connection.execute("UPDATE data SET n = 'secret'")
+        with bind(SQLITE, dataset) as execution:
+            pending = execution.compute(plan).pending_rows
+            assert pending is not None
+            with pytest.raises(ExportError) as raised:
+                pending.materialize()
+        message = str(raised.value)
+        assert message == "could not transfer SQLite failing rows: ArrowInvalid"
+
+    def test_a_failed_release_keeps_the_completed_results(self) -> None:
+        dataset = SQLiteDataset(pa.table({"n": [1, 2]}))
+        dataset.release_error = ExecutionError("could not release the read")
+        suite = qa.Suite("s", dataset=dataset, checks=[qa.rules.NotNull("n")])
+
+        result = qa.run(suite, runtime=SQLiteRuntime())
+
+        assert result.status is qa.Status.ERROR
+        assert result.checks[0].status is qa.Status.PASSED
+        assert result.runtime_error == "could not release the read"
+
+    def test_a_failed_service_fails_the_run(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        dataset.relation.connection.close()
+        suite = qa.Suite("s", dataset=dataset, checks=[qa.rules.NotNull("n")])
+
+        result = qa.run(suite, runtime=SQLiteRuntime())
+
+        assert result.checks[0].status is qa.Status.NOT_RUN
+        runtime_error: Any = result.runtime_error
+        assert runtime_error.startswith("sqlite failed: Cannot operate on a closed")

@@ -219,6 +219,9 @@ def bigquery_loader(client: bigquery.Client, dataset: str) -> Loader:
     def load(table: pa.Table) -> Iterator[Dataset]:
         if any(_has_missing_list(column) for column in table.columns):
             pytest.skip("bigquery arrays hold no missing lists or elements")
+        names = [n for n in table.column_names if not re.fullmatch(r"[\w ]+", n)]
+        if names:
+            pytest.skip(f"bigquery column names hold no punctuation: {names}")
         position = unused_identifier("position", table.column_names)
         columns = [f"`{position}` INT64"]
         for field in table.schema:
@@ -242,6 +245,10 @@ def bigquery_loader(client: bigquery.Client, dataset: str) -> Loader:
                 buffer.seek(0)
                 options = bigquery.ParquetOptions()  # type: ignore[no-untyped-call]
                 options.enable_list_inference = True
+                # The declared schema makes naive timestamps DATETIME and keeps
+                # BIGNUMERIC, which Parquet alone would load as TIMESTAMP and
+                # NUMERIC.
+                declared = client.get_table(table_id).schema
                 client.load_table_from_file(
                     buffer,
                     table_id,
@@ -249,6 +256,7 @@ def bigquery_loader(client: bigquery.Client, dataset: str) -> Loader:
                         source_format=bigquery.SourceFormat.PARQUET,
                         write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
                         parquet_options=options,
+                        schema=declared,
                     ),
                 ).result(timeout=120)
             yield qa.sources.BigQuery(

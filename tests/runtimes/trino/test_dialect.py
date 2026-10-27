@@ -4,7 +4,8 @@ import pyarrow as pa
 import pytest
 
 from quollara.core import ir
-from quollara.core.sql import SqlCompiler, SqlParameter, UnsupportedSqlError
+from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql.compiler import SqlCompiler, UnsupportedSqlError
 from quollara.runtimes.trino._dialect import TrinoDialect
 
 
@@ -15,7 +16,7 @@ class TestTrinoDialect:
         assert dialect.quote('a.b"c') == '"a.b""c"'
         query = SqlCompiler(
             dialect, pa.schema([('a.b"c', pa.string())]), ("data",), "id"
-        ).predicate(ir.col('a.b"c').eq(value))
+        ).metric(ir.count_where(ir.col('a.b"c').eq(value)))
         assert value not in query.text
         assert [p.value for p in query.parameters] == [value]
         assert '"a.b""c"' in query.text

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The BigQuery, Spark, SQL Server and Trino runtimes share one SQL
+  execution. After acquiring its read, a run sends one query for the whole
+  table and one per distinct `where=` condition. A query an engine rejects
+  is split until the rejected check is alone, instead of retrying every
+  check. Failing rows come back in one query at export, with no temporary
+  table per check. A failed transfer keeps the message of a Quollara or
+  source error, and names only the type of any other, whose message can
+  quote the data.
+
 - Fix SQL runtimes on suites of realistic size. A query's depth now follows
   its deepest check instead of its number of checks: Spark failed every check
   of a 39-check suite with "Max iterations (100) reached". An all-missing

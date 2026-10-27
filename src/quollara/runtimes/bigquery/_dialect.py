@@ -8,9 +8,9 @@ from datetime import UTC, datetime, time
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
-from quollara.core.sql import (
+from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql.compiler import (
     SqlAggregate,
-    SqlParameter,
     SqlSyntax,
     SqlValue,
     UnsupportedSqlError,

@@ -5,7 +5,8 @@ import pyarrow as pa
 import pytest
 
 from quollara.core import ir
-from quollara.core.sql import SqlCompiler, SqlParameter, UnsupportedSqlError
+from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql.compiler import SqlCompiler, UnsupportedSqlError
 from quollara.runtimes.sqlserver._dialect import SQLServerDialect
 
 
@@ -21,7 +22,7 @@ class TestSQLServerDialect:
         compiler = SqlCompiler(
             dialect, pa.schema([("a]b", pa.string())]), ("#held",), "row_id"
         )
-        query = compiler.predicate(ir.col("a]b").eq(value))
+        query = compiler.metric(ir.count_where(ir.col("a]b").eq(value)))
         assert value not in query.text
         assert [p.value for p in query.parameters] == [value]
         assert "@_quollara_p0" in query.text
@@ -71,9 +72,11 @@ class TestSQLServerDialect:
         compiler = SqlCompiler(
             SQLServerDialect(), pa.schema([("x", pa.int64())]), ("#held",), "id"
         )
-        query = compiler.positions(ir.col("x").gt(0), None, limit)
+        query, _ = compiler.failing_rows({"positive": ir.col("x").gt(0)}, {}, limit)
         assert "LIMIT" not in query.text
-        assert query.text.endswith("ORDER BY [id]")
+        assert query.text.endswith("ORDER BY source.[id]")
+        # T-SQL orders a WITH stage only with TOP.
+        assert query.text.count("ORDER BY") == (1 if limit is None else 2)
         assert ("TOP" in query.text) == (limit is not None)
         if limit is not None:
             assert f"TOP ({limit})" in query.text

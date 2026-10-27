@@ -1,29 +1,35 @@
-"""Small SQL collaborators: a real SQLite dialect and scripted service boundary."""
+"""Small SQL collaborators: a SQLite dialect, and a held read of a SQLite table."""
 
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
-from quollara.core.errors import ExportError
+from quollara.core.dataset import Dataset
+from quollara.core.errors import ExecutionError
 from quollara.core.result import SnapshotInfo
-from quollara.core.sql import (
-    SqlParameter,
-    SqlQuery,
-    SqlRelation,
-    SqlSyntax,
-    SqlValue,
-    UnsupportedSqlError,
-)
+from quollara.core.runtime import Execution
+from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError, SqlRelation
+from quollara.runtimes._sql.compiler import SqlSyntax, SqlValue, UnsupportedSqlError
+from quollara.runtimes._sql.execution import SqlEngine, bind
 
 
 class SQLiteDialect(SqlSyntax):
+    """Enough of the IR in SQLite to run the shared SQL execution for real.
+
+    Integer additions flag the rows where SQLite overflows to a float, as an
+    engine flags an exact result it cannot represent. ``matches`` lowers to
+    SQLite's ``REGEXP``, which has no implementation by default, so SQLite
+    rejects any query using it, as an engine rejects an expression.
+    """
+
     def quote(self, name: str) -> str:
         return '"' + name.replace('"', '""') + '"'
 
@@ -74,6 +80,15 @@ class SQLiteDialect(SqlSyntax):
                 return SqlValue(
                     f"COUNT(*) OVER (PARTITION BY {', '.join(text)}) > 1", pa.bool_()
                 )
+            case ir.Add():
+                a, b = text
+                overflow = (
+                    f"typeof({a}) = 'integer' AND typeof({b}) = 'integer' "
+                    f"AND typeof({a} + {b}) = 'real'"
+                )
+                return SqlValue(f"{a} + {b}", pa.int64(), overflow)
+            case ir.RegexMatch():
+                return SqlValue(f"{text[0]} REGEXP {text[1]}", pa.bool_())
         raise UnsupportedSqlError("test dialect cannot lower this node")
 
     def prepare(self, node: ir.Agg, value: SqlValue) -> Mapping[str, str]:
@@ -95,44 +110,77 @@ class SQLiteDialect(SqlSyntax):
         raise UnsupportedSqlError("test dialect cannot aggregate this node")
 
 
-class ScriptedRelation:
-    """Control a remote service boundary without replacing planning or the runner."""
+SQLITE = SqlEngine(
+    name="sqlite", title="SQLite", dialect=SQLiteDialect(), hint="load it into SQLite"
+)
+"""A SQL engine for the shared execution, running in this process."""
 
-    table = ("_SESSION", "held")
+
+class SQLiteRelation:
+    """A held read of one SQLite table, recording the queries it runs.
+
+    Rows are numbered in the order given. Lists and structs are stored as
+    JSON, which the SQLite dialect's list predicates read.
+    """
+
+    table = ("data",)
     row_id = "_id"
 
-    def __init__(self, replies: list[list[dict[str, Any]] | Exception]) -> None:
-        self.schema = pa.schema([("n", pa.int64())])
+    def __init__(self, data: pa.Table) -> None:
+        self.schema = data.schema
         self.snapshot = SnapshotInfo(
-            source="scripted SQL", taken_at=datetime(2026, 1, 1, tzinfo=UTC)
+            source="sqlite", taken_at=datetime(2026, 1, 1, tzinfo=UTC)
         )
-        self.replies = iter(replies)
+        self.connection = sqlite3.connect(":memory:")
         self.queries: list[SqlQuery] = []
         self.held = False
-        self.fetch_error: Exception | None = None
-        self.download = pa.table({"n": [1, 1], "_quollara_checks": [[0, 1], [0, 1]]})
+        names = ", ".join(self._quote(name) for name in data.column_names)
+        self.connection.execute(f"CREATE TABLE data (_id INTEGER, {names})")
+        rows = [
+            (index, *(self._stored(row[name]) for name in data.column_names))
+            for index, row in enumerate(data.to_pylist())
+        ]
+        marks = ", ".join("?" for _ in range(data.num_columns + 1))
+        self.connection.executemany(f"INSERT INTO data VALUES ({marks})", rows)
+
+    @staticmethod
+    def _quote(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    @staticmethod
+    def _stored(value: Any) -> Any:
+        return json.dumps(value) if isinstance(value, (list, dict)) else value
 
     def query(self, query: SqlQuery) -> list[dict[str, Any]]:
+        if not self.held:
+            raise ExecutionError("SQLite read has been released")
         self.queries.append(query)
-        result = next(self.replies)
-        if isinstance(result, Exception):
-            raise result
-        return result
+        parameters = {p.name: p.value for p in query.parameters}
+        try:
+            cursor = self.connection.execute(query.text, parameters)
+        except sqlite3.OperationalError as exc:
+            raise SqlQueryError(f"sqlite rejected query: {exc}") from exc
+        except sqlite3.Error as exc:
+            raise ExecutionError(f"sqlite failed: {exc}") from exc
+        names = [column[0] for column in cursor.description]
+        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
 
     def fetch(self, query: SqlQuery) -> pa.Table:
-        if not self.held:
-            raise ExportError("read was released")
-        if self.fetch_error is not None:
-            raise self.fetch_error
-        return self.download
+        rows = self.query(query)
+        # Columns the query adds beside the declared ones are its flags.
+        extras = [n for n in (rows[0] if rows else {}) if n not in self.schema.names]
+        schema = pa.schema([*self.schema, *(pa.field(n, pa.int64()) for n in extras)])
+        return pa.Table.from_pylist(rows, schema=schema)
 
 
-class ScriptedDataset:
-    name = "scripted"
-    dialect = "bigquery"
+class SQLiteDataset:
+    """A dataset offering its table as a SQLite SQL read."""
 
-    def __init__(self, relation: ScriptedRelation) -> None:
-        self.relation = relation
+    name = "sqlite table"
+    dialect = "sqlite"
+
+    def __init__(self, data: pa.Table) -> None:
+        self.relation = SQLiteRelation(data)
         self.release_error: Exception | None = None
 
     @contextmanager
@@ -144,3 +192,12 @@ class ScriptedDataset:
             self.relation.held = False
             if self.release_error is not None:
                 raise self.release_error
+
+
+class SQLiteRuntime:
+    """The shared SQL execution on SQLite, as a runtime for whole runs."""
+
+    name = "sqlite"
+
+    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+        return bind(SQLITE, dataset)

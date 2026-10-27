@@ -8,9 +8,9 @@ from collections.abc import Mapping, Sequence
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
-from quollara.core.sql import (
+from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql.compiler import (
     SqlAggregate,
-    SqlParameter,
     SqlSyntax,
     SqlValue,
     UnsupportedSqlError,
@@ -71,10 +71,16 @@ class SQLServerDialect(SqlSyntax):
     def positions(
         self, source: str, identity: str, predicate: str, limit: int | None
     ) -> str:
-        """Select ordered identities, including an explicit zero-row limit."""
-        top = "" if limit is None else f"TOP ({limit}) "
+        """Select the first identities, including an explicit zero-row limit.
+
+        T-SQL orders a ``WITH`` stage only with ``TOP``, so an unlimited
+        selection is unordered; the enclosing query orders the rows.
+        """
+        query = f"SELECT {identity} FROM {source} WHERE {predicate}"
+        if limit is None:
+            return query
         return (
-            f"SELECT {top}{identity} FROM {source} WHERE {predicate} "
+            f"SELECT TOP ({limit}) {identity} FROM {source} WHERE {predicate} "
             f"ORDER BY {identity}"
         )
 

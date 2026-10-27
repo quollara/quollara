@@ -13,7 +13,6 @@ from quollara.core.dataset import Dataset
 from quollara.core.sql import unused_identifier
 from quollara.sources.trino import Trino, TrinoTable
 from support.runtime import Loader
-from support.sql import ScriptedDataset
 
 
 @pytest.fixture(scope="module")
@@ -199,9 +198,3 @@ def trino_loader(connect: Callable[[], Any]) -> Loader:
             yield native
 
     return load
-
-
-class ScriptedTrinoDataset(ScriptedDataset):
-    """A remote boundary for runtime tests, keeping compilation and execution real."""
-
-    dialect = "trino"

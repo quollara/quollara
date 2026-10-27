@@ -129,6 +129,12 @@ type = "independence"
 modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver", "quollara.sources.trino"]
 
 [[tool.importlinter.contracts]]
+name = "Runtimes are independent of each other"
+# The SQL runtimes share only the runtimes package's private SQL module.
+type = "independence"
+modules = ["quollara.runtimes.polars", "quollara.runtimes.bigquery", "quollara.runtimes.spark", "quollara.runtimes.sqlserver", "quollara.runtimes.trino"]
+
+[[tool.importlinter.contracts]]
 name = "Core imports no other Quollara package"
 type = "forbidden"
 source_modules = ["quollara.core"]

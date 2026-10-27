@@ -260,7 +260,9 @@ BigQuery and never contain the failing rows themselves.
 
 `maximum_bytes_billed` caps **each job**, including materialization, rather
 than the whole run. It defaults to one GiB; `timeout` defaults to 60 seconds.
-Source materialization can scan every column. Query jobs execute in the
+Source materialization can scan every column. After it, a run sends one job
+for the whole table, one for each distinct `where=` condition, and one to
+transfer failing rows when a destination asks for them. Query jobs execute in the
 configured project/location. You can provide an existing Google BigQuery
 `client=`; caller-owned clients are not closed. Otherwise the source owns
 its client and discovers credentials from the environment when read.
@@ -942,7 +944,7 @@ The modules follow the acquisition and interpretation boundary:
 quollara/
   core/format.py         Format protocol and ReadResult (table, details)
   core/dataset.py        Dataset and Snapshot contracts
-  core/sql.py            Remote SQL read contracts and reusable query planning
+  core/sql.py            Contracts between SQL sources and SQL runtimes
   formats/
     csv.py              CSV table settings and reading
     parquet.py          Parquet reading
@@ -951,12 +953,20 @@ quollara/
     file.py             Local/HTTP file acquisition
     memory.py           Data already in memory
     bigquery/           Native tables, declared types, stable remote reads
+    spark/              Native DataFrames, in the caller's Spark session
+    sqlserver/          Native tables, copied under snapshot isolation
+    trino/              Native tables and views, copied to a working schema
     ckan/
       _portal.py        CKAN discovery, acquisition, and consistency checks
       _datastore.py     CKAN's default datastore interpretation
     _fetch.py           Verified byte retrieval
     _payload.py         Archive selection and shared read pipeline
     _reading.py         Format selection and shorthand option resolution
+  runtimes/
+    polars/             Checks on snapshots, in this process
+    bigquery/, spark/,  Checks inside each engine: its name and SQL dialect
+    sqlserver/, trino/
+    _sql/               The compiler and execution the SQL runtimes share
 ```
 
 Sources depend on formats and core. Formats depend on core and never contact
@@ -973,3 +983,9 @@ uv run pytest                        # fast test suite
 uv run pytest -m integration         # tests that need network or external services
 uv run pre-commit run --all-files    # all checks
 ```
+
+The shared conformance suite runs on Polars and on a local Spark session by
+default. Trino and SQL Server join the integration tests when
+`QUOLLARA_TRINO_HOST` and `QUOLLARA_SQLSERVER_CONNECTION_STRING` are set.
+BigQuery jobs are billed, so its suite runs only when
+`QUOLLARA_BIGQUERY_CONFORMANCE=1` is set beside `QUOLLARA_BIGQUERY_PROJECT`.

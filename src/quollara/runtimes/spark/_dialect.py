@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
-from quollara.core.sql import (
+from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql.compiler import (
     SqlAggregate,
-    SqlParameter,
     SqlSyntax,
     SqlValue,
     UnsupportedSqlError,
 )
+from quollara.runtimes._sql.patterns import java_pattern
 
 
 def _numeric(value: SqlValue) -> str:
@@ -29,64 +29,6 @@ def _numeric(value: SqlValue) -> str:
 def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
     symbol = {"eq": "=", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
     return f"({_numeric(a)} {symbol[op]} {_numeric(b)})"
-
-
-def _java_pattern(pattern: str) -> str:
-    # Java's default line terminators differ from the IR's newline-only
-    # semantics. UNIX_LINES also makes scoped multiline flags agree. Named
-    # captures are irrelevant without backreferences, and Java's group-name
-    # restrictions differ from Python's. Preserve escapes and character classes.
-    out, index, in_class = ["(?d)"], 0, False
-    multiline = False
-    groups: list[bool] = []
-    while index < len(pattern):
-        char = pattern[index]
-        if char == "\\":
-            escaped = pattern[index + 1 : index + 2]
-            if escaped == "U":
-                out.append(r"\x{" + pattern[index + 2 : index + 10] + "}")
-                index += 10
-                continue
-            out.append(r"\x0b" if escaped == "v" else pattern[index : index + 2])
-            index += 2
-            continue
-        if in_class:
-            in_class = char != "]"
-        elif char == "[":
-            end = index + 1
-            end += pattern.startswith("^", end)
-            end += pattern.startswith("]", end)
-            out.append(pattern[index:end])
-            index, in_class = end, True
-            continue
-        elif char == "(":
-            if pattern.startswith("(?P<", index):
-                groups.append(multiline)
-                index = pattern.index(">", index) + 1
-                out.append("(?:")
-                continue
-            flags = re.match(r"\(\?([ms]*)(?:-([ms]+))?([:)])", pattern[index:])
-            if flags:
-                if flags[3] == ":":
-                    groups.append(multiline)
-                if "m" in flags[1]:
-                    multiline = True
-                if "m" in (flags[2] or ""):
-                    multiline = False
-                out.append(flags[0])
-                index += len(flags[0])
-                continue
-            groups.append(multiline)
-        elif char == ")":
-            multiline = groups.pop()
-        elif char == "^":
-            # Java's multiline ^ omits the empty line after a final newline.
-            char = r"(?:\A|(?<=\n))" if multiline else r"\A"
-        elif char == "$":
-            char = r"(?:\z|(?=\n))" if multiline else r"\z"
-        out.append(char)
-        index += 1
-    return "".join(out)
 
 
 class SparkDialect(SqlSyntax):
@@ -231,7 +173,8 @@ class SparkDialect(SqlSyntax):
             case ir.RegexMatch():
                 # Hex encodes the adapted pattern without SQL string-escape
                 # ambiguities or embedding executable user text.
-                encoded = _java_pattern(node.pattern).encode("utf-8").hex()
+                adapted = java_pattern(node.pattern, unix_lines=True)
+                encoded = adapted.encode("utf-8").hex()
                 pattern = f"decode(unhex('{encoded}'), 'UTF-8')"
                 return SqlValue(f"regexp_like({texts[0]}, {pattern})", boolean)
             case ir.StrLen():
