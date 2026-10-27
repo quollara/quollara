@@ -57,6 +57,9 @@ class TestCheck:
             "(?P<name>a)",
             r"[\]]",
             "[]a]",
+            r"[\[]",
+            r"[\&&b]",
+            "a[b]",
         ],
     )
     def test_portable_patterns_are_accepted(self, pattern: str) -> None:
@@ -173,6 +176,51 @@ class TestCheck:
         assert str(excinfo.value) == (
             "pattern 'a(?#note)' uses a comment (?#...), which regex engines interpret "
             "differently; remove it; write the comment beside the pattern"
+        )
+
+    @pytest.mark.parametrize(
+        ("pattern", "construct", "advice"),
+        [
+            (
+                "^[a[b]]$",
+                "a [ inside a character class",
+                r"write \[ for the character [",
+            ),
+            ("[[]", "a [ inside a character class", r"write \[ for the character ["),
+            ("[^[]", "a [ inside a character class", r"write \[ for the character ["),
+            (
+                "[a&&b]",
+                "&& inside a character class",
+                r"write \&\& for the characters &&",
+            ),
+            (
+                "[a--b]",
+                "-- inside a character class",
+                r"write \-\- for the characters --",
+            ),
+            (
+                "[a~~b]",
+                "~~ inside a character class",
+                r"write \~\~ for the characters ~~",
+            ),
+            (
+                "[a||b]",
+                "|| inside a character class",
+                r"write \|\| for the characters ||",
+            ),
+        ],
+    )
+    def test_nested_classes_and_set_operators_are_refused(
+        self, pattern: str, construct: str, advice: str
+    ) -> None:
+        # Rust and Java read [a[b]] as the class [ab]; Python and RE2 read
+        # the class {a, [, b} followed by ].
+        with pytest.raises(ValueError, match="inside a character class") as excinfo:
+            ir.col("text").matches(pattern)
+
+        assert str(excinfo.value) == (
+            f"pattern {pattern!r} uses {construct}, which regex engines "
+            f"interpret differently; {advice}"
         )
 
     @pytest.mark.parametrize("pattern", ["^a{,3}$", "^a{,}$", "(a{,3})"])

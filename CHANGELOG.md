@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Patterns with an unescaped `[`, or `&&`, `--`, `~~` or `||`, inside a
+  character class are refused when the rule is built. Engines read
+  `^[a[b]]$` differently: Python and BigQuery match `a]` and `[]`, while
+  Polars and Spark match `a` and `b`. Write `\[` for the character `[`.
+
 - For runtime authors: `ComputeResult.failing_rows` is the one field for
   captured failing rows, a `core.export.CapturedRows` with counts and
   `materialize()`; `pending_rows` is gone. Rows already in memory are

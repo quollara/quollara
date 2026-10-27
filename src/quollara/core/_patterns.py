@@ -22,6 +22,9 @@ _NON_PORTABLE_GROUPS = (
     ("(?>", "an atomic group (?>...)"),
     ("(?#", "a comment (?#...)"),
 )
+# Inside a character class, a [ opens a nested class in Rust and Java but is
+# literal in Python and RE2; these pairs are set operations in some engines.
+_SET_OPERATORS = ("&&", "--", "~~", "||")
 _PORTABLE_FLAGS = frozenset("ms-")
 _INLINE_FLAGS = re.compile(r"\(\?([a-zA-Z-]+)[:)]")
 _POSIX_CLASS = re.compile(r":[a-z]+:\]")
@@ -47,6 +50,14 @@ _PATTERN_ADVICE = {
         "its own comment"
     ),
     "a repetition with no minimum, such as {,3}": "write the minimum, such as {0,3}",
+    "a [ inside a character class": r"write \[ for the character [",
+    **{
+        f"{operator} inside a character class": (
+            f"write {''.join(rf'\{char}' for char in operator)} for the "
+            f"characters {operator}"
+        )
+        for operator in _SET_OPERATORS
+    },
 }
 
 
@@ -98,6 +109,10 @@ def _non_portable_construct(pattern: str) -> str | None:
         if in_class:
             if pattern.startswith("[:", index):
                 return "a POSIX character class such as [:digit:]"
+            if char == "[":
+                return "a [ inside a character class"
+            if pattern[index : index + 2] in _SET_OPERATORS:
+                return f"{pattern[index : index + 2]} inside a character class"
             in_class = char != "]"
             index += 1
             continue

@@ -473,8 +473,10 @@ remain available as result metadata and for source completeness verification.
   the same way. They search anywhere in the value, so anchor them with `^…$`.
   `\d`, `\w`, `\s`, their uppercase forms, word boundaries, named characters,
   octal escapes, inline comments, `{,3}`, and the case-insensitive and
-  verbose flags are refused because engines interpret them differently. Write explicit sets such as `[0-9]`,
-  cases such as `[Ww]omen`, and `{0,3}`. The allowed inline flags are `m`
+  verbose flags are refused because engines interpret them differently, as
+  are a `[` and the pairs `&&`, `--`, `~~` and `||` inside a set. Write
+  explicit sets such as `[0-9]`, cases such as `[Ww]omen`, `{0,3}`, and
+  `\[` for the character `[` inside a set. The allowed inline flags are `m`
   and `s`. To lay out a long pattern, join Python strings, each with its own
   comment.
 - **Numbers in checks** are read as values of the column's number type:
