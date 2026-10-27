@@ -193,30 +193,28 @@ class TestSQLServerNativeExpressions:
                 selected = (
                     rows if scope is None else [r for r in rows if r["active"] is True]
                 )
-                for start in range(0, len(nodes), 10):
-                    metrics = {
-                        str(i): n for i, n in enumerate(nodes[start : start + 10])
-                    }
-                    plan = Plan(
-                        metrics,
-                        scopes={} if scope is None else dict.fromkeys(metrics, scope),
-                    )
-                    checked = typecheck.check_plan(plan, execution.schema)
-                    result = checked.completed(execution.compute(checked.plan))
-                    assert result.errors == {}
-                    for key, node in metrics.items():
-                        resolved = typecheck.resolve(node, execution.schema)
-                        if isinstance(node, ir.Mean):
-                            inputs = [
-                                reference.evaluate(node.operand, selected, i)
-                                for i in range(len(selected))
-                            ]
-                            assert within_mean_accuracy(result.values[key], inputs)
-                        else:
-                            assert same(
-                                result.values[key],
-                                reference.aggregate(resolved, selected),
-                            ), str(node)
+                # One plan, as a run computes a suite: all metrics share a query.
+                metrics = {str(i): n for i, n in enumerate(nodes)}
+                plan = Plan(
+                    metrics,
+                    scopes={} if scope is None else dict.fromkeys(metrics, scope),
+                )
+                checked = typecheck.check_plan(plan, execution.schema)
+                result = checked.completed(execution.compute(checked.plan))
+                assert result.errors == {}
+                for key, node in metrics.items():
+                    resolved = typecheck.resolve(node, execution.schema)
+                    if isinstance(node, ir.Mean):
+                        inputs = [
+                            reference.evaluate(node.operand, selected, i)
+                            for i in range(len(selected))
+                        ]
+                        assert within_mean_accuracy(result.values[key], inputs)
+                    else:
+                        assert same(
+                            result.values[key],
+                            reference.aggregate(resolved, selected),
+                        ), str(node)
 
     def test_unicode_padding_and_string_order(
         self, sqlserver_connection_string: str

@@ -3,8 +3,10 @@ import dataclasses
 import pyarrow as pa
 from hypothesis import given
 from hypothesis import strategies as st
+from support.runtime import holdable
 
 import quollara as qa
+from quollara.core.planning import plan_checks
 from quollara.core.runtime import Runtime
 from quollara.rules import Between, InSet, Matches, NotNull, Unique
 
@@ -57,6 +59,7 @@ class TestBuiltInRules:
         checks = [
             dataclasses.replace(rule, name=f"check_{i}") for i, rule in enumerate(rules)
         ]
+        table = holdable(runtime, table, plan_checks(checks, failing_rows=True))
         failures = qa.export.Memory()
         suite = qa.Suite("contract", dataset=qa.sources.InMemory(table), checks=checks)
 

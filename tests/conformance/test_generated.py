@@ -1,7 +1,7 @@
 import pyarrow as pa
 from hypothesis import example, given
 from hypothesis import strategies as st
-from support.runtime import compute
+from support.runtime import compute, holdable
 
 from quollara.core import arrow, ir, typecheck
 from quollara.core.reference import aggregate, evaluate, failing_positions, rows_where
@@ -28,6 +28,7 @@ class TestGeneratedPlans:
         self, runtime: Runtime, table: pa.Table, metrics: list[ir.Agg]
     ) -> None:
         plan = Plan(metrics={f"m{i}": metric for i, metric in enumerate(metrics)})
+        table = holdable(runtime, table, plan)
         rows = table.to_pylist()
 
         result = compute(runtime, table, plan)
@@ -67,6 +68,7 @@ class TestGeneratedPlans:
     ) -> None:
         keys = {f"f{i}": condition for i, condition in enumerate(conditions)}
         plan = Plan(metrics={}, failing_rows=keys, failing_rows_limit=limit)
+        table = holdable(runtime, table, plan)
         rows = table.to_pylist()
 
         result = compute(runtime, table, plan)
@@ -105,6 +107,7 @@ class TestGeneratedPlans:
             failing_rows=keys,
             scopes=dict.fromkeys([*measured, "rows", *keys], scope),
         )
+        table = holdable(runtime, table, plan)
         rows = table.to_pylist()
         in_scope = rows_where(typecheck.resolve(scope, table.schema), rows)
         subset = [rows[i] for i in in_scope]

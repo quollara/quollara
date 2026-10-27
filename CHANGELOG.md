@@ -7,6 +7,9 @@
   of a 39-check suite with "Max iterations (100) reached". An all-missing
   (untyped) column used as a condition no longer fails on Spark, and BigQuery
   computes a mean's scale without gathering every row on one worker.
+- The shared conformance suite runs on Spark in the default test run, on
+  Trino and SQL Server with the integration tests, and on BigQuery when
+  `QUOLLARA_BIGQUERY_CONFORMANCE=1` is set beside its project.
 
 - Add optional `quollara[trino]`, native `sources.Trino(...).table(...)`, and
   `runtimes.trino.TrinoRuntime`, tested on Trino 484. Each run copies the
