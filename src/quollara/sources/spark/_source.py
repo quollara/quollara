@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
-from quollara.core.sql import SqlRelation
+from quollara.core.sql import SqlRelation, SqlWhere
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame
@@ -58,7 +58,9 @@ class SparkDataFrame:
         """The native relation capability, available without execution."""
         return "spark"
 
-    def open_sql(self) -> AbstractContextManager[SqlRelation]:
+    def open_sql(
+        self, where: SqlWhere | None = None
+    ) -> AbstractContextManager[SqlRelation]:
         """Holds one Spark-native materialized read until the context exits.
 
         The read uses a disk-backed local checkpoint, with its original
@@ -67,6 +69,11 @@ class SparkDataFrame:
         source's consistency and is not a transactional read of arbitrary
         external systems. Temporary views, tags, and checkpoint blocks are
         released; the caller's session and cached inputs remain owned by them.
+
+        Args:
+            where: Makes the condition that selects the rows to read. The
+                frame is filtered before the checkpoint, which then holds
+                only those rows.
 
         Returns:
             A context acquiring the read on entry and releasing it on exit.
@@ -78,4 +85,4 @@ class SparkDataFrame:
         """
         from quollara.sources.spark._session import open_frame
 
-        return open_frame(self)
+        return open_frame(self, where)

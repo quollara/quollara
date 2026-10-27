@@ -17,11 +17,23 @@ import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset
-from quollara.core.errors import ExportError, QuollaraError, UnsupportedDatasetError
+from quollara.core.errors import (
+    ExportError,
+    IRTypeError,
+    QuollaraError,
+    SourceError,
+    UnsupportedDatasetError,
+)
 from quollara.core.export import FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
-from quollara.core.sql import SqlDataset, SqlQueryError, SqlRelation
+from quollara.core.sql import (
+    SqlDataset,
+    SqlQuery,
+    SqlQueryError,
+    SqlRelation,
+    SqlWhere,
+)
 from quollara.runtimes._sql.compiler import (
     SqlCompiler,
     SqlDialect,
@@ -51,12 +63,16 @@ class SqlEngine:
     hint: str
 
 
-def bind(engine: SqlEngine, dataset: Dataset) -> AbstractContextManager[Execution]:
+def bind(
+    engine: SqlEngine, dataset: Dataset, where: ir.Expr | None = None
+) -> AbstractContextManager[Execution]:
     """Accepts a dataset offering this engine's SQL, without reading it.
 
     Args:
         engine: The SQL runtime's engine.
         dataset: The dataset to check.
+        where: The condition that selects the rows to check, or None. The
+            source applies it in its read.
 
     Returns:
         A context holding the source's stable remote read through export.
@@ -70,17 +86,48 @@ def bind(engine: SqlEngine, dataset: Dataset) -> AbstractContextManager[Executio
             f"{engine.name} cannot read dataset {dataset.name!r}: it reads a "
             f"native {engine.title} SQL relation; {engine.hint}"
         )
-    return _bound(engine, dataset)
+    return _bound(engine, dataset, where)
 
 
 @contextmanager
-def _bound(engine: SqlEngine, dataset: SqlDataset) -> Generator[Execution]:
-    with dataset.open_sql() as relation:
+def _bound(
+    engine: SqlEngine, dataset: SqlDataset, where: ir.Expr | None
+) -> Generator[Execution]:
+    selection = None if where is None else _selection(engine, dataset.name, where)
+    with dataset.open_sql(selection) as relation:
+        if where is not None:
+            # Only now is it known which columns the source could not read.
+            unreadable = relation.snapshot.unreadable_columns
+            _checked(dataset.name, where, relation.schema, unreadable)
         execution = _Execution(engine, relation)
         try:
             yield execution
         finally:
             execution.active = False
+
+
+def _selection(engine: SqlEngine, name: str, where: ir.Expr) -> SqlWhere:
+    def condition(schema: pa.Schema) -> SqlQuery:
+        resolved = _checked(name, where, schema)
+        try:
+            return SqlCompiler.condition(engine.dialect, schema, resolved)
+        except UnsupportedSqlError as exc:
+            problem = typecheck.about_where(str(exc))
+            raise SourceError(f"could not read dataset {name!r}: {problem}") from exc
+
+    return condition
+
+
+def _checked(
+    name: str,
+    where: ir.Expr,
+    schema: pa.Schema,
+    unreadable: Mapping[str, str] | None = None,
+) -> ir.Expr:
+    try:
+        return typecheck.check_rows(where, schema, unreadable)
+    except IRTypeError as exc:
+        raise SourceError(f"could not read dataset {name!r}: {exc}") from exc
 
 
 class _Execution:
@@ -106,9 +153,11 @@ class _Execution:
     def compute(self, plan: Plan) -> ComputeResult:
         """Computes every key in one query, unless the engine rejects it.
 
-        The query reads the whole table: its row count, every metric and
-        failing-row count with its scope as a mask, and the error count of
-        each scope. A scope with errors makes the errors of its keys.
+        The query reads every row the source holds, which are only those a
+        suite's ``where=`` selects, if it has one. It computes their count,
+        every metric and failing-row count with its scope as a mask, and the
+        error count of each scope. A scope with errors makes the errors of
+        its keys.
         """
         errors: dict[str, str] = {}
         nodes = {

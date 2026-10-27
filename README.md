@@ -236,7 +236,9 @@ did not change while the timestamp was taken. Declared decimal precision and
 scale are preserved separately from query-result metadata. The source table
 is never downloaded to run checks; scalar results and requested failing rows
 are returned. Files, views, external tables, and automatic uploads are outside
-this source's current capabilities.
+this source's current capabilities. A suite's `where=` is applied as the table
+is read, so BigQuery prunes the partitions it rules out, and a table that
+requires a partition filter can be checked with one.
 
 Rules, `where=`, results, and export destinations have the same interfaces as
 with Polars. The runtime implements the IR's null, NaN, exact arithmetic, and
@@ -406,8 +408,9 @@ SELECT` in a working location you configure with `working_catalog=` and
 working catalog must support lossless CTAS of the source's column types, and
 the schema must allow create, select and drop. Without them, such a relation
 cannot be read; Quollara does not create them. The copy holds every source
-row and column, and needs storage in proportion to the input. Rule scopes and
-evidence limits do not reduce it. The input connector's consistency
+column, and every row unless the suite has a `where=`, which copies only the
+rows it selects. It needs storage in proportion to what it holds. A check's
+`where=` and evidence limits do not reduce it. The input connector's consistency
 guarantees apply while the copy is made; Quollara does not claim an atomic
 snapshot across catalogs. Interrupted processes can leave `_quollara_read_*`
 tables for administrators to clean up after confirming their runs are no
@@ -587,6 +590,79 @@ paid_result.check("between:quantity").applies_to   # 2: the paid orders
   and `.is_not_null()`, joined with `&` (and) and `|` (or).
 - The filter does not change the check's ID: the same check with two
   filters needs `name=`.
+
+### A run on some of the rows
+
+A suite's own `where=` checks only the rows it selects, such as today's
+rows of a table that grows by a day at a time. The run then reads only
+those rows, where the source can:
+
+```python
+from datetime import date
+
+events = qa.sources.InMemory(
+    {
+        "event_id": [1, 2, 3, 3, None, 4],
+        "day": [date(2026, 10, 26)] * 3 + [date(2026, 10, 27)] * 3,
+    },
+    name="events",
+)
+
+
+def daily_events(day: date) -> qa.Suite:
+    return qa.Suite(
+        "events",
+        dataset=events,
+        where=ir.col("day").eq(day),
+        checks=[qa.rules.NotNull("event_id"), qa.rules.Unique("event_id")],
+    )
+
+
+today = qa.run(daily_events(date(2026, 10, 27)))
+today.row_count   # 3: today's rows
+today.where       # "day is 2026-10-27"
+```
+
+- **Every check runs as if the table held only those rows,** as if each
+  had that `where=`. A check's own `where=` applies within them.
+- **The whole table stays the default:** without `where=`, a run checks
+  every row.
+- **The date comes from your code,** usually your scheduler's run date.
+  Quollara knows nothing of partitions or earlier runs.
+- **The condition decides each row from that row alone,** so it can't use
+  `is_duplicated`, which compares rows, or `+`, which can overflow. A
+  condition that doesn't fit the data, such as one naming a missing
+  column, is a read error: no check runs, and the result says why.
+- **Reports say so:** the Data section shows `Rows  where day is
+  2026-10-27`, and "Rows read" counts those rows.
+- **What is read:** BigQuery reads only the partitions the condition
+  selects, so tables that require a partition filter can be checked. Trino
+  pins the selected rows of an Iceberg or Delta Lake version, or copies
+  only those rows. SQL Server and Spark hold only those rows. Files, CKAN
+  and in-memory data are still read whole, then filtered.
+
+Checks that compare today's rows with earlier ones, such as "an ID is new
+today", need the earlier rows read too. Run them in a second suite over a
+wider range of days:
+
+```python
+from datetime import timedelta
+
+run_date = date(2026, 10, 27)
+is_today = ir.col("day").eq(run_date)
+recent = qa.Suite(
+    "events across days",
+    dataset=events,
+    where=ir.col("day").ge(run_date - timedelta(days=90)),
+    checks=[
+        qa.rules.Satisfies(
+            ~is_today | ~ir.is_duplicated(ir.col("event_id")),
+            name="new_ids_are_new",
+        )
+    ],
+)
+qa.run(recent).check("new_ids_are_new").failing_count   # 1: today's 3
+```
 
 ### Conditions across columns
 

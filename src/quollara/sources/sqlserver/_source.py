@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
-from quollara.core.sql import SqlRelation
+from quollara.core.sql import SqlRelation, SqlWhere
 
 
 def _identifier(value: str) -> str:
@@ -109,8 +109,15 @@ class SQLServerTable:
         """Backend capability, available without reading."""
         return "sqlserver"
 
-    def open_sql(self) -> AbstractContextManager[SqlRelation]:
-        """Hold a snapshot transaction on entry; end it and close on exit."""
+    def open_sql(
+        self, where: SqlWhere | None = None
+    ) -> AbstractContextManager[SqlRelation]:
+        """Hold a snapshot transaction on entry; end it and close on exit.
+
+        Args:
+            where: Makes the condition that selects the rows to read. The
+                Unicode check and every query read only those rows.
+        """
         from quollara.sources.sqlserver._client import open_table
 
-        return open_table(self)
+        return open_table(self, where)

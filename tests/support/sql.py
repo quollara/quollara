@@ -16,7 +16,13 @@ from quollara.core.dataset import Dataset
 from quollara.core.errors import ExecutionError
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import Execution
-from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError, SqlRelation
+from quollara.core.sql import (
+    SqlParameter,
+    SqlQuery,
+    SqlQueryError,
+    SqlRelation,
+    SqlWhere,
+)
 from quollara.runtimes._sql.compiler import SqlSyntax, SqlValue, UnsupportedSqlError
 from quollara.runtimes._sql.execution import SqlEngine, bind
 
@@ -63,6 +69,10 @@ class SQLiteDialect(SqlSyntax):
                 return SqlValue(f"{text[0]} IS NULL", pa.bool_())
             case ir.Not():
                 return SqlValue(f"NOT {text[0]}", pa.bool_())
+            case ir.And():
+                return SqlValue(f"({text[0]}) AND ({text[1]})", pa.bool_())
+            case ir.Or():
+                return SqlValue(f"({text[0]}) OR ({text[1]})", pa.bool_())
             case ir.Compare(op):
                 symbol = {
                     "eq": "=",
@@ -171,7 +181,11 @@ class SQLiteRelation:
 
 
 class SQLiteDataset:
-    """A dataset offering its table as a SQLite SQL read."""
+    """A dataset offering its table as a SQLite SQL read.
+
+    A condition to select rows is applied as a subquery, and kept in
+    ``condition`` for tests to inspect.
+    """
 
     name = "sqlite table"
     dialect = "sqlite"
@@ -179,9 +193,16 @@ class SQLiteDataset:
     def __init__(self, data: pa.Table) -> None:
         self.relation = SQLiteRelation(data)
         self.release_error: Exception | None = None
+        self.condition: SqlQuery | None = None
 
     @contextmanager
-    def open_sql(self) -> Iterator[SqlRelation]:
+    def open_sql(self, where: SqlWhere | None = None) -> Iterator[SqlRelation]:
+        self.condition = None if where is None else where(self.relation.schema)
+        if self.condition is not None:
+            self.relation.source = SqlQuery(
+                f'(SELECT * FROM "data" WHERE {self.condition.text})',
+                self.condition.parameters,
+            )
         self.relation.held = True
         try:
             yield self.relation
@@ -196,5 +217,7 @@ class SQLiteRuntime:
 
     name = "sqlite"
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
-        return bind(SQLITE, dataset)
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
+        return bind(SQLITE, dataset, where)

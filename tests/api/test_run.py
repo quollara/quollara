@@ -92,8 +92,10 @@ class ReleaseTracking:
         self.released = False
         self._polars = PolarsRuntime()
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
-        return self._tracked(self._polars.bind(dataset))
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
+        return self._tracked(self._polars.bind(dataset, where))
 
     @contextmanager
     def _tracked(
@@ -255,7 +257,9 @@ class SnapshotRefusing:
 
     name = "refusing"
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
         raise UnsupportedDatasetError("refusing reads no snapshots")
 
 
@@ -264,7 +268,9 @@ class FailingRuntime:
 
     name = "failing"
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
         if not isinstance(dataset, SnapshotDataset):
             raise UnsupportedDatasetError("failing reads snapshots only")
         return self._read(dataset)
@@ -1089,3 +1095,73 @@ class TestRun:
 
         assert (whole.failing_count, new.failing_count) == (1, 0)
         assert new.applies_to == 2
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            qa.rules.NotNull("amount"),
+            qa.rules.Unique("sku"),
+            qa.rules.NotNull("amount", where=ir.col("sku").eq("A")),
+        ],
+        ids=lambda rule: rule.check_id,
+    )
+    def test_a_suite_where_runs_every_check_as_if_the_data_held_only_its_rows(
+        self, rule: Rule
+    ) -> None:
+        dataset = qa.sources.InMemory(ORDER_TABLE, name="orders")
+        suite = qa.Suite("orders", dataset=dataset, where=PAID, checks=[rule])
+
+        selected = qa.run(suite)
+        on_subset = run_on_orders(rule, data=PAID_ORDERS)
+
+        assert selected.row_count == on_subset.row_count == 4
+        assert [c.to_dict() for c in selected.checks] == [
+            c.to_dict() for c in on_subset.checks
+        ]
+
+    def test_failing_rows_come_from_the_rows_a_suite_where_selects(self) -> None:
+        failures = qa.export.Memory()
+        rule = qa.rules.NotNull("amount")
+        dataset = qa.sources.InMemory(ORDER_TABLE, name="orders")
+        suite = qa.Suite("orders", dataset=dataset, where=PAID, checks=[rule])
+
+        qa.run(suite, failing_rows=failures)
+
+        assert failures.for_check(rule).column("order_id").to_pylist() == [2]
+
+    def test_the_result_and_its_reports_say_which_rows_were_checked(self) -> None:
+        dataset = qa.sources.InMemory(ORDER_TABLE, name="orders")
+        rule = qa.rules.NotNull("amount")
+        suite = qa.Suite("orders", dataset=dataset, where=PAID, checks=[rule])
+
+        result = qa.run(suite)
+        every_row = run_on_orders(rule)
+
+        assert (result.where, every_row.where) == ("status is 'paid'", None)
+        assert result.to_dict()["where"] == "status is 'paid'"
+        data = section(qa.report.to_text(result, width=2000), "Data")
+        assert list(data)[:2] == ["Dataset", "Rows"]
+        assert data["Rows"] == "where status is 'paid'"
+        assert "Rows" not in section(qa.report.to_text(every_row), "Data")
+
+    @pytest.mark.parametrize(
+        ("where", "error"),
+        [
+            (ir.col("state").eq("paid"), "where=: column 'state' not found"),
+            (ir.col("amount"), "where= expects a boolean, but col('amount') is double"),
+        ],
+        ids=["missing-column", "not-boolean"],
+    )
+    def test_a_suite_where_that_does_not_fit_the_data_is_a_read_error(
+        self, where: ir.Expr, error: str
+    ) -> None:
+        dataset = qa.sources.InMemory(ORDER_TABLE, name="orders")
+        rule = qa.rules.NotNull("amount")
+        suite = qa.Suite("orders", dataset=dataset, where=where, checks=[rule])
+
+        result = qa.run(suite)
+
+        assert result.read_error == f"could not read dataset 'orders': {error}"
+        assert result.status is qa.Status.ERROR
+        assert [c.status for c in result.checks] == [qa.Status.NOT_RUN]
+        assert result.row_count is None

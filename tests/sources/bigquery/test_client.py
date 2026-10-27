@@ -125,6 +125,45 @@ class TestOpenTable:
             pytest.fail("permission failure must be a source error")
         mock_client.close.assert_called_once()
 
+    def test_a_condition_selects_the_rows_every_query_reads(
+        self, mock_client: Any
+    ) -> None:
+        schemas: list[pa.Schema] = []
+        above = SqlParameter("w0", Decimal("1.50"), pa.decimal128(3, 2))
+
+        def where(schema: pa.Schema) -> SqlQuery:
+            schemas.append(schema)
+            return SqlQuery("`amount` > @w0", (above,))
+
+        table = BigQuery(client=mock_client).table("project.dataset.table")
+        with table.open_sql(where) as relation:
+            assert relation.source.text == (
+                "(SELECT * FROM `project.dataset.table` FOR SYSTEM_TIME AS OF "
+                "@read_at WHERE `amount` > @w0)"
+            )
+            assert [p.name for p in relation.source.parameters] == ["read_at", "w0"]
+            assert relation.source.parameters[1] == above
+        assert schemas == [pa.schema([("amount", pa.decimal128(10, 2))])]
+
+    def test_a_condition_that_cannot_be_made_keeps_its_message(
+        self, mock_client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "google.cloud.bigquery.Client", lambda **kwargs: mock_client
+        )
+        message = "could not read dataset 'sales': where=: column 'day' not found"
+
+        def where(schema: pa.Schema) -> SqlQuery:
+            raise SourceError(message)
+
+        table = BigQuery(project="project").table("project.dataset.table")
+        with pytest.raises(SourceError) as excinfo, table.open_sql(where):
+            pytest.fail("a read without its condition must not open")
+
+        assert str(excinfo.value) == message
+        mock_client.query.assert_not_called()
+        mock_client.close.assert_called_once()
+
 
 class TestRelation:
     def test_rejected_queries_do_not_release_the_read(self, mock_client: Any) -> None:

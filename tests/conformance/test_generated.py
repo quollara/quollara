@@ -7,7 +7,13 @@ from quollara.core import arrow, ir, typecheck
 from quollara.core.reference import aggregate, evaluate, failing_positions, rows_where
 from quollara.core.runtime import Plan, Runtime
 
-from .strategies import aggregations, mean_tables, predicates, tables
+from .strategies import (
+    aggregations,
+    mean_tables,
+    predicates,
+    row_predicates,
+    tables,
+)
 from .values import same, same_rows, within_mean_accuracy
 
 
@@ -139,3 +145,53 @@ class TestGeneratedPlans:
                 ]
                 captured = arrow.take(failing.rows, failing.indices[key]).to_pylist()
                 assert same_rows(captured, [rows[p] for p in positions]), str(condition)
+
+    # Fewer parts than the scope property: each must suit the engine, and
+    # the property is about the rows the condition selects.
+    @given(
+        table=tables(),
+        where=row_predicates,
+        metrics=st.lists(aggregations, min_size=1, max_size=2),
+        conditions=st.lists(predicates, max_size=1),
+    )
+    def test_a_suite_where_computes_as_if_the_table_held_only_its_rows(
+        self,
+        runtime: Runtime,
+        table: pa.Table,
+        where: ir.Expr,
+        metrics: list[ir.Agg],
+        conditions: list[ir.Expr],
+    ) -> None:
+        measured = {f"m{i}": metric for i, metric in enumerate(metrics)}
+        keys = {f"f{i}": condition for i, condition in enumerate(conditions)}
+        plan = Plan(metrics={**measured, "rows": ir.row_count()}, failing_rows=keys)
+        table = holdable(runtime, table, plan, where)
+        rows = table.to_pylist()
+        selected = rows_where(typecheck.resolve(where, table.schema), rows)
+        subset = [rows[i] for i in selected]
+
+        result = compute(runtime, table, plan, where)
+
+        assert result.errors == {}
+        assert result.row_count == result.values["rows"] == len(subset)
+        for key, metric in measured.items():
+            resolved = typecheck.resolve(metric, table.schema)
+            if isinstance(resolved, ir.Mean):
+                values = (
+                    evaluate(resolved.operand, subset, i) for i in range(len(subset))
+                )
+                assert within_mean_accuracy(result.values[key], values), str(metric)
+            else:
+                assert same(result.values[key], aggregate(resolved, subset)), str(
+                    metric
+                )
+        if keys:
+            failing = result.failing_rows
+            assert failing is not None
+            for key, condition in keys.items():
+                resolved_condition = typecheck.resolve(condition, table.schema)
+                positions = failing_positions(resolved_condition, subset, None)
+                captured = arrow.take(failing.rows, failing.indices[key]).to_pylist()
+                assert same_rows(captured, [subset[p] for p in positions]), str(
+                    condition
+                )

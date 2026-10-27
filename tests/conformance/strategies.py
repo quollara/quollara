@@ -228,7 +228,20 @@ def duplicates(draw: st.DrawFn) -> ir.Expr:
     return ir.is_duplicated(*(ir.col(name) for name in names))
 
 
-_leaves = st.one_of(
+def _combined(leaves: st.SearchStrategy[ir.Expr]) -> st.SearchStrategy[ir.Expr]:
+    return st.recursive(
+        leaves,
+        lambda inner: st.one_of(
+            inner.map(lambda e: ~e),
+            inner.map(lambda e: e.is_null()),
+            st.tuples(inner, inner).map(lambda pair: pair[0] & pair[1]),
+            st.tuples(inner, inner).map(lambda pair: pair[0] | pair[1]),
+        ),
+        max_leaves=5,
+    )
+
+
+_row_leaves = st.one_of(
     st.sampled_from(list(COLUMNS)).map(lambda name: ir.col(name).is_null()),
     st.sampled_from(BOOLEAN_COLUMNS).map(ir.col),
     comparisons(),
@@ -236,18 +249,11 @@ _leaves = st.one_of(
     cross_family_predicates(),
     string_predicates(),
     near_predicates(),
-    duplicates(),
 )
-predicates: st.SearchStrategy[ir.Expr] = st.recursive(
-    _leaves,
-    lambda inner: st.one_of(
-        inner.map(lambda e: ~e),
-        inner.map(lambda e: e.is_null()),
-        st.tuples(inner, inner).map(lambda pair: pair[0] & pair[1]),
-        st.tuples(inner, inner).map(lambda pair: pair[0] | pair[1]),
-    ),
-    max_leaves=5,
-)
+row_predicates: st.SearchStrategy[ir.Expr] = _combined(_row_leaves)
+"""Well-typed boolean expressions that decide each row from that row alone."""
+
+predicates: st.SearchStrategy[ir.Expr] = _combined(st.one_of(_row_leaves, duplicates()))
 """Well-typed boolean expressions over the generated columns."""
 
 aggregations: st.SearchStrategy[ir.Agg] = st.one_of(

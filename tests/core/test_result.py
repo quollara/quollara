@@ -520,6 +520,7 @@ class TestRunResult:
             "run_id": "run-1",
             "suite": "business_licences",
             "dataset": "licences",
+            "where": None,
             "runtime": "polars",
             "quollara_version": "0.1.0",
             "started_at": "2026-10-19T10:00:00-04:00",

@@ -588,6 +588,46 @@ class TestCheckScope:
         assert str(excinfo.value) == message
 
 
+class TestCheckRows:
+    def test_numbers_are_read_in_the_columns_family(self) -> None:
+        schema = pa.schema([("price", pa.decimal128(5, 2))])
+
+        resolved = typecheck.check_rows(ir.col("price").gt(1.5), schema)
+
+        assert resolved == ir.col("price").gt(ir.lit(decimal.Decimal("1.5")))
+
+    @pytest.mark.parametrize(
+        ("where", "unreadable", "message"),
+        [
+            (ir.col("day").is_null(), {}, "where=: column 'day' not found"),
+            (
+                ir.col("quantity"),
+                {},
+                "where= expects a boolean, but col('quantity') is int64",
+            ),
+            (
+                ir.col("status").eq("paid"),
+                {"status": "invalid Unicode"},
+                "where=: column 'status' could not be read as declared: "
+                "invalid Unicode",
+            ),
+        ],
+        ids=["missing-column", "not-boolean", "unreadable-column"],
+    )
+    def test_names_where_in_every_message(
+        self, where: ir.Expr, unreadable: dict[str, str], message: str
+    ) -> None:
+        fields: list[tuple[str, pa.DataType]] = [
+            ("quantity", pa.int64()),
+            ("status", pa.string()),
+        ]
+
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check_rows(where, pa.schema(fields), unreadable)
+
+        assert str(excinfo.value) == message
+
+
 class TestCheckPlan:
     def test_a_key_that_reads_a_column_not_read_as_declared_is_an_error(
         self,

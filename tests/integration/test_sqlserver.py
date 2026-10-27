@@ -98,6 +98,41 @@ class TestSQLServer:
             assert result.failing_rows is not None
             assert result.failing_rows.error is not None
 
+    def test_invalid_unicode_outside_a_suite_where_leaves_the_column_readable(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        with native_table(
+            sqlserver_connection_string,
+            "id int, s nvarchar(max)",
+            [(0, None), (1, "ok"), (2, None)],
+        ) as dataset:
+            writer = mssql_python.connect(sqlserver_connection_string)
+            writer.autocommit = True
+            cursor = writer.cursor()
+            try:
+                cursor.execute(
+                    f"UPDATE dbo.[{dataset.table_name}] "
+                    "SET s=CONVERT(nvarchar(max), 0x00D8) WHERE id=0"
+                )
+            finally:
+                cursor.close()
+                writer.close()
+            failures = qa.export.Memory()
+            result = qa.run(
+                qa.Suite(
+                    "unicode",
+                    dataset=dataset,
+                    where=ir.col("id").ge(1),
+                    checks=[qa.rules.NotNull("s")],
+                ),
+                runtime=SQLServerRuntime(),
+                failing_rows=failures,
+            )
+            assert result.snapshot is not None
+            assert result.snapshot.unreadable_columns == {}
+            assert (result.row_count, result.checks[0].failing_count) == (2, 1)
+            assert failures.all().column("id").to_pylist() == [2]
+
     @pytest.mark.parametrize("limit", [None, 0, 1])
     def test_evidence_is_same_read_with_scopes_duplicates_and_limits(
         self, sqlserver_connection_string: str, limit: int | None

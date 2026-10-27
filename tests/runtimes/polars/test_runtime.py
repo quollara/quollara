@@ -11,6 +11,7 @@ from support.runtime import compute
 from quollara.core import ir
 from quollara.core.dataset import Snapshot
 from quollara.core.errors import ExecutionError, SourceError, UnsupportedDatasetError
+from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import Plan
 from quollara.runtimes.polars import PolarsRuntime, _runtime
 
@@ -171,6 +172,100 @@ class TestPolarsRuntime:
             pass
 
         assert str(excinfo.value) == "could not read dataset 'orders': disk unavailable"
+
+    @pytest.mark.parametrize(
+        ("where", "kept"),
+        [
+            (ir.col("s").eq("a"), [1, 3]),
+            # Polars would simplify x | ~x to true when filtering on it
+            # directly; a missing flag must still leave its row out.
+            (ir.col("flag") | ~ir.col("flag"), [1, 2, 3]),
+            (ir.lit(True), [1, 2, 3, 4]),
+        ],
+        ids=["comparison", "missing-values", "no-columns"],
+    )
+    def test_a_condition_keeps_the_rows_it_selects(
+        self, where: ir.Expr, kept: list[int]
+    ) -> None:
+        table = pa.table(
+            {
+                "id": [1, 2, 3, 4],
+                "s": pa.array(["a", "b", "a", None], pa.large_string()),
+                "flag": [True, False, True, None],
+            }
+        )
+        plan = Plan({"rows": ir.row_count()}, failing_rows={"all": ir.lit(True)})
+
+        result = compute(PolarsRuntime(), table, plan, where)
+
+        assert result.row_count == result.values["rows"] == len(kept)
+        assert result.failing_rows is not None
+        assert result.failing_rows.rows.column("id").to_pylist() == kept
+        assert result.failing_rows.rows.schema == table.schema
+
+    @pytest.mark.parametrize(
+        ("where", "problem"),
+        [
+            (ir.col("day").is_null(), "where=: column 'day' not found"),
+            (
+                ir.col("s").matches("(?:a{1000}){1000}"),
+                "where=: polars cannot compile pattern '(?:a{1000}){1000}'",
+            ),
+            (
+                ir.col("span").is_null(),
+                "where=: polars cannot load column 'span' "
+                "(month_day_nano_interval): it has no type for intervals",
+            ),
+            # Converting this zoned literal to UTC leaves Python's range.
+            (
+                ir.col("t").gt(ZONED_YEAR_ONE),
+                "where=: polars could not compute the condition: "
+                "OverflowError: date value out of range",
+            ),
+        ],
+        ids=["missing-column", "pattern", "unloadable-column", "untranslatable"],
+    )
+    def test_a_condition_polars_cannot_apply_is_a_read_error(
+        self, where: ir.Expr, problem: str
+    ) -> None:
+        table = pa.table(
+            {
+                "s": ["a", None],
+                "span": pa.array([(1, 2, 3), None], pa.month_day_nano_interval()),
+                "t": LITERALS.column("t").combine_chunks(),
+            }
+        )
+
+        with pytest.raises(SourceError) as excinfo:
+            compute(PolarsRuntime(), table, Plan({"rows": ir.row_count()}), where)
+
+        assert str(excinfo.value).startswith(
+            f"could not read dataset 'in_memory': {problem}"
+        )
+
+    def test_a_condition_on_a_column_the_source_could_not_read_is_a_read_error(
+        self,
+    ) -> None:
+        class Unreadable:
+            name = "orders"
+
+            def snapshot(self) -> Snapshot:
+                info = SnapshotInfo(
+                    source="orders.csv",
+                    taken_at=datetime(2026, 10, 27, tzinfo=UTC),
+                    unreadable_columns={"day": "not a date"},
+                )
+                return Snapshot(pa.table({"day": ["2026-10-27"]}), info)
+
+        binding = PolarsRuntime().bind(Unreadable(), ir.col("day").eq("2026-10-27"))
+
+        with pytest.raises(SourceError) as excinfo, binding:
+            pass
+
+        assert str(excinfo.value) == (
+            "could not read dataset 'orders': where=: column 'day' could not be "
+            "read as declared: not a date"
+        )
 
 
 class TestCompute:

@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from typing import assert_never
 
 from quollara._version import __version__
-from quollara.core import typecheck
+from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset
 from quollara.core.errors import (
     ExecutionError,
@@ -32,7 +32,7 @@ from quollara.core.result import (
 )
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.runtime import ComputeResult, Runtime
-from quollara.core.words import definition
+from quollara.core.words import definition, in_words
 
 
 @dataclass(frozen=True, eq=False)
@@ -50,16 +50,33 @@ class Suite:
             checks=[qa.rules.NotNull("order_id")],
         )
 
+    To check only some rows, such as today's, give the suite a ``where=``
+    condition. The run then reads only those rows, where the runtime can::
+
+        qa.Suite(
+            "events",
+            dataset=events,
+            where=ir.col("day").eq(run_date),
+            checks=[qa.rules.Unique("event_id")],
+        )
+
     Attributes:
         name: Suite name, used in results and reports.
         dataset: The dataset to check.
         checks: The checks to run, in order, stored as a tuple.
+        where: The condition that selects the rows to check, or None for
+            every row. Every check runs as if the dataset held only the rows
+            where it is true; rows where it is false or missing are left
+            out. A check's own ``where=`` applies within those rows. It
+            decides each row from that row alone, so it cannot use
+            ``is_duplicated``, and it cannot use ``add``, which can fail.
     """
 
     name: str
     _: KW_ONLY
     dataset: Dataset
     checks: Sequence[Rule]
+    where: ir.Expr | None = None
 
     def __post_init__(self) -> None:
         """Validates the suite and stores its checks as a tuple.
@@ -70,10 +87,13 @@ class Suite:
             SuiteDefinitionError: If a check cannot build its metrics or its
                 description, its metrics or failing-row condition are not
                 IR, its ``description=`` is not non-empty text, or two
-                checks have the same ID.
+                checks have the same ID; or if ``where`` is not an IR
+                condition, or uses ``is_duplicated`` or ``add``.
         """
         if not self.name:
             raise ValueError("suite name must be a non-empty string")
+        if self.where is not None:
+            _check_where(self.where)
         checks = tuple(self.checks)
         object.__setattr__(self, "checks", checks)
 
@@ -105,9 +125,12 @@ def run(
 
     The runtime reads the dataset once, as a snapshot by default, computes every
     check on that read, and each check's rule decides from the computed values.
-    The result records what was read and when. Nothing is raised: if the data
-    cannot be read, or the runtime fails, no check runs, every check is
-    ``NOT_RUN``, and the run records the reason.
+    If the suite has a ``where=`` condition, the read holds only the rows it
+    selects. The result records what was read and when. Nothing is raised: if
+    the data cannot be read, or the runtime fails, no check runs, every check
+    is ``NOT_RUN``, and the run records the reason. A ``where=`` condition that
+    does not fit the data, such as one naming a missing column, is a read
+    error.
 
     Example::
 
@@ -165,6 +188,7 @@ def run(
             read_error=read_error,
             runtime_error=runtime_error,
             failing_rows=failing_rows,
+            where=None if suite.where is None else in_words(suite.where),
         )
 
     snapshot: SnapshotInfo | None = None
@@ -172,7 +196,7 @@ def run(
     completed: RunResult | None = None
     try:
         # bind() reads nothing; entering its context reads the data.
-        with runtime.bind(suite.dataset) as execution:
+        with runtime.bind(suite.dataset, where=suite.where) as execution:
             snapshot = execution.snapshot
             # Type errors are found once, here, so they read the same on
             # every runtime; the runtime is handed only well-typed keys.
@@ -270,6 +294,27 @@ def _names_to_reasons(value: object) -> bool:
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _check_where(where: ir.Expr) -> None:
+    # The condition chooses the rows to read before any check runs, so it
+    # must decide each row from that row alone, and never fail on one.
+    try:
+        ir.validate(where, ir.Expr)
+    except TypeError as exc:
+        raise SuiteDefinitionError(f"where=: {exc}") from exc
+    for node in ir.walk(where):
+        if isinstance(node, ir.IsDuplicated):
+            raise SuiteDefinitionError(
+                "where=: is_duplicated cannot choose the rows to check, since "
+                "it compares each row with the others; use it in a check"
+            )
+        if isinstance(node, ir.Add):
+            raise SuiteDefinitionError(
+                "where=: add cannot choose the rows to check, since a sum can "
+                "overflow, and a row whose sum fails can be neither kept nor "
+                "left out; use it in a check"
+            )
 
 
 def _check_ir(check: Rule, index: int) -> None:

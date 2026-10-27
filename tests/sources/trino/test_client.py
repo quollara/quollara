@@ -113,6 +113,56 @@ class TestOpenTable:
         assert sum(history in q for q in statements) == 1
         assert not any(q.startswith(("CREATE", "DROP")) for q in statements)
 
+    def test_a_condition_selects_the_rows_of_a_pinned_version(
+        self, mock_connection: Any
+    ) -> None:
+        mock_connection.connector = "iceberg"
+        above = SqlParameter("w0", 2, pa.int64())
+        source = Trino(connect=lambda: mock_connection)
+        table = source.table("t", catalog="c", schema="s")
+
+        with table.open_sql(lambda schema: SqlQuery('"n" > :w0', (above,))) as rel:
+            assert rel.source.text == (
+                '(SELECT * FROM "c"."s"."t" FOR VERSION AS OF 42 WHERE "n" > :w0)'
+            )
+            assert rel.source.parameters == (above,)
+
+        assert not any(q.startswith("CREATE") for q, _ in mock_connection.calls)
+
+    def test_a_condition_selects_the_rows_of_a_working_copy(
+        self, mock_connection: Any
+    ) -> None:
+        above = SqlParameter("w0", 2, pa.int64())
+        table = _source(mock_connection).table("t", catalog="c", schema="s")
+
+        with table.open_sql(lambda schema: SqlQuery('"n" > :w0', (above,))) as rel:
+            held = rel.snapshot.details["working_table"].split(".")[-1]
+            assert rel.source.text == f'"memory"."work"."{held}"'
+            assert rel.source.parameters == ()
+
+        copy = next(c for c in mock_connection.calls if c[0].startswith("CREATE"))
+        assert copy == (
+            f'CREATE TABLE "memory"."work"."{held}" AS SELECT * FROM "c"."s"."t" '
+            'WHERE "n" > ?',
+            [2],
+        )
+
+    def test_a_condition_that_cannot_be_made_keeps_its_message(
+        self, mock_connection: Any
+    ) -> None:
+        message = "could not read dataset 'sales': where=: column 'day' not found"
+
+        def where(schema: pa.Schema) -> SqlQuery:
+            raise SourceError(message)
+
+        table = _source(mock_connection).table("t", catalog="c", schema="s")
+        with pytest.raises(SourceError) as excinfo, table.open_sql(where):
+            pytest.fail("a read without its condition must not open")
+
+        assert str(excinfo.value) == message
+        assert not any(q.startswith("CREATE") for q, _ in mock_connection.calls)
+        mock_connection.close.assert_called_once()
+
     @pytest.mark.parametrize(
         ("connector", "table_type", "version"),
         [

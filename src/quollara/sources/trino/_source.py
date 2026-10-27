@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
-from quollara.core.sql import SqlRelation
+from quollara.core.sql import SqlRelation, SqlWhere
 
 
 def _identifier(value: str) -> str:
@@ -41,8 +41,9 @@ class Trino:
                 mode per read. Ownership transfers to Quollara. Configure TLS,
                 authentication and HTTP request timeouts in this factory.
             working_catalog: Existing catalog supporting lossless CREATE TABLE AS,
-                for relations with no version to pin. Its copy holds every row
-                and column. Not needed for Iceberg and Delta Lake tables.
+                for relations with no version to pin. Its copy holds every
+                column, and every row a suite's ``where=`` selects. Not needed
+                for Iceberg and Delta Lake tables.
             working_schema: Existing schema in it with create, read and drop
                 permission. Quollara does not create the catalog or schema.
             timeout: Positive server-side maximum duration in seconds per query.
@@ -124,8 +125,16 @@ class TrinoTable:
         """Backend capability, available without reading."""
         return "trino"
 
-    def open_sql(self) -> AbstractContextManager[SqlRelation]:
-        """Pin a table version or take a working copy; drop any copy on exit."""
+    def open_sql(
+        self, where: SqlWhere | None = None
+    ) -> AbstractContextManager[SqlRelation]:
+        """Pin a table version or take a working copy; drop any copy on exit.
+
+        Args:
+            where: Makes the condition that selects the rows to read. A
+                pinned version is read through it, and a working copy holds
+                only the rows it selects.
+        """
         from quollara.sources.trino._client import open_table
 
-        return open_table(self)
+        return open_table(self, where)

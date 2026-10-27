@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 
+from quollara.core import ir
 from quollara.core.dataset import Dataset
 from quollara.core.runtime import Execution
 from quollara.runtimes._sql.execution import SqlEngine, bind
@@ -30,11 +31,14 @@ class TrinoRuntime:
         """Runtime name recorded in results."""
         return _ENGINE.name
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
         """Accepts a Trino SQL capability without reading or authenticating.
 
         Args:
             dataset: A dataset exposing a native Trino relation.
+            where: The condition that selects the rows to check, or None.
 
         Returns:
             A context holding the source's stable remote read through export.
@@ -42,4 +46,4 @@ class TrinoRuntime:
         Raises:
             UnsupportedDatasetError: If the dataset has no Trino SQL read.
         """
-        return bind(_ENGINE, dataset)
+        return bind(_ENGINE, dataset, where)

@@ -403,8 +403,8 @@ class RunResult:
         started_at: When the run started. Must be timezone-aware.
         finished_at: When the run finished, including requested failing-row
             writes. Must be timezone-aware.
-        row_count: Number of rows in the dataset, or ``None`` if it could not
-            be read.
+        row_count: Number of rows read: the dataset's, or those ``where``
+            selects. ``None`` if the data could not be read.
         checks: The result of every check in the suite, in suite order.
         snapshot: The snapshot of the dataset that the checks ran on, or
             None if no snapshot could be taken.
@@ -414,6 +414,8 @@ class RunResult:
             no check ran.
         failing_rows: What became of the failing rows, or None if the run
             was given no destination for them.
+        where: The suite's ``where=`` condition in words, such as
+            ``"day is 2026-10-27"``, or None if the run checked every row.
     """
 
     run_id: str
@@ -429,6 +431,7 @@ class RunResult:
     read_error: str | None = None
     runtime_error: str | None = None
     failing_rows: FailingRowsResult | None = None
+    where: str | None = None
 
     def __post_init__(self) -> None:
         """Validates the timestamps, and that nothing went undone unexplained.
@@ -550,6 +553,7 @@ class RunResult:
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,
+            "where": self.where,
             "runtime": self.runtime,
             "quollara_version": self.quollara_version,
             "started_at": self.started_at.isoformat(),

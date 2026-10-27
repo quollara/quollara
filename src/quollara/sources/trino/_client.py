@@ -14,7 +14,13 @@ import pyarrow as pa
 
 from quollara.core.errors import ExecutionError, SourceError
 from quollara.core.result import SnapshotInfo
-from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError, SqlRelation
+from quollara.core.sql import (
+    SqlParameter,
+    SqlQuery,
+    SqlQueryError,
+    SqlRelation,
+    SqlWhere,
+)
 from quollara.sources.trino._schema import declared_schema, python_value
 from quollara.sources.trino._source import TrinoTable
 
@@ -136,6 +142,15 @@ class _Relation:
         )
 
 
+def _rows(relation: str, condition: SqlQuery | None) -> SqlQuery:
+    """Selects a relation's rows: those the condition selects, if there is one."""
+    if condition is None:
+        return SqlQuery(f"SELECT * FROM {relation}")
+    return SqlQuery(
+        f"SELECT * FROM {relation} WHERE {condition.text}", condition.parameters
+    )
+
+
 def _describe(connection: Any, path: tuple[str, ...]) -> list[Any]:
     return _execute(connection, SqlQuery(f"SELECT * FROM {_table(path)} LIMIT 0"))[0]
 
@@ -183,19 +198,24 @@ def _version(connection: Any, path: tuple[str, ...]) -> tuple[str, int] | None:
 
 
 @contextmanager
-def open_table(dataset: TrinoTable) -> Iterator[SqlRelation]:
+def open_table(
+    dataset: TrinoTable, where: SqlWhere | None = None
+) -> Iterator[SqlRelation]:
     """Hold one stable read: a pinned table version, or a working copy.
 
     Args:
         dataset: Existing relation and dedicated connection configuration.
+        where: Makes the condition that selects the rows to read, or None.
 
     Yields:
-        A stable remote relation until the context exits. A working copy is
-        an ordinary table, made under the connector's own consistency, with no
+        A stable remote relation until the context exits, holding only the
+        rows the condition selects, if there is one. A working copy is an
+        ordinary table, made under the connector's own consistency, with no
         atomic snapshot claimed, and dropped here.
 
     Raises:
-        SourceError: If connection, metadata, permissions or acquisition fails.
+        SourceError: If connection, metadata, permissions or acquisition
+            fails, or the condition cannot be made.
         ExecutionError: If releasing owned resources fails after a successful run.
     """
     try:
@@ -221,11 +241,16 @@ def open_table(dataset: TrinoTable) -> Iterator[SqlRelation]:
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:
                 raise SourceError(f"order_by columns not found: {sorted(unknown)}")
+            condition = None if where is None else where(schema)
             version = _version(connection, dataset.path)
             if version is not None:
                 connector, number = version
-                source_text = f"{_table(dataset.path)} FOR VERSION AS OF {number}"
-                read = SqlQuery(source_text)
+                pinned = f"{_table(dataset.path)} FOR VERSION AS OF {number}"
+                read = SqlQuery(pinned)
+                if condition is not None:
+                    # Read through it, the connector skips the files it rules out.
+                    rows = _rows(pinned, condition)
+                    read = SqlQuery(f"({rows.text})", rows.parameters)
                 consistency = f"{connector} table version {number}"
             else:
                 if source.working_catalog is None or source.working_schema is None:
@@ -239,11 +264,11 @@ def open_table(dataset: TrinoTable) -> Iterator[SqlRelation]:
                     "_quollara_read_" + uuid.uuid4().hex,
                 )
                 # A plain copy is written in parallel: nothing numbers its rows.
+                rows = _rows(_table(dataset.path), condition)
                 _execute(
                     connection,
                     SqlQuery(
-                        f"CREATE TABLE {_table(held)} AS SELECT * "
-                        f"FROM {_table(dataset.path)}"
+                        f"CREATE TABLE {_table(held)} AS {rows.text}", rows.parameters
                     ),
                 )
                 copied = declared_schema(_describe(connection, held))

@@ -6,7 +6,7 @@ Runtimes build those queries; sources only execute them and report errors.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
@@ -107,6 +107,15 @@ class SqlRelation(Protocol):
         ...
 
 
+type SqlWhere = Callable[[pa.Schema], SqlQuery]
+"""Makes the condition that selects the rows to read, from the declared schema.
+
+It returns one SQL condition over the declared columns, for a ``WHERE``
+clause, with parameters named ``w<number>``. It raises ``SourceError``, with
+a message ready for the result, if the condition cannot be applied.
+"""
+
+
 @runtime_checkable
 class SqlDataset(Dataset, Protocol):
     """A dataset offering a remote SQL read rather than a local snapshot."""
@@ -116,6 +125,17 @@ class SqlDataset(Dataset, Protocol):
         """The SQL backend name, available without reading."""
         ...
 
-    def open_sql(self) -> AbstractContextManager[SqlRelation]:
-        """Returns a context that establishes and releases one stable read."""
+    def open_sql(
+        self, where: SqlWhere | None = None
+    ) -> AbstractContextManager[SqlRelation]:
+        """Returns a context that establishes and releases one stable read.
+
+        Args:
+            where: Makes the condition that selects the rows to read, or None
+                for every row. The source calls it once, with the declared
+                schema, and lets its ``SourceError`` through unchanged. The
+                stable read then holds only the rows where the condition is
+                true, and it is applied as the read is made, so that the
+                engine reads no other row where it can.
+        """
         ...

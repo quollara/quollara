@@ -364,3 +364,115 @@ class TestSqlCompiler:
         assert connection.execute(
             query.text, {p.name: p.value for p in query.parameters}
         ).fetchone() == (1, 0)
+
+
+class TestCondition:
+    def test_selects_rows_with_its_own_parameters(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        text = "paid' OR 1=1 --"
+        schema = pa.schema([("odd name", pa.string()), ("status", pa.string())])
+        status = ir.col("status")
+        where = (status.eq("paid") | status.eq(text)) & ir.col("odd name").eq("B")
+
+        condition = SqlCompiler.condition(SQLiteDialect(), schema, where)
+
+        assert text not in condition.text
+        assert [p.name for p in condition.parameters] == ["w0", "w1", "w2"]
+        selected = connection.execute(
+            f"SELECT _id FROM data WHERE {condition.text}",
+            {p.name: p.value for p in condition.parameters},
+        ).fetchall()
+        assert selected == [(2,), (3,)]
+
+    @pytest.mark.parametrize(
+        ("where", "selected"),
+        [
+            (~ir.col("status").eq("paid"), [(1,)]),
+            (ir.col("status").is_null(), [(4,)]),
+        ],
+        ids=["negation", "is-null"],
+    )
+    def test_a_missing_value_leaves_its_row_out(
+        self,
+        connection: sqlite3.Connection,
+        where: ir.Expr,
+        selected: list[tuple[int]],
+    ) -> None:
+        connection.execute("INSERT INTO data VALUES (4, 'C', NULL)")
+        schema = pa.schema([("odd name", pa.string()), ("status", pa.string())])
+
+        condition = SqlCompiler.condition(SQLiteDialect(), schema, where)
+
+        assert (
+            connection.execute(
+                f"SELECT _id FROM data WHERE {condition.text}",
+                {p.name: p.value for p in condition.parameters},
+            ).fetchall()
+            == selected
+        )
+
+    def test_list_predicates_read_the_row_they_test(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        connection.execute("CREATE TABLE arrays (_id INTEGER, x TEXT, cutoff INTEGER)")
+        connection.executemany(
+            "INSERT INTO arrays VALUES (?, ?, ?)",
+            [(0, "[1,3]", 2), (1, "[1,3]", 3), (2, None, 0), (3, "[]", 0)],
+        )
+        schema = pa.schema([("x", pa.list_(pa.int64())), ("cutoff", pa.int64())])
+        where = ir.col("x").list_any(lambda item: item.gt(ir.col("cutoff")))
+
+        condition = SqlCompiler.condition(SQLiteDialect(), schema, where)
+
+        selected = connection.execute(
+            f"SELECT _id FROM arrays WHERE {condition.text}",
+            {p.name: p.value for p in condition.parameters},
+        ).fetchall()
+        assert selected == [(0,)]
+
+    def test_queries_over_a_selected_read_keep_both_sets_of_parameters(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        schema = pa.schema([("odd name", pa.string()), ("status", pa.string())])
+        condition = SqlCompiler.condition(
+            SQLiteDialect(), schema, ir.col("status").eq("paid")
+        )
+        source = SqlQuery(
+            f'(SELECT * FROM "data" WHERE {condition.text})', condition.parameters
+        )
+
+        query = SqlCompiler(SQLiteDialect(), schema, source, ("_id",)).metric(
+            ir.count_where(ir.col("odd name").eq("A"))
+        )
+
+        assert [p.name for p in query.parameters] == ["w0", "p1"]
+        values = {p.name: p.value for p in query.parameters}
+        assert connection.execute(query.text, values).fetchone() == (1, 0)
+
+    @pytest.mark.parametrize(
+        ("where", "reason"),
+        [
+            (~ir.is_duplicated(ir.col("status")), "cannot compare rows"),
+            ((ir.col("n") + ir.col("n")).gt(0), "cannot fail on a row"),
+        ],
+        ids=["window", "row-error"],
+    )
+    def test_refuses_what_a_read_cannot_apply(
+        self, where: ir.Expr, reason: str
+    ) -> None:
+        fields: list[tuple[str, pa.DataType]] = [
+            ("status", pa.string()),
+            ("n", pa.int64()),
+        ]
+        schema = pa.schema(fields)
+
+        with pytest.raises(UnsupportedSqlError, match=reason):
+            SqlCompiler.condition(SQLiteDialect(), schema, where)
+
+    def test_columns_the_engine_cannot_read_are_refused(self) -> None:
+        unsupported = {b"quollara:unsupported": b"unsupported GEOGRAPHY"}
+        schema = pa.schema([pa.field("geo", pa.string(), metadata=unsupported)])
+
+        with pytest.raises(UnsupportedSqlError, match="GEOGRAPHY"):
+            SqlCompiler.condition(SQLiteDialect(), schema, ir.col("geo").is_null())

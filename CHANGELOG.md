@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add `Suite(where=)`, to check only the rows a condition selects, such as
+  today's rows of a table partitioned by day. Every check runs as if the
+  table held only those rows, and the run reads only those rows where the
+  source can: BigQuery prunes partitions, so tables that require a
+  partition filter can be checked; Trino reads a pinned version through the
+  condition, or copies only those rows; SQL Server's Unicode check and
+  Spark's checkpoint cover only those rows. Polars filters its snapshot.
+  The condition can't use `is_duplicated` or `+`. `RunResult.where` holds
+  it in words, JSON gains `"where"`, and reports show `Rows  where …` in
+  the Data section. `Runtime.bind` and `SqlDataset.open_sql` take the
+  condition.
+
 - SQL sources read tables in place instead of copying them for every run.
   - **BigQuery:** queries read the table at one server timestamp, by time
     travel. Runs bill the columns their checks read, not the whole table,

@@ -215,3 +215,35 @@ class TestSuite:
             Suite("orders", dataset=LICENCES, checks=checks)
         named = [checks[0], NotNull("amount", where=new, name="new_amount")]
         assert len(Suite("orders", dataset=LICENCES, checks=named).checks) == 2
+
+    def test_a_suite_where_that_is_not_a_condition_is_rejected(self) -> None:
+        where = ir.col("day") == "2026-10-27"  # type: ignore[comparison-overlap]
+
+        with pytest.raises(SuiteDefinitionError) as excinfo:
+            Suite("orders", dataset=LICENCES, where=where, checks=[])  # type: ignore[arg-type]
+
+        assert str(excinfo.value) == (
+            "where=: the bool False is not an IR expression; compare with .eq(), not =="
+        )
+
+    @pytest.mark.parametrize(
+        ("where", "operation"),
+        [
+            (~ir.is_duplicated(ir.col("id")), "is_duplicated"),
+            (ir.col("a").gt(0) & (ir.col("a") + ir.col("b")).gt(0), "add"),
+            (ir.col("sizes").list_all(lambda size: (size + 1).gt(1)), "add"),
+        ],
+        ids=["is_duplicated", "nested add", "inside a list predicate"],
+    )
+    def test_a_suite_where_must_decide_each_row_alone_and_never_fail(
+        self, where: ir.Expr, operation: str
+    ) -> None:
+        with pytest.raises(SuiteDefinitionError, match=f"^where=: {operation} cannot"):
+            Suite("orders", dataset=LICENCES, where=where, checks=[])
+
+    def test_a_suite_where_is_kept(self) -> None:
+        today = ir.col("day").eq("2026-10-27")
+
+        suite = Suite("orders", dataset=LICENCES, where=today, checks=[])
+
+        assert suite.where is today

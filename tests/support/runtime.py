@@ -19,7 +19,12 @@ from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
 
 
-def compute(runtime: Runtime, data: pa.Table | Dataset, plan: Plan) -> ComputeResult:
+def compute(
+    runtime: Runtime,
+    data: pa.Table | Dataset,
+    plan: Plan,
+    where: ir.Expr | None = None,
+) -> ComputeResult:
     """Binds the data, reads it, and computes the plan on it, as a run does.
 
     The plan is type-checked against what was read before the runtime sees
@@ -32,9 +37,10 @@ def compute(runtime: Runtime, data: pa.Table | Dataset, plan: Plan) -> ComputeRe
         runtime: The runtime under test.
         data: A dataset, or a table to check as an in-memory dataset.
         plan: What to compute.
+        where: The condition that selects the rows to read, as a suite's.
     """
     dataset = InMemory(data) if isinstance(data, pa.Table) else data
-    with runtime.bind(dataset) as execution:
+    with runtime.bind(dataset, where) as execution:
         checked = typecheck.check_plan(plan, execution.schema)
         result = checked.completed(execution.compute(checked.plan))
         if result.pending_rows is None:
@@ -102,13 +108,17 @@ class NativeRuntime:
             return True  # an integer beyond Int64, which SQL reads as a decimal
         return self.holds(dtype)
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
         if not isinstance(dataset, SnapshotDataset):
-            return self._runtime.bind(dataset)
-        return self._loaded(dataset)
+            return self._runtime.bind(dataset, where)
+        return self._loaded(dataset, where)
 
     @contextmanager
-    def _loaded(self, dataset: SnapshotDataset) -> Iterator[Execution]:
+    def _loaded(
+        self, dataset: SnapshotDataset, where: ir.Expr | None
+    ) -> Iterator[Execution]:
         table = dataset.snapshot().table
         stored = []
         for field in table.schema:
@@ -120,7 +130,10 @@ class NativeRuntime:
             native = table.cast(pa.schema(stored), safe=True)
         except (pa.ArrowInvalid, pa.ArrowNotImplementedError) as exc:
             pytest.skip(f"{self.name} cannot hold these values: {exc}")
-        with self._load(native) as loaded, self._runtime.bind(loaded) as execution:
+        with (
+            self._load(native) as loaded,
+            self._runtime.bind(loaded, where) as execution,
+        ):
             yield _NativeExecution(execution, table.schema, self)
 
 
@@ -222,8 +235,10 @@ class RecordingRuntime:
         self.plans: list[Plan] = []
         self._polars = PolarsRuntime()
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
-        return self._recorded(self._polars.bind(dataset))
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
+        return self._recorded(self._polars.bind(dataset, where))
 
     @contextmanager
     def _recorded(

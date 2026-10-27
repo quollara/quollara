@@ -13,7 +13,12 @@ import pyarrow.compute as pc
 
 from quollara.core import arrow, ir, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
-from quollara.core.errors import ExecutionError, UnsupportedDatasetError
+from quollara.core.errors import (
+    ExecutionError,
+    IRTypeError,
+    SourceError,
+    UnsupportedDatasetError,
+)
 from quollara.core.export import FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
@@ -25,7 +30,8 @@ class PolarsRuntime:
     """Computes checks in memory with Polars; the default runtime.
 
     Each run takes one snapshot of the dataset, and computes every check on
-    it together.
+    it together. A suite's ``where=`` condition filters the snapshot, so the
+    source still reads every row.
     """
 
     @property
@@ -33,7 +39,9 @@ class PolarsRuntime:
         """Runtime name, recorded in run results."""
         return "polars"
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
         """Accepts a dataset that takes snapshots, without reading it.
 
         Entering the returned context takes the snapshot, and leaving it
@@ -41,11 +49,13 @@ class PolarsRuntime:
 
         Args:
             dataset: The dataset a suite checks.
+            where: The condition that selects the rows to check, or None.
 
         Returns:
-            A context that takes one snapshot of the dataset on entering, and
-            computes plans on it. Entering raises ``SourceError`` if the
-            snapshot cannot be taken.
+            A context that takes one snapshot of the dataset on entering,
+            keeps the rows ``where`` selects, and computes plans on them.
+            Entering raises ``SourceError`` if the snapshot cannot be taken
+            or the condition cannot be applied to it.
 
         Raises:
             UnsupportedDatasetError: If the dataset has no ``snapshot()``.
@@ -56,13 +66,57 @@ class PolarsRuntime:
                 "dataset by taking a snapshot of it, and "
                 f"{type(dataset).__name__} has no snapshot()"
             )
-        return _snapshot_of(dataset)
+        return _snapshot_of(dataset, where)
 
 
 @contextmanager
-def _snapshot_of(dataset: SnapshotDataset) -> Iterator[Execution]:
+def _snapshot_of(
+    dataset: SnapshotDataset, where: ir.Expr | None
+) -> Iterator[Execution]:
     # Nothing is read until the runner enters the context.
-    yield _SnapshotExecution(take_snapshot(dataset))
+    snapshot = take_snapshot(dataset)
+    if where is not None:
+        snapshot = _selected(dataset.name, snapshot, where)
+    yield _SnapshotExecution(snapshot)
+
+
+def _selected(name: str, snapshot: Snapshot, where: ir.Expr) -> Snapshot:
+    """Keeps the snapshot's rows where a suite's condition is true.
+
+    Raises:
+        SourceError: If the condition does not fit the snapshot, or Polars
+            cannot compute it. The message names the dataset and ``where=``.
+    """
+    table = snapshot.table
+    try:
+        condition = typecheck.check_rows(
+            where, table.schema, snapshot.info.unreadable_columns
+        )
+    except IRTypeError as exc:
+        raise SourceError(f"could not read dataset {name!r}: {exc}") from exc
+    _, errors = _supported({"where": condition}, table.schema)
+    if errors:
+        problem = typecheck.about_where(errors["where"])
+        raise SourceError(f"could not read dataset {name!r}: {problem}")
+    read = _loadable(table, list(ir.referenced_columns(condition)))
+    keep = arrow.unused_name("_selected", read.column_names)
+    try:
+        predicate = to_predicate(condition, read.schema)
+        # Computed as a column, so a condition without columns still gives
+        # one value per row, and x & ~x stays null where x is null.
+        selected = (
+            _load(read).with_columns(predicate.alias(keep)).select(keep).collect()
+        )
+    except Exception as exc:
+        reason = (str(exc).splitlines() or [""])[0]
+        raise SourceError(
+            f"could not read dataset {name!r}: where=: polars could not compute "
+            f"the condition: {type(exc).__name__}: {reason}"
+        ) from exc
+    # Rows where the condition is null are left out. arrow.take keeps the
+    # exact schema for every type, where filter has no view types.
+    positions = selected.with_row_index("_position").filter(pl.col(keep))
+    return Snapshot(arrow.take(table, positions["_position"].to_arrow()), snapshot.info)
 
 
 class _SnapshotExecution:

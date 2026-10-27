@@ -72,7 +72,8 @@ class ComputeResult:
     ``failing_rows.indices``, ``pending_rows.counts``, or ``errors``.
 
     Attributes:
-        row_count: The total number of rows in the table.
+        row_count: The number of rows read: the table's, or those the run's
+            ``where=`` selects.
         values: Computed metric values by key, as plain Python scalars
             (``int``, ``float``, ``str``, ``bool``, ``None``, and the like),
             never engine-specific types.
@@ -174,7 +175,9 @@ class Runtime(Protocol):
         """Runtime name, recorded in run results."""
         ...
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
         """Chooses how to read the dataset, without reading anything.
 
         Entering the returned context reads the data and yields the
@@ -183,11 +186,19 @@ class Runtime(Protocol):
 
         Args:
             dataset: The dataset a suite checks.
+            where: The condition that selects the rows to read, or None for
+                every row. The execution then holds only the rows where it is
+                true, as if the dataset held nothing else: rows where it is
+                false or null are left out. It never reads another row's
+                values (no ``is_duplicated``) and never fails on a row (no
+                ``add``). The runtime checks it against the schema with
+                :func:`quollara.core.typecheck.check_rows`.
 
         Returns:
             A context that reads the dataset on entering. Entering raises
-            ``SourceError`` if the data cannot be read, or ``ExecutionError``
-            if the runtime fails as a whole.
+            ``SourceError`` if the data cannot be read, including when the
+            condition cannot be applied, or ``ExecutionError`` if the
+            runtime fails as a whole.
 
         Raises:
             UnsupportedDatasetError: If the runtime accepts none of the ways

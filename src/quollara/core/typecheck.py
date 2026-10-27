@@ -328,6 +328,32 @@ def check_plan(
     return CheckedPlan(checked, errors)
 
 
+def check_rows(
+    node: ir.Expr, schema: pa.Schema, unreadable: Mapping[str, str] | None = None
+) -> ir.Expr:
+    """Checks a suite's ``where=`` condition, which selects the rows a run reads.
+
+    It is checked as a check's ``where=`` is, so its messages read the same.
+
+    Args:
+        node: The condition that selects the rows a run checks.
+        schema: The Arrow schema of the dataset.
+        unreadable: Columns the source could not read as declared, with why.
+
+    Returns:
+        The condition, with its numbers read as :func:`resolve` reads them.
+
+    Raises:
+        IRTypeError: If the condition reads a column that could not be read,
+            does not type-check, or is not boolean. The message starts with
+            ``where=``.
+    """
+    problem = _type_error(node, schema, check_scope, unreadable or {})
+    if problem is not None:
+        raise IRTypeError(about_where(problem))
+    return resolve(node, schema)
+
+
 def about_where(message: str) -> str:
     """Returns a message about a ``where=`` condition, naming it once.
 

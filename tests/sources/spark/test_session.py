@@ -7,7 +7,7 @@ from pyspark.sql import SparkSession
 from support.spark import spark_session as spark_session
 
 from quollara.core.errors import ExecutionError, SourceError
-from quollara.core.sql import SqlQuery, SqlQueryError
+from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources import SparkDataFrame
 
 
@@ -106,3 +106,44 @@ class TestOpenFrame:
             SparkDataFrame(frame).open_sql(),
         ):
             pytest.fail("ambiguous columns were accepted")
+
+    def test_a_condition_selects_the_rows_the_checkpoint_holds(
+        self, spark_session: SparkSession, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "events.json"
+        path.write_text('{"id":1}\n{"id":2}\n{"id":3}\n')
+        frame = spark_session.read.schema("id long").json(str(path))
+        above = SqlParameter("w0", 1, pa.int64())
+
+        def where(schema: pa.Schema) -> SqlQuery:
+            assert schema.names == ["id"]
+            return SqlQuery("`id` > :w0", (above,))
+
+        with SparkDataFrame(frame).open_sql(where) as relation:
+            path.write_text('{"id":9}\n')
+            assert relation.source.parameters == ()
+            read = relation.source.text
+            assert relation.query(SqlQuery(f"SELECT id FROM {read} ORDER BY id")) == [
+                {"id": 2},
+                {"id": 3},
+            ]
+
+    def test_a_condition_that_cannot_be_made_keeps_its_message(
+        self, spark_session: SparkSession
+    ) -> None:
+        message = "could not read dataset 'sales': where=: column 'day' not found"
+
+        def where(schema: pa.Schema) -> SqlQuery:
+            raise SourceError(message)
+
+        with (
+            pytest.raises(SourceError) as excinfo,
+            SparkDataFrame(spark_session.range(1)).open_sql(where),
+        ):
+            pytest.fail("a read without its condition must not open")
+
+        assert str(excinfo.value) == message
+        assert not any(
+            t.name.startswith("_quollara_")
+            for t in spark_session.catalog.listTables("global_temp")
+        )

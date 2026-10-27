@@ -12,7 +12,13 @@ import pyarrow as pa
 
 from quollara.core.errors import ExecutionError, SourceError
 from quollara.core.result import SnapshotInfo
-from quollara.core.sql import SqlQuery, SqlQueryError, SqlRelation
+from quollara.core.sql import (
+    SqlParameter,
+    SqlQuery,
+    SqlQueryError,
+    SqlRelation,
+    SqlWhere,
+)
 from quollara.sources.sqlserver._schema import declared_schema
 from quollara.sources.sqlserver._source import SQLServerTable
 
@@ -56,13 +62,13 @@ class _Relation:
     def __init__(
         self,
         connection: Any,
-        table: str,
+        source: SqlQuery,
         order: tuple[str, ...],
         schema: pa.Schema,
         snapshot: SnapshotInfo,
     ) -> None:
         self.connection = connection
-        self.source = SqlQuery(table)
+        self.source = source
         self.order = order
         self.schema = schema
         self.snapshot = snapshot
@@ -132,17 +138,22 @@ class _Relation:
 
 
 @contextmanager
-def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
+def open_table(
+    dataset: SQLServerTable, where: SqlWhere | None = None
+) -> Iterator[SqlRelation]:
     """Hold the table in place, inside one SNAPSHOT transaction for the run.
 
     Args:
         dataset: Native table and connection configuration.
+        where: Makes the condition that selects the rows to read, or None.
 
     Yields:
-        A stable relation, valid until this context exits.
+        A stable relation, valid until this context exits: only the rows the
+        condition selects, if there is one.
 
     Raises:
-        SourceError: If access, metadata, isolation or acquisition fails.
+        SourceError: If access, metadata, isolation or acquisition fails, or
+            the condition cannot be made.
         ExecutionError: If releasing the dedicated connection fails.
     """
     try:
@@ -192,8 +203,6 @@ def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
                 )
             table = f"{_quote(dataset.schema_name)}.{_quote(dataset.table_name)}"
             # The quoted object name is still a bound value in catalog queries.
-            from quollara.core.sql import SqlParameter
-
             params = (SqlParameter("object", table, pa.string()),)
             metadata = SqlQuery(
                 "SELECT c.name, t.name AS type, c.precision, c.scale, "
@@ -220,6 +229,13 @@ def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:
                 raise SourceError(f"order_by columns not found: {sorted(unknown)}")
+            rows = SqlQuery(table)
+            if where is not None:
+                condition = where(schema)
+                rows = SqlQuery(
+                    f"(SELECT * FROM {table} WHERE {condition.text}) AS _quollara_rows",
+                    condition.parameters,
+                )
             # A SNAPSHOT transaction's snapshot starts at its first read of
             # data. Reading no rows starts it before metadata is checked again.
             _execute(connection, SqlQuery(f"SELECT TOP (0) * FROM {table}"))
@@ -245,9 +261,12 @@ def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
                 texts.append(field.name)
             unreadable = {}
             if checks:
-                # One scan for every text column.
+                # One scan of the rows read, for every text column.
                 counts = _execute(
-                    connection, SqlQuery(f"SELECT {', '.join(checks)} FROM {table}")
+                    connection,
+                    SqlQuery(
+                        f"SELECT {', '.join(checks)} FROM {rows.text}", rows.parameters
+                    ),
                 )[0]
                 unreadable = {
                     name: "SQL Server text contains invalid Unicode"
@@ -267,7 +286,7 @@ def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
                 },
             )
             relation = _Relation(
-                connection, table, tuple(dataset.order_by), schema, snapshot
+                connection, rows, tuple(dataset.order_by), schema, snapshot
             )
         except SourceError:
             raise

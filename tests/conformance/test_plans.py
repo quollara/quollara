@@ -7,6 +7,7 @@ from support.nodes import UnknownExpr
 from support.runtime import compute
 
 from quollara.core import ir
+from quollara.core.errors import SourceError
 from quollara.core.runtime import Plan, Runtime
 from quollara.sources import InMemory
 
@@ -470,3 +471,88 @@ class TestScopes:
         assert result.errors == {}
         assert result.failing_rows is not None
         assert result.failing_rows.rows.num_rows == 0
+
+
+# Plain column names, so every engine's loader can create the table.
+EVENTS = pa.table(
+    {
+        "licence": ["B02-4741962", None, "B02-4807677"],
+        "ward": [5, 25, None],
+        "active": [True, None, False],
+    }
+)
+
+
+class TestSuiteWhere:
+    def test_duplicates_are_counted_among_the_selected_rows(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table(
+            {"sku": ["A", "A", "B", "B"], "status": ["paid", "new", "paid", "paid"]}
+        )
+        plan = Plan({"duplicated": ir.count_where(ir.is_duplicated(ir.col("sku")))})
+
+        result = compute(runtime, table, plan, ir.col("status").eq("paid"))
+
+        # Across all rows both pairs repeat; among paid rows only B does.
+        assert (result.row_count, result.values) == (3, {"duplicated": 2})
+
+    def test_a_scope_applies_within_the_selected_rows(self, runtime: Runtime) -> None:
+        plan = Plan(
+            metrics={"selected": ROWS, "scoped": ROWS},
+            scopes={"scoped": ir.col("ward").ge(10)},
+        )
+
+        result = compute(runtime, EVENTS, plan, ir.col("licence").is_null())
+
+        assert result.values == {"selected": 1, "scoped": 1}
+
+    def test_a_row_the_condition_cannot_decide_is_left_out(
+        self, runtime: Runtime
+    ) -> None:
+        result = compute(runtime, EVENTS, Plan({"rows": ROWS}), ir.col("active"))
+
+        # active is [True, None, False]: only the first row is selected.
+        assert (result.row_count, result.values) == (1, {"rows": 1})
+
+    def test_failing_rows_come_from_the_selected_rows_only(
+        self, runtime: Runtime
+    ) -> None:
+        missing = ir.col("licence").is_null() | ir.col("ward").is_null()
+        plan = Plan(metrics={}, failing_rows={"missing": missing})
+
+        result = compute(runtime, EVENTS, plan, ir.col("active").is_not_null())
+
+        # Rows 1 and 2 miss a value; only rows 0 and 2 are selected.
+        failing = result.failing_rows
+        assert failing is not None
+        assert failing.rows.column("licence").to_pylist() == ["B02-4807677"]
+
+    def test_rows_outside_the_selection_are_never_computed(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table({"a": [2**63 - 1, 0], "keep": [False, True]})
+        expr = (ir.col("a") + 1).eq(1)
+        plan = Plan({"valid": ir.count_where(expr)}, failing_rows={"invalid": ~expr})
+
+        result = compute(runtime, table, plan, ir.col("keep"))
+
+        assert (result.values, result.errors) == ({"valid": 1}, {})
+        assert result.failing_rows is not None
+        assert result.failing_rows.rows.num_rows == 0
+
+    @pytest.mark.parametrize(
+        ("where", "message"),
+        [
+            (ir.col("nope").is_null(), "where=: column 'nope' not found"),
+            (ir.col("ward"), "where= expects a boolean, but col('ward') is int64"),
+        ],
+        ids=["missing-column", "not-boolean"],
+    )
+    def test_a_condition_that_does_not_fit_the_data_is_a_read_error(
+        self, runtime: Runtime, where: ir.Expr, message: str
+    ) -> None:
+        with pytest.raises(SourceError) as excinfo:
+            compute(runtime, EVENTS, Plan({"rows": ROWS}), where)
+
+        assert str(excinfo.value).endswith(f"': {message}")

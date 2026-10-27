@@ -9,7 +9,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
-from quollara.core.sql import SqlRelation
+from quollara.core.sql import SqlRelation, SqlWhere
 
 
 class BigQuery:
@@ -111,13 +111,21 @@ class BigQueryTable:
         """The backend capability, available without reading."""
         return "bigquery"
 
-    def open_sql(self) -> AbstractContextManager[SqlRelation]:
+    def open_sql(
+        self, where: SqlWhere | None = None
+    ) -> AbstractContextManager[SqlRelation]:
         """Returns a context that holds a stable read of the table in place.
 
         Entering validates source metadata and pins data at a server timestamp.
         A concurrent metadata change aborts acquisition rather than guessing
         declared types. Nothing is copied, so leaving holds nothing to release.
+
+        Args:
+            where: Makes the condition that selects the rows to read. Every
+                query reads the table through it, so BigQuery prunes the
+                partitions it rules out, and a table that requires a
+                partition filter can be read.
         """
         from quollara.sources.bigquery._client import open_table
 
-        return open_table(self)
+        return open_table(self, where)

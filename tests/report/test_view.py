@@ -4,6 +4,7 @@ from html import escape
 from typing import Any
 
 import pytest
+from support.text_report import section
 
 import quollara as qa
 from quollara.core.result import FailingRowsResult, Requirement, SnapshotInfo, Status
@@ -158,3 +159,18 @@ class TestView:
             "member": "<requests>.csv",
             "encoding": "cp1252",
         }
+
+    def test_the_rows_a_suite_checked_follow_the_dataset_in_every_format(
+        self,
+    ) -> None:
+        result = replace(run_result(check()), where="status is '<paid>'")
+
+        data = section(qa.report.to_text(result), "Data")
+        assert list(data.items())[:2] == [
+            ("Dataset", "orders"),
+            ("Rows", "where status is '<paid>'"),
+        ]
+        rows = escape("where status is '<paid>'")
+        html = qa.report.to_html(result)
+        assert f"<dt>Dataset</dt><dd>orders</dd><dt>Rows</dt><dd>{rows}</dd>" in html
+        assert json.loads(qa.report.to_json(result))["where"] == "status is '<paid>'"

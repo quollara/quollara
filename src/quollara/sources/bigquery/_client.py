@@ -16,6 +16,7 @@ from quollara.core.sql import (
     SqlQuery,
     SqlQueryError,
     SqlRelation,
+    SqlWhere,
 )
 from quollara.sources.bigquery._schema import declared_schema
 from quollara.sources.bigquery._source import BigQueryTable
@@ -138,18 +139,22 @@ class _Relation:
 
 
 @contextmanager
-def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
+def open_table(
+    dataset: BigQueryTable, where: SqlWhere | None = None
+) -> Iterator[SqlRelation]:
     """Acquires native data and its declared schema as one verified read.
 
     Args:
         dataset: Fully qualified table and client access settings.
+        where: Makes the condition that selects the rows to read, or None.
 
     Yields:
-        The table as of one server timestamp, read in place by every query.
+        The table as of one server timestamp, read in place by every query:
+        only the rows the condition selects, if there is one.
 
     Raises:
-        SourceError: If acquisition fails, source metadata changes, or the
-            object is not a native table.
+        SourceError: If acquisition fails, source metadata changes, the
+            object is not a native table, or the condition cannot be made.
     """
     try:
         from google.cloud import bigquery
@@ -167,11 +172,12 @@ def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
             before.table_type != "TABLE"
             or before.external_data_configuration is not None
         ):
-            raise SourceError("BigQuery source accepts native tables only")
+            raise ValueError("BigQuery source accepts native tables only")
         schema = declared_schema([field.to_api_repr() for field in before.schema])
         unknown = set(dataset.order_by) - set(schema.names)
         if unknown:
-            raise SourceError(f"order_by columns not found: {sorted(unknown)}")
+            raise ValueError(f"order_by columns not found: {sorted(unknown)}")
+        condition = None if where is None else where(schema)
         relation = _Relation(
             dataset, client, schema, source.location or before.location
         )
@@ -179,13 +185,19 @@ def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
         read_at = relation.query(SqlQuery("SELECT CURRENT_TIMESTAMP() AS read_at"))[0][
             "read_at"
         ]
-        relation.source = SqlQuery(
-            f"{_quote(dataset.table_id)} FOR SYSTEM_TIME AS OF @read_at",
-            (SqlParameter("read_at", read_at, pa.timestamp("us", tz="UTC")),),
+        read = f"{_quote(dataset.table_id)} FOR SYSTEM_TIME AS OF @read_at"
+        parameters: tuple[SqlParameter, ...] = (
+            SqlParameter("read_at", read_at, pa.timestamp("us", tz="UTC")),
         )
+        if condition is not None:
+            # Every query reads through this subquery, so BigQuery prunes
+            # the partitions the condition rules out.
+            read = f"(SELECT * FROM {read} WHERE {condition.text})"
+            parameters += condition.parameters
+        relation.source = SqlQuery(read, parameters)
         after = client.get_table(dataset.table_id, timeout=source.timeout)
         if before.etag != after.etag:
-            raise SourceError(
+            raise ValueError(
                 "BigQuery table changed while acquiring its declared schema; "
                 "retry the run"
             )
@@ -204,6 +216,8 @@ def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
     except Exception as exc:
         if owned and client is not None:
             client.close()
+        if isinstance(exc, SourceError):
+            raise  # the condition's, already worded for the result
         raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
     try:
         yield relation

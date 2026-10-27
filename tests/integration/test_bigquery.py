@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -187,3 +188,53 @@ class TestBigQuery:
             "could not transfer BigQuery failing rows: ConnectionError"
         )
         assert "evidence transport unavailable" not in error
+
+    def test_a_suite_where_reads_a_table_that_requires_a_partition_filter(
+        self, native_table: BigQueryTable
+    ) -> None:
+        client = native_table.source.client
+        table_id = native_table.table_id + "_daily"
+        config = bigquery.QueryJobConfig(maximum_bytes_billed=50 * 1024**2)
+        # DDL and load jobs are free; only the checks' queries are billed.
+        client.query(
+            f"CREATE TABLE `{table_id}` (id INT64, day DATE) PARTITION BY day "
+            "OPTIONS(require_partition_filter=TRUE, expiration_timestamp="
+            "TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 DAY))",
+            job_config=config,
+        ).result(timeout=60)
+        try:
+            rows = [
+                {"id": 1, "day": "2026-10-26"},
+                {"id": 2, "day": "2026-10-27"},
+                {"id": None, "day": "2026-10-27"},
+            ]
+            client.load_table_from_json(rows, table_id).result(timeout=120)
+            daily = qa.sources.BigQuery(
+                project=client.project,
+                location=client.location,
+                client=client,
+                maximum_bytes_billed=50 * 1024**2,
+            ).table(table_id, name="daily")
+            checks = [qa.rules.NotNull("id")]
+
+            whole = qa.run(
+                qa.Suite("daily", dataset=daily, checks=checks),
+                runtime=BigQueryRuntime(),
+            )
+            today = qa.run(
+                qa.Suite(
+                    "daily",
+                    dataset=daily,
+                    where=ir.col("day").eq(date(2026, 10, 27)),
+                    checks=checks,
+                ),
+                runtime=BigQueryRuntime(),
+            )
+
+            assert whole.status is qa.Status.ERROR
+            assert "partition elimination" in (whole.runtime_error or "")
+            assert today.runtime_error is None
+            assert (today.row_count, today.where) == (2, "day is 2026-10-27")
+            assert today.checks[0].failing_count == 1
+        finally:
+            client.delete_table(table_id, not_found_ok=True)

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 
 import pyarrow as pa
@@ -7,7 +8,12 @@ from support.sql import SQLITE, SQLiteDataset, SQLiteRuntime
 
 import quollara as qa
 from quollara.core import ir
-from quollara.core.errors import ExecutionError, ExportError, UnsupportedDatasetError
+from quollara.core.errors import (
+    ExecutionError,
+    ExportError,
+    SourceError,
+    UnsupportedDatasetError,
+)
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.sql import SqlQueryError
 from quollara.runtimes._sql.execution import bind
@@ -45,6 +51,63 @@ class TestBind:
             result = execution.compute(Plan({"rows": ir.row_count()}))
         assert dataset.relation.held is False
         assert result.values == {"rows": 4}
+
+    def test_the_source_holds_only_the_rows_the_condition_selects(self) -> None:
+        dataset = SQLiteDataset(numbers())
+        plan = Plan(
+            {"counted": ir.count(ir.col("n"))},
+            failing_rows={"big": ir.col("n").gt(1)},
+        )
+
+        with bind(SQLITE, dataset, ir.col("s").eq("a")) as execution:
+            result = execution.compute(plan)
+            assert result.pending_rows is not None
+            rows = result.pending_rows.materialize()
+
+        assert dataset.condition is not None
+        assert [p.name for p in dataset.condition.parameters] == ["w0"]
+        assert (result.row_count, result.values) == (2, {"counted": 2})
+        assert rows.rows.to_pydict() == {"n": [3], "s": ["a"]}
+
+    def test_without_a_condition_the_source_is_given_none(self) -> None:
+        dataset = SQLiteDataset(numbers())
+
+        assert computed(dataset, Plan({"rows": ir.row_count()})).row_count == 4
+        assert dataset.condition is None
+
+    @pytest.mark.parametrize(
+        ("where", "problem"),
+        [
+            (ir.col("day").is_null(), "where=: column 'day' not found"),
+            (ir.col("n").between(1, 2), "where=: test dialect cannot lower this node"),
+        ],
+        ids=["missing-column", "not-lowered"],
+    )
+    def test_a_condition_the_source_cannot_apply_is_a_read_error(
+        self, where: ir.Expr, problem: str
+    ) -> None:
+        dataset = SQLiteDataset(numbers())
+
+        with pytest.raises(SourceError) as excinfo, bind(SQLITE, dataset, where):
+            pass
+
+        assert str(excinfo.value) == f"could not read dataset 'sqlite table': {problem}"
+
+    def test_a_condition_on_a_column_the_source_could_not_read_is_a_read_error(
+        self,
+    ) -> None:
+        dataset = SQLiteDataset(numbers())
+        dataset.relation.snapshot = replace(
+            dataset.relation.snapshot, unreadable_columns={"s": "invalid Unicode"}
+        )
+
+        with (
+            pytest.raises(SourceError, match="'s' could not be read as declared"),
+            bind(SQLITE, dataset, ir.col("s").eq("a")),
+        ):
+            pass
+
+        assert dataset.relation.held is False
 
     def test_takes_one_query_whatever_the_scopes(self) -> None:
         dataset = SQLiteDataset(numbers())

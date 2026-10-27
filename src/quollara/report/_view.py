@@ -134,6 +134,8 @@ def _summary(result: RunResult) -> Section:
 
 def _data(result: RunResult) -> Section:
     fields = [Field("Dataset", result.dataset)]
+    if result.where is not None:
+        fields.append(Field("Rows", f"where {result.where}"))
     if (snapshot := result.snapshot) is not None:
         fields.append(Field("Source", snapshot.source, "location"))
         if snapshot.modified_at is not None:

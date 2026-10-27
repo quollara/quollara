@@ -14,7 +14,13 @@ import pyarrow as pa
 
 from quollara.core.errors import ExecutionError, SourceError
 from quollara.core.result import SnapshotInfo
-from quollara.core.sql import SqlQuery, SqlQueryError, SqlRelation, unused_identifier
+from quollara.core.sql import (
+    SqlQuery,
+    SqlQueryError,
+    SqlRelation,
+    SqlWhere,
+    unused_identifier,
+)
 from quollara.sources.spark._schema import declared_schema
 
 if TYPE_CHECKING:
@@ -99,18 +105,23 @@ class _Relation:
 
 
 @contextmanager
-def open_frame(dataset: SparkDataFrame) -> Iterator[SqlRelation]:
+def open_frame(
+    dataset: SparkDataFrame, where: SqlWhere | None = None
+) -> Iterator[SqlRelation]:
     """Acquires one materialized DataFrame in a private SQL session.
 
     Args:
         dataset: Native input, name, and optional evidence ordering.
+        where: Makes the condition that selects the rows to read, or None.
 
     Yields:
         A native relation whose data and row identities cannot be recomputed
-        from the input lineage.
+        from the input lineage, holding only the rows the condition selects,
+        if there is one.
 
     Raises:
-        SourceError: If acquisition fails or the frame is unsupported.
+        SourceError: If acquisition fails, the frame is unsupported, or the
+            condition cannot be made.
         ExecutionError: If releasing owned resources fails.
     """
     try:
@@ -146,6 +157,7 @@ def open_frame(dataset: SparkDataFrame) -> Iterator[SqlRelation]:
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:
                 raise ValueError(f"order_by columns not found: {sorted(unknown)}")
+            condition = None if where is None else where(schema)
             row_id = unused_identifier("_quollara_row_id", schema.names)
             # A global temporary view transfers the analyzed native plan to a
             # private session without serializing rows or borrowing SQLConf.
@@ -161,7 +173,16 @@ def open_frame(dataset: SparkDataFrame) -> Iterator[SqlRelation]:
                 owner.conf.get("spark.sql.globalTempDatabase", "global_temp")
                 or "global_temp"
             )
-            read = session.table(f"{_quote(database)}.{_quote(shared)}")
+            view = f"{_quote(database)}.{_quote(shared)}"
+            if condition is None:
+                read = session.table(view)
+            else:
+                # Filtered in this session, under its settings, before the
+                # checkpoint holds the rows.
+                read = session.sql(
+                    f"SELECT * FROM {view} WHERE {condition.text}",
+                    args={p.name: _parameter(p.value) for p in condition.parameters},
+                )
             # Evidence is ordered by order_by when it is exported. The row id
             # only breaks ties, and gives Spark's windows the order they need.
             read = read.withColumn(row_id, sf.monotonically_increasing_id())
@@ -194,6 +215,8 @@ def open_frame(dataset: SparkDataFrame) -> Iterator[SqlRelation]:
             )
             order = (*dataset.order_by, row_id)
             relation = _Relation(session, name, order, schema, snapshot)
+        except SourceError:
+            raise  # the condition's, already worded for the result
         except Exception as exc:
             raise SourceError(
                 f"could not read dataset {dataset.name!r}: {exc}"

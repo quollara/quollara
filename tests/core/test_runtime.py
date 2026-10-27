@@ -44,7 +44,11 @@ class RowListRuntime:
 
     name = "row-list"
 
-    def bind(self, dataset: Dataset) -> AbstractContextManager[Execution]:
+    def bind(
+        self, dataset: Dataset, where: ir.Expr | None = None
+    ) -> AbstractContextManager[Execution]:
+        if where is not None:
+            raise NotImplementedError("row-list reads every row")
         if not isinstance(dataset, RowListDataset):
             raise UnsupportedDatasetError(
                 f"row-list cannot read dataset {dataset.name!r}: it reads rows()"

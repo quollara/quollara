@@ -4,6 +4,7 @@ import os
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import date
 from typing import Any
 
 import pytest
@@ -276,3 +277,66 @@ class TestTrinoRuntime:
             assert result.pending_rows.materialize().rows['a"b:p0'].to_pylist() == [
                 value
             ]
+
+    def test_a_suite_where_copies_only_the_rows_it_selects(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        today, yesterday = date(2026, 10, 27), date(2026, 10, 26)
+        rows = [(1, yesterday), (2, today), (None, today), (3, yesterday)]
+        with native_table(trino_connect, "id bigint, day date", rows) as dataset:
+            with TrinoRuntime().bind(dataset, ir.col("day").eq(today)) as execution:
+                held = execution.snapshot.details["working_table"].split(".")
+                copy = ".".join(f'"{part}"' for part in held)
+                with trino_connect() as reader:
+                    cursor = reader.cursor()
+                    copied = cursor.execute(f"SELECT count(*) FROM {copy}").fetchall()
+                result = execution.compute(Plan({"ids": ir.count(ir.col("id"))}))
+            assert copied == [[2]]
+            assert (result.row_count, result.values) == (2, {"ids": 1})
+
+            suite = qa.Suite(
+                "events",
+                dataset=dataset,
+                where=ir.col("day").eq(today),
+                checks=[qa.rules.NotNull("id")],
+            )
+            run = qa.run(suite, runtime=TrinoRuntime())
+            assert (run.row_count, run.where) == (2, "day is 2026-10-27")
+            assert run.checks[0].failing_count == 1
+
+    @pytest.mark.parametrize(
+        "setting", ["QUOLLARA_TRINO_ICEBERG_CATALOG", "QUOLLARA_TRINO_DELTA_CATALOG"]
+    )
+    def test_a_suite_where_reads_a_pinned_version_through_its_condition(
+        self, trino_connect: Callable[[], Any], setting: str
+    ) -> None:
+        catalog = os.environ.get(setting)
+        if not catalog:
+            pytest.skip(f"set {setting} for pinned-version tests")
+        table = f"{catalog}.quollara_tests.test_{uuid.uuid4().hex}"
+        with trino_connect() as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                f"CREATE SCHEMA IF NOT EXISTS {catalog}.quollara_tests"
+            ).fetchall()
+            cursor.execute(f"CREATE TABLE {table} (id bigint, day date)").fetchall()
+            cursor.execute(
+                f"INSERT INTO {table} VALUES (1, DATE '2026-10-26'), "
+                "(2, DATE '2026-10-27'), (3, DATE '2026-10-27')"
+            ).fetchall()
+        try:
+            dataset = Trino(connect=trino_connect).table(
+                table.rsplit(".", 1)[-1], catalog=catalog, schema="quollara_tests"
+            )
+            today = ir.col("day").eq(date(2026, 10, 27))
+            with TrinoRuntime().bind(dataset, today) as execution:
+                with trino_connect() as writer:
+                    writer.cursor().execute(
+                        f"INSERT INTO {table} VALUES (4, DATE '2026-10-27')"
+                    ).fetchall()
+                result = execution.compute(Plan({"ids": ir.count(ir.col("id"))}))
+            assert "working_table" not in execution.snapshot.details
+            assert (result.row_count, result.values) == (2, {"ids": 2})
+        finally:
+            with trino_connect() as connection:
+                connection.cursor().execute(f"DROP TABLE IF EXISTS {table}").fetchall()

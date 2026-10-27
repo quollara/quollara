@@ -106,6 +106,52 @@ class TestOpenTable:
         assert not any("INTO" in q for q in statements)
         assert statements[-1] == "IF @@TRANCOUNT > 0 ROLLBACK"
 
+    def test_a_condition_selects_the_rows_scanned_and_read(
+        self, mock_connection: Any
+    ) -> None:
+        mock_connection.catalog = [
+            dict(name="n", type="bigint", precision=19, scale=0, nullable=True),
+            dict(name="s", type="nvarchar", precision=-1, scale=0, nullable=True),
+        ]
+        above = SqlParameter("w0", 2, pa.int64())
+
+        def where(schema: pa.Schema) -> SqlQuery:
+            assert schema.names == ["n", "s"]
+            return SqlQuery("([n] > CAST(@_quollara_w0 AS bigint))", (above,))
+
+        rows = (
+            "(SELECT * FROM [dbo].[t] WHERE ([n] > CAST(@_quollara_w0 AS bigint))) "
+            "AS _quollara_rows"
+        )
+        source = SQLServer(connection_string="x").table("t")
+        with source.open_sql(where) as relation:
+            assert (relation.source.text, relation.source.parameters) == (
+                rows,
+                (above,),
+            )
+        scans = [c for c in mock_connection.calls if "CONVERT(varbinary(max)" in c[0]]
+        assert len(scans) == 1
+        sql, values = scans[0]
+        assert sql.startswith("DECLARE @_quollara_w0 nvarchar(max)")
+        assert sql.endswith(f"FROM {rows}")
+        assert values == ("2".encode("utf-16-le"),)
+
+    def test_a_condition_that_cannot_be_made_keeps_its_message(
+        self, mock_connection: Any
+    ) -> None:
+        message = "could not read dataset 'sales': where=: column 'day' not found"
+
+        def where(schema: pa.Schema) -> SqlQuery:
+            raise SourceError(message)
+
+        source = SQLServer(connect=lambda: mock_connection).table("t")
+        with pytest.raises(SourceError) as excinfo, source.open_sql(where):
+            pytest.fail("a read without its condition must not open")
+
+        assert str(excinfo.value) == message
+        assert mock_connection.calls[-1][0] == "IF @@TRANCOUNT > 0 ROLLBACK"
+        mock_connection.close.assert_called_once()
+
     def test_an_error_that_ends_the_snapshot_fails_the_read(
         self, mock_connection: Any
     ) -> None:

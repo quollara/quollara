@@ -9,6 +9,9 @@ error flags independently of nullable values.
 A scope is a mask over the whole table, not a filter: aggregates read only
 the rows it selects, and windows group only those rows. So one query computes
 every key, whatever its scope, and failing rows need no row identity.
+
+A suite's ``where=`` condition is not a scope: the source applies it as it
+reads, so the source's read holds only the rows it selects.
 """
 
 from __future__ import annotations
@@ -188,6 +191,40 @@ class SqlCompiler:
         self._broadcasts: list[str] = []
         self._inline = False
         self._elements: tuple[SqlValue, ...] = ()
+        self._prefix = "p"
+
+    @classmethod
+    def condition(
+        cls, dialect: SqlDialect, schema: pa.Schema, node: ir.Expr
+    ) -> SqlQuery:
+        """Returns a row condition as one SQL predicate, for a ``WHERE`` clause.
+
+        It reads only the declared columns of the row it tests, so a source
+        can apply it to its own read. Its parameters are named ``w0``,
+        ``w1``, and so on, unlike any query's.
+
+        Args:
+            dialect: Backend's semantic SQL implementation.
+            schema: Declared source types.
+            node: A type-checked, resolved Boolean condition.
+
+        Raises:
+            UnsupportedSqlError: If the condition compares rows with each
+                other, can fail on a row, or has no faithful lowering.
+        """
+        if any(isinstance(child, ir.IsDuplicated) for child in ir.walk(node)):
+            raise UnsupportedSqlError("a row condition cannot compare rows")
+        compiler = cls(dialect, schema, SqlQuery(""))
+        compiler._inline = True
+        compiler._prefix = "w"
+        compiler._names = list(schema.names)
+        value = compiler._condition(compiler._lower(node))
+        if value.error != "FALSE":
+            raise UnsupportedSqlError("a row condition cannot fail on a row")
+        # Inline text is an expression, not a column, so it is parenthesized
+        # before the test for truth: NOT x IS TRUE would test x alone.
+        predicate = dialect.predicate(f"({value.text})")
+        return SqlQuery(predicate, tuple(compiler._parameters))
 
     def metric(self, node: ir.Agg, scope: ir.Expr | None = None) -> SqlQuery:
         """Returns a scalar ``value`` and count of row ``errors``.
@@ -495,6 +532,7 @@ class SqlCompiler:
         # not expose outer bindings inside a WITH definition.
         child._inline = True
         child._parameters = self._parameters
+        child._prefix = self._prefix
         child._names = list(self._names)
         item = unused_identifier("_element", child._names)
         child._names.append(item)
@@ -588,7 +626,7 @@ class SqlCompiler:
                 if precision <= 38
                 else pa.decimal256(precision, 0)
             )
-        parameter = SqlParameter(f"p{len(self._parameters)}", value, dtype)
+        parameter = SqlParameter(f"{self._prefix}{len(self._parameters)}", value, dtype)
         self._parameters.append(parameter)
         return SqlValue(self.dialect.literal(parameter), dtype)
 
