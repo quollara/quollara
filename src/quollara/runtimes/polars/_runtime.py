@@ -12,7 +12,13 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from quollara.core import arrow, ir, typecheck
-from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
+from quollara.core.dataset import (
+    Dataset,
+    Snapshot,
+    SnapshotDataset,
+    read_error,
+    take_snapshot,
+)
 from quollara.core.errors import (
     ExecutionError,
     IRTypeError,
@@ -76,16 +82,19 @@ def _snapshot_of(
     # Nothing is read until the runner enters the context.
     snapshot = take_snapshot(dataset)
     if where is not None:
-        snapshot = _selected(dataset.name, snapshot, where)
+        try:
+            snapshot = _selected(snapshot, where)
+        except SourceError as exc:
+            raise read_error(dataset.name, exc) from exc
     yield _SnapshotExecution(snapshot)
 
 
-def _selected(name: str, snapshot: Snapshot, where: ir.Expr) -> Snapshot:
+def _selected(snapshot: Snapshot, where: ir.Expr) -> Snapshot:
     """Keeps the snapshot's rows where a suite's condition is true.
 
     Raises:
         SourceError: If the condition does not fit the snapshot, or Polars
-            cannot compute it. The message names the dataset and ``where=``.
+            cannot compute it. The message starts with ``where=``.
     """
     table = snapshot.table
     try:
@@ -93,11 +102,10 @@ def _selected(name: str, snapshot: Snapshot, where: ir.Expr) -> Snapshot:
             where, table.schema, snapshot.info.unreadable_columns
         )
     except IRTypeError as exc:
-        raise SourceError(f"could not read dataset {name!r}: {exc}") from exc
+        raise SourceError(str(exc)) from exc
     _, errors = _supported({"where": condition}, table.schema)
     if errors:
-        problem = typecheck.about_where(errors["where"])
-        raise SourceError(f"could not read dataset {name!r}: {problem}")
+        raise SourceError(typecheck.about_where(errors["where"]))
     read = _loadable(table, list(ir.referenced_columns(condition)))
     keep = arrow.unused_name("_selected", read.column_names)
     try:
@@ -110,8 +118,8 @@ def _selected(name: str, snapshot: Snapshot, where: ir.Expr) -> Snapshot:
     except Exception as exc:
         reason = (str(exc).splitlines() or [""])[0]
         raise SourceError(
-            f"could not read dataset {name!r}: where=: polars could not compute "
-            f"the condition: {type(exc).__name__}: {reason}"
+            "where=: polars could not compute the condition: "
+            f"{type(exc).__name__}: {reason}"
         ) from exc
     # Rows where the condition is null are left out. arrow.take keeps the
     # exact schema for every type, where filter has no view types.

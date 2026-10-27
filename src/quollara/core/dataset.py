@@ -91,4 +91,20 @@ def take_snapshot(dataset: SnapshotDataset) -> Snapshot:
     try:
         return dataset.snapshot()
     except Exception as exc:
-        raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
+        raise read_error(dataset.name, exc) from exc
+
+
+def read_error(name: str, reason: object) -> SourceError:
+    """Returns the error for a dataset that could not be read.
+
+    Every way of reading reports a failure with it, so each read error names
+    its dataset in the same words.
+
+    Args:
+        name: The dataset's name.
+        reason: What went wrong, such as the source's own error.
+
+    Returns:
+        ``SourceError("could not read dataset 'orders': <reason>")``.
+    """
+    return SourceError(f"could not read dataset {name!r}: {reason}")

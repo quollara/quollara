@@ -6,15 +6,15 @@ Runtimes build those queries; sources only execute them and report errors.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 import pyarrow as pa
 
 from quollara.core import ir
-from quollara.core.dataset import Dataset
+from quollara.core.dataset import Dataset, read_error
 from quollara.core.errors import ExecutionError
 from quollara.core.result import SnapshotInfo
 
@@ -111,8 +111,8 @@ type SqlWhere = Callable[[pa.Schema], SqlQuery]
 """Makes the condition that selects the rows to read, from the declared schema.
 
 It returns one SQL condition over the declared columns, for a ``WHERE``
-clause, with parameters named ``w<number>``. It raises ``SourceError``, with
-a message ready for the result, if the condition cannot be applied.
+clause, with parameters named ``w<number>``. It raises ``SourceError``, saying
+why, if the condition cannot be applied.
 """
 
 
@@ -137,5 +137,44 @@ class SqlDataset(Dataset, Protocol):
                 stable read then holds only the rows where the condition is
                 true, and it is applied as the read is made, so that the
                 engine reads no other row where it can.
+
+        Raises:
+            SourceError: On entering, if the read cannot be made. The message
+                describes the problem; :func:`open_read` adds the dataset's
+                name, so sources leave it out.
+            ExecutionError: On exiting, if releasing the read fails.
         """
         ...
+
+
+@contextmanager
+def open_read(
+    dataset: SqlDataset, where: SqlWhere | None = None
+) -> Iterator[SqlRelation]:
+    """Opens a dataset's SQL read, for a runtime that reads in place.
+
+    The counterpart of ``take_snapshot``: any failure to open the read,
+    including an unexpected one from a user-written source, is reported the
+    same way, so a run can make every check ``NOT_RUN`` with the reason.
+
+    Args:
+        dataset: The dataset to read.
+        where: Makes the condition that selects the rows to read, or None.
+
+    Yields:
+        The held read, until the context exits.
+
+    Raises:
+        SourceError: If the read cannot be opened, with a message naming the
+            dataset: ``could not read dataset 'orders': <reason>``.
+        ExecutionError: If the runtime fails as a whole, unchanged, on
+            entering or as the source releases the read.
+    """
+    with ExitStack() as stack:
+        try:
+            relation = stack.enter_context(dataset.open_sql(where))
+        except ExecutionError:
+            raise
+        except Exception as exc:
+            raise read_error(dataset.name, exc) from exc
+        yield relation

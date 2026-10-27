@@ -303,8 +303,8 @@ def open_table(
             raise
         except Exception as exc:
             raise SourceError(
-                f"could not read dataset {dataset.name!r}: Trino acquisition failed "
-                f"({type(exc).__name__}); verify connectivity, permissions and types"
+                f"Trino acquisition failed ({type(exc).__name__}); verify "
+                "connectivity, permissions and types"
             ) from exc
         yield relation
     finally:

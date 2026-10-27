@@ -16,7 +16,7 @@ from typing import Any
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
-from quollara.core.dataset import Dataset
+from quollara.core.dataset import Dataset, read_error
 from quollara.core.errors import (
     ExportError,
     IRTypeError,
@@ -33,6 +33,7 @@ from quollara.core.sql import (
     SqlQueryError,
     SqlRelation,
     SqlWhere,
+    open_read,
 )
 from quollara.runtimes._sql.compiler import (
     SqlCompiler,
@@ -93,12 +94,15 @@ def bind(
 def _bound(
     engine: SqlEngine, dataset: SqlDataset, where: ir.Expr | None
 ) -> Generator[Execution]:
-    selection = None if where is None else _selection(engine, dataset.name, where)
-    with dataset.open_sql(selection) as relation:
+    selection = None if where is None else _selection(engine, where)
+    with open_read(dataset, selection) as relation:
         if where is not None:
             # Only now is it known which columns the source could not read.
             unreadable = relation.snapshot.unreadable_columns
-            _checked(dataset.name, where, relation.schema, unreadable)
+            try:
+                _checked(where, relation.schema, unreadable)
+            except SourceError as exc:
+                raise read_error(dataset.name, exc) from exc
         execution = _Execution(engine, relation)
         try:
             yield execution
@@ -106,28 +110,24 @@ def _bound(
             execution.active = False
 
 
-def _selection(engine: SqlEngine, name: str, where: ir.Expr) -> SqlWhere:
+def _selection(engine: SqlEngine, where: ir.Expr) -> SqlWhere:
     def condition(schema: pa.Schema) -> SqlQuery:
-        resolved = _checked(name, where, schema)
+        resolved = _checked(where, schema)
         try:
             return SqlCompiler.condition(engine.dialect, schema, resolved)
         except UnsupportedSqlError as exc:
-            problem = typecheck.about_where(str(exc))
-            raise SourceError(f"could not read dataset {name!r}: {problem}") from exc
+            raise SourceError(typecheck.about_where(str(exc))) from exc
 
     return condition
 
 
 def _checked(
-    name: str,
-    where: ir.Expr,
-    schema: pa.Schema,
-    unreadable: Mapping[str, str] | None = None,
+    where: ir.Expr, schema: pa.Schema, unreadable: Mapping[str, str] | None = None
 ) -> ir.Expr:
     try:
         return typecheck.check_rows(where, schema, unreadable)
     except IRTypeError as exc:
-        raise SourceError(f"could not read dataset {name!r}: {exc}") from exc
+        raise SourceError(str(exc)) from exc
 
 
 class _Execution:

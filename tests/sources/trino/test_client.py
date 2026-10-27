@@ -150,7 +150,7 @@ class TestOpenTable:
     def test_a_condition_that_cannot_be_made_keeps_its_message(
         self, mock_connection: Any
     ) -> None:
-        message = "could not read dataset 'sales': where=: column 'day' not found"
+        message = "where=: column 'day' not found"
 
         def where(schema: pa.Schema) -> SqlQuery:
             raise SourceError(message)

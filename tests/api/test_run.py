@@ -15,6 +15,7 @@ import pytest
 from support.datasets import CountingDataset, NameOnlyDataset
 from support.rules import MeanAtLeast
 from support.runtime import RecordingRuntime
+from support.sql import SQLiteRuntime
 from support.text_report import section
 
 import quollara as qa
@@ -552,6 +553,23 @@ class TestRun:
         assert result.read_error == (
             "could not read dataset 'failing': https://example.org/a.csv: HTTP 404"
         )
+
+    def test_a_sql_source_that_fails_as_it_opens_is_a_read_error(self) -> None:
+        class BrokenSql:
+            name = "orders"
+            dialect = "sqlite"
+
+            @contextmanager
+            def open_sql(self, where: object = None) -> Iterator[Any]:
+                raise KeyError("token")
+                yield
+
+        result = run_checks(
+            NotNull("Ward"), dataset=BrokenSql(), runtime=SQLiteRuntime()
+        )
+
+        assert result.read_error == "could not read dataset 'orders': 'token'"
+        assert [c.status for c in result.checks] == [Status.NOT_RUN]
 
     def test_the_result_records_the_snapshot_that_was_checked(self) -> None:
         result = run_checks(NotNull("Ward"))

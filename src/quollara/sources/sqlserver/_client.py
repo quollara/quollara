@@ -292,10 +292,8 @@ def open_table(
             raise
         except Exception as exc:
             raise SourceError(
-                f"could not read dataset {dataset.name!r}: SQL Server "
-                f"acquisition failed "
-                f"({type(exc).__name__}); verify connectivity, permissions and "
-                f"declared types"
+                f"SQL Server acquisition failed ({type(exc).__name__}); verify "
+                "connectivity, permissions and declared types"
             ) from exc
         yield relation
     finally:

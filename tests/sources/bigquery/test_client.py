@@ -151,7 +151,7 @@ class TestOpenTable:
         monkeypatch.setattr(
             "google.cloud.bigquery.Client", lambda **kwargs: mock_client
         )
-        message = "could not read dataset 'sales': where=: column 'day' not found"
+        message = "where=: column 'day' not found"
 
         def where(schema: pa.Schema) -> SqlQuery:
             raise SourceError(message)

@@ -216,11 +216,9 @@ def open_frame(
             order = (*dataset.order_by, row_id)
             relation = _Relation(session, name, order, schema, snapshot)
         except SourceError:
-            raise  # the condition's, already worded for the result
+            raise
         except Exception as exc:
-            raise SourceError(
-                f"could not read dataset {dataset.name!r}: {exc}"
-            ) from exc
+            raise SourceError(str(exc)) from exc
         yield relation
     finally:
         failed = sys.exception() is not None

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Every read error names its dataset: BigQuery, Spark, SQL Server and Trino
+  now say "could not read dataset 'x': …" as snapshot sources do, through
+  one place (`core.sql.open_read`). A SQL source written outside Quollara
+  that fails while opening is a read error, where `qa.run` used to raise.
+
 - Add `Suite(where=)`, to check only the rows a condition selects, such as
   today's rows of a table partitioned by day. Every check runs as if the
   table held only those rows, and the run reads only those rows where the

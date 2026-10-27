@@ -172,11 +172,11 @@ def open_table(
             before.table_type != "TABLE"
             or before.external_data_configuration is not None
         ):
-            raise ValueError("BigQuery source accepts native tables only")
+            raise SourceError("BigQuery source accepts native tables only")
         schema = declared_schema([field.to_api_repr() for field in before.schema])
         unknown = set(dataset.order_by) - set(schema.names)
         if unknown:
-            raise ValueError(f"order_by columns not found: {sorted(unknown)}")
+            raise SourceError(f"order_by columns not found: {sorted(unknown)}")
         condition = None if where is None else where(schema)
         relation = _Relation(
             dataset, client, schema, source.location or before.location
@@ -197,7 +197,7 @@ def open_table(
         relation.source = SqlQuery(read, parameters)
         after = client.get_table(dataset.table_id, timeout=source.timeout)
         if before.etag != after.etag:
-            raise ValueError(
+            raise SourceError(
                 "BigQuery table changed while acquiring its declared schema; "
                 "retry the run"
             )
@@ -217,8 +217,8 @@ def open_table(
         if owned and client is not None:
             client.close()
         if isinstance(exc, SourceError):
-            raise  # the condition's, already worded for the result
-        raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
+            raise
+        raise SourceError(str(exc)) from exc
     try:
         yield relation
     finally:
