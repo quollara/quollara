@@ -63,10 +63,6 @@ class BigQueryDialect(SqlSyntax):
         """Quotes an identifier without treating punctuation as SQL."""
         return "`" + name.replace("\\", "\\\\").replace("`", "\\`") + "`"
 
-    def table(self, path: tuple[str, ...]) -> str:
-        """Quotes a complete, structured BigQuery table path."""
-        return self.quote(".".join(path))
-
     def literal(self, parameter: SqlParameter) -> str:
         """Validates exact transport ranges and returns a typed placeholder."""
         dtype = parameter.type

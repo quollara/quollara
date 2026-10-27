@@ -38,10 +38,6 @@ class SparkDialect(SqlSyntax):
         """Quotes a literal identifier, including dots and backticks."""
         return "`" + name.replace("`", "``") + "`"
 
-    def table(self, path: tuple[str, ...]) -> str:
-        """Quotes each component of a relation's name."""
-        return ".".join(self.quote(part) for part in path)
-
     def literal(self, parameter: SqlParameter) -> str:
         """Binds a literal with explicit SQL typing, rejecting lossy transport.
 

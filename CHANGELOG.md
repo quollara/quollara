@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- SQL sources read tables in place instead of copying them for every run.
+  - **BigQuery:** queries read the table at one server timestamp, by time
+    travel. Runs bill the columns their checks read, not the whole table,
+    and need no session.
+  - **SQL Server:** the run holds one SNAPSHOT transaction instead of a
+    `tempdb` copy, and fails rather than read outside it.
+  - **Trino:** Iceberg and Delta Lake tables are pinned to one version. Only
+    other relations still need `working_catalog` and `working_schema`,
+    which are now optional, and their copy is written in parallel.
+  - **Spark:** no longer sorts the DataFrame when reading it.
+  - **`where=`:** a check's condition is now a mask over the table, not a
+    filter, so a run is one query however many conditions its checks have.
+    Failing rows no longer need a numbered copy of the table.
+
 - The BigQuery, Spark, SQL Server and Trino runtimes share one SQL
   execution. After acquiring its read, a run sends one query for the whole
   table and one per distinct `where=` condition. A query an engine rejects

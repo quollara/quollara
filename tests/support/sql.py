@@ -33,9 +33,6 @@ class SQLiteDialect(SqlSyntax):
     def quote(self, name: str) -> str:
         return '"' + name.replace('"', '""') + '"'
 
-    def table(self, path: tuple[str, ...]) -> str:
-        return ".".join(self.quote(p) for p in path)
-
     def literal(self, parameter: SqlParameter) -> str:
         return f":{parameter.name}"
 
@@ -123,8 +120,8 @@ class SQLiteRelation:
     JSON, which the SQLite dialect's list predicates read.
     """
 
-    table = ("data",)
-    row_id = "_id"
+    source = SqlQuery('"data"')
+    order = ("_id",)
 
     def __init__(self, data: pa.Table) -> None:
         self.schema = data.schema

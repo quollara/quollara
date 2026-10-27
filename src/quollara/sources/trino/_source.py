@@ -17,22 +17,21 @@ def _identifier(value: str) -> str:
 
 
 class Trino:
-    """Access existing Trino tables or views through a server-side working copy.
+    """Access existing Trino tables or views, read in place where possible.
 
-    The caller supplies a configured connection factory and an existing writable
-    working schema. Quollara creates and drops only its uniquely named working
-    tables. It does not configure catalogs, upload inputs, or execute locally.
-    Each read copies every source row and column into the working table; this
-    requires data transfer and storage within the server environment. Ordering
-    the copy can also require a sort.
+    Iceberg and Delta Lake tables are read at one table version, pinned when
+    the read opens, so nothing is copied. Any other relation, including views,
+    has no version to pin: it is copied into a uniquely named table in a
+    writable working schema, which is dropped afterwards. Quollara does not
+    configure catalogs, upload inputs, or execute locally.
     """
 
     def __init__(
         self,
         *,
         connect: Callable[[], Any],
-        working_catalog: str,
-        working_schema: str,
+        working_catalog: str | None = None,
+        working_schema: str | None = None,
         timeout: int = 60,
     ) -> None:
         """Describe access without connecting or authenticating.
@@ -41,23 +40,31 @@ class Trino:
             connect: Factory returning a new trino.dbapi connection in autocommit
                 mode per read. Ownership transfers to Quollara. Configure TLS,
                 authentication and HTTP request timeouts in this factory.
-            working_catalog: Existing catalog supporting lossless CREATE TABLE AS
-                and sufficient capacity for a complete data copy.
-            working_schema: Existing schema with create, read and drop permission.
-                Quollara does not create the catalog or schema if either is absent.
+            working_catalog: Existing catalog supporting lossless CREATE TABLE AS,
+                for relations with no version to pin. Its copy holds every row
+                and column. Not needed for Iceberg and Delta Lake tables.
+            working_schema: Existing schema in it with create, read and drop
+                permission. Quollara does not create the catalog or schema.
             timeout: Positive server-side maximum duration in seconds per query.
 
         Raises:
             TypeError: If connect is not callable.
-            ValueError: If a working-location identifier or timeout is invalid.
+            ValueError: If a working-location identifier or timeout is invalid,
+                or only one of the working catalog and schema is given.
         """
         if not callable(connect):
             raise TypeError("connect must be a dedicated-connection factory")
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
             raise ValueError("timeout must be a positive integer")
+        if (working_catalog is None) != (working_schema is None):
+            raise ValueError("give both working_catalog and working_schema, or neither")
         self._connect = connect
-        self.working_catalog = _identifier(working_catalog)
-        self.working_schema = _identifier(working_schema)
+        self.working_catalog = (
+            None if working_catalog is None else _identifier(working_catalog)
+        )
+        self.working_schema = (
+            None if working_schema is None else _identifier(working_schema)
+        )
         self.timeout = timeout
 
     def table(

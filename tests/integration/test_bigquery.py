@@ -180,4 +180,10 @@ class TestBigQuery:
         assert result.checks[0].failing_count == 1
         assert result.checks[0].exported_rows is None
         assert result.failing_rows is not None
-        assert "evidence transport unavailable" in (result.failing_rows.error or "")
+        # A message that is not a Quollara or source error can quote data, so
+        # only its type is reported.
+        error = result.failing_rows.error or ""
+        assert error.endswith(
+            "could not transfer BigQuery failing rows: ConnectionError"
+        )
+        assert "evidence transport unavailable" not in error

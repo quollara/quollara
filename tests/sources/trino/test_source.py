@@ -36,6 +36,11 @@ class TestTrino:
                 timeout=timeout,
             )
 
+    def test_working_location_is_both_parts_or_neither(self) -> None:
+        with pytest.raises(ValueError, match="both"):
+            Trino(connect=lambda: None, working_catalog="m")
+        assert Trino(connect=lambda: None).working_schema is None
+
     def test_requires_a_factory(self) -> None:
         with pytest.raises(TypeError, match="factory"):
             Trino(connect=None, working_catalog="m", working_schema="w")  # type: ignore[arg-type]

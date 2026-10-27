@@ -5,7 +5,7 @@ import pyarrow as pa
 import pytest
 
 from quollara.core import ir
-from quollara.core.sql import SqlParameter
+from quollara.core.sql import SqlParameter, SqlQuery
 from quollara.runtimes._sql.compiler import SqlCompiler, UnsupportedSqlError
 from quollara.runtimes.sqlserver._dialect import SQLServerDialect
 
@@ -17,10 +17,9 @@ class TestSQLServerDialect:
 
     def test_identifiers_and_values_cannot_change_query_structure(self) -> None:
         dialect = SQLServerDialect()
-        assert dialect.table(("odd.schema", "a]b")) == "[odd.schema].[a]]b]"
         value = "'; DROP TABLE anything; --"
         compiler = SqlCompiler(
-            dialect, pa.schema([("a]b", pa.string())]), ("#held",), "row_id"
+            dialect, pa.schema([("a]b", pa.string())]), SqlQuery("[#held]"), ("row_id",)
         )
         query = compiler.metric(ir.count_where(ir.col("a]b").eq(value)))
         assert value not in query.text
@@ -70,20 +69,33 @@ class TestSQLServerDialect:
     @pytest.mark.parametrize("limit", [None, 0, 3])
     def test_evidence_limits_use_tsql_and_stable_order(self, limit: int | None) -> None:
         compiler = SqlCompiler(
-            SQLServerDialect(), pa.schema([("x", pa.int64())]), ("#held",), "id"
+            SQLServerDialect(),
+            pa.schema([("x", pa.int64())]),
+            SqlQuery("[held]"),
+            ("id",),
         )
         query, _ = compiler.failing_rows({"positive": ir.col("x").gt(0)}, {}, limit)
         assert "LIMIT" not in query.text
-        assert query.text.endswith("ORDER BY source.[id]")
-        # T-SQL orders a WITH stage only with TOP.
-        assert query.text.count("ORDER BY") == (1 if limit is None else 2)
-        assert ("TOP" in query.text) == (limit is not None)
-        if limit is not None:
-            assert f"TOP ({limit})" in query.text
+        assert "TOP" not in query.text
+        assert query.text.endswith("ORDER BY [id]")
+        numbered = "ROW_NUMBER() OVER (PARTITION BY" in query.text
+        assert numbered == (limit is not None)
+
+    def test_rows_are_numbered_even_without_an_order(self) -> None:
+        # T-SQL requires ORDER BY in ROW_NUMBER, if only a nominal one.
+        compiler = SqlCompiler(
+            SQLServerDialect(), pa.schema([("x", pa.int64())]), SqlQuery("[held]")
+        )
+        query, _ = compiler.failing_rows({"positive": ir.col("x").gt(0)}, {}, 3)
+        assert "ORDER BY (SELECT NULL))" in query.text
+        assert not query.text.rstrip().endswith("ORDER BY (SELECT NULL)")
 
     def test_regex_is_not_silently_translated_into_like(self) -> None:
         compiler = SqlCompiler(
-            SQLServerDialect(), pa.schema([("s", pa.string())]), ("#held",), "id"
+            SQLServerDialect(),
+            pa.schema([("s", pa.string())]),
+            SqlQuery("[#held]"),
+            ("id",),
         )
         with pytest.raises(UnsupportedSqlError, match="RegexMatch"):
             compiler.metric(ir.count_where(ir.col("s").matches("a.*")))

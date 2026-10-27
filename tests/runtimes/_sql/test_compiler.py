@@ -7,6 +7,7 @@ import pytest
 from support.sql import SQLiteDialect
 
 from quollara.core import ir
+from quollara.core.sql import SqlQuery
 from quollara.runtimes._sql.compiler import SqlCompiler, UnsupportedSqlError
 
 
@@ -30,8 +31,8 @@ def compiler() -> SqlCompiler:
     return SqlCompiler(
         SQLiteDialect(),
         pa.schema([("odd name", pa.string()), ("status", pa.string())]),
-        ("data",),
-        "_id",
+        SqlQuery('"data"'),
+        ("_id",),
     )
 
 
@@ -45,9 +46,9 @@ class TestSqlCompiler:
             pa.field("status", pa.string()),
         ]
         schema = pa.schema(fields)
-        query = SqlCompiler(SQLiteDialect(), schema, ("data",), "_id").metric(
-            ir.count_where(ir.col("status").eq("paid"))
-        )
+        query = SqlCompiler(
+            SQLiteDialect(), schema, SqlQuery('"data"'), ("_id",)
+        ).metric(ir.count_where(ir.col("status").eq("paid")))
         assert connection.execute(
             query.text, {p.name: p.value for p in query.parameters}
         ).fetchone() == (3, 0)
@@ -64,6 +65,59 @@ class TestSqlCompiler:
         ).fetchone()
         assert actual == (2, 0)
 
+    def test_each_scope_masks_the_rows_it_does_not_select(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        # Rows: A paid, A new, B paid, B paid. Duplicates within a scope are
+        # counted among its rows only: among paid rows only B repeats.
+        name, status = ir.col("odd name"), ir.col("status")
+        duplicated = ir.count_where(ir.is_duplicated(name))
+        paid, new, void = status.eq("paid"), status.eq("new"), status.eq("void")
+        query = compiler().metrics(
+            [
+                (duplicated, None),
+                (duplicated, paid),
+                (duplicated, new),
+                (ir.row_count(), paid),
+                (ir.row_count(), void),
+                (ir.count(name), new),
+                (ir.count_where(name.eq("A")), paid),
+            ]
+        )
+        row = connection.execute(
+            query.text, {p.name: p.value for p in query.parameters}
+        ).fetchone()
+        assert row[0::2] == (4, 2, 0, 3, 0, 1, 1)
+        assert row[1::2] == (0,) * 7
+        assert query.text.count("SELECT") == query.text.count("SELECT *") + 1
+
+    def test_a_scope_ignores_errors_and_missing_values_outside_it(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        connection.execute("CREATE TABLE numbers (_id INTEGER, n INTEGER, s TEXT)")
+        connection.executemany(
+            "INSERT INTO numbers VALUES (?, ?, ?)",
+            [(0, 2**63 - 1, "new"), (1, 1, "paid"), (2, 5, None)],
+        )
+        n, s = ir.col("n"), ir.col("s")
+        overflow = ir.count_where((n + 1).gt(0))
+        fields: list[pa.Field[Any]] = [
+            pa.field("n", pa.int64()),
+            pa.field("s", pa.string()),
+        ]
+        query = SqlCompiler(
+            SQLiteDialect(), pa.schema(fields), SqlQuery('"numbers"'), ("_id",)
+        ).metrics(
+            [(overflow, None), (overflow, s.eq("paid")), (ir.row_count(), s.ne("new"))]
+        )
+        # Unscoped, row 0 overflows: an error, so its count of 3 is never
+        # reported. The paid scope leaves row 0 out, and a missing status
+        # selects nothing.
+        row = connection.execute(
+            query.text, {p.name: p.value for p in query.parameters}
+        ).fetchone()
+        assert row == (3, 1, 1, 0, 1, 0)
+
     def test_nested_windows_are_projected_before_aggregation(
         self, connection: sqlite3.Connection
     ) -> None:
@@ -78,7 +132,7 @@ class TestSqlCompiler:
         # Engines limit query depth: Spark stops resolving at 100 iterations.
         values = ["paid", "new", *(f"other {i}" for i in range(198))]
         query = compiler().metrics(
-            [ir.count_where(ir.col("status").eq(value)) for value in values]
+            [(ir.count_where(ir.col("status").eq(value)), None) for value in values]
         )
         # The table, then its column and literals, then the comparisons.
         assert query.text.count(" AS (SELECT") == 3
@@ -139,7 +193,9 @@ class TestSqlCompiler:
     def test_constant_expressions_keep_relation_cardinality(
         self, connection: sqlite3.Connection
     ) -> None:
-        query = compiler().metrics([ir.count(ir.lit(1)), ir.row_count()])
+        query = compiler().metrics(
+            [(ir.count(ir.lit(1)), None), (ir.row_count(), None)]
+        )
         params = {p.name: p.value for p in query.parameters}
         assert connection.execute(query.text, params).fetchone() == (4, 0, 4, 0)
         connection.execute("DELETE FROM data")
@@ -168,7 +224,7 @@ class TestSqlCompiler:
             ]
         )
         with pytest.raises(UnsupportedSqlError, match="GEOGRAPHY"):
-            SqlCompiler(SQLiteDialect(), schema, ("data",), "_id").metric(
+            SqlCompiler(SQLiteDialect(), schema, SqlQuery('"data"'), ("_id",)).metric(
                 ir.count(ir.col("geo"))
             )
 
@@ -200,7 +256,7 @@ class TestSqlCompiler:
                 )
             ]
         )
-        compiler = SqlCompiler(SQLiteDialect(), schema, ("data",), "_id")
+        compiler = SqlCompiler(SQLiteDialect(), schema, SqlQuery('"data"'), ("_id",))
         good = ir.col("nested").field("good")
         query = compiler.metric(ir.count_where(good.eq(3)))
         assert connection.execute(
@@ -208,7 +264,7 @@ class TestSqlCompiler:
         ).fetchone() == (4, 0)
         for operand in (ir.col("nested").field("bad"), ir.col("nested")):
             with pytest.raises(UnsupportedSqlError, match="JSON"):
-                compiler.metrics([ir.count(good), ir.count(operand)])
+                compiler.metrics([(ir.count(good), None), (ir.count(operand), None)])
 
     def test_indexed_unsupported_values_keep_their_logical_marker(self) -> None:
         marker = {b"quollara:unsupported": b"JSON"}
@@ -222,7 +278,7 @@ class TestSqlCompiler:
             ]
         )
         with pytest.raises(UnsupportedSqlError, match="JSON"):
-            SqlCompiler(SQLiteDialect(), schema, ("data",), "_id").metric(
+            SqlCompiler(SQLiteDialect(), schema, SqlQuery('"data"'), ("_id",)).metric(
                 ir.count(ir.col("items").list_get(0))
             )
 
@@ -265,9 +321,12 @@ class TestSqlCompiler:
 
         expression = x.list_all(predicate) if all_ else x.list_any(predicate)
         schema = pa.schema([("x", pa.list_(pa.int64())), ("cutoff", pa.int64())])
-        sql = SqlCompiler(SQLiteDialect(), schema, ("arrays",), "_id")
+        sql = SqlCompiler(SQLiteDialect(), schema, SqlQuery('"arrays"'), ("_id",))
         query = sql.metrics(
-            [ir.count_where(expression), ir.count_where(expression.is_null())]
+            [
+                (ir.count_where(expression), None),
+                (ir.count_where(expression.is_null()), None),
+            ]
         )
         assert connection.execute(query.text).fetchone() == (
             (1, 0, 3, 0) if all_ else (2, 0, 3, 0)
@@ -297,7 +356,7 @@ class TestSqlCompiler:
             )
 
         query = SqlCompiler(
-            SQLiteDialect(), pa.schema([("x", dtype)]), ("arrays",), "_id"
+            SQLiteDialect(), pa.schema([("x", dtype)]), SqlQuery('"arrays"'), ("_id",)
         ).metric(ir.count_where(predicate(ir.col("x"), depth)))
         # This literal is bound only once and appears only once regardless of
         # nesting depth: the reduction reuses its body's projected verdict.

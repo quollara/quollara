@@ -129,6 +129,7 @@ class TestListPredicates:
         import pyarrow as pa
         from google.cloud import bigquery
 
+        from quollara.core.sql import SqlQuery
         from quollara.runtimes._sql.compiler import SqlCompiler
         from quollara.runtimes.bigquery._dialect import BigQueryDialect
         from quollara.sources.bigquery._client import _parameter
@@ -149,9 +150,9 @@ class TestListPredicates:
         schema = pa.schema([("x", dtype)])
         expression = predicate(ir.col("x"), depth)
         typecheck.check_predicate(expression, schema)
-        query = SqlCompiler(BigQueryDialect(), schema, ("inline",), "_id").metric(
-            ir.count_where(expression)
-        )
+        query = SqlCompiler(
+            BigQueryDialect(), schema, SqlQuery("`inline`"), ("_id",)
+        ).metric(ir.count_where(expression))
         sql = query.text.replace("FROM `inline`", f"FROM (SELECT {value} AS x)")
         assert len(sql) < 4000 * depth
         config = bigquery.QueryJobConfig(

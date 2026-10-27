@@ -5,11 +5,16 @@ can be nested and aggregated. Projections of the same depth share a stage, so
 a query's depth follows its deepest expression, not its number of expressions.
 A dialect defines operations' exact semantics; the compiler carries per-row
 error flags independently of nullable values.
+
+A scope is a mask over the whole table, not a filter: aggregates read only
+the rows it selects, and windows group only those rows. So one query computes
+every key, whatever its scope, and failing rows need no row identity.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -62,18 +67,10 @@ class SqlSyntax:
         """Makes a predicate usable as a projected Boolean value."""
         return predicate
 
-    def positions(
-        self, source: str, identity: str, predicate: str, limit: int | None
-    ) -> str:
-        """Selects matching identities, the first ``limit`` in read order.
-
-        Unlimited selections are unordered: they are stages of a larger query,
-        whose final ``ORDER BY`` sets the order.
-        """
-        query = f"SELECT {identity} FROM {source} WHERE {predicate}"
-        if limit is None:
-            return query
-        return f"{query} ORDER BY {identity} LIMIT {limit}"
+    def row_number(self, partition: str, order: Sequence[str]) -> str:
+        """Numbers the rows of each partition, in read order if there is one."""
+        by = f" ORDER BY {', '.join(order)}" if order else ""
+        return f"ROW_NUMBER() OVER (PARTITION BY {partition}{by})"
 
 
 class SqlDialect(Protocol):
@@ -86,10 +83,6 @@ class SqlDialect(Protocol):
 
     def quote(self, name: str) -> str:
         """Quotes one identifier, including punctuation or reserved words."""
-        ...
-
-    def table(self, path: tuple[str, ...]) -> str:
-        """Quotes a structured relation name."""
         ...
 
     def literal(self, parameter: SqlParameter) -> str:
@@ -126,10 +119,8 @@ class SqlDialect(Protocol):
         """Makes a predicate usable as a projected Boolean value."""
         ...
 
-    def positions(
-        self, source: str, identity: str, predicate: str, limit: int | None
-    ) -> str:
-        """Selects matching identities, the first ``limit`` in read order."""
+    def row_number(self, partition: str, order: Sequence[str]) -> str:
+        """Numbers the rows of each partition, in read order if there is one."""
         ...
 
 
@@ -160,37 +151,39 @@ class SqlLambdaLists(Protocol):
 class SqlCompiler:
     """Builds staged, parameterized queries from type-checked IR.
 
-    Each public method starts a new query. A scope is evaluated on the whole
-    relation before filtering; row-dependent expressions are then rebuilt on
-    only that subset. Callers validate the scope's errors before its queries.
-    A query holds one chain of stages per scope, each named by a prefix.
+    Each public method starts a new query over the source's stable read. A
+    scope is evaluated on the whole table, then masks the keys it applies to.
+    Callers validate a scope's errors separately.
     """
 
     def __init__(
         self,
         dialect: SqlDialect,
         schema: pa.Schema,
-        table: tuple[str, ...],
-        row_id: str,
+        source: SqlQuery,
+        order: Sequence[str] = (),
     ) -> None:
         """Binds query construction to a dialect and declared relation schema.
 
         Args:
             dialect: Backend's semantic SQL implementation.
             schema: Declared source types used by core type checking.
-            table: Structured name of the stable remote read.
-            row_id: Identity column owned by the read.
+            source: The stable read as a ``FROM`` item, with its parameters.
+            order: Columns that order rows for evidence, possibly none.
         """
         self.dialect = dialect
         self.schema = schema
-        self.table = table
-        self.row_id = row_id
+        self.source = source
+        self.order = tuple(order)
         # A stage is fixed SQL, or the columns projected from the stage before.
         self._ctes: list[str | list[str]] = []
-        self._prefix = "_q"
         self._stages: dict[str, int] = {}
         self._parameters: list[SqlParameter] = []
-        self._cache: dict[ir.Expr, SqlValue] = {}
+        # A node depends on a scope only through windows, so the scope is part
+        # of the key only for nodes containing one.
+        self._cache: dict[tuple[ir.Expr, ir.Expr | None], SqlValue] = {}
+        self._windows: dict[ir.Expr, bool] = {}
+        self._scope: tuple[ir.Expr, SqlValue] | None = None
         self._names: list[str] = []
         self._broadcasts: list[str] = []
         self._inline = False
@@ -206,22 +199,20 @@ class SqlCompiler:
         Raises:
             UnsupportedSqlError: If a node or literal has no faithful lowering.
         """
-        self._start(scope)
-        result, error = self._aggregation(node)
+        self._start()
+        result, error = self._aggregation(node, scope)
         self._apply_broadcasts()
         return self._finish(
             f"SELECT {result} AS value, "
             f"{self.dialect.count_where(error)} AS errors FROM {self._last}"
         )
 
-    def metrics(
-        self, nodes: Sequence[ir.Agg], scope: ir.Expr | None = None
-    ) -> SqlQuery:
-        """Batches compatible metrics with ``value_i`` and ``errors_i`` columns.
+    def metrics(self, nodes: Sequence[tuple[ir.Agg, ir.Expr | None]]) -> SqlQuery:
+        """Computes metrics in one query, as ``value_i`` and ``errors_i``.
 
         Args:
-            nodes: Nonempty sequence of separately supported aggregations.
-            scope: Their shared, separately validated subset condition.
+            nodes: Nonempty sequence of separately supported aggregations,
+                each with its separately validated scope, or None.
 
         Raises:
             ValueError: If no metrics were supplied.
@@ -229,10 +220,10 @@ class SqlCompiler:
         """
         if not nodes:
             raise ValueError("a SQL metric batch must not be empty")
-        self._start(scope)
+        self._start()
         columns = []
-        for index, node in enumerate(nodes):
-            result, error = self._aggregation(node)
+        for index, (node, scope) in enumerate(nodes):
+            result, error = self._aggregation(node, scope)
             columns.extend(
                 [
                     f"{result} AS value_{index}",
@@ -242,11 +233,26 @@ class SqlCompiler:
         self._apply_broadcasts()
         return self._finish(f"SELECT {', '.join(columns)} FROM {self._last}")
 
-    def _aggregation(self, node: ir.Agg) -> tuple[str, str]:
+    def _aggregation(self, node: ir.Agg, scope: ir.Expr | None) -> tuple[str, str]:
+        mask = self._mask(scope)
         children = [n for n in self._children(node) if isinstance(n, ir.Expr)]
-        value = self._lower(children[0]) if children else None
+        with self._within(scope, mask):
+            value = self._lower(children[0]) if children else None
+        if mask is not None and value is None:
+            # A row count under a scope counts the rows the scope selects.
+            return self.dialect.count_where(self.dialect.predicate(mask.text)), "FALSE"
         if value is not None and isinstance(node, ir.CountWhere):
             value = self._condition(value)
+        if mask is not None and value is not None:
+            # Aggregates ignore missing values, so masking the input leaves
+            # exactly the rows the scope selects.
+            masked = self._project(self._masked(value, mask), [value, mask])
+            error = (
+                "FALSE"
+                if value.error == "FALSE"
+                else f"({self.dialect.predicate(mask.text)}) AND ({value.error})"
+            )
+            value = SqlValue(masked, value.type, error)
         prepared: dict[str, str] = {}
         if value is not None:
             for key, sql in self.dialect.prepare(node, value).items():
@@ -268,9 +274,9 @@ class SqlCompiler:
         """Selects each row a condition matches once, with a flag per condition.
 
         Each condition selects its first ``limit`` matching rows in read
-        order, among the rows its scope selects. Conditions with the same
-        scope share one chain of stages, so the query's depth stays that of
-        its deepest condition.
+        order, among the rows its scope selects. All conditions are computed
+        in one chain over the table, so rows need no identity: each row of
+        the read appears at most once.
 
         Args:
             conditions: Separately validated row conditions, by key.
@@ -290,64 +296,43 @@ class SqlCompiler:
             raise ValueError("a failing-row selection must not be empty")
         if limit is not None and limit < 0:
             raise ValueError("limit must not be negative")
-        self._parameters = []
-        identity = self.dialect.quote(self.row_id)
-        groups: dict[ir.Expr | None, list[str]] = {}
-        for key in conditions:
-            groups.setdefault(scopes.get(key), []).append(key)
-        stages: list[str] = []
-        selections: list[tuple[str, str]] = []
-        for number, (scope, keys) in enumerate(groups.items()):
-            self._chain(scope, f"_q{number}_")
-            predicates = {
-                key: self.dialect.predicate(
-                    self._condition(self._lower(conditions[key])).text
-                )
-                for key in keys
-            }
-            stages.extend(self._rendered())
-            for key in keys:
-                name = f"_qm{len(selections)}"
-                selected = self.dialect.positions(
-                    self._last, identity, predicates[key], limit
-                )
-                stages.append(f"{name} AS ({selected})")
-                selections.append((key, name))
-        names = [*self.schema.names, self.row_id]
-        check = self.dialect.quote(unused_identifier("_check", names))
+        self._start()
+        matched: dict[str, str] = {}
+        for key, condition in conditions.items():
+            scope = scopes.get(key)
+            mask = self._mask(scope)
+            with self._within(scope, mask):
+                value = self._condition(self._lower(condition))
+            predicate = self.dialect.predicate(value.text)
+            operands = [value]
+            if mask is not None:
+                predicate = f"({self.dialect.predicate(mask.text)}) AND ({predicate})"
+                operands.append(mask)
+            matched[key] = self._project(self.dialect.boolean(predicate), operands)
+        order = [self.dialect.quote(name) for name in self.order]
+        selected: dict[str, str] = {}
+        for key, flag in matched.items():
+            selected[key] = self.dialect.predicate(flag)
+            if limit is not None:
+                # Each condition's rows are numbered among themselves only.
+                number = self.dialect.row_number(flag, order)
+                rank = self._project(number, [SqlValue(flag, pa.bool_())])
+                selected[key] = f"({selected[key]}) AND {rank} <= {limit}"
+        names = list(self.schema.names)
         flags = {
             key: unused_identifier(f"_check_{number}", names)
-            for number, (key, _) in enumerate(selections)
+            for number, key in enumerate(selected)
         }
-        stages.append(
-            "_qmatches AS ("
-            + " UNION ALL ".join(
-                f"SELECT {identity}, {number} AS {check} FROM {name}"
-                for number, (_, name) in enumerate(selections)
-            )
-            + ")"
-        )
-        # One flag column per condition, rather than a list of conditions per
-        # row, keeps the membership in standard SQL every engine runs.
-        memberships = ", ".join(
-            f"MAX(CASE WHEN {check} = {number} THEN 1 ELSE 0 END) "
-            f"AS {self.dialect.quote(flags[key])}"
-            for number, (key, _) in enumerate(selections)
-        )
-        stages.append(
-            f"_qflags AS (SELECT {identity}, {memberships} "
-            f"FROM _qmatches GROUP BY {identity})"
-        )
-        columns = [f"source.{self.dialect.quote(n)}" for n in self.schema.names]
-        columns += [f"_qflags.{self.dialect.quote(flag)}" for flag in flags.values()]
-        select = (
-            f"SELECT {', '.join(columns)} "
-            f"FROM {self.dialect.table(self.table)} AS source "
-            f"JOIN _qflags ON source.{identity} = _qflags.{identity} "
-            f"ORDER BY source.{identity}"
-        )
-        text = "WITH " + ",\n".join(stages) + "\n" + select
-        return SqlQuery(text, tuple(self._parameters)), flags
+        columns = [self.dialect.quote(name) for name in self.schema.names]
+        columns += [
+            f"CASE WHEN {selected[key]} THEN 1 ELSE 0 END AS {self.dialect.quote(flag)}"
+            for key, flag in flags.items()
+        ]
+        where = " OR ".join(f"({text})" for text in selected.values())
+        select = f"SELECT {', '.join(columns)} FROM {self._last} WHERE {where}"
+        if order:
+            select += f" ORDER BY {', '.join(order)}"
+        return self._finish(select), flags
 
     @property
     def _last(self) -> str:
@@ -355,28 +340,42 @@ class SqlCompiler:
             relation = self._ctes[-1]
             assert isinstance(relation, str)  # inline relations never project
             return f"({relation})"
-        return f"{self._prefix}{len(self._ctes) - 1}"
+        return f"_q{len(self._ctes) - 1}"
 
-    def _start(self, scope: ir.Expr | None) -> None:
-        self._parameters = []
-        self._chain(scope, "_q")
-
-    def _chain(self, scope: ir.Expr | None, prefix: str) -> None:
-        # Parameters belong to the whole query, so that chains share them.
-        self._prefix = prefix
-        self._ctes = [f"SELECT * FROM {self.dialect.table(self.table)}"]
+    def _start(self) -> None:
+        self._parameters = list(self.source.parameters)
+        self._ctes = [f"SELECT * FROM {self.source.text}"]
         self._broadcasts = []
         self._cache = {}
         self._stages = {}
-        self._names = [*self.schema.names, self.row_id]
-        if scope is not None:
-            selected = self._condition(self._lower(scope))
-            self._ctes.append(
-                f"SELECT * FROM {self._last} WHERE "
-                f"{self.dialect.predicate(selected.text)}"
+        self._names = [*self.schema.names, *self.order]
+
+    def _mask(self, scope: ir.Expr | None) -> SqlValue | None:
+        # A scope is evaluated on the whole table, whatever it masks.
+        if scope is None:
+            return None
+        with self._within(None, None):
+            return self._condition(self._lower(scope))
+
+    @contextmanager
+    def _within(self, scope: ir.Expr | None, mask: SqlValue | None) -> Generator[None]:
+        outer = self._scope
+        self._scope = None if scope is None or mask is None else (scope, mask)
+        try:
+            yield
+        finally:
+            self._scope = outer
+
+    def _masked(self, value: SqlValue, mask: SqlValue) -> str:
+        predicate = self.dialect.predicate(mask.text)
+        return f"CASE WHEN {predicate} THEN {value.text} END"
+
+    def _windowed(self, node: ir.Expr) -> bool:
+        if node not in self._windows:
+            self._windows[node] = any(
+                isinstance(child, ir.IsDuplicated) for child in ir.walk(node)
             )
-            # Windows and wholly scalar expressions now see the subset's rows.
-            self._cache = {}
+        return self._windows[node]
 
     def _project(self, text: str, operands: Sequence[SqlValue] = ()) -> str:
         name = unused_identifier("_sql_value", self._names)
@@ -424,8 +423,12 @@ class SqlCompiler:
                 raise UnsupportedSqlError(
                     selected.metadata[b"quollara:unsupported"].decode()
                 )
-        if node in self._cache:
-            return self._cache[node]
+        scope = self._scope
+        if scope is not None and not self._windowed(node):
+            scope = None
+        key = (node, None if scope is None else scope[0])
+        if key in self._cache:
+            return self._cache[key]
         operands: list[SqlValue] = []
         if isinstance(node, ir.Col):
             field = self.schema.field(node.name)
@@ -436,7 +439,7 @@ class SqlCompiler:
             value = self._elements[node.depth]
         elif isinstance(node, (ir.ListAll, ir.ListAny)):
             value = self._quantifier(node)
-            operands = [self._cache[node.operand]]
+            operands = [self._lower(node.operand, container=True)]
         elif isinstance(node, ir.Lit):
             value = self._literal(node)
         else:
@@ -449,8 +452,18 @@ class SqlCompiler:
                 operands.append(self._literal(ir.lit(node.pattern)))
             if isinstance(node, (ir.Not, ir.And, ir.Or, ir.CountTrue)):
                 operands = [self._condition(operand) for operand in operands]
-            lowered = self.dialect.expression(node, operands, self.schema)
-            errors = [operand.error for operand in operands] + [lowered.error]
+            inputs = operands
+            if isinstance(node, ir.IsDuplicated) and scope is not None:
+                # Rows outside the scope get missing keys, so they never join
+                # a group of the scope's rows; a missing key's verdict is
+                # missing either way.
+                mask = scope[1]
+                inputs = [
+                    SqlValue(self._masked(o, mask), o.type, o.error) for o in operands
+                ]
+                operands = [*operands, mask]
+            lowered = self.dialect.expression(node, inputs, self.schema)
+            errors = [operand.error for operand in inputs] + [lowered.error]
             error = " OR ".join(f"({e})" for e in errors if e != "FALSE") or "FALSE"
             value = SqlValue(lowered.text, lowered.type, error)
         # Even literals become columns: window partition keys cannot be
@@ -471,13 +484,13 @@ class SqlCompiler:
                 else "FALSE",
             )
         )
-        self._cache[node] = result
+        self._cache[key] = result
         return result
 
     def _quantifier(self, node: ir.ListAll | ir.ListAny) -> SqlValue:
         array = self._lower(node.operand, container=True)
         field = typecheck.list_element(node.operand, self.schema)
-        child = SqlCompiler(self.dialect, self.schema, self.table, self.row_id)
+        child = SqlCompiler(self.dialect, self.schema, self.source, self.order)
         # Correlation is visible through derived tables, but SQL engines may
         # not expose outer bindings inside a WITH definition.
         child._inline = True
@@ -591,17 +604,13 @@ class SqlCompiler:
         ir.rebuild(node, remember)
         return children
 
-    def _rendered(self) -> list[str]:
-        prefix = self._prefix
-        return [
-            f"{prefix}{i} AS ({stage})"
-            if isinstance(stage, str)
-            else f"{prefix}{i} AS (SELECT *, {', '.join(stage)} FROM {prefix}{i - 1})"
-            for i, stage in enumerate(self._ctes)
-        ]
-
     def _finish(self, select: str) -> SqlQuery:
         if self._inline:
             return SqlQuery(select, tuple(self._parameters))
-        ctes = ",\n".join(self._rendered())
+        ctes = ",\n".join(
+            f"_q{i} AS ({stage})"
+            if isinstance(stage, str)
+            else f"_q{i} AS (SELECT *, {', '.join(stage)} FROM _q{i - 1})"
+            for i, stage in enumerate(self._ctes)
+        )
         return SqlQuery(f"WITH {ctes}\n{select}", tuple(self._parameters))

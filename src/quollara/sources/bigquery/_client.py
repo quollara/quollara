@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
@@ -18,7 +17,6 @@ from quollara.core.sql import (
     SqlQuery,
     SqlQueryError,
     SqlRelation,
-    unused_identifier,
 )
 from quollara.sources.bigquery._schema import declared_schema
 from quollara.sources.bigquery._source import BigQueryTable
@@ -54,6 +52,8 @@ def _parameter(parameter: SqlParameter) -> Any:
 
 
 class _Relation:
+    """The native table as of one server timestamp, through time travel."""
+
     def __init__(
         self,
         dataset: BigQueryTable,
@@ -64,16 +64,15 @@ class _Relation:
         self.dataset = dataset
         self.client = client
         self.schema = schema
-        self.row_id = unused_identifier("_quollara_row_id", schema.names)
         self.location = location
-        self.table = ("_SESSION", f"_quollara_read_{uuid.uuid4().hex}")
+        self.source = SqlQuery(_quote(dataset.table_id))
+        self.order = tuple(dataset.order_by)
         self.snapshot = SnapshotInfo(
             source=f"bigquery://{dataset.table_id}", taken_at=datetime.now(UTC)
         )
-        self.session: str | None = None
         self.active = True
 
-    def _job(self, query: SqlQuery, *, connect: bool = True) -> Any:
+    def _job(self, query: SqlQuery) -> Any:
         from google.api_core.exceptions import BadRequest, GoogleAPICallError
         from google.cloud import bigquery
 
@@ -92,12 +91,7 @@ class _Relation:
             connection_properties=[],
             labels={"application": "quollara"},
             query_parameters=[_parameter(p) for p in query.parameters],
-            create_session=connect and self.session is None,
         )
-        if connect and self.session is not None:
-            config.connection_properties = [
-                bigquery.ConnectionProperty("session_id", self.session)
-            ]
         job = None
         try:
             job = self.client.query(
@@ -108,10 +102,7 @@ class _Relation:
                 timeout=source.timeout,
                 job_retry=None,
             )
-            result = job.result(timeout=source.timeout, job_retry=None)
-            if connect and self.session is None:
-                self.session = job.session_info.session_id
-            return result
+            return job.result(timeout=source.timeout, job_retry=None)
         except BadRequest as exc:
             raise SqlQueryError(f"bigquery rejected expression: {exc.message}") from exc
         except (GoogleAPICallError, TimeoutError) as exc:
@@ -143,17 +134,8 @@ class _Relation:
         )
 
     def close(self) -> None:
-        try:
-            if self.session is not None:
-                self._job(
-                    SqlQuery(
-                        "CALL BQ.ABORT_SESSION(@session)",
-                        (SqlParameter("session", self.session, pa.string()),),
-                    ),
-                    connect=False,
-                )
-        finally:
-            self.active = False
+        # A read at a point in time holds nothing on the server.
+        self.active = False
 
 
 @contextmanager
@@ -164,7 +146,7 @@ def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
         dataset: Fully qualified table and client access settings.
 
     Yields:
-        A stable materialized relation with one row identity per source row.
+        The table as of one server timestamp, read in place by every query.
 
     Raises:
         SourceError: If acquisition fails, source metadata changes, or the
@@ -195,18 +177,13 @@ def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
         relation = _Relation(
             dataset, client, schema, source.location or before.location
         )
+        # The server's clock, not this machine's, decides what the read sees.
         read_at = relation.query(SqlQuery("SELECT CURRENT_TIMESTAMP() AS read_at"))[0][
             "read_at"
         ]
-        order = ", ".join(_quote(column) for column in dataset.order_by)
-        over = f"ORDER BY {order}" if order else ""
-        relation.query(
-            SqlQuery(
-                f"CREATE TEMP TABLE {_quote(relation.table[-1])} AS "
-                f"SELECT ROW_NUMBER() OVER ({over}) AS {_quote(relation.row_id)}, * "
-                f"FROM {_quote(dataset.table_id)} FOR SYSTEM_TIME AS OF @read_at",
-                (SqlParameter("read_at", read_at, pa.timestamp("us", tz="UTC")),),
-            )
+        relation.source = SqlQuery(
+            f"{_quote(dataset.table_id)} FOR SYSTEM_TIME AS OF @read_at",
+            (SqlParameter("read_at", read_at, pa.timestamp("us", tz="UTC")),),
         )
         after = client.get_table(dataset.table_id, timeout=source.timeout)
         if before.etag != after.etag:
@@ -219,7 +196,7 @@ def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
             taken_at=datetime.now(UTC),
             modified_at=before.modified,
             details={
-                "consistency": "materialized native table at server timestamp",
+                "consistency": "native table as of a server timestamp",
                 "read_at": read_at.isoformat(),
                 "table_etag": before.etag,
                 "location": relation.location or "inferred",

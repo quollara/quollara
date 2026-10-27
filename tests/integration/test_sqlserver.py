@@ -218,8 +218,8 @@ class TestSQLServer:
         ):
             with pytest.raises(SqlQueryError):
                 relation.query(
-                    SqlQuery("SELECT nonexistent FROM " + "[" + relation.table[0] + "]")
+                    SqlQuery("SELECT nonexistent FROM " + relation.source.text)
                 )
             assert relation.query(
-                SqlQuery("SELECT COUNT_BIG(*) AS n FROM [" + relation.table[0] + "]")
+                SqlQuery("SELECT COUNT_BIG(*) AS n FROM " + relation.source.text)
             ) == [{"n": 1}]

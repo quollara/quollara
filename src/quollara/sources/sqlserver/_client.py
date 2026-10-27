@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
@@ -13,7 +12,7 @@ import pyarrow as pa
 
 from quollara.core.errors import ExecutionError, SourceError
 from quollara.core.result import SnapshotInfo
-from quollara.core.sql import SqlQuery, SqlQueryError, SqlRelation, unused_identifier
+from quollara.core.sql import SqlQuery, SqlQueryError, SqlRelation
 from quollara.sources.sqlserver._schema import declared_schema
 from quollara.sources.sqlserver._source import SQLServerTable
 
@@ -52,17 +51,19 @@ def _execute(connection: Any, query: SqlQuery) -> list[dict[str, Any]]:
 
 
 class _Relation:
+    """The table itself, read inside one SNAPSHOT transaction the run holds."""
+
     def __init__(
         self,
         connection: Any,
         table: str,
-        row_id: str,
+        order: tuple[str, ...],
         schema: pa.Schema,
         snapshot: SnapshotInfo,
     ) -> None:
         self.connection = connection
-        self.table = (table,)
-        self.row_id = row_id
+        self.source = SqlQuery(table)
+        self.order = order
         self.schema = schema
         self.snapshot = snapshot
         self.active = True
@@ -83,6 +84,13 @@ class _Relation:
             # Report the category only: driver diagnostics can contain credentials,
             # connection strings or values from the user's data.
             category = type(exc).__name__
+            # Some errors end the transaction, and later queries would then
+            # read the table outside the run's snapshot.
+            if self._snapshot_lost():
+                self.active = False
+                raise ExecutionError(
+                    f"sqlserver ended the run's snapshot transaction ({category})"
+                ) from exc
             if isinstance(exc, (DataError, IntegrityError, ProgrammingError)):
                 raise SqlQueryError(
                     f"sqlserver rejected expression ({category})"
@@ -90,6 +98,13 @@ class _Relation:
             raise ExecutionError(
                 f"sqlserver session or query failed ({category})"
             ) from exc
+
+    def _snapshot_lost(self) -> bool:
+        try:
+            state = _execute(self.connection, SqlQuery("SELECT XACT_STATE() AS s"))
+        except Exception:
+            return True
+        return bool(state[0]["s"] != 1)
 
     def fetch(self, query: SqlQuery) -> pa.Table:
         unsupported = [
@@ -147,10 +162,12 @@ def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
             )
             connection.timeout = source.timeout
             connection.autocommit = True
+            # Statement errors must not abort the held transaction; the
+            # relation checks it after any error.
             _execute(
                 connection,
                 SqlQuery(
-                    "SET NOCOUNT ON; SET XACT_ABORT ON; SET ANSI_WARNINGS ON; "
+                    "SET NOCOUNT ON; SET XACT_ABORT OFF; SET ANSI_WARNINGS ON; "
                     "SET ARITHABORT ON;"
                 ),
             )
@@ -203,29 +220,15 @@ def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:
                 raise SourceError(f"order_by columns not found: {sorted(unknown)}")
-            row_id = unused_identifier("_quollara_row_id", schema.names)
-            held = f"#quollara_{uuid.uuid4().hex}"
-            order = ", ".join(_quote(c) for c in dataset.order_by) or "(SELECT NULL)"
-            _execute(
-                connection,
-                SqlQuery(
-                    f"SELECT ROW_NUMBER() OVER (ORDER BY {order}) AS "
-                    f"{_quote(row_id)}, source.* "
-                    f"INTO {_quote(held)} FROM {table} AS source;"
-                ),
-            )
+            # A SNAPSHOT transaction's snapshot starts at its first read of
+            # data. Reading no rows starts it before metadata is checked again.
+            _execute(connection, SqlQuery(f"SELECT TOP (0) * FROM {table}"))
             if _execute(connection, metadata) != before:
                 raise SourceError(
                     "table metadata changed during acquisition; retry the run"
                 )
-            _execute(
-                connection,
-                SqlQuery(
-                    "COMMIT; SET TRANSACTION ISOLATION LEVEL READ COMMITTED; "
-                    "SET XACT_ABORT OFF;"
-                ),
-            )
-            unreadable = {}
+            checks: list[str] = []
+            texts: list[str] = []
             for field in schema:
                 if not pa.types.is_string(field.type) or field.metadata:
                     continue
@@ -234,31 +237,38 @@ def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
                     f"CONVERT(nvarchar(max), CONVERT(varchar(max), "
                     f"{value} COLLATE Latin1_General_100_BIN2_UTF8))"
                 )
-                invalid = _execute(
-                    connection,
-                    SqlQuery(
-                        "SELECT COUNT_BIG(*) AS n "
-                        f"FROM {_quote(held)} WHERE CONVERT(varbinary(max), {value}) "
-                        f"<> CONVERT(varbinary(max), {restored})"
-                    ),
-                )[0]["n"]
-                if invalid:
-                    unreadable[field.name] = "SQL Server text contains invalid Unicode"
+                checks.append(
+                    f"COUNT_BIG(CASE WHEN CONVERT(varbinary(max), {value}) "
+                    f"<> CONVERT(varbinary(max), {restored}) THEN 1 END) "
+                    f"AS {_quote(f'c{len(texts)}')}"
+                )
+                texts.append(field.name)
+            unreadable = {}
+            if checks:
+                # One scan for every text column.
+                counts = _execute(
+                    connection, SqlQuery(f"SELECT {', '.join(checks)} FROM {table}")
+                )[0]
+                unreadable = {
+                    name: "SQL Server text contains invalid Unicode"
+                    for number, name in enumerate(texts)
+                    if counts[f"c{number}"]
+                }
             snapshot = SnapshotInfo(
                 source=f"sqlserver://{info['db']}/{dataset.schema_name}/{dataset.table_name}",
                 taken_at=datetime.now(UTC),
                 unreadable_columns=unreadable,
                 details={
-                    "consistency": (
-                        "server-side temporary copy acquired under SNAPSHOT isolation"
-                    ),
+                    "consistency": "SNAPSHOT transaction held for the run",
                     "ordering": ", ".join(dataset.order_by)
                     or "run-local arbitrary order",
                     "server_major_version": str(info["version"]),
                     "compatibility_level": str(info["compatibility"]),
                 },
             )
-            relation = _Relation(connection, held, row_id, schema, snapshot)
+            relation = _Relation(
+                connection, table, tuple(dataset.order_by), schema, snapshot
+            )
         except SourceError:
             raise
         except Exception as exc:
@@ -275,6 +285,8 @@ def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
             relation.active = False
         if connection is not None:
             try:
+                # The transaction only read; ending it releases its snapshot.
+                _execute(connection, SqlQuery("IF @@TRANCOUNT > 0 ROLLBACK"))
                 connection.close()
             except Exception as exc:
                 if not failed:

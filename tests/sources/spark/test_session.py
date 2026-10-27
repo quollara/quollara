@@ -27,11 +27,12 @@ class TestOpenFrame:
             frame, name="orders", order_by=["id"]
         ).open_sql() as relation:
             path.write_text('{"id":9}\n')
-            table = "`" + relation.table[0] + "`"
-            assert relation.query(SqlQuery(f"SELECT id FROM {table} ORDER BY id")) == [
+            read = relation.source.text
+            assert relation.query(SqlQuery(f"SELECT id FROM {read} ORDER BY id")) == [
                 {"id": 1},
                 {"id": 2},
             ]
+            assert relation.order[0] == "id"
             assert relation.snapshot.details["spark_version"] == owner.version
             assert relation.schema == pa.schema([pa.field("id", pa.int64())])
             assert owner.conf.get("spark.sql.session.timeZone") == "America/Toronto"

@@ -24,6 +24,7 @@ def mock_connection(monkeypatch: pytest.MonkeyPatch) -> Any:
     connection.metadata_changed = False
     connection.query_error = None
     connection.invalid_unicode = 0
+    connection.transaction = 1
     connection.calls = []
 
     def execute(sql: str, parameters: tuple[bytes, ...] = ()) -> None:
@@ -43,7 +44,9 @@ def mock_connection(monkeypatch: pytest.MonkeyPatch) -> Any:
                     )
                 ]
         elif "CONVERT(varbinary(max)" in sql:
-            rows = [{"n": connection.invalid_unicode}]
+            rows = [{"c0": connection.invalid_unicode}]
+        elif "XACT_STATE()" in sql:
+            rows = [{"s": connection.transaction}]
         elif sql.endswith("SELECT test"):
             if connection.query_error:
                 raise connection.query_error
@@ -87,6 +90,33 @@ class TestOpenTable:
         mock_connection.close.assert_called_once()
         with pytest.raises(ExecutionError, match="released"):
             relation.query(SqlQuery("SELECT test"))
+
+    def test_reads_the_table_itself_inside_one_held_snapshot(
+        self, mock_connection: Any
+    ) -> None:
+        with SQLServer(connection_string="x").table("a]b").open_sql() as relation:
+            assert relation.source.text == "[dbo].[a]]b]"
+            relation.query(SqlQuery("SELECT test"))
+            started = [q for q, _ in mock_connection.calls if "BEGIN TRANSACTION" in q]
+            assert len(started) == 1
+            assert not any(
+                "COMMIT" in q or "ROLLBACK" in q for q, _ in mock_connection.calls
+            )
+        statements = [q for q, _ in mock_connection.calls]
+        assert not any("INTO" in q for q in statements)
+        assert statements[-1] == "IF @@TRANCOUNT > 0 ROLLBACK"
+
+    def test_an_error_that_ends_the_snapshot_fails_the_read(
+        self, mock_connection: Any
+    ) -> None:
+        with SQLServer(connection_string="x").table("x").open_sql() as relation:
+            mock_connection.query_error = mssql_python.DataError("cast", "sensitive")
+            mock_connection.transaction = 0
+            with pytest.raises(ExecutionError, match="ended the run's snapshot"):
+                relation.query(SqlQuery("SELECT test"))
+            mock_connection.query_error = None
+            with pytest.raises(ExecutionError, match="released"):
+                relation.query(SqlQuery("SELECT test"))
 
     @pytest.mark.parametrize(
         ("change", "reason"),

@@ -67,7 +67,7 @@ class SqlRelation(Protocol):
 
     @property
     def schema(self) -> pa.Schema:
-        """Declared source schema, excluding generated identity columns."""
+        """Declared source schema, excluding any column the source adds."""
         ...
 
     @property
@@ -76,13 +76,21 @@ class SqlRelation(Protocol):
         ...
 
     @property
-    def table(self) -> tuple[str, ...]:
-        """The structured name of the held relation."""
+    def source(self) -> SqlQuery:
+        """The stable read as a ``FROM`` item, with any parameters it needs.
+
+        Every query reads the same data through it: a table at a point in
+        time, a table version, a held transaction's table, or a copy. Its
+        parameter names never take the form ``p<number>``, which queries use.
+        """
         ...
 
     @property
-    def row_id(self) -> str:
-        """A unique row identity, assigned once and ordered within this read."""
+    def order(self) -> tuple[str, ...]:
+        """Columns that order the rows for evidence, possibly none.
+
+        Without any, the order is arbitrary but fixed within one query.
+        """
         ...
 
     def query(self, query: SqlQuery) -> list[dict[str, Any]]:

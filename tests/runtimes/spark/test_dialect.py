@@ -4,7 +4,7 @@ import pyarrow as pa
 import pytest
 
 from quollara.core import ir
-from quollara.core.sql import SqlParameter
+from quollara.core.sql import SqlParameter, SqlQuery
 from quollara.runtimes._sql.compiler import SqlCompiler, UnsupportedSqlError
 from quollara.runtimes.spark._dialect import SparkDialect
 
@@ -15,7 +15,7 @@ class TestSparkDialect:
         dialect = SparkDialect()
         assert dialect.quote("a.b`c") == "`a.b``c`"
         query = SqlCompiler(
-            dialect, pa.schema([("a.b`c", pa.string())]), ("data",), "id"
+            dialect, pa.schema([("a.b`c", pa.string())]), SqlQuery("`data`"), ("id",)
         ).metric(ir.count_where(ir.col("a.b`c").eq(value)))
         assert value not in query.text
         assert [p.value for p in query.parameters] == [value]

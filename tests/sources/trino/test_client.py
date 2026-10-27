@@ -28,6 +28,9 @@ def mock_connection() -> Any:
     connection.create_error = None
     connection.calls = []
     connection.download = [[None]]
+    connection.connector = "memory"
+    connection.table_type = "BASE TABLE"
+    connection.version = 42
 
     def execute(sql: str, params: list[Any] | None = None) -> None:
         connection.calls.append((sql, params))
@@ -37,7 +40,6 @@ def mock_connection() -> Any:
         elif sql.startswith("SELECT *"):
             columns = list(connection.columns)
             if "_quollara_read_" in sql:
-                columns.insert(0, ("_quollara_row_id", "bigint"))
                 if connection.lossy:
                     columns[-1] = ("n", "double")
             elif (
@@ -45,6 +47,12 @@ def mock_connection() -> Any:
                 and sum(s.startswith("SELECT *") for s, _ in connection.calls) > 1
             ):
                 columns = [("changed", "bigint")]
+        elif "system.metadata.catalogs" in sql:
+            columns, rows = [("connector_name", "varchar")], [[connection.connector]]
+        elif "information_schema.tables" in sql:
+            columns, rows = [("table_type", "varchar")], [[connection.table_type]]
+        elif "$snapshots" in sql or "$history" in sql:
+            columns, rows = [("version", "bigint")], [[connection.version]]
         elif sql.startswith("CREATE TABLE") and connection.create_error:
             raise connection.create_error
         elif sql.startswith("DROP TABLE") and connection.drop_error:
@@ -76,13 +84,61 @@ class TestOpenTable:
             assert relation.snapshot.source == 'trino://c/s/a"b'
             assert relation.snapshot.details["trino_version"] == "484"
             assert relation.query(SqlQuery("SELECT test")) == [{"n": None}]
-            held = relation.table[-1]
-        assert held in mock_connection.calls[-1][0]
+            held = relation.snapshot.details["working_table"]
+            assert relation.source.text.endswith(held.split(".")[-1] + '"')
+            copy = next(q for q, _ in mock_connection.calls if q.startswith("CREATE"))
+            assert "row_number" not in copy
+        assert held.split(".")[-1] in mock_connection.calls[-1][0]
         assert mock_connection.calls[-1][0].startswith("DROP TABLE IF EXISTS")
         assert any('"a""b"' in sql for sql, _ in mock_connection.calls)
         mock_connection.close.assert_called_once()
         with pytest.raises(ExecutionError, match="released"):
             relation.query(SqlQuery("SELECT test"))
+
+    @pytest.mark.parametrize(
+        ("connector", "history"),
+        [("iceberg", "$snapshots"), ("delta_lake", "$history")],
+    )
+    def test_versioned_tables_are_read_in_place_at_one_version(
+        self, mock_connection: Any, connector: str, history: str
+    ) -> None:
+        mock_connection.connector = connector
+        source = Trino(connect=lambda: mock_connection)
+        with source.table("t", catalog="c", schema="s").open_sql() as relation:
+            assert relation.source.text == '"c"."s"."t" FOR VERSION AS OF 42'
+            assert relation.snapshot.details["consistency"] == (
+                f"{connector} table version 42"
+            )
+        statements = [q for q, _ in mock_connection.calls]
+        assert sum(history in q for q in statements) == 1
+        assert not any(q.startswith(("CREATE", "DROP")) for q in statements)
+
+    @pytest.mark.parametrize(
+        ("connector", "table_type", "version"),
+        [
+            ("memory", "BASE TABLE", 42),
+            ("iceberg", "VIEW", 42),
+            ("iceberg", "BASE TABLE", None),
+        ],
+    )
+    def test_relations_without_a_version_need_a_working_schema(
+        self,
+        mock_connection: Any,
+        connector: str,
+        table_type: str,
+        version: int | None,
+    ) -> None:
+        mock_connection.connector = connector
+        mock_connection.table_type = table_type
+        mock_connection.version = version
+        dataset = Trino(connect=lambda: mock_connection).table(
+            "t", catalog="c", schema="s"
+        )
+        with (
+            pytest.raises(SourceError, match="no table version to pin"),
+            dataset.open_sql(),
+        ):
+            pytest.fail("a relation without a version cannot be read stably")
 
     def test_parameters_expand_each_occurrence_without_rewriting_identifiers(
         self, mock_connection: Any

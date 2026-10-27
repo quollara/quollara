@@ -1,4 +1,4 @@
-"""Trino driver boundary for working-copy acquisition and result transfer."""
+"""Trino driver boundary for pinned or copied reads, and result transfer."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pyarrow as pa
 
 from quollara.core.errors import ExecutionError, SourceError
 from quollara.core.result import SnapshotInfo
-from quollara.core.sql import SqlQuery, SqlQueryError, SqlRelation, unused_identifier
+from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError, SqlRelation
 from quollara.sources.trino._schema import declared_schema, python_value
 from quollara.sources.trino._source import TrinoTable
 
@@ -86,14 +86,14 @@ class _Relation:
     def __init__(
         self,
         connection: Any,
-        table: tuple[str, ...],
-        row_id: str,
+        source: SqlQuery,
+        order: tuple[str, ...],
         schema: pa.Schema,
         snapshot: SnapshotInfo,
     ) -> None:
         self.connection = connection
-        self.table = table
-        self.row_id = row_id
+        self.source = source
+        self.order = order
         self.schema = schema
         self.snapshot = snapshot
         self.active = True
@@ -140,9 +140,51 @@ def _describe(connection: Any, path: tuple[str, ...]) -> list[Any]:
     return _execute(connection, SqlQuery(f"SELECT * FROM {_table(path)} LIMIT 0"))[0]
 
 
+def _version(connection: Any, path: tuple[str, ...]) -> tuple[str, int] | None:
+    """The connector and current version of an Iceberg or Delta Lake table."""
+    catalog, schema, table = path
+    _, connectors = _execute(
+        connection,
+        SqlQuery(
+            "SELECT connector_name FROM system.metadata.catalogs "
+            "WHERE catalog_name = :catalog",
+            (SqlParameter("catalog", catalog, pa.string()),),
+        ),
+    )
+    connector = connectors[0][0] if connectors else None
+    if connector not in ("iceberg", "delta_lake"):
+        return None
+    _, kinds = _execute(
+        connection,
+        SqlQuery(
+            f"SELECT table_type FROM {_quote(catalog)}.information_schema.tables "
+            "WHERE table_schema = :schema AND table_name = :table",
+            (
+                SqlParameter("schema", schema, pa.string()),
+                SqlParameter("table", table, pa.string()),
+            ),
+        ),
+    )
+    if not kinds or kinds[0][0] != "BASE TABLE":
+        return None  # a view has no version of its own
+    if connector == "iceberg":
+        history = (catalog, schema, f"{table}$snapshots")
+        latest = (
+            f"SELECT snapshot_id FROM {_table(history)} "
+            "ORDER BY committed_at DESC LIMIT 1"
+        )
+    else:
+        history = (catalog, schema, f"{table}$history")
+        latest = f"SELECT max(version) FROM {_table(history)}"
+    _, rows = _execute(connection, SqlQuery(latest))
+    if not rows or rows[0][0] is None:
+        return None  # a table never written to has no version yet
+    return str(connector), int(rows[0][0])
+
+
 @contextmanager
 def open_table(dataset: TrinoTable) -> Iterator[SqlRelation]:
-    """Hold one complete, server-side working copy with fixed row identities.
+    """Hold one stable read: a pinned table version, or a working copy.
 
     Args:
         dataset: Existing relation and dedicated connection configuration.
@@ -179,43 +221,59 @@ def open_table(dataset: TrinoTable) -> Iterator[SqlRelation]:
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:
                 raise SourceError(f"order_by columns not found: {sorted(unknown)}")
-            row_id = unused_identifier("_quollara_row_id", schema.names)
-            held = (
-                source.working_catalog,
-                source.working_schema,
-                "_quollara_read_" + uuid.uuid4().hex,
-            )
-            order = ", ".join(_quote(name) for name in dataset.order_by)
-            over = f"ORDER BY {order}" if order else ""
-            # TODO: support pinned Iceberg/Delta snapshots when their configured
-            # connectors can provide a stable read and repeatable row identities.
-            _execute(
-                connection,
-                SqlQuery(
-                    f"CREATE TABLE {_table(held)} AS SELECT "
-                    f"row_number() OVER ({over}) AS {_quote(row_id)}, source.* "
-                    f"FROM {_table(dataset.path)} AS source"
-                ),
-            )
-            copied = declared_schema(_describe(connection, held)).remove(0)
+            version = _version(connection, dataset.path)
+            if version is not None:
+                connector, number = version
+                source_text = f"{_table(dataset.path)} FOR VERSION AS OF {number}"
+                read = SqlQuery(source_text)
+                consistency = f"{connector} table version {number}"
+            else:
+                if source.working_catalog is None or source.working_schema is None:
+                    raise SourceError(
+                        "this relation has no table version to pin; configure "
+                        "working_catalog and working_schema for a working copy"
+                    )
+                held = (
+                    source.working_catalog,
+                    source.working_schema,
+                    "_quollara_read_" + uuid.uuid4().hex,
+                )
+                # A plain copy is written in parallel: nothing numbers its rows.
+                _execute(
+                    connection,
+                    SqlQuery(
+                        f"CREATE TABLE {_table(held)} AS SELECT * "
+                        f"FROM {_table(dataset.path)}"
+                    ),
+                )
+                copied = declared_schema(_describe(connection, held))
+                if not schema.equals(copied, check_metadata=True):
+                    raise SourceError(
+                        "Trino working catalog changed source column types"
+                    )
+                read = SqlQuery(_table(held))
+                consistency = (
+                    "materialized working copy; input connector consistency "
+                    "applies during acquisition"
+                )
             after = declared_schema(_describe(connection, dataset.path))
             if not schema.equals(after, check_metadata=True):
                 raise SourceError("Trino source metadata changed during acquisition")
-            if not schema.equals(copied, check_metadata=True):
-                raise SourceError("Trino working catalog changed source column types")
+            details = {
+                "consistency": consistency,
+                "ordering": ", ".join(dataset.order_by) or "run-local arbitrary order",
+                "trino_version": str(version_rows[0][0]),
+            }
+            if held is not None:
+                details["working_table"] = ".".join(held)
             snapshot = SnapshotInfo(
                 source="trino://" + "/".join(dataset.path),
                 taken_at=datetime.now(UTC),
-                details={
-                    "consistency": "materialized working copy; input connector "
-                    "consistency applies during acquisition",
-                    "ordering": ", ".join(dataset.order_by)
-                    or "run-local arbitrary order",
-                    "trino_version": str(version_rows[0][0]),
-                    "working_table": ".".join(held),
-                },
+                details=details,
             )
-            relation = _Relation(connection, held, row_id, schema, snapshot)
+            relation = _Relation(
+                connection, read, tuple(dataset.order_by), schema, snapshot
+            )
         except SourceError:
             raise
         except Exception as exc:

@@ -46,13 +46,13 @@ class _Relation:
         self,
         session: SparkSession,
         table: str,
-        row_id: str,
+        order: tuple[str, ...],
         schema: pa.Schema,
         snapshot: SnapshotInfo,
     ) -> None:
         self.session = session
-        self.table = (table,)
-        self.row_id = row_id
+        self.source = SqlQuery(_quote(table))
+        self.order = order
         self.schema = schema
         self.snapshot = snapshot
         self.active = True
@@ -162,10 +162,8 @@ def open_frame(dataset: SparkDataFrame) -> Iterator[SqlRelation]:
                 or "global_temp"
             )
             read = session.table(f"{_quote(database)}.{_quote(shared)}")
-            if dataset.order_by:
-                read = read.orderBy(
-                    *(sf.col(_quote(column)) for column in dataset.order_by)
-                )
+            # Evidence is ordered by order_by when it is exported. The row id
+            # only breaks ties, and gives Spark's windows the order they need.
             read = read.withColumn(row_id, sf.monotonically_increasing_id())
             held = read.localCheckpoint(
                 eager=False, storageLevel=StorageLevel.MEMORY_AND_DISK
@@ -194,7 +192,8 @@ def open_frame(dataset: SparkDataFrame) -> Iterator[SqlRelation]:
                     "spark_ui": owner.sparkContext.uiWebUrl or "disabled",
                 },
             )
-            relation = _Relation(session, name, row_id, schema, snapshot)
+            order = (*dataset.order_by, row_id)
+            relation = _Relation(session, name, order, schema, snapshot)
         except Exception as exc:
             raise SourceError(
                 f"could not read dataset {dataset.name!r}: {exc}"

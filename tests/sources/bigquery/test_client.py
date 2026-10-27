@@ -46,15 +46,23 @@ class TestOpenTable:
             assert relation.schema.field("amount").type == pa.decimal128(10, 2)
             assert relation.snapshot.source == "bigquery://project.dataset.table"
             assert relation.snapshot.details["read_at"] == "2026-01-01T00:00:00+00:00"
-            assert relation.row_id not in relation.schema.names
+            assert relation.source.text == (
+                "`project.dataset.table` FOR SYSTEM_TIME AS OF @read_at"
+            )
+            assert [(p.name, p.value) for p in relation.source.parameters] == [
+                ("read_at", datetime(2026, 1, 1, tzinfo=UTC))
+            ]
+            # Acquisition asks the server's time; it copies nothing.
+            assert mock_client.query.call_count == 1
             config = mock_client.query.call_args_list[0].kwargs["job_config"]
+            assert not config.create_session
             assert config.maximum_bytes_billed == 1024
             assert int(config.job_timeout_ms) == 7000
             assert config.to_api_repr()["query"]["destinationTable"] is None
             assert config.use_legacy_sql is False
             assert config.dry_run is False
         mock_client.close.assert_not_called()
-        assert "ABORT_SESSION" in mock_client.query.call_args.args[0]
+        assert mock_client.query.call_count == 1
         with pytest.raises(ExecutionError, match="released"):
             relation.query(SqlQuery("SELECT 1"))
 
@@ -71,7 +79,6 @@ class TestOpenTable:
             BigQuery(client=mock_client).table("project.dataset.table").open_sql(),
         ):
             pytest.fail("must not acquire an inconsistent read")
-        assert "ABORT_SESSION" in mock_client.query.call_args.args[0]
 
     def test_views_are_refused(self, mock_client: Any) -> None:
         mock_client.get_table.return_value._properties["type"] = "VIEW"

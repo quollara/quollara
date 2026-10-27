@@ -54,10 +54,6 @@ class SQLServerDialect(SqlSyntax):
         """Quote a literal identifier, including closing brackets."""
         return "[" + name.replace("]", "]]") + "]"
 
-    def table(self, path: tuple[str, ...]) -> str:
-        """Quote each component of a structured table name."""
-        return ".".join(self.quote(p) for p in path)
-
     def predicate(self, value: str) -> str:
         """Test a nullable scalar Boolean for truth."""
         return f"({value} = 1)"
@@ -68,21 +64,10 @@ class SQLServerDialect(SqlSyntax):
             f"CASE WHEN {predicate} THEN 1 WHEN NOT ({predicate}) THEN 0 ELSE NULL END"
         )
 
-    def positions(
-        self, source: str, identity: str, predicate: str, limit: int | None
-    ) -> str:
-        """Select the first identities, including an explicit zero-row limit.
-
-        T-SQL orders a ``WITH`` stage only with ``TOP``, so an unlimited
-        selection is unordered; the enclosing query orders the rows.
-        """
-        query = f"SELECT {identity} FROM {source} WHERE {predicate}"
-        if limit is None:
-            return query
-        return (
-            f"SELECT TOP ({limit}) {identity} FROM {source} WHERE {predicate} "
-            f"ORDER BY {identity}"
-        )
+    def row_number(self, partition: str, order: Sequence[str]) -> str:
+        """Numbers partition rows; T-SQL requires an order, if only nominal."""
+        by = ", ".join(order) or "(SELECT NULL)"
+        return f"ROW_NUMBER() OVER (PARTITION BY {partition} ORDER BY {by})"
 
     def literal(self, parameter: SqlParameter) -> str:
         """Cast bound Unicode transport to the exact supported logical type."""

@@ -2,8 +2,8 @@
 
 A SQL runtime is an engine: a name and a dialect. Its source holds a stable
 server-side read, and only scalar results and requested failing rows leave
-the engine. A plan takes one query for the whole table and one for each
-scope; failing rows take one more, sent only at export.
+the engine. A plan takes one query, whatever its scopes; failing rows take
+one more, sent only at export.
 """
 
 from __future__ import annotations
@@ -100,15 +100,15 @@ class _Execution:
     def compiler(self) -> SqlCompiler:
         relation = self.relation
         return SqlCompiler(
-            self.engine.dialect, self.schema, relation.table, relation.row_id
+            self.engine.dialect, self.schema, relation.source, relation.order
         )
 
     def compute(self, plan: Plan) -> ComputeResult:
-        """Computes every key in as few queries as their scopes allow.
+        """Computes every key in one query, unless the engine rejects it.
 
-        The first query reads the whole table: its row count, the unscoped
-        metrics and failing-row counts, and the error count of each scope.
-        Each scope that can be computed then takes one query.
+        The query reads the whole table: its row count, every metric and
+        failing-row count with its scope as a mask, and the error count of
+        each scope. A scope with errors makes the errors of its keys.
         """
         errors: dict[str, str] = {}
         nodes = {
@@ -117,16 +117,17 @@ class _Execution:
         }
         scopes = list(dict.fromkeys(plan.scopes.values()))
         problems: dict[ir.Expr, str] = {}
-        first: dict[_Key, ir.Agg] = {_ROWS: ir.row_count()}
+        batch: dict[_Key, tuple[ir.Agg, ir.Expr | None]] = {
+            _ROWS: (ir.row_count(), None)
+        }
         for number, scope in enumerate(scopes):
             try:
                 self.compiler().metric(ir.count_where(scope))
-                first[("scope", number)] = ir.count_where(scope)
+                batch[("scope", number)] = (ir.count_where(scope), None)
             except UnsupportedSqlError as exc:
                 problems[scope] = str(exc)
         # Each key is compiled alone first: a node with no faithful SQL is
-        # that key's error, and the queries of the other keys stay intact.
-        batches: dict[ir.Expr | None, dict[_Key, ir.Agg]] = {}
+        # that key's error, and the query of the other keys stays intact.
         for key, node in nodes.items():
             where = plan.scopes.get(key)
             if where in problems:
@@ -136,23 +137,20 @@ class _Execution:
             except UnsupportedSqlError as exc:
                 errors[key] = str(exc)
                 continue
-            batch = first if where is None else batches.setdefault(where, {})
-            batch[key] = node
-        values, failures = self._measure(first, None)
+            batch[key] = (node, where)
+        values, failures = self._measure(batch)
         if _ROWS in failures:
             raise SqlQueryError(failures[_ROWS])
         for number, scope in enumerate(scopes):
             if ("scope", number) in failures:
                 problems[scope] = failures[("scope", number)]
-        for where, batch in batches.items():
-            if where not in problems:
-                measured, failed = self._measure(batch, where)
-                values.update(measured)
-                failures.update(failed)
         for key in nodes:
             where = plan.scopes.get(key)
             if where in problems:
+                # Its masked value was computed with the others, but a scope
+                # that cannot be computed decides none of its keys.
                 errors[key] = typecheck.about_where(problems[where])
+                values.pop(key, None)
             elif key in failures:
                 errors[key] = failures[key]
         limit = plan.failing_rows_limit
@@ -176,7 +174,7 @@ class _Execution:
         )
 
     def _measure(
-        self, nodes: Mapping[_Key, ir.Agg], scope: ir.Expr | None
+        self, nodes: Mapping[_Key, tuple[ir.Agg, ir.Expr | None]]
     ) -> tuple[dict[_Key, Any], dict[_Key, str]]:
         """Computes metrics in one query, halving it to isolate rejected keys.
 
@@ -184,7 +182,7 @@ class _Execution:
             Values by key, and the problem of each key without a value.
         """
         try:
-            query = self.compiler().metrics(list(nodes.values()), scope)
+            query = self.compiler().metrics(list(nodes.values()))
             row = self.relation.query(query)[0]
         except SqlQueryError as exc:
             if len(nodes) == 1:
@@ -193,12 +191,12 @@ class _Execution:
             # where retrying each key alone takes n.
             items = list(nodes.items())
             middle = len(items) // 2
-            low, low_failures = self._measure(dict(items[:middle]), scope)
-            high, high_failures = self._measure(dict(items[middle:]), scope)
+            low, low_failures = self._measure(dict(items[:middle]))
+            high, high_failures = self._measure(dict(items[middle:]))
             return {**low, **high}, {**low_failures, **high_failures}
         values: dict[_Key, Any] = {}
         failures: dict[_Key, str] = {}
-        for index, (key, node) in enumerate(nodes.items()):
+        for index, (key, (node, _)) in enumerate(nodes.items()):
             if row[f"errors_{index}"]:
                 failures[key] = self._problem(node)
                 continue

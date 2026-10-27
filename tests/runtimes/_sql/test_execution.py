@@ -46,7 +46,7 @@ class TestBind:
         assert dataset.relation.held is False
         assert result.values == {"rows": 4}
 
-    def test_takes_one_query_for_the_table_and_one_per_scope(self) -> None:
+    def test_takes_one_query_whatever_the_scopes(self) -> None:
         dataset = SQLiteDataset(numbers())
         a, big = ir.col("s").eq("a"), ir.col("n").gt(1)
         plan = Plan(
@@ -74,7 +74,7 @@ class TestBind:
         }
         assert result.pending_rows is not None
         assert result.pending_rows.counts == {"not a": 1, "big not a": 1}
-        assert len(dataset.relation.queries) == 3
+        assert len(dataset.relation.queries) == 1
 
     def test_a_rejected_metric_is_found_by_halving_the_query(self) -> None:
         dataset = SQLiteDataset(numbers())

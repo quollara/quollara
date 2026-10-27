@@ -83,11 +83,9 @@ class TestNavigation:
             # A test-only download provides the identical native values and
             # declared schema to the other implementations; SDK runs stay remote.
             with nested_table.open_sql() as relation:
+                read = relation.source
                 raw = relation.fetch(
-                    SqlQuery(
-                        f"SELECT * EXCEPT(`{relation.row_id}`) "
-                        f"FROM `{'.'.join(relation.table)}` ORDER BY id"
-                    )
+                    SqlQuery(f"SELECT * FROM {read.text} ORDER BY id", read.parameters)
                 )
                 table = raw.cast(execution.schema, safe=True)
             local = compute(PolarsRuntime(), table, plan)

@@ -5,7 +5,7 @@ import pyarrow as pa
 import pytest
 
 from quollara.core import ir
-from quollara.core.sql import SqlParameter
+from quollara.core.sql import SqlParameter, SqlQuery
 from quollara.runtimes._sql.compiler import SqlCompiler, UnsupportedSqlError
 from quollara.runtimes.bigquery._dialect import BigQueryDialect
 
@@ -21,17 +21,14 @@ class TestBigQueryDialect:
         dialect = BigQueryDialect()
         assert dialect.quote("select") == "`select`"
         assert dialect.quote("a`b\\c") == "`a\\`b\\\\c`"
-        assert (
-            dialect.table(("project", "dataset", "table")) == "`project.dataset.table`"
-        )
 
     def test_literal_values_cannot_change_query_structure(self) -> None:
         value = "O'Reilly'); DROP TABLE customers; --"
         compiler = SqlCompiler(
             BigQueryDialect(),
             pa.schema([("select", pa.string())]),
-            ("_SESSION", "data"),
-            "id",
+            SqlQuery("`_SESSION.data`"),
+            ("id",),
         )
         query = compiler.metric(ir.count_where(ir.col("select").eq(value)))
         assert value not in query.text
@@ -44,7 +41,10 @@ class TestBigQueryDialect:
     ) -> None:
         # An unpartitioned window gathers every row on one BigQuery worker.
         compiler = SqlCompiler(
-            BigQueryDialect(), pa.schema([("x", pa.float64())]), ("t",), "id"
+            BigQueryDialect(),
+            pa.schema([("x", pa.float64())]),
+            SqlQuery("`t`"),
+            ("id",),
         )
         query = compiler.metric(ir.mean(ir.col("x")))
         assert "OVER ()" not in query.text

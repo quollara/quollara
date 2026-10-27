@@ -1,5 +1,7 @@
 """Real Trino lifecycle, isolation, evidence and failure behavior."""
 
+import os
+import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -14,6 +16,7 @@ from quollara.core.errors import ExportError
 from quollara.core.runtime import Plan
 from quollara.core.sql import SqlQuery, SqlQueryError
 from quollara.runtimes.trino import TrinoRuntime
+from quollara.sources.trino import Trino
 
 pytestmark = [pytest.mark.trino, pytest.mark.integration]
 
@@ -54,6 +57,57 @@ class TestTrinoRuntime:
                     .fetchall()
                 )
                 assert held.rsplit(".", 1)[-1] not in {r[0] for r in rows}
+
+    @pytest.mark.parametrize(
+        "setting", ["QUOLLARA_TRINO_ICEBERG_CATALOG", "QUOLLARA_TRINO_DELTA_CATALOG"]
+    )
+    def test_versioned_tables_are_read_in_place_at_one_version(
+        self, trino_connect: Callable[[], Any], setting: str
+    ) -> None:
+        catalog = os.environ.get(setting)
+        if not catalog:
+            pytest.skip(f"set {setting} for pinned-version tests")
+        table = f"{catalog}.quollara_tests.test_{uuid.uuid4().hex}"
+        with trino_connect() as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                f"CREATE SCHEMA IF NOT EXISTS {catalog}.quollara_tests"
+            ).fetchall()
+            cursor.execute(f"CREATE TABLE {table} (id bigint, n bigint)").fetchall()
+            cursor.execute(f"INSERT INTO {table} VALUES (1, 1), (2, 1)").fetchall()
+        try:
+            # No working schema: a versioned table is never copied.
+            dataset = Trino(connect=trino_connect).table(
+                table.rsplit(".", 1)[-1],
+                catalog=catalog,
+                schema="quollara_tests",
+                order_by=["id"],
+            )
+            with TrinoRuntime().bind(dataset) as execution:
+                assert "table version" in execution.snapshot.details["consistency"]
+                with trino_connect() as writer:
+                    writer.cursor().execute(
+                        f"INSERT INTO {table} VALUES (3, 1)"
+                    ).fetchall()
+                n = ir.col("n")
+                result = execution.compute(
+                    Plan(
+                        {
+                            "duplicates": ir.count_where(ir.is_duplicated(n)),
+                            "first": ir.row_count(),
+                        },
+                        failing_rows={"rows": n.eq(1)},
+                        scopes={"first": ir.col("id").eq(1)},
+                    )
+                )
+                assert result.row_count == 2
+                assert result.values == {"duplicates": 2, "first": 1}
+                assert result.pending_rows is not None
+                rows = result.pending_rows.materialize().rows
+                assert rows["id"].to_pylist() == [1, 2]
+        finally:
+            with trino_connect() as connection:
+                connection.cursor().execute(f"DROP TABLE IF EXISTS {table}").fetchall()
 
     @pytest.mark.parametrize("limit", [None, 0, 1, 10])
     def test_evidence_limits_keep_equal_rows_and_shared_membership(
@@ -198,7 +252,7 @@ class TestTrinoRuntime:
             with pytest.raises(SqlQueryError):
                 relation.query(SqlQuery("SELECT nonexistent"))
             assert relation.query(
-                SqlQuery("SELECT count(*) AS n FROM " + ".".join(relation.table))
+                SqlQuery("SELECT count(*) AS n FROM " + relation.source.text)
             ) == [{"n": 1}]
 
     def test_quoted_names_and_parameter_values_remain_literal(

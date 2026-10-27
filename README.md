@@ -229,9 +229,10 @@ failures = qa.export.Parquet("word_failures.parquet", limit=5)
 result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=failures)
 ```
 
-The source accepts fully qualified **native tables**. It creates a stable
-temporary copy inside BigQuery at a server timestamp and verifies that source
-metadata did not change during acquisition. Declared decimal precision and
+The source accepts fully qualified **native tables**. Every query of a run
+reads the table as it was at one server timestamp, through BigQuery's time
+travel, so the run copies nothing. The source verifies that table metadata
+did not change while the timestamp was taken. Declared decimal precision and
 scale are preserved separately from query-result metadata. The source table
 is never downloaded to run checks; scalar results and requested failing rows
 are returned. Files, views, external tables, and automatic uploads are outside
@@ -244,25 +245,26 @@ errors for affected checks. Unparameterized BIGNUMERIC, GEOGRAPHY, JSON, and
 INTERVAL have no supported exact logical mapping in this release; requesting
 evidence containing unsupported columns reports an export error.
 
-`order_by` names source columns used to assign row identity once per read.
-Choose a unique ordering key for repeatable evidence across runs. Without
-ordering, the selected evidence has a stable order only within its run.
+`order_by` names source columns that order evidence. Choose a unique
+ordering key for repeatable evidence across runs. Without ordering, the
+selected evidence has a stable order only within its run.
 Identical source rows stay separate; one row failing several checks is
 captured once with its check memberships. A destination's limit applies per
 check, while metrics always describe the entire applicable dataset. `None`
 captures all matching rows and materializes that evidence in client memory.
 
-Evidence transfer and destination writes finish before the temporary session
-is released. Transfer failures preserve completed check outcomes and appear
+Evidence transfer and destination writes finish before the read is
+released. Transfer failures preserve completed check outcomes and appear
 in `result.failing_rows.error`. A release failure also preserves completed
 results and is recorded as a runtime error. Reports remain independent of
 BigQuery and never contain the failing rows themselves.
 
-`maximum_bytes_billed` caps **each job**, including materialization, rather
-than the whole run. It defaults to one GiB; `timeout` defaults to 60 seconds.
-Source materialization can scan every column. After it, a run sends one job
-for the whole table, one for each distinct `where=` condition, and one to
-transfer failing rows when a destination asks for them. Query jobs execute in the
+`maximum_bytes_billed` caps **each job**, rather than the whole run. It
+defaults to one GiB; `timeout` defaults to 60 seconds. A run sends one job to
+read the server's time, one for all its checks, whatever their `where=`
+conditions, and one to transfer failing rows when a destination asks for
+them. Each job bills the columns it reads: the checks read the columns they
+use, and the transfer reads every column of the rows it returns. Query jobs execute in the
 configured project/location. You can provide an existing Google BigQuery
 `client=`; caller-owned clients are not closed. Otherwise the source owns
 its client and discovers credentials from the environment when read.
@@ -332,11 +334,14 @@ and closes that connection. `timeout=` defaults to 60 seconds for login and
 statements; a factory controls its own login timeout.
 
 The database must have `ALLOW_SNAPSHOT_ISOLATION ON`, configured by its
-administrator. The reader needs permission to select the table, see its column
-metadata, and create session-local temporary tables. Each run copies the table
-inside SQL Server under snapshot isolation, then checks and exports from that
-same copy. This scans the source and uses `tempdb` space proportional to the
-input. Source tables are not modified. Only scalar results and selected failing
+administrator. The reader needs permission to select the table and see its
+column metadata. Each run holds one SNAPSHOT transaction from reading the
+table's metadata until its export finishes, and checks and exports from the
+table itself, as of the transaction's start: nothing is copied. Other sessions
+keep writing, unblocked; `tempdb` holds the earlier versions of the rows they
+change, until the run ends. If an error ends the transaction, or the table's
+columns change during the run, the run fails rather than read outside its
+snapshot. Source tables are not modified. Only scalar results and selected failing
 rows cross to Python; failing rows use the usual Arrow export boundary. Input
 loading is an explicit operation outside the runtime. File and in-memory
 datasets cannot bind to `SQLServerRuntime`.
@@ -373,8 +378,6 @@ from quollara.runtimes.trino import TrinoRuntime
 source = qa.sources.Trino(
     connect=lambda: connect(host="trino.example.com", port=443,
                             user="quality", http_scheme="https"),
-    working_catalog="lake",
-    working_schema="quality_work",
 )
 orders = source.table("orders", catalog="lake", schema="sales",
                       order_by=["order_id"])
@@ -392,21 +395,26 @@ The factory must return a new dedicated autocommit connection for each read;
 Quollara closes it. Configure authentication, TLS and HTTP request timeouts
 there. The source's `timeout` defaults to 60 seconds **per server query**.
 
-Each run uses `CREATE TABLE AS SELECT` to hold a server-side working copy with
-fixed row identities, checks it, exports selected evidence, then drops it.
-Both `working_catalog` and `working_schema` must already exist. The working
-catalog must support lossless CTAS of the source's column types, and the schema
-must allow create, select and drop. Missing locations cause a read error;
-Quollara does not create them. This scans and copies every source row and
-column and needs storage proportional to the input. CTAS writes the query
-result; it does not merely register metadata pointing to existing data. An
-`order_by` can also require sorting the full input. Rule scopes and evidence
-limits apply after acquisition and do not reduce this copy. A unique
-`order_by` key makes evidence samples repeatable across runs; otherwise order
-is fixed only within the run. The input connector's consistency guarantees
-apply while acquiring the copy; Quollara does not claim an atomic snapshot
-across catalogs. Interrupted processes can leave `_quollara_read_*` tables
-for administrators to clean up after confirming their runs are no longer active.
+A table in an Iceberg or Delta Lake catalog is read in place: the run reads
+its current version once and pins every query to it (`FOR VERSION AS OF`), so
+nothing is copied and later writes don't change the run.
+
+Any other relation, including views and tables of other connectors, has no
+version to pin. Its run holds a copy instead, made with `CREATE TABLE AS
+SELECT` in a working location you configure with `working_catalog=` and
+`working_schema=`, and dropped afterwards. Both must already exist. The
+working catalog must support lossless CTAS of the source's column types, and
+the schema must allow create, select and drop. Without them, such a relation
+cannot be read; Quollara does not create them. The copy holds every source
+row and column, and needs storage in proportion to the input. Rule scopes and
+evidence limits do not reduce it. The input connector's consistency
+guarantees apply while the copy is made; Quollara does not claim an atomic
+snapshot across catalogs. Interrupted processes can leave `_quollara_read_*`
+tables for administrators to clean up after confirming their runs are no
+longer active.
+
+A unique `order_by` key makes evidence samples repeatable across runs;
+otherwise order is fixed only within the run.
 
 Only metadata, scalar results and selected failing rows reach Python. Checks
 never download the input to Arrow or fall back to local execution. Failing
@@ -424,10 +432,8 @@ ROW/ARRAY children. CHAR, MAP, JSON, UUID, intervals, TIME WITH TIME ZONE and
 higher temporal precision are unsupported. Lossy working-table type mappings are
 rejected during acquisition. This integration has been tested on Trino 484.
 
-Connector-specific pinned Iceberg/Delta snapshots are a future extension;
-the initial implementation requires a writable working schema. The local
-Toronto UAT deployment, loader, reproduction guide and evidence are in the
-Git-ignored [`examples/trino/`](examples/trino/README.md) directory.
+The local Toronto UAT deployment, loader, reproduction guide and evidence
+are in the Git-ignored [`examples/trino/`](examples/trino/README.md) directory.
 
 ## Rules
 
@@ -954,8 +960,8 @@ quollara/
     memory.py           Data already in memory
     bigquery/           Native tables, declared types, stable remote reads
     spark/              Native DataFrames, in the caller's Spark session
-    sqlserver/          Native tables, copied under snapshot isolation
-    trino/              Native tables and views, copied to a working schema
+    sqlserver/          Native tables, read in a held snapshot transaction
+    trino/              Native tables and views, pinned to a version or copied
     ckan/
       _portal.py        CKAN discovery, acquisition, and consistency checks
       _datastore.py     CKAN's default datastore interpretation
