@@ -133,7 +133,7 @@ class _Relation:
 
 @contextmanager
 def open_table(dataset: SQLServerTable) -> Iterator[SqlRelation]:
-    """Hold a server-side copy acquired in a short snapshot transaction.
+    """Hold the table in place, inside one SNAPSHOT transaction for the run.
 
     Args:
         dataset: Native table and connection configuration.

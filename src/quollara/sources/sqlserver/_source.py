@@ -110,7 +110,7 @@ class SQLServerTable:
         return "sqlserver"
 
     def open_sql(self) -> AbstractContextManager[SqlRelation]:
-        """Acquire a temporary snapshot on entry and close its session on exit."""
+        """Hold a snapshot transaction on entry; end it and close on exit."""
         from quollara.sources.sqlserver._client import open_table
 
         return open_table(self)

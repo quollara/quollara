@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
@@ -151,7 +150,6 @@ def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
     Raises:
         SourceError: If acquisition fails, source metadata changes, or the
             object is not a native table.
-        ExecutionError: If releasing the held remote read fails.
     """
     try:
         from google.cloud import bigquery
@@ -204,21 +202,12 @@ def open_table(dataset: BigQueryTable) -> Iterator[SqlRelation]:
             },
         )
     except Exception as exc:
-        if relation is not None:
-            with suppress(ExecutionError):
-                relation.close()
         if owned and client is not None:
             client.close()
         raise SourceError(f"could not read dataset {dataset.name!r}: {exc}") from exc
     try:
         yield relation
     finally:
-        failed = sys.exception() is not None
-        try:
-            relation.close()
-        except ExecutionError:
-            if not failed:
-                raise
-        finally:
-            if owned:
-                client.close()
+        relation.close()
+        if owned:
+            client.close()

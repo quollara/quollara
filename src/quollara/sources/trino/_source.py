@@ -125,7 +125,7 @@ class TrinoTable:
         return "trino"
 
     def open_sql(self) -> AbstractContextManager[SqlRelation]:
-        """Acquire a working copy on entry, then drop it and close on exit."""
+        """Pin a table version or take a working copy; drop any copy on exit."""
         from quollara.sources.trino._client import open_table
 
         return open_table(self)

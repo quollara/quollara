@@ -112,11 +112,11 @@ class BigQueryTable:
         return "bigquery"
 
     def open_sql(self) -> AbstractContextManager[SqlRelation]:
-        """Returns a context that materializes and releases a stable native read.
+        """Returns a context that holds a stable read of the table in place.
 
         Entering validates source metadata and pins data at a server timestamp.
         A concurrent metadata change aborts acquisition rather than guessing
-        declared types. Leaving releases the temporary session and its tables.
+        declared types. Nothing is copied, so leaving holds nothing to release.
         """
         from quollara.sources.bigquery._client import open_table
 

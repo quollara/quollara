@@ -190,9 +190,9 @@ def open_table(dataset: TrinoTable) -> Iterator[SqlRelation]:
         dataset: Existing relation and dedicated connection configuration.
 
     Yields:
-        A stable remote relation until the context exits. Input connector
-        consistency applies during acquisition; no cross-catalog atomic snapshot
-        is claimed. Working tables are ordinary tables, explicitly dropped here.
+        A stable remote relation until the context exits. A working copy is
+        an ordinary table, made under the connector's own consistency, with no
+        atomic snapshot claimed, and dropped here.
 
     Raises:
         SourceError: If connection, metadata, permissions or acquisition fails.
