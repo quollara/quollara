@@ -8,7 +8,13 @@ from datetime import UTC, datetime, time
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
-from quollara.core.sql import SqlParameter, SqlSyntax, SqlValue, UnsupportedSqlError
+from quollara.core.sql import (
+    SqlAggregate,
+    SqlParameter,
+    SqlSyntax,
+    SqlValue,
+    UnsupportedSqlError,
+)
 
 
 def _string(value: SqlValue) -> str:
@@ -50,6 +56,8 @@ def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
 
 class BigQueryDialect(SqlSyntax):
     """GoogleSQL rendering, independent of the Google client library."""
+
+    boolean_type = "BOOL"
 
     def quote(self, name: str) -> str:
         """Quotes an identifier without treating punctuation as SQL."""
@@ -217,12 +225,16 @@ class BigQueryDialect(SqlSyntax):
             safe, dtype, f"{a} IS NOT NULL AND {b} IS NOT NULL AND {safe} IS NULL"
         )
 
-    def prepare(self, node: ir.Agg, value: SqlValue) -> Mapping[str, str]:
-        """Projects a floating mean's scale before aggregate evaluation."""
+    def prepare(
+        self, node: ir.Agg, value: SqlValue
+    ) -> Mapping[str, str | SqlAggregate]:
+        """Prepares a floating mean's scale as one distributed aggregate."""
         if isinstance(node, ir.Mean):
             x = f"CAST({value.text} AS FLOAT64)"
             return {
-                "scale": f"MAX(IF(IS_NAN({x}) OR IS_INF({x}), NULL, ABS({x}))) OVER ()"
+                "scale": SqlAggregate(
+                    f"MAX(IF(IS_NAN({x}) OR IS_INF({x}), NULL, ABS({x})))"
+                )
             }
         return {}
 

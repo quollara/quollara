@@ -38,6 +38,17 @@ class TestBigQueryDialect:
         assert "@p0" in query.text
         assert "`select`" in query.text
 
+    def test_a_mean_scales_by_an_aggregate_not_a_window_over_every_row(
+        self,
+    ) -> None:
+        # An unpartitioned window gathers every row on one BigQuery worker.
+        compiler = SqlCompiler(
+            BigQueryDialect(), pa.schema([("x", pa.float64())]), ("t",), "id"
+        )
+        query = compiler.metric(ir.mean(ir.col("x")))
+        assert "OVER ()" not in query.text
+        assert "CROSS JOIN" in query.text
+
     @pytest.mark.parametrize(
         "dtype", [pa.decimal256(76, 38), pa.decimal128(38, 0), pa.decimal128(20, 15)]
     )

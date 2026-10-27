@@ -48,6 +48,8 @@ def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
 class SQLServerDialect(SqlSyntax):
     """SQL Server 2019/2022 syntax without importing a database driver."""
 
+    boolean_type = "bit"
+
     def quote(self, name: str) -> str:
         """Quote a literal identifier, including closing brackets."""
         return "[" + name.replace("]", "]]") + "]"

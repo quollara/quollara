@@ -5,6 +5,7 @@ import pytest
 from pyspark.sql import SparkSession
 from support.spark import spark_session as spark_session
 
+import quollara as qa
 from quollara.core import ir, typecheck
 from quollara.core.errors import ExportError, UnsupportedDatasetError
 from quollara.core.runtime import ComputeResult, Plan
@@ -22,6 +23,25 @@ class TestSparkRuntime:
         with pytest.raises(UnsupportedDatasetError, match="native Spark"):
             SparkRuntime().bind(InMemory({"x": [1]}))
         assert SparkRuntime().name == "spark"
+
+    def test_hundreds_of_checks_run_together(self, spark_session: SparkSession) -> None:
+        # Each check's bound is its own literal, so no two checks share SQL.
+        frame = spark_session.createDataFrame(
+            pa.table({f"n{k}": list(range(12)) for k in range(10)})
+        )
+        checks = [
+            qa.rules.Between(f"n{k}", low=0, high=high, name=f"n{k} to {high}")
+            for k in range(10)
+            for high in range(30)
+        ]
+        suite = qa.Suite("wide", dataset=SparkDataFrame(frame), checks=checks)
+
+        result = qa.run(suite, runtime=SparkRuntime())
+
+        assert result.runtime_error is None
+        assert [check.failing_count for check in result.checks] == [
+            max(0, 11 - high) for _ in range(10) for high in range(30)
+        ]
 
     def test_exports_equal_rows_once_per_identity_and_keeps_memberships(
         self, spark_session: SparkSession

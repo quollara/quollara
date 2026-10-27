@@ -72,6 +72,22 @@ class TestSqlCompiler:
         )
         assert connection.execute(query.text).fetchone() == (4, 0)
 
+    def test_stages_follow_expression_depth_not_the_number_of_metrics(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        # Engines limit query depth: Spark stops resolving at 100 iterations.
+        values = ["paid", "new", *(f"other {i}" for i in range(198))]
+        query = compiler().metrics(
+            [ir.count_where(ir.col("status").eq(value)) for value in values]
+        )
+        # The table, then its column and literals, then the comparisons.
+        assert query.text.count(" AS (SELECT") == 3
+        row = connection.execute(
+            query.text, {p.name: p.value for p in query.parameters}
+        ).fetchone()
+        assert row[0::2] == (3, 1, *[0] * 198)
+        assert row[1::2] == (0,) * 200
+
     def test_literals_are_parameters_and_cannot_change_sql(
         self, connection: sqlite3.Connection
     ) -> None:

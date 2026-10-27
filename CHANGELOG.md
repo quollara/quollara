@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fix SQL runtimes on suites of realistic size. A query's depth now follows
+  its deepest check instead of its number of checks: Spark failed every check
+  of a 39-check suite with "Max iterations (100) reached". An all-missing
+  (untyped) column used as a condition no longer fails on Spark, and BigQuery
+  computes a mean's scale without gathering every row on one worker.
+
 - Add optional `quollara[trino]`, native `sources.Trino(...).table(...)`, and
   `runtimes.trino.TrinoRuntime`, tested on Trino 484. Each run copies the
   table or view into an existing working catalog and schema, checks and

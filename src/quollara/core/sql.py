@@ -1,8 +1,10 @@
 """Reusable SQL planning and remote-relation contracts, without engine imports.
 
 The compiler builds ordered projections so window-dependent row expressions
-can be nested and aggregated. A dialect defines operations' exact semantics;
-the compiler carries per-row error flags independently of nullable values.
+can be nested and aggregated. Projections of the same depth share a stage, so
+a query's depth follows its deepest expression, not its number of expressions.
+A dialect defines operations' exact semantics; the compiler carries per-row
+error flags independently of nullable values.
 """
 
 from __future__ import annotations
@@ -94,6 +96,9 @@ class SqlAggregate:
 class SqlSyntax:
     """Standard Boolean and row-selection syntax, overridable by a dialect."""
 
+    boolean_type = "BOOLEAN"
+    """The type that gives untyped values a Boolean type in conditions."""
+
     def predicate(self, value: str) -> str:
         """Tests a nullable Boolean value for truth."""
         return f"{value} IS TRUE"
@@ -112,6 +117,11 @@ class SqlSyntax:
 
 class SqlDialect(Protocol):
     """Engine-specific SQL with the IR's semantics."""
+
+    @property
+    def boolean_type(self) -> str:
+        """The type that gives untyped values a Boolean type in conditions."""
+        ...
 
     def quote(self, name: str) -> str:
         """Quotes one identifier, including punctuation or reserved words."""
@@ -264,7 +274,9 @@ class SqlCompiler:
         self.schema = schema
         self.table = table
         self.row_id = row_id
-        self._ctes: list[str] = []
+        # A stage is fixed SQL, or the columns projected from the stage before.
+        self._ctes: list[str | list[str]] = []
+        self._stages: dict[str, int] = {}
         self._parameters: list[SqlParameter] = []
         self._cache: dict[ir.Expr, SqlValue] = {}
         self._names: list[str] = []
@@ -321,13 +333,15 @@ class SqlCompiler:
     def _aggregation(self, node: ir.Agg) -> tuple[str, str]:
         children = [n for n in self._children(node) if isinstance(n, ir.Expr)]
         value = self._lower(children[0]) if children else None
+        if value is not None and isinstance(node, ir.CountWhere):
+            value = self._condition(value)
         prepared: dict[str, str] = {}
         if value is not None:
             for key, sql in self.dialect.prepare(node, value).items():
                 prepared[key] = (
                     self._broadcast(sql.text)
                     if isinstance(sql, SqlAggregate)
-                    else self._project(sql)
+                    else self._project(sql, [value])
                 )
         result = self.dialect.aggregate(node, value, prepared)
         error = value.error if value is not None else "FALSE"
@@ -336,7 +350,7 @@ class SqlCompiler:
     def predicate(self, node: ir.Expr, scope: ir.Expr | None = None) -> SqlQuery:
         """Returns matching-row ``value`` and error counts, before any limit."""
         self._start(scope)
-        value = self._lower(node)
+        value = self._condition(self._lower(node))
         return self._finish(
             f"SELECT {self.dialect.count_where(self.dialect.predicate(value.text))} "
             "AS value, "
@@ -348,7 +362,7 @@ class SqlCompiler:
     ) -> SqlQuery:
         """Returns matching identities in run order after separate validation."""
         self._start(scope)
-        value = self._lower(node)
+        value = self._condition(self._lower(node))
         identity = self.dialect.quote(self.row_id)
         if limit is not None and limit < 0:
             raise ValueError("limit must not be negative")
@@ -360,7 +374,9 @@ class SqlCompiler:
     @property
     def _last(self) -> str:
         if self._inline:
-            return f"({self._ctes[-1]})"
+            relation = self._ctes[-1]
+            assert isinstance(relation, str)  # inline relations never project
+            return f"({relation})"
         return f"_q{len(self._ctes) - 1}"
 
     def _start(self, scope: ir.Expr | None) -> None:
@@ -368,9 +384,10 @@ class SqlCompiler:
         self._parameters = []
         self._broadcasts = []
         self._cache = {}
+        self._stages = {}
         self._names = [*self.schema.names, self.row_id]
         if scope is not None:
-            selected = self._lower(scope)
+            selected = self._condition(self._lower(scope))
             self._ctes.append(
                 f"SELECT * FROM {self._last} WHERE "
                 f"{self.dialect.predicate(selected.text)}"
@@ -378,11 +395,21 @@ class SqlCompiler:
             # Windows and wholly scalar expressions now see the subset's rows.
             self._cache = {}
 
-    def _project(self, text: str) -> str:
+    def _project(self, text: str, operands: Sequence[SqlValue] = ()) -> str:
         name = unused_identifier("_sql_value", self._names)
         self._names.append(name)
         quoted = self.dialect.quote(name)
-        self._ctes.append(f"SELECT *, {text} AS {quoted} FROM {self._last}")
+        # A projection joins the stage after its latest operand, or after the
+        # last fixed stage, rather than starting a stage of its own. Engines
+        # limit query depth, and a suite has many independent expressions.
+        fixed = max(i for i, stage in enumerate(self._ctes) if isinstance(stage, str))
+        index = 1 + max([fixed, *(self._stages.get(v.text, 0) for v in operands)])
+        if index == len(self._ctes):
+            self._ctes.append([])
+        stage = self._ctes[index]
+        assert isinstance(stage, list)  # every stage after the last fixed one
+        stage.append(f"{text} AS {quoted}")
+        self._stages[quoted] = index
         return quoted
 
     def _broadcast(self, text: str) -> str:
@@ -416,6 +443,7 @@ class SqlCompiler:
                 )
         if node in self._cache:
             return self._cache[node]
+        operands: list[SqlValue] = []
         if isinstance(node, ir.Col):
             field = self.schema.field(node.name)
             value = SqlValue(
@@ -425,6 +453,7 @@ class SqlCompiler:
             value = self._elements[node.depth]
         elif isinstance(node, (ir.ListAll, ir.ListAny)):
             value = self._quantifier(node)
+            operands = [self._cache[node.operand]]
         elif isinstance(node, ir.Lit):
             value = self._literal(node)
         else:
@@ -435,6 +464,8 @@ class SqlCompiler:
             ]
             if isinstance(node, ir.RegexMatch):
                 operands.append(self._literal(ir.lit(node.pattern)))
+            if isinstance(node, (ir.Not, ir.And, ir.Or, ir.CountTrue)):
+                operands = [self._condition(operand) for operand in operands]
             lowered = self.dialect.expression(node, operands, self.schema)
             errors = [operand.error for operand in operands] + [lowered.error]
             error = " OR ".join(f"({e})" for e in errors if e != "FALSE") or "FALSE"
@@ -448,9 +479,11 @@ class SqlCompiler:
             value
             if self._inline
             else SqlValue(
-                self._project(value.text),
+                self._project(value.text, operands),
                 value.type,
-                self.dialect.predicate(self._project(self.dialect.boolean(value.error)))
+                self.dialect.predicate(
+                    self._project(self.dialect.boolean(value.error), operands)
+                )
                 if value.error != "FALSE"
                 else "FALSE",
             )
@@ -473,7 +506,7 @@ class SqlCompiler:
         if isinstance(self.dialect, SqlLambdaLists):
             child._elements = (SqlValue(quoted, field.type), *self._elements)
             with typecheck.element_scope(field):
-                body = child._lower(node.predicate)
+                body = child._condition(child._lower(node.predicate))
             return self.dialect.list_lambda(node, array, item, body)
         if not isinstance(self.dialect, SqlSubqueryLists):
             raise UnsupportedSqlError("SQL dialect does not support list predicates")
@@ -497,7 +530,7 @@ class SqlCompiler:
             f"FROM {self.dialect.elements(array.text, item)}"
         ]
         with typecheck.element_scope(field):
-            body = child._lower(node.predicate)
+            body = child._condition(child._lower(node.predicate))
         # Evaluate the body once before testing both decisive and null cases.
         # Inlining a nested predicate twice at every level would double query
         # text at each nesting step. Keep its error query separate so neither
@@ -518,6 +551,15 @@ class SqlCompiler:
             pa.bool_(),
             error,
         )
+
+    def _condition(self, value: SqlValue) -> SqlValue:
+        # Type rules let an untyped (null) value stand for missing Booleans.
+        # Its rows are all null, so a typed null is exact; some engines reject
+        # an untyped column wherever a condition is required.
+        if not pa.types.is_null(value.type):
+            return value
+        boolean = f"CAST(NULL AS {self.dialect.boolean_type})"
+        return SqlValue(boolean, pa.bool_(), value.error)
 
     def _literal(self, node: ir.Lit) -> SqlValue:
         value = node.value
@@ -569,5 +611,11 @@ class SqlCompiler:
     def _finish(self, select: str) -> SqlQuery:
         if self._inline:
             return SqlQuery(select, tuple(self._parameters))
-        ctes = ",\n".join(f"_q{i} AS ({sql})" for i, sql in enumerate(self._ctes))
+        stages = (
+            stage
+            if isinstance(stage, str)
+            else f"SELECT *, {', '.join(stage)} FROM _q{i - 1}"
+            for i, stage in enumerate(self._ctes)
+        )
+        ctes = ",\n".join(f"_q{i} AS ({sql})" for i, sql in enumerate(stages))
         return SqlQuery(f"WITH {ctes}\n{select}", tuple(self._parameters))
