@@ -16,6 +16,15 @@ class SuiteDefinitionError(QuollaraError):
     """A suite is defined incorrectly, for example with duplicate check IDs."""
 
 
+class MissingDependencyError(QuollaraError, ImportError):
+    """A source needs an optional install that is missing.
+
+    Raised when the source is declared, before anything runs. The message
+    names the install that provides it, for example
+    ``pip install 'quollara[bigquery]'``. It is also an ``ImportError``.
+    """
+
+
 class SourceError(QuollaraError):
     """A dataset could not be read."""
 

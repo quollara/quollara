@@ -24,7 +24,24 @@ reports an `ERROR` that says why.
 pip install quollara        # or: uv add quollara
 ```
 
-Quollara needs Python 3.12 or newer.
+Quollara needs Python 3.12 or newer. This installs everything needed to
+check files (local, at a URL, or in object storage), CKAN portals, and data
+in memory with Polars, in this process.
+
+To check data where it lives, add the extra named after its engine. Each
+extra brings that engine's source and runtime:
+
+| Extra | Checks |
+|---|---|
+| `quollara[bigquery]` | BigQuery tables, inside BigQuery |
+| `quollara[spark]` | Spark DataFrames, in your Spark session |
+| `quollara[sqlserver]` | SQL Server tables, inside SQL Server |
+| `quollara[trino]` | Trino tables and views, inside Trino |
+
+Combine them as `quollara[bigquery,trino]`. Where a platform already
+supplies Spark, install `quollara` alone, and the Spark source uses the
+platform's PySpark. Declaring a source whose extra is missing raises
+`qa.MissingDependencyError`, with the command that installs it.
 
 ## Quickstart
 

@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
+import pyspark
 import pytest
 from pyspark.sql import SparkSession
 from support.spark import spark_session as spark_session
@@ -87,6 +88,32 @@ class TestOpenFrame:
                 SparkDataFrame(frame).open_sql(),
             ):
                 pytest.fail("unsupported input was accepted")
+
+    def test_pyspark_other_than_4_0_is_refused_by_its_version(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(pyspark, "__version__", "3.5.1")
+        frame: Any = object()
+        with pytest.raises(SourceError) as excinfo, SparkDataFrame(frame).open_sql():
+            pytest.fail("an unsupported PySpark was accepted")
+        assert str(excinfo.value) == (
+            "SparkDataFrame needs Apache Spark 4.0; this environment has PySpark 3.5.1"
+        )
+
+    def test_a_session_other_than_spark_4_0_is_refused_by_its_version(
+        self, spark_session: SparkSession, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            type(spark_session), "version", property(lambda self: "4.1.0")
+        )
+        with (
+            pytest.raises(SourceError) as excinfo,
+            SparkDataFrame(spark_session.range(1)).open_sql(),
+        ):
+            pytest.fail("an unsupported Spark session was accepted")
+        assert str(excinfo.value) == (
+            "SparkDataFrame needs Apache Spark 4.0; this session runs Spark 4.1.0"
+        )
 
     def test_unknown_order_column_is_a_source_error(
         self, spark_session: SparkSession

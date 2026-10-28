@@ -159,9 +159,7 @@ def open_table(
     try:
         from mssql_python import connect
     except ImportError as exc:
-        raise SourceError(
-            "install quollara[sqlserver] to read SQL Server tables"
-        ) from exc
+        raise SourceError(f"the SQL Server driver failed to load: {exc}") from exc
     connection = relation = None
     try:
         try:

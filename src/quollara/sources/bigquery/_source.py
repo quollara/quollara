@@ -10,14 +10,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from quollara.core.sql import SqlRelation, SqlWhere
+from quollara.sources._extras import require
 
 
 class BigQuery:
     """Access native tables using Application Default Credentials or a client.
 
-    Requires the optional ``quollara[bigquery]`` dependencies when a read is
-    entered. Construction and table selection perform no authentication or
-    network access. This source offers no local snapshot or upload fallback.
+    Needs the optional ``quollara[bigquery]`` install. Construction and table
+    selection perform no authentication or network access. This source offers
+    no local snapshot or upload fallback.
     """
 
     def __init__(
@@ -40,8 +41,10 @@ class BigQuery:
             timeout: Positive finite timeout in seconds for jobs and requests.
 
         Raises:
+            MissingDependencyError: If ``quollara[bigquery]`` is not installed.
             ValueError: If the cap or timeout is invalid.
         """
+        require("google.cloud.bigquery", "bigquery", "BigQuery tables")
         if isinstance(maximum_bytes_billed, bool) or maximum_bytes_billed <= 0:
             raise ValueError("maximum_bytes_billed must be a positive integer")
         if not isinstance(maximum_bytes_billed, int):

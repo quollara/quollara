@@ -21,7 +21,12 @@ Example::
 from quollara import export, formats, report, rules, sources, testing
 from quollara._version import __version__
 from quollara.api import Suite, run
-from quollara.core.errors import ChecksFailedError, QuollaraError, SuiteDefinitionError
+from quollara.core.errors import (
+    ChecksFailedError,
+    MissingDependencyError,
+    QuollaraError,
+    SuiteDefinitionError,
+)
 from quollara.core.result import (
     CheckResult,
     FailingRowsResult,
@@ -35,6 +40,7 @@ __all__ = [
     "CheckResult",
     "ChecksFailedError",
     "FailingRowsResult",
+    "MissingDependencyError",
     "QuollaraError",
     "RunResult",
     "Severity",

@@ -313,12 +313,12 @@ class TestOpenTable:
         with pytest.raises(ValueError, match="original"), dataset.open_sql():
             raise ValueError("original")
 
-    def test_missing_optional_dependency_has_actionable_error(
+    def test_a_client_that_fails_to_load_is_a_source_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setitem(sys.modules, "trino.transaction", None)
         with (
-            pytest.raises(SourceError, match=r"quollara\[trino\]"),
+            pytest.raises(SourceError, match=r"^the Trino client failed to load: "),
             _source(None).table("x", catalog="c", schema="s").open_sql(),
         ):
             pytest.fail("dependency is absent")

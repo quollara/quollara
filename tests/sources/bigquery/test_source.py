@@ -1,10 +1,12 @@
 import math
+import sys
 from unittest.mock import create_autospec
 
 import pytest
 from google.cloud import bigquery
 
 from quollara.core.dataset import SnapshotDataset
+from quollara.core.errors import MissingDependencyError
 from quollara.core.sql import SqlDataset
 from quollara.sources.bigquery import BigQuery
 
@@ -20,6 +22,16 @@ class TestBigQuery:
         assert isinstance(table, SqlDataset)
         assert not isinstance(table, SnapshotDataset)
         assert mock_client.mock_calls == []
+
+    def test_is_refused_without_the_bigquery_extra(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "google.cloud.bigquery", None)
+        with pytest.raises(MissingDependencyError) as excinfo:
+            BigQuery(project="project")
+        assert str(excinfo.value) == (
+            "BigQuery tables need the bigquery extra: pip install 'quollara[bigquery]'"
+        )
 
     @pytest.mark.parametrize(
         "table_id",

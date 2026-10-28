@@ -1,9 +1,10 @@
+import sys
 from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
 
-from quollara.core.errors import UnsupportedDatasetError
+from quollara.core.errors import MissingDependencyError, UnsupportedDatasetError
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources.sqlserver import SQLServer
 
@@ -19,6 +20,17 @@ class TestSQLServer:
         with pytest.raises(UnsupportedDatasetError):
             PolarsRuntime().bind(table)
         mock_connect.assert_not_called()
+
+    def test_is_refused_without_the_sqlserver_extra(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "mssql_python", None)
+        with pytest.raises(MissingDependencyError) as excinfo:
+            SQLServer(connection_string="x")
+        assert str(excinfo.value) == (
+            "SQL Server tables need the sqlserver extra: "
+            "pip install 'quollara[sqlserver]'"
+        )
 
     @pytest.mark.parametrize(
         "kwargs",

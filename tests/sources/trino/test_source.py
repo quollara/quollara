@@ -1,9 +1,10 @@
+import sys
 from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
 
-from quollara.core.errors import UnsupportedDatasetError
+from quollara.core.errors import MissingDependencyError, UnsupportedDatasetError
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources.trino import Trino
 
@@ -25,6 +26,16 @@ class TestTrino:
         with pytest.raises(UnsupportedDatasetError):
             PolarsRuntime().bind(table)
         mock_connect.assert_not_called()
+
+    def test_is_refused_without_the_trino_extra(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "trino", None)
+        with pytest.raises(MissingDependencyError) as excinfo:
+            Trino(connect=lambda: None)
+        assert str(excinfo.value) == (
+            "Trino tables need the trino extra: pip install 'quollara[trino]'"
+        )
 
     @pytest.mark.parametrize("timeout", [0, -1, True, 1.5])
     def test_invalid_timeouts_are_rejected(self, timeout: Any) -> None:

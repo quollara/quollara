@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from quollara.core.sql import SqlRelation, SqlWhere
+from quollara.sources._extras import require
 
 
 def _identifier(value: str) -> str:
@@ -49,10 +50,12 @@ class Trino:
             timeout: Positive server-side maximum duration in seconds per query.
 
         Raises:
+            MissingDependencyError: If ``quollara[trino]`` is not installed.
             TypeError: If connect is not callable.
             ValueError: If a working-location identifier or timeout is invalid,
                 or only one of the working catalog and schema is given.
         """
+        require("trino", "trino", "Trino tables")
         if not callable(connect):
             raise TypeError("connect must be a dedicated-connection factory")
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:

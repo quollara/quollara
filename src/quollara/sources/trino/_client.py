@@ -221,7 +221,7 @@ def open_table(
     try:
         from trino.transaction import IsolationLevel
     except ImportError as exc:
-        raise SourceError("install quollara[trino] to read Trino relations") from exc
+        raise SourceError(f"the Trino client failed to load: {exc}") from exc
     connection = relation = None
     held: tuple[str, ...] | None = None
     try:

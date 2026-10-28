@@ -9,6 +9,7 @@ class TestPublicApi:
             "CheckResult",
             "ChecksFailedError",
             "FailingRowsResult",
+            "MissingDependencyError",
             "QuollaraError",
             "RunResult",
             "Severity",

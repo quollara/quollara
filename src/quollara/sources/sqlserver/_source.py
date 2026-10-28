@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from quollara.core.sql import SqlRelation, SqlWhere
+from quollara.sources._extras import require
 
 
 def _identifier(value: str) -> str:
@@ -42,8 +43,10 @@ class SQLServer:
                 manages its own login timeout.
 
         Raises:
+            MissingDependencyError: If ``quollara[sqlserver]`` is not installed.
             ValueError: If exactly one access method or a valid timeout is absent.
         """
+        require("mssql_python", "sqlserver", "SQL Server tables")
         if bool(connection_string) == (connect is not None):
             raise ValueError("provide exactly one of connection_string or connect")
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:

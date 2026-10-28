@@ -159,7 +159,7 @@ def open_table(
     try:
         from google.cloud import bigquery
     except ImportError as exc:
-        raise SourceError("install quollara[bigquery] to read BigQuery tables") from exc
+        raise SourceError(f"the BigQuery client failed to load: {exc}") from exc
     source = dataset.source
     client = source.client
     owned = client is None

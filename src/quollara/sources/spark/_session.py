@@ -125,11 +125,22 @@ def open_frame(
         ExecutionError: If releasing owned resources fails.
     """
     try:
+        import pyspark
+    except ImportError as exc:
+        raise SourceError(f"PySpark failed to load: {exc}") from exc
+    # Checked before importing pyspark.sql.classic, which PySpark before 4.0
+    # lacks, so a platform's older Spark is refused by its version.
+    if not pyspark.__version__.startswith("4.0."):
+        raise SourceError(
+            "SparkDataFrame needs Apache Spark 4.0; "
+            f"this environment has PySpark {pyspark.__version__}"
+        )
+    try:
         from pyspark import StorageLevel
         from pyspark.sql import functions as sf
         from pyspark.sql.classic.dataframe import DataFrame
     except ImportError as exc:
-        raise SourceError("install quollara[spark] to read Spark DataFrames") from exc
+        raise SourceError(f"PySpark failed to load: {exc}") from exc
 
     frame = dataset.frame
     shared = f"_quollara_input_{uuid.uuid4().hex}"
@@ -150,7 +161,10 @@ def open_frame(
                 )
             owner = frame.sparkSession
             if not owner.version.startswith("4.0."):
-                raise ValueError("SparkDataFrame supports Apache Spark 4.0.x")
+                raise ValueError(
+                    "SparkDataFrame needs Apache Spark 4.0; "
+                    f"this session runs Spark {owner.version}"
+                )
             schema = declared_schema(frame.schema.jsonValue())
             if len(set(schema.names)) != len(schema.names):
                 raise ValueError("SparkDataFrame requires unique column names")

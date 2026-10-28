@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Declaring a BigQuery, Spark, SQL Server or Trino source without its
+  extra raises `qa.MissingDependencyError`, which is also an `ImportError`,
+  with the command that installs it: "BigQuery tables need the bigquery
+  extra: pip install 'quollara[bigquery]'". It used to surface only when a
+  run read the data, as a read error. PySpark other than 4.0, such as a
+  platform's 3.5, is refused by its version instead of being told to
+  install the extra.
+
 - For runtime authors: inside a list predicate, type rules read a
   `typecheck.Bindings` (the schema, and each enclosing element's type)
   instead of hidden state set by `typecheck.element_scope`, which is gone.

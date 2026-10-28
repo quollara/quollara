@@ -1,7 +1,9 @@
+import sys
 from typing import Any
 
 import pytest
 
+from quollara.core.errors import MissingDependencyError
 from quollara.sources import SparkDataFrame
 
 
@@ -14,6 +16,15 @@ class TestSparkDataFrame:
         assert source.dialect == "spark"
         assert source.order_by == ("id",)
         assert source.open_sql() is not None
+
+    def test_is_refused_without_pyspark(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(sys.modules, "pyspark", None)
+        frame: Any = object()
+        with pytest.raises(MissingDependencyError) as excinfo:
+            SparkDataFrame(frame)
+        assert str(excinfo.value) == (
+            "Spark DataFrames need the spark extra: pip install 'quollara[spark]'"
+        )
 
     @pytest.mark.parametrize(
         ("options", "error"),

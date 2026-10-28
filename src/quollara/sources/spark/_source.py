@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
 from quollara.core.sql import SqlRelation, SqlWhere
+from quollara.sources._extras import require
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame
@@ -39,9 +40,11 @@ class SparkDataFrame:
                 Without ordering, identity is stable within one run only.
 
         Raises:
+            MissingDependencyError: If PySpark is not installed.
             ValueError: If the name or an ordering column is empty.
             TypeError: If ``order_by`` is a single string.
         """
+        require("pyspark", "spark", "Spark DataFrames")
         if not name:
             raise ValueError("dataset name must be non-empty")
         if isinstance(order_by, str):
