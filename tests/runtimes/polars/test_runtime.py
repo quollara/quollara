@@ -388,7 +388,7 @@ class TestCompute:
         def mistranslated(node: ir.Node, schema: pa.Schema) -> pl.Expr:
             return pl.col("absent").sum()
 
-        monkeypatch.setattr(_runtime, "to_polars", mistranslated)
+        monkeypatch.setattr(_runtime, "translate", mistranslated)
         plan = Plan(
             metrics={"rows": ir.row_count()},
             failing_rows={"missing": ir.col("n").is_null()},

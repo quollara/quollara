@@ -105,14 +105,14 @@ class BigQueryDialect(SqlSyntax):
         )
 
     def expression(
-        self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
+        self, node: ir.Expr, operands: Sequence[SqlValue], bindings: typecheck.Bindings
     ) -> SqlValue:
         """Lowers a type-checked row expression into SQL and an error flag."""
         boolean, integer = pa.bool_(), pa.int64()
         texts = [operand.text for operand in operands]
         match node:
             case ir.Field():
-                dtype = typecheck.access_field(node, schema).type
+                dtype = typecheck.access_field(node, bindings).type
                 return SqlValue(f"({texts[0]}).{self.quote(node.name)}", dtype)
             case ir.ListLen():
                 return SqlValue(f"ARRAY_LENGTH({texts[0]})", integer)
@@ -120,7 +120,7 @@ class BigQueryDialect(SqlSyntax):
                 offset = str(node.index)
                 if node.index < 0:
                     offset = f"ARRAY_LENGTH({texts[0]}) + ({offset})"
-                dtype = typecheck.access_field(node, schema).type
+                dtype = typecheck.access_field(node, bindings).type
                 return SqlValue(f"{texts[0]}[SAFE_OFFSET({offset})]", dtype)
             case ir.IsNull():
                 return SqlValue(f"{texts[0]} IS NULL", boolean)
@@ -172,7 +172,7 @@ class BigQueryDialect(SqlSyntax):
                     boolean,
                 )
             case ir.Add():
-                return self._add(node, operands, schema)
+                return self._add(node, operands, bindings)
             case ir.CountTrue():
                 count = " + ".join(f"IF({text}, 1, 0)" for text in texts) or "0"
                 return SqlValue(count, integer)
@@ -199,9 +199,9 @@ class BigQueryDialect(SqlSyntax):
         )
 
     def _add(
-        self, node: ir.Add, values: Sequence[SqlValue], schema: pa.Schema
+        self, node: ir.Add, values: Sequence[SqlValue], bindings: typecheck.Bindings
     ) -> SqlValue:
-        dtype = typecheck.addition_type(node, schema)
+        dtype = typecheck.addition_type(node, bindings)
         a, b = (v.text for v in values)
         if pa.types.is_floating(dtype):
             safe = f"SAFE_ADD(CAST({a} AS FLOAT64), CAST({b} AS FLOAT64))"

@@ -29,7 +29,7 @@ from quollara.core.export import FailingRows, InMemoryRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
 from quollara.core.words import written
-from quollara.runtimes.polars._translate import to_polars, to_predicate
+from quollara.runtimes.polars._translate import to_predicate, translate
 
 
 class PolarsRuntime:
@@ -197,7 +197,7 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
             conditions.pop(key, None)
         else:
             scope_of[key] = name
-    exprs = _translated(metrics, to_polars, schema, frame, errors)
+    exprs = _translated(metrics, translate, schema, frame, errors)
     predicates = _translated(conditions, to_predicate, schema, frame, errors)
 
     # Failing-row conditions read the rows with their positions.

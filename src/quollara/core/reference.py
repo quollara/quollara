@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import math
 import re
-from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
@@ -21,9 +20,6 @@ from quollara.core import _patterns, ir
 
 type Row = dict[str, Any]
 """One row: column names to plain Python values, with None for missing."""
-
-
-_elements: ContextVar[tuple[Any, ...]] = ContextVar("reference_elements", default=())
 
 
 def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
@@ -44,62 +40,80 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
         NotImplementedError: If the expression has a node with no reference
             semantics.
     """
+    return _value(node, rows, index, ())
+
+
+def _value(
+    node: ir.Expr, rows: list[Row], index: int, elements: tuple[Any, ...]
+) -> Any:
+    """The value of ``node`` for ``rows[index]``, inside these list elements.
+
+    ``elements`` holds each enclosing list predicate's current element,
+    nearest first, as ``ir.Element`` names them by depth.
+    """
     match node:
         case ir.Col(name):
             return rows[index][name]
         case ir.Lit(value):
             return value
         case ir.Field(operand, name):
-            parent = evaluate(operand, rows, index)
+            parent = _value(operand, rows, index, elements)
             return None if parent is None else parent.get(name)
         case ir.ListLen(operand):
-            value = evaluate(operand, rows, index)
+            value = _value(operand, rows, index, elements)
             return None if value is None else len(value)
         case ir.ListGet(operand, offset):
-            value = evaluate(operand, rows, index)
+            value = _value(operand, rows, index, elements)
             if value is None or not -len(value) <= offset < len(value):
                 return None
             return value[offset]
         case ir.Element(depth):
-            if node.binding is not None or depth >= len(_elements.get()):
+            if node.binding is not None or depth >= len(elements):
                 raise ValueError("element is outside its list predicate binding")
-            return _elements.get()[depth]
+            return elements[depth]
         case ir.ListAll(operand, predicate) | ir.ListAny(operand, predicate):
-            items = evaluate(operand, rows, index)
+            items = _value(operand, rows, index, elements)
             if items is None:
                 return None
-            results = []
-            for item in items:
-                token = _elements.set((item, *_elements.get()))
-                try:
-                    results.append(evaluate(predicate, rows, index))
-                finally:
-                    _elements.reset(token)
+            results = [
+                _value(predicate, rows, index, (item, *elements)) for item in items
+            ]
             decisive = not isinstance(node, ir.ListAll)
             if decisive in results:
                 return decisive
             return None if None in results else not decisive
         case ir.IsNull(operand):
-            return evaluate(operand, rows, index) is None
+            return _value(operand, rows, index, elements) is None
         case ir.Not(operand):
-            value = evaluate(operand, rows, index)
+            value = _value(operand, rows, index, elements)
             return None if value is None else not value
         case ir.And(left, right):
-            a, b = evaluate(left, rows, index), evaluate(right, rows, index)
+            a, b = (
+                _value(left, rows, index, elements),
+                _value(right, rows, index, elements),
+            )
             if a is False or b is False:
                 return False
             return None if a is None or b is None else True
         case ir.Or(left, right):
-            a, b = evaluate(left, rows, index), evaluate(right, rows, index)
+            a, b = (
+                _value(left, rows, index, elements),
+                _value(right, rows, index, elements),
+            )
             if a is True or b is True:
                 return True
             return None if a is None or b is None else False
         case ir.Compare(op, left, right):
             return _compare(
-                op, evaluate(left, rows, index), evaluate(right, rows, index)
+                op,
+                _value(left, rows, index, elements),
+                _value(right, rows, index, elements),
             )
         case ir.Near(left, right, within):
-            a, b = evaluate(left, rows, index), evaluate(right, rows, index)
+            a, b = (
+                _value(left, rows, index, elements),
+                _value(right, rows, index, elements),
+            )
             if a is None or b is None:
                 return None
             return bool(
@@ -107,12 +121,12 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
                 or abs(float(a) - float(b)) <= float(within)
             )
         case ir.IsIn(operand, values):
-            value = evaluate(operand, rows, index)
+            value = _value(operand, rows, index, elements)
             if value is None:
                 return None
             return any(_compare(ir.CompareOp.EQ, value, v.value) for v in values)
         case ir.Between(operand, low, high):
-            value = evaluate(operand, rows, index)
+            value = _value(operand, rows, index, elements)
             if value is None:
                 return None
             return bool(
@@ -120,15 +134,15 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
                 and _compare(ir.CompareOp.LE, value, high.value)
             )
         case ir.RegexMatch(operand, pattern):
-            value = evaluate(operand, rows, index)
+            value = _value(operand, rows, index, elements)
             if value is None:
                 return None
             return re.search(_patterns.for_python(pattern), value) is not None
         case ir.StrLen(operand):
-            value = evaluate(operand, rows, index)
+            value = _value(operand, rows, index, elements)
             return None if value is None else len(value)
         case ir.IsValidDate(operand):
-            value = evaluate(operand, rows, index)
+            value = _value(operand, rows, index, elements)
             if value is None:
                 return None
             if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None:
@@ -139,7 +153,10 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
                 return False
             return True
         case ir.Add(left, right):
-            a, b = evaluate(left, rows, index), evaluate(right, rows, index)
+            a, b = (
+                _value(left, rows, index, elements),
+                _value(right, rows, index, elements),
+            )
             if a is None or b is None:
                 return None
             if isinstance(a, Decimal) and isinstance(b, Decimal):
@@ -154,7 +171,7 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
                 raise OverflowError("add result does not fit signed Int64")
             return value
         case ir.CountTrue(predicates):
-            return sum(evaluate(p, rows, index) is True for p in predicates)
+            return sum(_value(p, rows, index, elements) is True for p in predicates)
         case ir.IsDuplicated(operands):
             key = _key(operands, rows, index)
             if key is None:

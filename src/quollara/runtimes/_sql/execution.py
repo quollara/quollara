@@ -258,18 +258,18 @@ class _Execution:
     def _problem(self, node: ir.Node) -> str:
         # Engines report a failed row expression without a usable cause, so
         # the message names the only one an integer sum can have.
-        def integer_add(child: ir.Node) -> bool:
+        def integer_add(child: ir.Node, bindings: typecheck.Bindings) -> bool:
             if isinstance(child, ir.Add) and pa.types.is_integer(
-                typecheck.addition_type(child, self.schema)
+                typecheck.addition_type(child, bindings)
             ):
                 return True
             if isinstance(child, (ir.ListAll, ir.ListAny)):
-                if integer_add(child.operand):
-                    return True
-                with typecheck.element_scope(
-                    typecheck.list_element(child.operand, self.schema)
-                ):
-                    return integer_add(child.predicate)
+                inside = bindings.inside(
+                    typecheck.list_element(child.operand, bindings)
+                )
+                return integer_add(child.operand, bindings) or integer_add(
+                    child.predicate, inside
+                )
             children: list[ir.Node] = []
 
             def remember(value: ir.Node) -> ir.Node:
@@ -277,11 +277,11 @@ class _Execution:
                 return value
 
             ir.rebuild(child, remember)
-            return any(integer_add(value) for value in children)
+            return any(integer_add(value, bindings) for value in children)
 
         cause = (
             "add result does not fit signed Int64"
-            if integer_add(node)
+            if integer_add(node, typecheck.Bindings(self.schema))
             else "numeric result cannot be represented exactly"
         )
         return f"{self.engine.name} could not compute expression: {cause}"

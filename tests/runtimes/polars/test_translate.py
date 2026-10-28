@@ -6,13 +6,17 @@ import pytest
 from support.nodes import CONCRETE_NODES, UnknownAgg, UnknownExpr
 
 from quollara.core import ir
-from quollara.runtimes.polars._translate import UnsupportedNodeError, to_polars
+from quollara.runtimes.polars._translate import (
+    UnsupportedNodeError,
+    to_polars,
+    translate,
+)
 
 
-class TestToPolars:
+class TestTranslate:
     def test_float32_mean_keeps_float64_precision(self) -> None:
         table = pa.table({"x": pa.array([16777216, 1], type=pa.float32())})
-        expression = to_polars(ir.mean(ir.col("x")), table.schema)
+        expression = translate(ir.mean(ir.col("x")), table.schema)
 
         result = pl.DataFrame(table).lazy().select(expression).collect()
 
@@ -21,7 +25,7 @@ class TestToPolars:
 
     def test_near_preserves_float32_values_before_subtraction(self) -> None:
         table = pa.table({"x": pa.array([16777216.0], type=pa.float32())})
-        expression = to_polars(ir.col("x").near(16777217.0, within=0.5), table.schema)
+        expression = translate(ir.col("x").near(16777217.0, within=0.5), table.schema)
 
         assert pl.DataFrame(table).select(expression).item() is False
 
@@ -32,7 +36,7 @@ class TestToPolars:
                 "b": [math.nan, 1.0, math.inf, -math.inf, 1.0, None],
             }
         )
-        expression = to_polars(ir.col("a").near(ir.col("b"), within=0.1), table.schema)
+        expression = translate(ir.col("a").near(ir.col("b"), within=0.1), table.schema)
 
         assert pl.DataFrame(table).select(expression).to_series().to_list() == [
             True,
@@ -42,17 +46,6 @@ class TestToPolars:
             None,
             None,
         ]
-
-    def test_concrete_nodes_are_discovered(self) -> None:
-        assert ir.Col in CONCRETE_NODES
-        assert ir.CountWhere in CONCRETE_NODES
-
-    @pytest.mark.parametrize("node_type", CONCRETE_NODES, ids=lambda n: n.__name__)
-    def test_every_node_defined_in_the_ir_has_a_translation(
-        self,
-        node_type: type[ir.Node],
-    ) -> None:
-        assert to_polars.dispatch(node_type) is not to_polars.dispatch(ir.Node)
 
     @pytest.mark.parametrize(
         "node", [UnknownExpr(), UnknownAgg()], ids=lambda n: type(n).__name__
@@ -64,4 +57,17 @@ class TestToPolars:
             UnsupportedNodeError,
             match=f"^polars runtime does not support IR node '{name}'$",
         ):
-            to_polars(node, pa.schema([]))
+            translate(node, pa.schema([]))
+
+
+class TestToPolars:
+    def test_concrete_nodes_are_discovered(self) -> None:
+        assert ir.Col in CONCRETE_NODES
+        assert ir.CountWhere in CONCRETE_NODES
+
+    @pytest.mark.parametrize("node_type", CONCRETE_NODES, ids=lambda n: n.__name__)
+    def test_every_node_defined_in_the_ir_has_a_translation(
+        self,
+        node_type: type[ir.Node],
+    ) -> None:
+        assert to_polars.dispatch(node_type) is not to_polars.dispatch(ir.Node)

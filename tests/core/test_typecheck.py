@@ -56,6 +56,39 @@ QUANTITY, STATUS = ir.col("quantity"), ir.col("status")
 PAID = STATUS.eq("paid")
 
 
+class TestBindings:
+    def test_the_nearest_element_is_depth_zero(self) -> None:
+        outer = pa.field("element", pa.string())
+        inner = pa.field("element", pa.int64())
+
+        bindings = typecheck.Bindings(pa.schema([])).inside(outer).inside(inner)
+
+        assert typecheck.access_field(ir.Element(0), bindings) == inner
+        assert typecheck.access_field(ir.Element(1), bindings) == outer
+        with pytest.raises(IRTypeError, match="outside its list predicate"):
+            typecheck.access_field(ir.Element(2), bindings)
+
+    def test_an_element_reads_its_type_only_through_its_bindings(self) -> None:
+        element = pa.field("element", pa.int64())
+        schema = pa.schema([("n", pa.int64())])
+        node = ir.Element(0).gt(ir.col("n"))
+
+        inside = typecheck.Bindings(schema).inside(element)
+
+        assert typecheck.check(node, inside) is typecheck.TypeFamily.BOOLEAN
+        with pytest.raises(IRTypeError, match="outside its list predicate"):
+            typecheck.check(node, schema)
+
+    def test_a_schema_binds_the_dataset_columns_alone(self) -> None:
+        schema = pa.schema([("n", pa.int64())])
+        node = ir.col("n") + 1
+
+        bindings = typecheck.Bindings(schema)
+
+        assert typecheck.addition_type(node, schema) == pa.int64()
+        assert typecheck.addition_type(node, bindings) == pa.int64()
+
+
 class TestAccessField:
     def test_mixed_paths_keep_leaf_constraints_and_parent_nullability(self) -> None:
         schema = pa.schema(

@@ -93,9 +93,16 @@ class SqlDialect(Protocol):
         ...
 
     def expression(
-        self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
+        self,
+        node: ir.Expr,
+        operands: Sequence[SqlValue],
+        bindings: typecheck.Bindings,
     ) -> SqlValue:
-        """Lowers an expression whose operands are already projected columns."""
+        """Lowers an expression whose operands are already projected columns.
+
+        ``bindings`` give the declared types of the columns and of any
+        enclosing list elements, for the type rules.
+        """
         ...
 
     def prepare(
@@ -176,6 +183,8 @@ class SqlCompiler:
         """
         self.dialect = dialect
         self.schema = schema
+        # A predicate body's compiler binds its list's elements too.
+        self.bindings = typecheck.Bindings(schema)
         self.source = source
         self.order = tuple(order)
         # A stage is fixed SQL, or the columns projected from the stage before.
@@ -451,7 +460,7 @@ class SqlCompiler:
 
     def _lower(self, node: ir.Expr, *, container: bool = False) -> SqlValue:
         if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
-            selected = typecheck.access_field(node, self.schema)
+            selected = typecheck.access_field(node, self.bindings)
             if (
                 selected.metadata
                 and b"quollara:unsupported" in selected.metadata
@@ -499,7 +508,7 @@ class SqlCompiler:
                     SqlValue(self._masked(o, mask), o.type, o.error) for o in operands
                 ]
                 operands = [*operands, mask]
-            lowered = self.dialect.expression(node, inputs, self.schema)
+            lowered = self.dialect.expression(node, inputs, self.bindings)
             errors = [operand.error for operand in inputs] + [lowered.error]
             error = " OR ".join(f"({e})" for e in errors if e != "FALSE") or "FALSE"
             value = SqlValue(lowered.text, lowered.type, error)
@@ -526,8 +535,9 @@ class SqlCompiler:
 
     def _quantifier(self, node: ir.ListAll | ir.ListAny) -> SqlValue:
         array = self._lower(node.operand, container=True)
-        field = typecheck.list_element(node.operand, self.schema)
+        field = typecheck.list_element(node.operand, self.bindings)
         child = SqlCompiler(self.dialect, self.schema, self.source, self.order)
+        child.bindings = self.bindings.inside(field)
         # Correlation is visible through derived tables, but SQL engines may
         # not expose outer bindings inside a WITH definition.
         child._inline = True
@@ -539,8 +549,7 @@ class SqlCompiler:
         quoted = self.dialect.quote(item)
         if isinstance(self.dialect, SqlLambdaLists):
             child._elements = (SqlValue(quoted, field.type), *self._elements)
-            with typecheck.element_scope(field):
-                body = child._condition(child._lower(node.predicate))
+            body = child._condition(child._lower(node.predicate))
             return self.dialect.list_lambda(node, array, item, body)
         if not isinstance(self.dialect, SqlSubqueryLists):
             raise UnsupportedSqlError("SQL dialect does not support list predicates")
@@ -563,8 +572,7 @@ class SqlCompiler:
             f"SELECT {', '.join(columns)} "
             f"FROM {self.dialect.elements(array.text, item)}"
         ]
-        with typecheck.element_scope(field):
-            body = child._condition(child._lower(node.predicate))
+        body = child._condition(child._lower(node.predicate))
         # Evaluate the body once before testing both decisive and null cases.
         # Inlining a nested predicate twice at every level would double query
         # text at each nesting step. Keep its error query separate so neither

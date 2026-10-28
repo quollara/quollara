@@ -55,7 +55,7 @@ class SQLiteDialect(SqlSyntax):
         )
 
     def expression(
-        self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
+        self, node: ir.Expr, operands: Sequence[SqlValue], bindings: typecheck.Bindings
     ) -> SqlValue:
         text = [o.text for o in operands]
         match node:
@@ -63,7 +63,7 @@ class SQLiteDialect(SqlSyntax):
                 path = ("$." + json.dumps(node.name)).replace("'", "''")
                 return SqlValue(
                     f"json_extract({text[0]}, '{path}')",
-                    typecheck.access_field(node, schema).type,
+                    typecheck.access_field(node, bindings).type,
                 )
             case ir.IsNull():
                 return SqlValue(f"{text[0]} IS NULL", pa.bool_())

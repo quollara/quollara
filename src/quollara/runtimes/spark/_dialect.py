@@ -93,14 +93,15 @@ class SparkDialect(SqlSyntax):
         return SqlValue(text, pa.bool_(), error)
 
     def expression(
-        self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
+        self, node: ir.Expr, operands: Sequence[SqlValue], bindings: typecheck.Bindings
     ) -> SqlValue:
         """Lowers a type-checked row expression, preserving arithmetic errors.
 
         Args:
             node: Expression whose children have already been lowered.
             operands: Child values and their exact types.
-            schema: Declared source schema used to resolve arithmetic types.
+            bindings: Declared source types, and any enclosing list
+                elements, used to resolve exact types.
 
         Returns:
             SQL value, type, and its own non-null error flag.
@@ -114,7 +115,7 @@ class SparkDialect(SqlSyntax):
             case ir.Field():
                 return SqlValue(
                     f"({texts[0]}).{self.quote(node.name)}",
-                    typecheck.access_field(node, schema).type,
+                    typecheck.access_field(node, bindings).type,
                 )
             case ir.ListLen():
                 return SqlValue(
@@ -135,7 +136,7 @@ class SparkDialect(SqlSyntax):
                     )
                 return SqlValue(
                     f"get({texts[0]}, {offset})",
-                    typecheck.access_field(node, schema).type,
+                    typecheck.access_field(node, bindings).type,
                 )
             case ir.IsNull():
                 return SqlValue(f"({texts[0]}) IS NULL", boolean)
@@ -186,7 +187,7 @@ class SparkDialect(SqlSyntax):
                     boolean,
                 )
             case ir.Add():
-                dtype = typecheck.addition_type(node, schema)
+                dtype = typecheck.addition_type(node, bindings)
                 a, b = texts
                 if pa.types.is_floating(dtype):
                     return SqlValue(f"CAST({a} AS DOUBLE) + CAST({b} AS DOUBLE)", dtype)

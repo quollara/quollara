@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- For runtime authors: inside a list predicate, type rules read a
+  `typecheck.Bindings` (the schema, and each enclosing element's type)
+  instead of hidden state set by `typecheck.element_scope`, which is gone.
+  `SqlDialect.expression` takes the bindings in place of the schema.
+
 - Patterns with an unescaped `[`, or `&&`, `--`, `~~` or `||`, inside a
   character class are refused when the rule is built. Engines read
   `^[a[b]]$` differently: Python and BigQuery match `a]` and `[]`, while

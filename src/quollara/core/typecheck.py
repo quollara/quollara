@@ -9,13 +9,15 @@ is.
 A number written in a comparison is read as a value of the other operand's
 number type, exactly, by :func:`resolve`; a float compared with a decimal
 means the decimal it prints as.
+
+Inside a list predicate, an expression can also read its list's element.
+Rules then take :class:`Bindings`, which carry each enclosing element's type
+explicitly; elsewhere, the dataset's schema is enough.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -31,35 +33,47 @@ from quollara.core.errors import IRTypeError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.words import written
 
-_elements: ContextVar[tuple[pa.Field[pa.DataType], ...]] = ContextVar(
-    "element_types", default=()
-)
 
+@dataclass(frozen=True, slots=True)
+class Bindings:
+    """What an expression's names refer to.
 
-@contextmanager
-def element_scope(field: pa.Field[pa.DataType]) -> Iterator[None]:
-    """Binds an element's exact declared type while compiling its predicate.
+    Outside any list predicate, an expression reads only the dataset's
+    columns. Inside one, it can also read the element of each enclosing
+    predicate, which ``ir.Element`` names by depth: 0 is the nearest.
 
-    Args:
-        field: Declared element type, nullability and logical metadata.
-
-    Yields:
-        None while this binding is the nearest enclosing element. The previous
-        scope is restored on exit, including on compilation failure.
+    Attributes:
+        schema: The dataset's columns.
+        elements: Each enclosing predicate's element type, nearest first.
     """
-    token = _elements.set((field, *_elements.get()))
-    try:
-        yield
-    finally:
-        _elements.reset(token)
+
+    schema: pa.Schema
+    elements: tuple[pa.Field[pa.DataType], ...] = ()
+
+    def inside(self, element: pa.Field[pa.DataType]) -> Bindings:
+        """Returns the bindings within a list predicate over these elements.
+
+        Args:
+            element: The list's declared element type, from
+                :func:`list_element`.
+        """
+        return Bindings(self.schema, (element, *self.elements))
 
 
-def list_element(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
+def _bound(bindings: pa.Schema | Bindings) -> Bindings:
+    """A schema binds the dataset's columns, outside any list predicate."""
+    return bindings if isinstance(bindings, Bindings) else Bindings(bindings)
+
+
+def list_element(
+    node: ir.Expr, bindings: pa.Schema | Bindings
+) -> pa.Field[pa.DataType]:
     """Returns a list operand's declared element type, rejecting other types.
 
     Args:
         node: A list-valued column, selected field or selected element.
-        schema: Declared root columns; enclosing elements use element_scope.
+        bindings: The dataset's schema, or, inside a list predicate, the
+            bindings there.
 
     Returns:
         The exact declared value field, including metadata and nullability.
@@ -67,7 +81,7 @@ def list_element(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
     Raises:
         IRTypeError: If the path is invalid or its type is not a declared list.
     """
-    dtype = arrow.value_type(access_field(node, schema).type)
+    dtype = arrow.value_type(access_field(node, bindings).type)
     if not arrow.is_list(dtype):
         raise IRTypeError(f"list predicate expects a list, but {node} is {dtype}")
     return cast("pa.Field[pa.DataType]", cast(Any, dtype).value_field)
@@ -187,12 +201,13 @@ def literal_family(value: ir.LiteralValue) -> TypeFamily:
             assert_never(value)
 
 
-def check(node: ir.Node, schema: pa.Schema) -> TypeFamily:
+def check(node: ir.Node, bindings: pa.Schema | Bindings) -> TypeFamily:
     """Checks that an IR expression is well-typed against a schema.
 
     Args:
         node: The expression or aggregation to check.
-        schema: The Arrow schema of the dataset it will run against.
+        bindings: The Arrow schema of the dataset it will run against, or,
+            inside a list predicate, the bindings there.
 
     Returns:
         The family of the node's result.
@@ -201,12 +216,14 @@ def check(node: ir.Node, schema: pa.Schema) -> TypeFamily:
         IRTypeError: If a referenced column is missing or ambiguous, an
             operand belongs to the wrong family, or a node has no type rule.
     """
-    missing = [c for c in ir.referenced_columns(node) if c not in schema.names]
+    bound = _bound(bindings)
+    columns = bound.schema.names
+    missing = [c for c in ir.referenced_columns(node) if c not in columns]
     if missing:
         names = ", ".join(repr(column) for column in missing)
         noun = "column" if len(missing) == 1 else "columns"
         raise IRTypeError(f"{noun} {names} not found")
-    return _infer(node, schema)
+    return _infer(node, bound)
 
 
 def check_predicate(node: ir.Expr, schema: pa.Schema) -> None:
@@ -222,7 +239,7 @@ def check_predicate(node: ir.Expr, schema: pa.Schema) -> None:
             int64``.
     """
     check(node, schema)
-    _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "failing_rows", schema)
+    _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "failing_rows", Bindings(schema))
 
 
 def check_scope(node: ir.Expr, schema: pa.Schema) -> None:
@@ -245,7 +262,7 @@ def check_scope(node: ir.Expr, schema: pa.Schema) -> None:
         check(node, schema)
     except IRTypeError as exc:
         raise IRTypeError(f"where=: {exc}") from exc
-    _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "where=", schema)
+    _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "where=", Bindings(schema))
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,7 +382,7 @@ def about_where(message: str) -> str:
     return message if message.startswith("where=") else f"where=: {message}"
 
 
-def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
+def resolve[N: ir.Node](node: N, bindings: pa.Schema | Bindings) -> N:
     """Reads comparison literals in the other operand's number family.
 
     The original tree is never changed. Comparisons nested in expressions,
@@ -373,7 +390,8 @@ def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
 
     Args:
         node: A well-typed expression or aggregation to resolve.
-        schema: The Arrow schema of the dataset it will run against.
+        bindings: The Arrow schema of the dataset it will run against, or,
+            inside a list predicate, the bindings there.
 
     Returns:
         The tree with cross-family numeric literals replaced by their exact
@@ -383,37 +401,39 @@ def resolve[N: ir.Node](node: N, schema: pa.Schema) -> N:
         IRTypeError: If a comparison's numeric literal cannot be read exactly
             in the other operand's family.
     """
+    bound = _bound(bindings)
     if isinstance(node, (ir.ListAll, ir.ListAny)):
-        operand = resolve(node.operand, schema)
-        with element_scope(list_element(operand, schema)):
-            predicate = resolve(node.predicate, schema)
+        operand = resolve(node.operand, bound)
+        inside = bound.inside(list_element(operand, bound))
+        predicate = resolve(node.predicate, inside)
         return replace(node, operand=operand, predicate=predicate)
-    resolved = ir.rebuild(node, lambda child: resolve(child, schema))
+    resolved = ir.rebuild(node, lambda child: resolve(child, bound))
     if isinstance(resolved, ir.Compare):
         operator = str(resolved.op)
-        left, right = _comparable(resolved.left, resolved.right, operator, schema)
+        left, right = _comparable(resolved.left, resolved.right, operator, bound)
         return replace(resolved, left=left, right=right)
     if isinstance(resolved, ir.Near):
-        left, right = _near_operands(resolved, schema)
+        left, right = _near_operands(resolved, bound)
         return replace(resolved, left=left, right=right)
     if isinstance(resolved, ir.Between):
-        low, high = _between_bounds(resolved, schema)
+        low, high = _between_bounds(resolved, bound)
         return replace(resolved, low=low, high=high)
     if isinstance(resolved, ir.IsIn):
         operand = resolved.operand
         values = tuple(
-            _comparable(operand, value, "is_in", schema)[1] for value in resolved.values
+            _comparable(operand, value, "is_in", bound)[1] for value in resolved.values
         )
         return replace(resolved, values=values)
     return resolved
 
 
-def addition_type(node: ir.Add, schema: pa.Schema) -> pa.DataType:
+def addition_type(node: ir.Add, bindings: pa.Schema | Bindings) -> pa.DataType:
     """Returns the exact Arrow type an addition computes in, as Add defines it.
 
     Args:
         node: The addition expression.
-        schema: The Arrow schema of its input columns.
+        bindings: The Arrow schema of its input columns, or, inside a list
+            predicate, the bindings there.
 
     Returns:
         Int64, Float64, or Decimal128 with the precision and scale specified
@@ -423,8 +443,9 @@ def addition_type(node: ir.Add, schema: pa.Schema) -> pa.DataType:
         IRTypeError: If the operands cannot be added without an unsupported
             conversion, or the decimal result could exceed precision 38.
     """
-    a = _addition_operand_type(node.left, schema)
-    b = _addition_operand_type(node.right, schema)
+    bound = _bound(bindings)
+    a = _addition_operand_type(node.left, bound)
+    b = _addition_operand_type(node.right, bound)
     if pa.types.is_null(a):
         a = b
     if pa.types.is_null(b):
@@ -460,7 +481,9 @@ def has_rule(node_type: type[ir.Node]) -> bool:
     return _infer.dispatch(node_type) is not _infer.dispatch(ir.Node)
 
 
-def access_field(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
+def access_field(
+    node: ir.Expr, bindings: pa.Schema | Bindings
+) -> pa.Field[pa.DataType]:
     """Resolves a column/field/element path to its exact declared value type.
 
     Navigation composes recursively. No field name is parsed as a path. Field
@@ -468,8 +491,10 @@ def access_field(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
     offset can be out of range. Metadata belongs to the selected field only.
 
     Args:
-        node: A column, struct-field selection, or list-element selection.
-        schema: Declared root columns.
+        node: A column, struct-field selection, list-element selection, or
+            an enclosing predicate's element.
+        bindings: The dataset's schema, or, inside a list predicate, the
+            bindings there.
 
     Returns:
         The selected field, with its exact type and metadata.
@@ -478,11 +503,13 @@ def access_field(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
         IRTypeError: If a name is missing/ambiguous or a container has the
             wrong type. Untyped null columns need a declared container type.
     """
+    bound = _bound(bindings)
     if isinstance(node, ir.Element):
-        if node.binding is not None or node.depth >= len(_elements.get()):
+        if node.binding is not None or node.depth >= len(bound.elements):
             raise IRTypeError("element is outside its list predicate binding")
-        return _elements.get()[node.depth]
+        return bound.elements[node.depth]
     if isinstance(node, ir.Col):
+        schema = bound.schema
         matches = schema.names.count(node.name)
         if not matches:
             raise IRTypeError(f"column {node.name!r} not found")
@@ -493,7 +520,7 @@ def access_field(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
             )
         return schema.field(node.name)
     if isinstance(node, ir.Field):
-        parent = access_field(node.operand, schema)
+        parent = access_field(node.operand, bound)
         dtype = arrow.value_type(parent.type)
         if not pa.types.is_struct(dtype):
             raise IRTypeError(f"field expects a struct, but {node.operand} is {dtype}")
@@ -505,7 +532,7 @@ def access_field(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
         child: pa.Field[pa.DataType] = dtype.field(indices[0])
         return child.with_nullable(parent.nullable or child.nullable)
     if isinstance(node, ir.ListGet):
-        parent = access_field(node.operand, schema)
+        parent = access_field(node.operand, bound)
         dtype = arrow.value_type(parent.type)
         if not arrow.is_list(dtype):
             raise IRTypeError(f"list_get expects a list, but {node.operand} is {dtype}")
@@ -515,12 +542,13 @@ def access_field(node: ir.Expr, schema: pa.Schema) -> pa.Field[pa.DataType]:
 
 
 @singledispatch
-def _infer(node: ir.Node, schema: pa.Schema) -> TypeFamily:
+def _infer(node: ir.Node, bindings: Bindings) -> TypeFamily:
     raise IRTypeError(f"IR node {type(node).__name__!r} has no type rule")
 
 
 @_infer.register
-def _(node: ir.Col, schema: pa.Schema) -> TypeFamily:
+def _(node: ir.Col, bindings: Bindings) -> TypeFamily:
+    schema = bindings.schema
     matches = schema.names.count(node.name)
     if matches > 1:
         raise IRTypeError(
@@ -531,170 +559,169 @@ def _(node: ir.Col, schema: pa.Schema) -> TypeFamily:
 
 
 @_infer.register
-def _(node: ir.Element, schema: pa.Schema) -> TypeFamily:
-    return family_of(access_field(node, schema).type)
+def _(node: ir.Element, bindings: Bindings) -> TypeFamily:
+    return family_of(access_field(node, bindings).type)
 
 
 @_infer.register
-def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> TypeFamily:
-    field = list_element(node.operand, schema)
+def _(node: ir.ListAll | ir.ListAny, bindings: Bindings) -> TypeFamily:
+    field = list_element(node.operand, bindings)
     if any(isinstance(child, ir.IsDuplicated) for child in ir.walk(node.predicate)):
         raise IRTypeError(
             "dataset window operations are not allowed inside list predicates"
         )
-    with element_scope(field):
-        _expect_boolean(node.predicate, "list predicate", schema)
+    _expect_boolean(node.predicate, "list predicate", bindings.inside(field))
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.Field, schema: pa.Schema) -> TypeFamily:
-    return family_of(access_field(node, schema).type)
+def _(node: ir.Field, bindings: Bindings) -> TypeFamily:
+    return family_of(access_field(node, bindings).type)
 
 
 @_infer.register
-def _(node: ir.ListGet, schema: pa.Schema) -> TypeFamily:
-    return family_of(access_field(node, schema).type)
+def _(node: ir.ListGet, bindings: Bindings) -> TypeFamily:
+    return family_of(access_field(node, bindings).type)
 
 
 @_infer.register
-def _(node: ir.ListLen, schema: pa.Schema) -> TypeFamily:
-    dtype = arrow.value_type(access_field(node.operand, schema).type)
+def _(node: ir.ListLen, bindings: Bindings) -> TypeFamily:
+    dtype = arrow.value_type(access_field(node.operand, bindings).type)
     if not arrow.is_list(dtype):
         raise IRTypeError(f"list_len expects a list, but {node.operand} is {dtype}")
     return TypeFamily.INTEGER
 
 
 @_infer.register
-def _(node: ir.Lit, schema: pa.Schema) -> TypeFamily:
+def _(node: ir.Lit, bindings: Bindings) -> TypeFamily:
     return literal_family(node.value)
 
 
 @_infer.register
-def _(node: ir.IsNull, schema: pa.Schema) -> TypeFamily:
-    _infer(node.operand, schema)
+def _(node: ir.IsNull, bindings: Bindings) -> TypeFamily:
+    _infer(node.operand, bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.Not, schema: pa.Schema) -> TypeFamily:
-    _expect_boolean(node.operand, "~", schema)
+def _(node: ir.Not, bindings: Bindings) -> TypeFamily:
+    _expect_boolean(node.operand, "~", bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.And, schema: pa.Schema) -> TypeFamily:
-    _expect_boolean(node.left, "&", schema)
-    _expect_boolean(node.right, "&", schema)
+def _(node: ir.And, bindings: Bindings) -> TypeFamily:
+    _expect_boolean(node.left, "&", bindings)
+    _expect_boolean(node.right, "&", bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.Or, schema: pa.Schema) -> TypeFamily:
-    _expect_boolean(node.left, "|", schema)
-    _expect_boolean(node.right, "|", schema)
+def _(node: ir.Or, bindings: Bindings) -> TypeFamily:
+    _expect_boolean(node.left, "|", bindings)
+    _expect_boolean(node.right, "|", bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.Compare, schema: pa.Schema) -> TypeFamily:
-    _comparable(node.left, node.right, str(node.op), schema)
+def _(node: ir.Compare, bindings: Bindings) -> TypeFamily:
+    _comparable(node.left, node.right, str(node.op), bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.Near, schema: pa.Schema) -> TypeFamily:
-    _near_operands(node, schema)
+def _(node: ir.Near, bindings: Bindings) -> TypeFamily:
+    _near_operands(node, bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.IsIn, schema: pa.Schema) -> TypeFamily:
-    _infer(node.operand, schema)
+def _(node: ir.IsIn, bindings: Bindings) -> TypeFamily:
+    _infer(node.operand, bindings)
     for value in node.values:
-        _comparable(node.operand, value, "is_in", schema)
+        _comparable(node.operand, value, "is_in", bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.Between, schema: pa.Schema) -> TypeFamily:
-    _between_bounds(node, schema)
+def _(node: ir.Between, bindings: Bindings) -> TypeFamily:
+    _between_bounds(node, bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.RegexMatch, schema: pa.Schema) -> TypeFamily:
-    _expect(node.operand, {TypeFamily.STRING}, "a string", "matches", schema)
+def _(node: ir.RegexMatch, bindings: Bindings) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "matches", bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.StrLen, schema: pa.Schema) -> TypeFamily:
-    _expect(node.operand, {TypeFamily.STRING}, "a string", "str_len", schema)
+def _(node: ir.StrLen, bindings: Bindings) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "str_len", bindings)
     return TypeFamily.INTEGER
 
 
 @_infer.register
-def _(node: ir.IsValidDate, schema: pa.Schema) -> TypeFamily:
-    _expect(node.operand, {TypeFamily.STRING}, "a string", "is_valid_date", schema)
+def _(node: ir.IsValidDate, bindings: Bindings) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "is_valid_date", bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.CountTrue, schema: pa.Schema) -> TypeFamily:
+def _(node: ir.CountTrue, bindings: Bindings) -> TypeFamily:
     for predicate in node.predicates:
-        _expect_boolean(predicate, "count_true", schema)
+        _expect_boolean(predicate, "count_true", bindings)
     return TypeFamily.INTEGER
 
 
 @_infer.register
-def _(node: ir.Add, schema: pa.Schema) -> TypeFamily:
-    return family_of(addition_type(node, schema))
+def _(node: ir.Add, bindings: Bindings) -> TypeFamily:
+    return family_of(addition_type(node, bindings))
 
 
 @_infer.register
-def _(node: ir.IsDuplicated, schema: pa.Schema) -> TypeFamily:
+def _(node: ir.IsDuplicated, bindings: Bindings) -> TypeFamily:
     for operand in node.operands:
-        _expect(operand, _ORDERABLE, "comparable values", "is_duplicated", schema)
+        _expect(operand, _ORDERABLE, "comparable values", "is_duplicated", bindings)
     return TypeFamily.BOOLEAN
 
 
 @_infer.register
-def _(node: ir.RowCount, schema: pa.Schema) -> TypeFamily:
+def _(node: ir.RowCount, bindings: Bindings) -> TypeFamily:
     return TypeFamily.INTEGER
 
 
 @_infer.register
-def _(node: ir.Count, schema: pa.Schema) -> TypeFamily:
-    _infer(node.operand, schema)
+def _(node: ir.Count, bindings: Bindings) -> TypeFamily:
+    _infer(node.operand, bindings)
     return TypeFamily.INTEGER
 
 
 @_infer.register
-def _(node: ir.CountWhere, schema: pa.Schema) -> TypeFamily:
-    _expect_boolean(node.predicate, "count_where", schema)
+def _(node: ir.CountWhere, bindings: Bindings) -> TypeFamily:
+    _expect_boolean(node.predicate, "count_where", bindings)
     return TypeFamily.INTEGER
 
 
 @_infer.register
-def _(node: ir.NUnique, schema: pa.Schema) -> TypeFamily:
-    _expect(node.operand, _ORDERABLE, "comparable values", "n_unique", schema)
+def _(node: ir.NUnique, bindings: Bindings) -> TypeFamily:
+    _expect(node.operand, _ORDERABLE, "comparable values", "n_unique", bindings)
     return TypeFamily.INTEGER
 
 
 @_infer.register
-def _(node: ir.Minimum, schema: pa.Schema) -> TypeFamily:
-    return _expect(node.operand, _ORDERABLE, "an orderable value", "minimum", schema)
+def _(node: ir.Minimum, bindings: Bindings) -> TypeFamily:
+    return _expect(node.operand, _ORDERABLE, "an orderable value", "minimum", bindings)
 
 
 @_infer.register
-def _(node: ir.Maximum, schema: pa.Schema) -> TypeFamily:
-    return _expect(node.operand, _ORDERABLE, "an orderable value", "maximum", schema)
+def _(node: ir.Maximum, bindings: Bindings) -> TypeFamily:
+    return _expect(node.operand, _ORDERABLE, "an orderable value", "maximum", bindings)
 
 
 @_infer.register
-def _(node: ir.Mean, schema: pa.Schema) -> TypeFamily:
-    _expect(node.operand, _NUMERIC, "a number", "mean", schema)
+def _(node: ir.Mean, bindings: Bindings) -> TypeFamily:
+    _expect(node.operand, _NUMERIC, "a number", "mean", bindings)
     return TypeFamily.FLOATING
 
 
@@ -734,12 +761,12 @@ def _type_error[N: ir.Node](
     return None
 
 
-def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
-    family = _expect(node, _NUMERIC, "a number", "add", schema)
+def _addition_operand_type(node: ir.Expr, bindings: Bindings) -> pa.DataType:
+    family = _expect(node, _NUMERIC, "a number", "add", bindings)
     if family is TypeFamily.NULL:
         return pa.null()
     if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
-        return arrow.value_type(access_field(node, schema).type)
+        return arrow.value_type(access_field(node, bindings).type)
     if isinstance(node, ir.Lit):
         if isinstance(node.value, int):
             if not -(2**63) <= node.value < 2**63:
@@ -753,14 +780,14 @@ def _addition_operand_type(node: ir.Expr, schema: pa.Schema) -> pa.DataType:
                 raise IRTypeError("add decimal literals must fit decimal128")
             return decimal
     if isinstance(node, ir.Add):
-        return addition_type(node, schema)
+        return addition_type(node, bindings)
     if isinstance(node, (ir.StrLen, ir.CountTrue, ir.ListLen)):
         return pa.int64()
     raise IRTypeError(f"add cannot determine the exact numeric type of {node}")
 
 
-def _expect_boolean(operand: ir.Expr, operator: str, schema: pa.Schema) -> None:
-    _expect(operand, {TypeFamily.BOOLEAN}, "a boolean", operator, schema)
+def _expect_boolean(operand: ir.Expr, operator: str, bindings: Bindings) -> None:
+    _expect(operand, {TypeFamily.BOOLEAN}, "a boolean", operator, bindings)
 
 
 def _expect(
@@ -768,30 +795,30 @@ def _expect(
     families: Collection[TypeFamily],
     expected: str,
     operator: str,
-    schema: pa.Schema,
+    bindings: Bindings,
 ) -> TypeFamily:
     """Checks an operand's family; untyped (null) operands always pass."""
-    family = _infer(operand, schema)
+    family = _infer(operand, bindings)
     if family in families or family is TypeFamily.NULL:
         return family
-    actual = _type_of(operand, family, schema)
+    actual = _type_of(operand, family, bindings)
     raise IRTypeError(f"{operator} expects {expected}, but {operand} is {actual}")
 
 
 def _comparable[L: ir.Expr, R: ir.Expr](
-    left: L, right: R, operator: str, schema: pa.Schema
+    left: L, right: R, operator: str, bindings: Bindings
 ) -> tuple[L | ir.Lit, R | ir.Lit]:
     """Checks that two operands compare, and returns them as they are computed.
 
     A number literal compared with an operand of another number type is read
     as a value of that type; every other operand is returned as it is.
     """
-    a, b = _infer(left, schema), _infer(right, schema)
+    a, b = _infer(left, bindings), _infer(right, bindings)
     if TypeFamily.NULL in (a, b):
         return left, right
     described = (
-        f"{_shown(left)} ({_type_of(left, a, schema)}) with "
-        f"{_shown(right)} ({_type_of(right, b, schema)})"
+        f"{_shown(left)} ({_type_of(left, a, bindings)}) with "
+        f"{_shown(right)} ({_type_of(right, b, bindings)})"
     )
     cannot = f"{operator} cannot compare {described}"
     if a in _NUMERIC and b in _NUMERIC:
@@ -816,14 +843,14 @@ def _comparable[L: ir.Expr, R: ir.Expr](
         raise IRTypeError(f"{cannot}: {reason}")
     if a is not b or a not in _SELF_COMPARABLE:
         raise IRTypeError(cannot)
-    if a is TypeFamily.TIMESTAMP and _has_time_zone(left, schema) != _has_time_zone(
-        right, schema
+    if a is TypeFamily.TIMESTAMP and _has_time_zone(left, bindings) != _has_time_zone(
+        right, bindings
     ):
         raise IRTypeError(f"{cannot}: only one of them has a time zone")
     return left, right
 
 
-def _near_operands(node: ir.Near, schema: pa.Schema) -> tuple[ir.Expr, ir.Expr]:
+def _near_operands(node: ir.Near, bindings: Bindings) -> tuple[ir.Expr, ir.Expr]:
     """Resolves numeric literals and requires floating-point operands."""
     message = (
         "near compares floating-point numbers; integers and decimals are "
@@ -832,14 +859,14 @@ def _near_operands(node: ir.Near, schema: pa.Schema) -> tuple[ir.Expr, ir.Expr]:
     # Reject non-floating columns before ordinary comparison resolution can
     # suggest declaring another number family, which near would also reject.
     for operand in (node.left, node.right):
-        family = _infer(operand, schema)
+        family = _infer(operand, bindings)
         if family not in (TypeFamily.FLOATING, TypeFamily.NULL) and not (
             isinstance(operand, ir.Lit) and family in _NUMERIC
         ):
             raise IRTypeError(message)
-    left, right = _comparable(node.left, node.right, "near", schema)
+    left, right = _comparable(node.left, node.right, "near", bindings)
     if any(
-        _infer(operand, schema) not in (TypeFamily.FLOATING, TypeFamily.NULL)
+        _infer(operand, bindings) not in (TypeFamily.FLOATING, TypeFamily.NULL)
         for operand in (left, right)
     ):
         raise IRTypeError(message)
@@ -894,10 +921,10 @@ def _read_number(
     return floating
 
 
-def _between_bounds(node: ir.Between, schema: pa.Schema) -> tuple[ir.Lit, ir.Lit]:
+def _between_bounds(node: ir.Between, bindings: Bindings) -> tuple[ir.Lit, ir.Lit]:
     """Reads both bounds as values of the operand's type, then checks their order."""
-    _, low = _comparable(node.operand, node.low, "between", schema)
-    _, high = _comparable(node.operand, node.high, "between", schema)
+    _, low = _comparable(node.operand, node.low, "between", bindings)
+    _, high = _comparable(node.operand, node.high, "between", bindings)
     if ir.bounds_reversed(low, high):
         raise IRTypeError(
             f"between bounds are reversed: {_shown(low)} is greater than {_shown(high)}"
@@ -914,22 +941,22 @@ def _shown(operand: ir.Expr) -> str:
     return written(operand.value) if isinstance(operand, ir.Lit) else str(operand)
 
 
-def _type_of(operand: ir.Expr, family: TypeFamily, schema: pa.Schema) -> str:
+def _type_of(operand: ir.Expr, family: TypeFamily, bindings: Bindings) -> str:
     """Names an operand's type: a column's Arrow type, otherwise its family."""
     if isinstance(operand, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
-        return str(access_field(operand, schema).type)
+        return str(access_field(operand, bindings).type)
     if family is TypeFamily.TIMESTAMP and isinstance(operand, ir.Lit):
-        aware = _has_time_zone(operand, schema)
+        aware = _has_time_zone(operand, bindings)
         return (
             "timestamp with a time zone" if aware else "timestamp without a time zone"
         )
     return str(family)
 
 
-def _has_time_zone(operand: ir.Expr, schema: pa.Schema) -> bool | None:
+def _has_time_zone(operand: ir.Expr, bindings: Bindings) -> bool | None:
     """Whether a timestamp operand has a time zone; None if unknown."""
     if isinstance(operand, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
-        dtype = arrow.value_type(access_field(operand, schema).type)
+        dtype = arrow.value_type(access_field(operand, bindings).type)
         return pa.types.is_timestamp(dtype) and dtype.tz is not None
     if isinstance(operand, ir.Lit) and isinstance(operand.value, datetime):
         return operand.value.utcoffset() is not None

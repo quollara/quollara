@@ -109,7 +109,7 @@ class SQLServerDialect(SqlSyntax):
         return f"CAST(@_quollara_{parameter.name} AS {kind})"
 
     def expression(
-        self, node: ir.Expr, operands: Sequence[SqlValue], schema: pa.Schema
+        self, node: ir.Expr, operands: Sequence[SqlValue], bindings: typecheck.Bindings
     ) -> SqlValue:
         """Lower a supported expression with nulls distinct from errors."""
         texts = [v.text for v in operands]
@@ -184,7 +184,7 @@ class SQLServerDialect(SqlSyntax):
                     boolean,
                 )
             case ir.Add():
-                dtype = typecheck.addition_type(node, schema)
+                dtype = typecheck.addition_type(node, bindings)
                 a, b = texts
                 if pa.types.is_integer(dtype):
                     exact = f"CAST({a} AS decimal(20,0)) + CAST({b} AS decimal(20,0))"

@@ -519,8 +519,9 @@ field and element selections keep that null. To require a value, use
 `Satisfies(selection.is_not_null())`; other undecidable conditions skip it.
 
 Selections retain the leaf's exact declared type, including decimal precision
-and scale and timestamp timezone/unit. Polars and BigQuery implement the same
-IR operations. Reports identify missing selections, and exports retain the
+and scale and timestamp timezone/unit. Polars, BigQuery, Spark and Trino
+implement the same IR operations; SQL Server has no struct or list columns.
+Reports identify missing selections, and exports retain the
 original parent rows and nested schema. Several checks using the same root
 column need distinct `name=` values, as with other `Satisfies` checks.
 

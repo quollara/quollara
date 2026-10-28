@@ -7,8 +7,7 @@ assume the core type rules have passed.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import singledispatch
 from typing import cast
@@ -25,13 +24,47 @@ class UnsupportedNodeError(QuollaraError):
     """An IR node has no Polars translation."""
 
 
-@singledispatch
-def to_polars(node: ir.Node, schema: pa.Schema) -> pl.Expr:
+@dataclass(frozen=True)
+class _Bindings:
+    """What a node reads: declared types, and each enclosing element's value.
+
+    Attributes:
+        types: The source schema, and each enclosing element's declared type.
+        elements: Each enclosing list predicate's element, as the Polars
+            expression that reads it, nearest first.
+    """
+
+    types: typecheck.Bindings
+    elements: tuple[pl.Expr, ...] = ()
+
+    def inside(self, field: pa.Field[pa.DataType], element: pl.Expr) -> _Bindings:
+        """The bindings within a list predicate over these elements."""
+        return _Bindings(self.types.inside(field), (element, *self.elements))
+
+
+def translate(node: ir.Node, schema: pa.Schema) -> pl.Expr:
     """Translates an IR node into an equivalent Polars expression.
 
     Args:
         node: The node to translate, with all of its descendants.
         schema: The source schema, for exact arithmetic type resolution.
+
+    Returns:
+        The Polars expression.
+
+    Raises:
+        UnsupportedNodeError: If a node in the tree has no translation.
+    """
+    return to_polars(node, _Bindings(typecheck.Bindings(schema)))
+
+
+@singledispatch
+def to_polars(node: ir.Node, bindings: _Bindings) -> pl.Expr:
+    """Translates an IR node, with the bindings of where it appears.
+
+    Args:
+        node: The node to translate, with all of its descendants.
+        bindings: The source schema, and any enclosing list elements.
 
     Returns:
         The Polars expression.
@@ -45,21 +78,21 @@ def to_polars(node: ir.Node, schema: pa.Schema) -> pl.Expr:
 
 
 @to_polars.register
-def _(node: ir.Col, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.Col, bindings: _Bindings) -> pl.Expr:
     return pl.col(node.name)
 
 
 @to_polars.register
-def _(node: ir.Field, schema: pa.Schema) -> pl.Expr:
-    expression = to_polars(node.operand, schema).struct.field(node.name)
-    return _navigation_value(node, expression, schema)
+def _(node: ir.Field, bindings: _Bindings) -> pl.Expr:
+    expression = to_polars(node.operand, bindings).struct.field(node.name)
+    return _navigation_value(node, expression, bindings)
 
 
 @to_polars.register
-def _(node: ir.ListGet, schema: pa.Schema) -> pl.Expr:
-    value = to_polars(node.operand, schema)
+def _(node: ir.ListGet, bindings: _Bindings) -> pl.Expr:
+    value = to_polars(node.operand, bindings)
     if pa.types.is_fixed_size_list(
-        arrow.value_type(typecheck.access_field(node.operand, schema).type)
+        arrow.value_type(typecheck.access_field(node.operand, bindings.types).type)
     ):
         value = value.arr.to_list()
     offset: int | pl.Expr = node.index
@@ -70,40 +103,39 @@ def _(node: ir.ListGet, schema: pa.Schema) -> pl.Expr:
         normalized = value.list.len().cast(pl.Int64) + node.index
         offset = pl.when(normalized.ge(0)).then(normalized).otherwise(2**63 - 1)
     expression = value.list.get(offset, null_on_oob=True)
-    return _navigation_value(node, expression, schema)
+    return _navigation_value(node, expression, bindings)
 
 
-def _navigation_value(node: ir.Expr, expression: pl.Expr, schema: pa.Schema) -> pl.Expr:
-    dtype = arrow.value_type(typecheck.access_field(node, schema).type)
+def _navigation_value(
+    node: ir.Expr, expression: pl.Expr, bindings: _Bindings
+) -> pl.Expr:
+    dtype = arrow.value_type(typecheck.access_field(node, bindings.types).type)
     if pa.types.is_timestamp(dtype) and dtype.tz is not None:
         return expression.dt.convert_time_zone("UTC")
     return expression
 
 
 @to_polars.register
-def _(node: ir.ListLen, schema: pa.Schema) -> pl.Expr:
-    value = to_polars(node.operand, schema)
-    dtype = arrow.value_type(typecheck.access_field(node.operand, schema).type)
+def _(node: ir.ListLen, bindings: _Bindings) -> pl.Expr:
+    value = to_polars(node.operand, bindings)
+    dtype = arrow.value_type(typecheck.access_field(node.operand, bindings.types).type)
     if pa.types.is_fixed_size_list(dtype):
         value = value.arr.to_list()
     return value.list.len().cast(pl.Int64)
 
 
-_elements: ContextVar[tuple[pl.Expr, ...]] = ContextVar("polars_elements", default=())
-
-
 @to_polars.register
-def _(node: ir.Element, schema: pa.Schema) -> pl.Expr:
-    if node.binding is not None or node.depth >= len(_elements.get()):
+def _(node: ir.Element, bindings: _Bindings) -> pl.Expr:
+    if node.binding is not None or node.depth >= len(bindings.elements):
         raise UnsupportedNodeError("element is outside its list predicate binding")
-    return _navigation_value(node, _elements.get()[node.depth], schema)
+    return _navigation_value(node, bindings.elements[node.depth], bindings)
 
 
 @to_polars.register
-def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> pl.Expr:
-    operand = to_polars(node.operand, schema)
-    field = typecheck.list_element(node.operand, schema)
-    dtype = arrow.value_type(typecheck.access_field(node.operand, schema).type)
+def _(node: ir.ListAll | ir.ListAny, bindings: _Bindings) -> pl.Expr:
+    operand = to_polars(node.operand, bindings)
+    field = typecheck.list_element(node.operand, bindings.types)
+    dtype = arrow.value_type(typecheck.access_field(node.operand, bindings.types).type)
     if pa.types.is_fixed_size_list(dtype):
         operand = operand.arr.to_list()
     descendants = tuple(ir.walk(node.predicate))
@@ -120,12 +152,7 @@ def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> pl.Expr:
         )
     )
     if simple:
-        token = _elements.set((pl.element(), *_elements.get()))
-        try:
-            with typecheck.element_scope(field):
-                body = _boolean(node.predicate, schema)
-        finally:
-            _elements.reset(token)
+        body = _boolean(node.predicate, bindings.inside(field, pl.element()))
         evaluated = operand.list.eval(body)
         return (
             evaluated.list.all(ignore_nulls=False)
@@ -133,8 +160,7 @@ def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> pl.Expr:
             else evaluated.list.any(ignore_nulls=False)
         )
 
-    outer = _elements.get()
-    names = list(schema.names)
+    names = list(bindings.types.schema.names)
 
     def name(stem: str) -> str:
         unique = unused_identifier(stem, names)
@@ -165,8 +191,8 @@ def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> pl.Expr:
                 alias = name("_capture")
                 captures[selected] = (
                     alias,
-                    to_polars(selected, schema),
-                    typecheck.access_field(selected, schema).with_name(alias),
+                    to_polars(selected, bindings),
+                    typecheck.access_field(selected, bindings.types).with_name(alias),
                 )
             return ir.col(captures[selected][0])
         if isinstance(child, (ir.ListAll, ir.ListAny)):
@@ -179,13 +205,14 @@ def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> pl.Expr:
 
     rewritten = cast(ir.Expr, capture(node.predicate))
     columns = tuple(value[0] for value in captures.values())
-    body_schema = pa.schema([*schema, *(value[2] for value in captures.values())])
-    token = _elements.set((pl.col(item_name), *outer))
-    try:
-        with typecheck.element_scope(field):
-            body = _row_expression(rewritten, body_schema).cast(pl.Boolean)
-    finally:
-        _elements.reset(token)
+    # Inside the body, the captured paths are columns of their own.
+    body_schema = pa.schema(
+        [*bindings.types.schema, *(value[2] for value in captures.values())]
+    )
+    body_bindings = _Bindings(
+        replace(bindings.types, schema=body_schema), bindings.elements
+    ).inside(field, pl.col(item_name))
+    body = _row_expression(rewritten, body_bindings).cast(pl.Boolean)
     identity = isinstance(node, ir.ListAll)
 
     def evaluate_batch(series: Sequence[pl.Series]) -> pl.Series:
@@ -241,8 +268,8 @@ def _(node: ir.ListAll | ir.ListAny, schema: pa.Schema) -> pl.Expr:
 
 
 @to_polars.register
-def _(node: ir.IsNull, schema: pa.Schema) -> pl.Expr:
-    return to_polars(node.operand, schema).is_null()
+def _(node: ir.IsNull, bindings: _Bindings) -> pl.Expr:
+    return to_polars(node.operand, bindings).is_null()
 
 
 def to_predicate(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
@@ -255,7 +282,8 @@ def to_predicate(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
     Returns:
         A Boolean expression, true where the condition holds.
     """
-    return _row_expression(node, schema).cast(pl.Boolean)
+    bindings = _Bindings(typecheck.Bindings(schema))
+    return _row_expression(node, bindings).cast(pl.Boolean)
 
 
 def _is_scalar(node: ir.Expr) -> bool:
@@ -270,36 +298,36 @@ def _is_scalar(node: ir.Expr) -> bool:
     )
 
 
-def _row_expression(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+def _row_expression(node: ir.Expr, bindings: _Bindings) -> pl.Expr:
     """Broadcasts only a wholly scalar expression to the table's row count."""
-    expr = to_polars(node, schema)
+    expr = to_polars(node, bindings)
     return pl.repeat(expr, pl.len()) if _is_scalar(node) else expr
 
 
-def _boolean(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+def _boolean(node: ir.Expr, bindings: _Bindings) -> pl.Expr:
     # The core type rules only let boolean or untyped (null) operands reach a
     # boolean position, so this cast never turns a number into a boolean. It
     # turns untyped nulls into boolean nulls, which Polars' ~, & and | accept.
-    return to_polars(node, schema).cast(pl.Boolean)
+    return to_polars(node, bindings).cast(pl.Boolean)
 
 
 @to_polars.register
-def _(node: ir.Not, schema: pa.Schema) -> pl.Expr:
-    return ~_boolean(node.operand, schema)
+def _(node: ir.Not, bindings: _Bindings) -> pl.Expr:
+    return ~_boolean(node.operand, bindings)
 
 
 @to_polars.register
-def _(node: ir.And, schema: pa.Schema) -> pl.Expr:
-    return _boolean(node.left, schema) & _boolean(node.right, schema)
+def _(node: ir.And, bindings: _Bindings) -> pl.Expr:
+    return _boolean(node.left, bindings) & _boolean(node.right, bindings)
 
 
 @to_polars.register
-def _(node: ir.Or, schema: pa.Schema) -> pl.Expr:
-    return _boolean(node.left, schema) | _boolean(node.right, schema)
+def _(node: ir.Or, bindings: _Bindings) -> pl.Expr:
+    return _boolean(node.left, bindings) | _boolean(node.right, bindings)
 
 
 @to_polars.register
-def _(node: ir.Lit, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.Lit, bindings: _Bindings) -> pl.Expr:
     value = node.value
     if isinstance(value, datetime) and value.utcoffset() is not None:
         # Columns with a time zone are converted to UTC when loaded.
@@ -323,28 +351,29 @@ _COMPARISONS: dict[ir.CompareOp, Callable[[pl.Expr, pl.Expr], pl.Expr]] = {
 
 
 @to_polars.register
-def _(node: ir.Compare, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.Compare, bindings: _Bindings) -> pl.Expr:
     return _COMPARISONS[node.op](
-        _comparison_operand(node.left, schema), _comparison_operand(node.right, schema)
+        _comparison_operand(node.left, bindings),
+        _comparison_operand(node.right, bindings),
     )
 
 
 @to_polars.register
-def _(node: ir.Near, schema: pa.Schema) -> pl.Expr:
-    left = to_polars(node.left, schema).cast(pl.Float64)
-    right = to_polars(node.right, schema).cast(pl.Float64)
+def _(node: ir.Near, bindings: _Bindings) -> pl.Expr:
+    left = to_polars(node.left, bindings).cast(pl.Float64)
+    right = to_polars(node.right, bindings).cast(pl.Float64)
     return left.eq(right) | (left - right).abs().le(float(node.within))
 
 
-def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+def _comparison_operand(node: ir.Expr, bindings: _Bindings) -> pl.Expr:
     """Translates a comparison's operand, widening a column so its literal is kept."""
     # Polars converts a literal to the column's type: it rounds a float to
     # Float32, and truncates a time to the column's seconds or milliseconds.
     # Widening to Float64 or to microseconds is exact, and holds every
     # Python literal of that family.
-    expression = to_polars(node, schema)
+    expression = to_polars(node, bindings)
     if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
-        dtype = arrow.value_type(typecheck.access_field(node, schema).type)
+        dtype = arrow.value_type(typecheck.access_field(node, bindings.types).type)
         if pa.types.is_float32(dtype):
             # Add already returns Float64.
             return expression.cast(pl.Float64)
@@ -356,46 +385,46 @@ def _comparison_operand(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
 
 
 @to_polars.register
-def _(node: ir.IsIn, schema: pa.Schema) -> pl.Expr:
-    operand = _comparison_operand(node.operand, schema)
+def _(node: ir.IsIn, bindings: _Bindings) -> pl.Expr:
+    operand = _comparison_operand(node.operand, bindings)
     if not node.values:
         return pl.when(operand.is_null()).then(None).otherwise(pl.lit(False))
     # An OR of equality comparisons keeps the same exact comparison semantics
     # without requiring list values to share the column's storage type.
     # any_horizontal uses Kleene logic.
     return pl.any_horizontal(
-        [operand.eq(to_polars(value, schema)) for value in node.values]
+        [operand.eq(to_polars(value, bindings)) for value in node.values]
     )
 
 
 @to_polars.register
-def _(node: ir.Between, schema: pa.Schema) -> pl.Expr:
-    low, high = to_polars(node.low, schema), to_polars(node.high, schema)
-    return _comparison_operand(node.operand, schema).is_between(
+def _(node: ir.Between, bindings: _Bindings) -> pl.Expr:
+    low, high = to_polars(node.low, bindings), to_polars(node.high, bindings)
+    return _comparison_operand(node.operand, bindings).is_between(
         low, high, closed="both"
     )
 
 
-def _string(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+def _string(node: ir.Expr, bindings: _Bindings) -> pl.Expr:
     # The core type rules only let string or untyped (null) operands reach a
     # string position. The cast turns dictionary-encoded strings (Polars
     # Categorical) and untyped nulls into String, which str functions need.
-    return to_polars(node, schema).cast(pl.String)
+    return to_polars(node, bindings).cast(pl.String)
 
 
 @to_polars.register
-def _(node: ir.RegexMatch, schema: pa.Schema) -> pl.Expr:
-    return _string(node.operand, schema).str.contains(node.pattern)
+def _(node: ir.RegexMatch, bindings: _Bindings) -> pl.Expr:
+    return _string(node.operand, bindings).str.contains(node.pattern)
 
 
 @to_polars.register
-def _(node: ir.StrLen, schema: pa.Schema) -> pl.Expr:
-    return _string(node.operand, schema).str.len_chars()
+def _(node: ir.StrLen, bindings: _Bindings) -> pl.Expr:
+    return _string(node.operand, bindings).str.len_chars()
 
 
 @to_polars.register
-def _(node: ir.IsValidDate, schema: pa.Schema) -> pl.Expr:
-    value = _string(node.operand, schema)
+def _(node: ir.IsValidDate, bindings: _Bindings) -> pl.Expr:
+    value = _string(node.operand, bindings)
     # Parsing alone accepts unpadded fields and year zero in some engines.
     # Constrain the lexical form and Python's calendar range explicitly.
     shape = value.str.contains(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -405,16 +434,16 @@ def _(node: ir.IsValidDate, schema: pa.Schema) -> pl.Expr:
 
 
 @to_polars.register
-def _(node: ir.Add, schema: pa.Schema) -> pl.Expr:
-    dtype = typecheck.addition_type(node, schema)
+def _(node: ir.Add, bindings: _Bindings) -> pl.Expr:
+    dtype = typecheck.addition_type(node, bindings.types)
     # Broadcast before checked arithmetic, not after it: on an empty table
     # even an overflowing constant sum must have no row on which to fail.
-    translate = (
+    convert = (
         _row_expression
         if _is_scalar(node.left) and _is_scalar(node.right)
         else to_polars
     )
-    left, right = translate(node.left, schema), translate(node.right, schema)
+    left, right = convert(node.left, bindings), convert(node.right, bindings)
     if pa.types.is_integer(dtype):
         # Int64 addition wraps in Polars. A wide intermediate plus a strict
         # narrowing cast makes overflow visible instead of corrupting values.
@@ -427,21 +456,21 @@ def _(node: ir.Add, schema: pa.Schema) -> pl.Expr:
 
 
 @to_polars.register
-def _(node: ir.CountTrue, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.CountTrue, bindings: _Bindings) -> pl.Expr:
     if not node.predicates:
         return pl.lit(0, dtype=pl.Int64)
     return pl.sum_horizontal(
-        [_boolean(p, schema).fill_null(False).cast(pl.Int64) for p in node.predicates]
+        [_boolean(p, bindings).fill_null(False).cast(pl.Int64) for p in node.predicates]
     )
 
 
 @to_polars.register
-def _(node: ir.IsDuplicated, schema: pa.Schema) -> pl.Expr:
-    translate = (
+def _(node: ir.IsDuplicated, bindings: _Bindings) -> pl.Expr:
+    convert = (
         _row_expression if all(_is_scalar(o) for o in node.operands) else to_polars
     )
     keys = [
-        translate(operand, schema).alias(f"k{i}")
+        convert(operand, bindings).alias(f"k{i}")
         for i, operand in enumerate(node.operands)
     ]
     # Polars counts two nulls as duplicates of each other; the IR says a row
@@ -452,45 +481,48 @@ def _(node: ir.IsDuplicated, schema: pa.Schema) -> pl.Expr:
 
 
 @to_polars.register
-def _(node: ir.RowCount, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.RowCount, bindings: _Bindings) -> pl.Expr:
     return pl.len()
 
 
 @to_polars.register
-def _(node: ir.Count, schema: pa.Schema) -> pl.Expr:
-    return _row_expression(node.operand, schema).count()
+def _(node: ir.Count, bindings: _Bindings) -> pl.Expr:
+    return _row_expression(node.operand, bindings).count()
 
 
 @to_polars.register
-def _(node: ir.CountWhere, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.CountWhere, bindings: _Bindings) -> pl.Expr:
     # Summing booleans counts true values; nulls are skipped, as the IR requires.
-    return _row_expression(node.predicate, schema).cast(pl.Boolean).sum()
+    return _row_expression(node.predicate, bindings).cast(pl.Boolean).sum()
 
 
 @to_polars.register
-def _(node: ir.NUnique, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.NUnique, bindings: _Bindings) -> pl.Expr:
     # Polars' n_unique counts null as a value; the IR counts non-null values.
-    return _row_expression(node.operand, schema).drop_nulls().n_unique()
+    return _row_expression(node.operand, bindings).drop_nulls().n_unique()
 
 
 @to_polars.register
-def _(node: ir.Minimum, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.Minimum, bindings: _Bindings) -> pl.Expr:
     # Polars' min skips NaN unless every value is NaN, which matches the total
     # order: NaN is the largest number.
-    return _row_expression(node.operand, schema).min()
+    return _row_expression(node.operand, bindings).min()
 
 
 @to_polars.register
-def _(node: ir.Maximum, schema: pa.Schema) -> pl.Expr:
+def _(node: ir.Maximum, bindings: _Bindings) -> pl.Expr:
     # Polars' max skips NaN; under the total order NaN is the largest number,
     # so nan_max, which returns NaN when one is present, is used instead.
-    return _row_expression(node.operand, schema).nan_max()
+    return _row_expression(node.operand, bindings).nan_max()
 
 
 @to_polars.register
-def _(node: ir.Mean, schema: pa.Schema) -> pl.Expr:
-    values = _row_expression(node.operand, schema)
-    if typecheck.check(node.operand, schema) is not typecheck.TypeFamily.FLOATING:
+def _(node: ir.Mean, bindings: _Bindings) -> pl.Expr:
+    values = _row_expression(node.operand, bindings)
+    if (
+        typecheck.check(node.operand, bindings.types)
+        is not typecheck.TypeFamily.FLOATING
+    ):
         return values.mean()  # integer and decimal sums stay below Float64's limit
     # Polars returns a Float32 column's mean as Float32; widening first keeps
     # Float64 precision.
