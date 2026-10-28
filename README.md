@@ -1082,12 +1082,14 @@ Requires [uv](https://docs.astral.sh/uv/).
 uv sync                              # create the environment
 uv run pre-commit install            # install the git hooks
 uv run pytest                        # fast test suite
-uv run pytest -m integration         # tests that need network or external services
+uv run pytest -m bigquery            # one integration's tests, by its name
+uv run pytest --live -m live         # tests that need the network or a running service
 uv run pre-commit run --all-files    # all checks
 ```
 
-The shared conformance suite runs on Polars and on a local Spark session by
-default. Trino and SQL Server join the integration tests when
+Live tests run only with `--live`, so `-m bigquery` alone never starts a
+billed job. The shared conformance suite runs on Polars and on a local Spark
+session by default. Trino and SQL Server join the live tests when
 `QUOLLARA_TRINO_HOST` and `QUOLLARA_SQLSERVER_CONNECTION_STRING` are set.
 BigQuery jobs are billed, so its suite runs only when
 `QUOLLARA_BIGQUERY_CONFORMANCE=1` is set beside `QUOLLARA_BIGQUERY_PROJECT`.

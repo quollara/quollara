@@ -21,10 +21,19 @@ settings.register_profile(
 settings.load_profile("fast")
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--live",
+        action="store_true",
+        help="also run the live tests, which need the network or a running service",
+    )
+
+
 # Each integration's tests carry its marker, so a change to one integration
 # can run just them, as in pytest -m ckan. Tests of an integration outside its
-# folder mark themselves.
+# folder mark themselves, as do live tests outside tests/live.
 FOLDER_MARKERS = {
+    "live": "live",
     "sources/ckan": "ckan",
     "runtimes/polars": "polars",
     "sources/bigquery": "bigquery",
@@ -35,17 +44,32 @@ FOLDER_MARKERS = {
     "runtimes/sqlserver": "sqlserver",
     "sources/trino": "trino",
     "runtimes/trino": "trino",
+    "runtimes/_sql": "sql",
 }
+
+# The engines that share the SQL compiler in runtimes/_sql. pytest -m sql
+# runs them all, as a change to that compiler needs.
+SQL_ENGINES = ("bigquery", "spark", "sqlserver", "trino")
 
 
 @pytest.hookimpl(tryfirst=True)  # before -m selects by marker
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
     tests = Path(__file__).parent
     for item in items:
         folder = item.path.parent.relative_to(tests)
         for prefix, marker in FOLDER_MARKERS.items():
             if folder.is_relative_to(prefix):
                 item.add_marker(marker)
+        if any(item.get_closest_marker(engine) for engine in SQL_ENGINES):
+            item.add_marker("sql")
+    # Whatever -m selects, live tests run only with --live, so that a run such
+    # as -m bigquery never starts a billed job.
+    if not config.getoption("live"):
+        live = [item for item in items if item.get_closest_marker("live")]
+        config.hook.pytest_deselected(items=live)
+        items[:] = [item for item in items if not item.get_closest_marker("live")]
 
 
 @pytest.fixture

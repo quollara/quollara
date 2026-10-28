@@ -12,7 +12,7 @@ from quollara.core.runtime import Plan
 from quollara.core.sql import SqlQuery
 from quollara.runtimes.sqlserver import SQLServerRuntime
 
-pytestmark = [pytest.mark.integration, pytest.mark.sqlserver]
+pytestmark = pytest.mark.sqlserver
 
 
 class TestSQLServer:

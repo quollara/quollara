@@ -18,7 +18,7 @@ from quollara.core.runtime import Plan
 from quollara.runtimes.bigquery import BigQueryRuntime
 from quollara.sources.bigquery import BigQueryTable
 
-pytestmark = [pytest.mark.integration, pytest.mark.bigquery]
+pytestmark = pytest.mark.bigquery
 
 
 class TestBigQuery:

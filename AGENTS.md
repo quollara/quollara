@@ -14,15 +14,19 @@ Use `pytest` to test observable behavior rather than implementation details. Kee
 
 Mirror the source tree: one test module per source module, and one `Test<Subject>` class per public class or function it tests. Name tests by the behavior they check, without repeating the subject. Share helpers that several modules use in `tests/support`. A test must be able to fail: never compute its expected value with the code under test, or assert only what it set up.
 
-Each integration's tests carry its marker, so a change to one runs just them:
+Each integration's tests carry its marker, a single word, so a change to one runs just them:
 
 | Change in | Run |
 | --- | --- |
-| `sources/ckan` | `uv run --locked pytest -m "ckan and not integration"` |
-| `runtimes/polars` | `uv run --locked pytest -m "polars and not integration"` |
+| `sources/ckan` | `uv run --locked pytest -m ckan` |
+| `runtimes/polars` | `uv run --locked pytest -m polars` |
+| `sources/<engine>`, `runtimes/<engine>`, for `bigquery`, `spark`, `sqlserver`, `trino` | `uv run --locked pytest -m <engine>` |
+| `runtimes/_sql` | `uv run --locked pytest -m sql` |
 | anything else | `uv run --locked pytest` |
 
-Before merging, run the whole suite with coverage (`uv run --locked coverage run -m pytest`, then `uv run --locked coverage report`), the thorough generated-data profile (`uv run --locked pytest --hypothesis-profile=thorough`), and the live integration tests (`uv run --locked pytest -m integration`). A new runtime or source connector registers its marker in `pyproject.toml` and its folder in `tests/conftest.py`.
+Tests that need the network or a running service are marked `live` (every test in `tests/live` is), and run only with `--live`, whatever `-m` selects: `uv run --locked pytest -m bigquery --live` adds BigQuery's live tests.
+
+Before merging, run the whole suite with coverage (`uv run --locked coverage run -m pytest`, then `uv run --locked coverage report`), the thorough generated-data profile (`uv run --locked pytest --hypothesis-profile=thorough`), and the live tests (`uv run --locked pytest --live -m live`). A new runtime or source connector registers its marker in `pyproject.toml` and its folder in `tests/conftest.py`, and a SQL engine joins `SQL_ENGINES` there.
 
 ## Mocking
 

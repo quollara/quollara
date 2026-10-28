@@ -14,7 +14,7 @@ from quollara.runtimes.sqlserver import SQLServerRuntime
 
 from .values import same, within_mean_accuracy
 
-pytestmark = [pytest.mark.integration, pytest.mark.sqlserver]
+pytestmark = [pytest.mark.live, pytest.mark.sqlserver]
 
 
 class TestSQLServerNativeExpressions:

@@ -19,7 +19,7 @@ from quollara.runtimes.bigquery import BigQueryRuntime
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources.bigquery import BigQueryTable
 
-pytestmark = [pytest.mark.integration, pytest.mark.bigquery]
+pytestmark = pytest.mark.bigquery
 
 
 class TestNavigation:

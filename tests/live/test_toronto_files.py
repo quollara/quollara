@@ -1,10 +1,6 @@
 import pyarrow as pa
-import pytest
 
 from quollara.sources import File
-
-pytestmark = pytest.mark.integration
-
 
 # The business licences CSV export, regenerated after each daily refresh.
 BUSINESS_LICENCES_CSV = (

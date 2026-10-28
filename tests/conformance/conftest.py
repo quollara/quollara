@@ -1,7 +1,8 @@
 """Runtimes under test. Every runtime must pass the whole conformance suite.
 
 Polars runs in the default suite, as does Spark on a local session. Trino and
-SQL Server run with the integration tests when their servers are configured.
+SQL Server run with the live tests (``--live``) when their servers are
+configured.
 BigQuery's jobs are billed, so it runs only when also asked for with
 ``QUOLLARA_BIGQUERY_CONFORMANCE=1``, and never runs generated data.
 """
@@ -33,9 +34,9 @@ from quollara.runtimes.trino import TrinoRuntime
 RUNTIMES = [
     pytest.param("polars", marks=pytest.mark.polars),
     pytest.param("spark", marks=pytest.mark.spark),
-    pytest.param("trino", marks=[pytest.mark.trino, pytest.mark.integration]),
-    pytest.param("sqlserver", marks=[pytest.mark.sqlserver, pytest.mark.integration]),
-    pytest.param("bigquery", marks=[pytest.mark.bigquery, pytest.mark.integration]),
+    pytest.param("trino", marks=[pytest.mark.trino, pytest.mark.live]),
+    pytest.param("sqlserver", marks=[pytest.mark.sqlserver, pytest.mark.live]),
+    pytest.param("bigquery", marks=[pytest.mark.bigquery, pytest.mark.live]),
 ]
 
 # Gaps the shared suite found in a runtime, by runtime and test id: the

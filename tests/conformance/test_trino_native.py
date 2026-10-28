@@ -19,7 +19,7 @@ from .means import EXTREME_MEANS
 from .strategies import mean_tables
 from .values import same, within_mean_accuracy
 
-pytestmark = [pytest.mark.trino, pytest.mark.integration]
+pytestmark = [pytest.mark.trino, pytest.mark.live]
 
 
 def _predicates(expressions: Sequence[ir.Expr]) -> list[ir.Agg]:

@@ -88,9 +88,12 @@ mypy_path = "tests"
 testpaths = ["tests"]
 # Shared test helpers live in tests/support and are imported as support.*.
 pythonpath = ["tests"]
-addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
+# Live tests are left out unless --live is given (see tests/conftest.py), so -m
+# can select by a single word, such as -m bigquery.
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 markers = [
-    "integration: needs network or external services; deselected by default",
+    "live: needs the network or a running service; runs only with --live",
+    "sql: tests of the four SQL engines and the compiler they share",
     "ckan: tests of the CKAN source connector",
     "polars: tests of the Polars runtime",
     "bigquery: tests of the BigQuery source and runtime",

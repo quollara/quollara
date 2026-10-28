@@ -17,7 +17,7 @@ from quollara.sources.bigquery import BigQueryTable
 
 from .values import same, within_mean_accuracy
 
-pytestmark = [pytest.mark.integration, pytest.mark.bigquery]
+pytestmark = [pytest.mark.live, pytest.mark.bigquery]
 
 
 class TestBigQueryNativeExpressions:

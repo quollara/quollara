@@ -19,7 +19,7 @@ from quollara.core.sql import SqlQuery, SqlQueryError
 from quollara.runtimes.trino import TrinoRuntime
 from quollara.sources.trino import Trino
 
-pytestmark = [pytest.mark.trino, pytest.mark.integration]
+pytestmark = pytest.mark.trino
 
 
 class TestTrinoRuntime:
