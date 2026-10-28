@@ -34,7 +34,13 @@ class TestParquet:
         assert result.table.num_rows == 0
         assert result.table.schema == table.schema
 
-    @pytest.mark.parametrize("payload", [b"not parquet", gzip.compress(b"id\n1\n")])
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param(b"not parquet", id="not-parquet"),
+            pytest.param(gzip.compress(b"id\n1\n", mtime=0), id="gzip"),
+        ],
+    )
     def test_invalid_or_compressed_parquet_is_a_source_error(
         self, tmp_path: Path, payload: bytes
     ) -> None:
