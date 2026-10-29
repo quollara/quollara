@@ -255,7 +255,8 @@ is never downloaded to run checks; scalar results and requested failing rows
 are returned. Files, views, external tables, and automatic uploads are outside
 this source's current capabilities. A suite's `where=` is applied as the table
 is read, so BigQuery prunes the partitions it rules out, and a table that
-requires a partition filter can be checked with one.
+requires a partition filter can be checked with one. Without one, the run
+stops while reading, before any query, and names the column to filter on.
 
 Rules, `where=`, results, and failing-row views have the same interfaces as
 with Polars. The runtime implements the IR's null, NaN, exact arithmetic, and
@@ -277,7 +278,9 @@ transfer fails, or cleaning up does, the run is `ERROR` and `result.error`
 says which; the checks keep their results either way. Reports remain
 independent of BigQuery and never contain the failing rows themselves.
 
-`maximum_bytes_billed` caps **each job**, rather than the whole run. It
+`maximum_bytes_billed` caps **each job**, rather than the whole run. A job
+over the cap is refused and bills nothing; the run's error is
+`limit_exceeded`, with the cap and the job's ID in `details`. The cap
 defaults to one GiB; `timeout` defaults to 60 seconds. A run sends one job to
 read the server's time, one for all its checks, whatever their `where=`
 conditions, and one to transfer failing rows when the run asks for them.
@@ -825,6 +828,15 @@ result.warnings          # later problems, such as a failed clean-up after the e
   which `details` records: 401, 403 and 407 are `permission_denied`; 404
   and 410 `not_found`; 408 and 504 `timed_out`; 429 `limit_exceeded`; 500,
   502 and 503 `unavailable`.
+- **Engines:** an engine's own code is the `engine_code`, and decides the
+  type where its meaning is clear: BigQuery's reason
+  (`bytesBilledLimitExceeded` is `limit_exceeded`), Trino's error name
+  (`EXCEEDED_TIME_LIMIT` is `timed_out`), Spark's condition
+  (`FAILED_READ_FILE.FILE_NOT_EXIST` is `not_found`), and SQL Server's
+  SQLSTATE (`28000`, a refused login, is `permission_denied`). `details`
+  holds BigQuery's `job_id` and `location`, Trino's `query_id`, and Spark's
+  `sqlstate`. A query an engine rejects is the error of the check it
+  computes, named by the engine's code.
 - **What helps:** the message says the specific fix when the part that
   raised the error knows one, such as "Select one with member=."; otherwise
   the general advice for its type.

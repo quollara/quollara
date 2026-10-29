@@ -32,6 +32,19 @@
   `details=` and `helps=` beside `error_type=`, and a run records them. The
   `helps` sentence is also the exception's note, so it shows under the
   message in a traceback.
+- BigQuery, Spark, SQL Server and Trino say what went wrong, from their own
+  codes, which become the `engine_code`: BigQuery's reason, Trino's error
+  name, Spark's condition and SQL Server's SQLSTATE. A query over
+  `maximum_bytes_billed` is `limit_exceeded`, a Trino time limit
+  `timed_out`, a refused SQL Server login `permission_denied`, a Spark
+  input file gone `not_found`. `details` holds BigQuery's job ID and
+  location, Trino's query ID and Spark's SQLSTATE. Trino and SQL Server
+  used to give one sentence for every failed read ("acquisition failed …;
+  verify connectivity, permissions and types"), and Spark copied the JVM's
+  whole stack trace into the message; no engine's text reaches a message
+  now. A query an engine rejects names its code in the check's error, and
+  its text is logged by the `quollara` logger. A Trino `PERMISSION_DENIED`
+  fails the run, as a missing table does, instead of one check.
 
 - Remove `qa.export`, its Parquet destinations and manifests, and export
   fields from results and JSON. Reports no longer show a Failing rows
