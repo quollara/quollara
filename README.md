@@ -261,8 +261,8 @@ Rules, `where=`, results, and failing-row views have the same interfaces as
 with Polars. The runtime implements the IR's null, NaN, exact arithmetic, and
 mean-accuracy semantics. Unsupported types or expressions produce explicit
 errors for affected checks. Unparameterized BIGNUMERIC, GEOGRAPHY, JSON, and
-INTERVAL have no supported exact logical mapping in this release; requesting
-evidence containing unsupported columns reports a runtime error.
+INTERVAL have no supported exact logical mapping in this release; failing
+rows with unsupported columns cannot be loaded, and the run says so.
 
 `order_by` names source columns that order evidence. Choose a unique
 ordering key for repeatable evidence across runs. Without ordering, the
@@ -272,11 +272,10 @@ captured once with its check memberships. The view's limit applies per
 check, while metrics always describe the entire applicable dataset. `None`
 captures all matching rows and materializes that evidence in client memory.
 
-Failing-row transfer finishes before the read is released. Transfer
-failures preserve completed check outcomes, make the run `ERROR`, and
-appear in `result.runtime_error`. A release failure also preserves completed
-results and is recorded as a runtime error. Reports remain independent of
-BigQuery and never contain the failing rows themselves.
+Failing rows are transferred before the run cleans up its read. If the
+transfer fails, or cleaning up does, the run is `ERROR` and `result.error`
+says which; the checks keep their results either way. Reports remain
+independent of BigQuery and never contain the failing rows themselves.
 
 `maximum_bytes_billed` caps **each job**, rather than the whole run. It
 defaults to one GiB; `timeout` defaults to 60 seconds. A run sends one job to
@@ -313,7 +312,7 @@ qa.report.show(result)
 
 Install `quollara[spark]` when PySpark is not already supplied by your
 environment. The source retains one native materialized read through checks
-and failing-row transfer, then releases its resources without stopping your
+and failing-row transfer, then cleans up its resources without stopping your
 SparkSession. Input rows remain in Spark. Selected failing rows still collect
 to Arrow on the driver, so set a failing-row limit for large data. Spark
 Connect and streaming are outside this first integration.
@@ -446,7 +445,8 @@ Files and in-memory datasets cannot bind to `TrinoRuntime`.
 The dialect implements portable null/NaN comparisons, exact checked addition,
 scopes, duplicate detection, strict regex/date validation, nested ROW/ARRAY
 expressions, and aggregate/mean semantics. Unsupported types affect only checks
-that use them; evidence containing such columns reports a runtime error.
+that use them; failing rows with such columns cannot be loaded, and the run
+says so.
 Supported declared types include booleans, integers, REAL/DOUBLE, VARCHAR,
 VARBINARY, DECIMAL up to precision 38, DATE, TIME without a time zone and
 TIMESTAMP with or without a time zone at precision up to six, plus supported
@@ -654,7 +654,8 @@ today.where       # "day is 2026-10-27"
 - **The condition decides each row from that row alone,** so it can't use
   `is_duplicated`, which compares rows, or `+`, which can overflow. A
   condition that doesn't fit the data, such as one naming a missing
-  column, is a read error: no check runs, and the result says why.
+  column, stops the run while reading: no check runs, and `result.error`
+  says why.
 - **Reports say so:** the Data section shows `Rows  where day is
   2026-10-27`, and "Rows read" counts those rows.
 - **What is read:** BigQuery reads only the partitions the condition
@@ -789,17 +790,39 @@ result.passed         # False
 
 - **Statuses:** `PASSED`; `WARNED` and `FAILED`, the data broke a rule;
   `ERROR`, the check could not decide, for example on a missing column;
-  `NOT_RUN`, no check ran because the data could not be read or the runtime
-  failed.
-- **`run()` never raises** for problems with the data or the source: they
-  become results. In a pipeline, `result.raise_for_failures()` raises if any
-  check did not pass, or a run-level operation failed.
-- **Run-level errors:** `read_error` says why the data could not be read,
-  and `runtime_error` why computation, failing-row transfer or release
-  failed. Either makes the run `ERROR`, while completed checks keep their
-  own results and `status_counts` counts only theirs.
+  `NOT_RUN`, no check ran because the data could not be read or the checks
+  could not be computed.
+- **`run()` never raises:** whatever fails, and wherever, the result says
+  so. In a pipeline, `result.raise_for_failures()` raises if any check did
+  not pass, or the run has an error.
+- **Run errors:** `result.error` makes the run `ERROR`, while completed
+  checks keep their own results and `status_counts` counts only theirs.
 - **Completion timing:** `finished_at` and `duration` include the requested
   failing-row transfer, whether it succeeds or fails.
+
+When a run cannot complete, `result.error` says where it stopped, what went
+wrong, and why, in fields a program can act on:
+
+```python
+result.error.step        # Step.READ: where the run stopped
+result.error.type        # ErrorType.NOT_FOUND: what went wrong
+result.error.raised_by   # 'File': the part that reported it
+result.error.cause       # 'FileNotFoundError': the original error's class
+result.error.message     # what failed, why, what helps, and what was kept
+result.warnings          # later problems, such as a failed clean-up after the error
+```
+
+- **Steps:** `read` and `compute` mean no check ran. `load_failing_rows`
+  and `clean_up` mean the checks were decided, and keep their results.
+- **Types:** `invalid_data`, `not_found`, `permission_denied`,
+  `limit_exceeded`, `timed_out`, `unavailable`, `not_supported`, or
+  `unknown`. An `unknown` error still names its cause exactly.
+- **What goes in the record:** Quollara's own words, and only the class of
+  any other error, whose message can quote the data. The full error, with
+  its traceback, is logged at `WARNING` by the `quollara` logger, so it shows
+  on stderr unless your logging configuration says otherwise.
+- **One error per run:** a later failure, such as cleaning up after the
+  failing rows could not be loaded, is one of `result.warnings`.
 
 ## Reports
 
@@ -812,8 +835,9 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 
 - **Read top to bottom:** the suite and its status, then labeled sections:
   Summary, Data, Checks, and Run. Each problem is shown once, in the section
-  it concerns: a read error under Data, a check error under Checks, a runtime
-  failure under Run.
+  it concerns: a check's error under Checks, and the run's error under Data
+  if it stopped while reading, otherwise under Run, with its type, the part
+  that raised it, and the original error's class.
 - **Observed and Required:** a share is shown as a percentage, and what a
   check required as a range, such as `≥ 98%`, `10 to 20`, or `100%`.
 - **Skipped rows:** a check that left rows out because a value was missing
@@ -850,9 +874,9 @@ failures.run_id                         # the run whose rows are held
   `all()` adds `failed_checks`, with leading underscores if that name is
   already taken. A source row shared by checks appears once; identical
   source rows remain separate.
-- **Failed transfer:** the run becomes `ERROR`, with the reason in
-  `runtime_error` and the report's Run section. Completed checks keep their
-  outcomes. Earlier rows and their `run_id` stay in the view, as they do
+- **Failed transfer:** the run becomes `ERROR`, with `result.error` at
+  step `load_failing_rows` and in the report's Run section. Completed checks
+  keep their outcomes. Earlier rows and their `run_id` stay in the view, as they do
   when a run could not read or compute its data.
 - **Read after a run:** before the first successful load, `all()` and
   `for_check()` raise `LookupError`. `check_ids` lists captured checks in

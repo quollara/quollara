@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- `result.error` replaces `result.read_error` and `result.runtime_error`. It
+  says where the run stopped (`step`), what went wrong (`type`), which part
+  reported it (`raised_by`), the original error's class (`cause`), and one
+  `message` that says what helps and what was kept. A later failure is one
+  of `result.warnings`. `qa.ErrorInfo`, `qa.ErrorType` and `qa.Step` are
+  new. The JSON document's `schema_version` is 2.
+- `qa.run()` never raises: any error, at any step, is recorded. A failure
+  while cleaning up after the checks keeps their results; it used to turn
+  into a read error with every check not run, or escape `qa.run()`.
+- The full text of an error from outside Quollara, which can quote the data,
+  stays out of the result, and is logged with its traceback by the
+  `quollara` logger at `WARNING`.
+- For runtime authors: `read_error(dataset, error)` names only who raised
+  what, and the runner, not the runtime, names the dataset. SQL runtimes'
+  refusals name the class and dialect offered.
+
 - Remove `qa.export`, its Parquet destinations and manifests, and export
   fields from results and JSON. Reports no longer show a Failing rows
   section or export counts. Request failing rows in memory with
