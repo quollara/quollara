@@ -8,9 +8,9 @@ import pytest
 from support.datasets import CountingDataset, Letters
 
 from quollara.core import ir
+from quollara.core.capture import FailingRows, InMemoryRows
 from quollara.core.dataset import Dataset
 from quollara.core.errors import UnsupportedDatasetError
-from quollara.core.export import FailingRows, InMemoryRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 

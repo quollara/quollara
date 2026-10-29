@@ -172,7 +172,7 @@ forbidden_modules = ["quollara.core.reference"]
 name = "Reports depend only on the result model"
 type = "forbidden"
 source_modules = ["quollara.report"]
-forbidden_modules = ["quollara.core.ir", "quollara.core.typecheck", "quollara.core.rule", "quollara.core.dataset", "quollara.core.runtime", "quollara.core.export", "quollara.core.arrow", "pyarrow"]
+forbidden_modules = ["quollara.core.ir", "quollara.core.typecheck", "quollara.core.rule", "quollara.core.dataset", "quollara.core.runtime", "quollara.core.capture", "quollara.core.arrow", "pyarrow"]
 
 [[tool.importlinter.contracts]]
 name = "Polars is used only by the Polars runtime"

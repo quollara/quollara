@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import pyarrow as pa
 import pytest
 
-from quollara.core.export import FailingRows, InMemoryRows
+from quollara.core.capture import FailingRows, InMemoryRows
 
 ROWS = pa.table(
     {

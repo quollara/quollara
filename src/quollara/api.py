@@ -15,6 +15,7 @@ import pyarrow as pa
 
 from quollara._version import __version__
 from quollara.core import ir, typecheck
+from quollara.core.capture import FailingRows as CapturedFailingRows
 from quollara.core.dataset import Dataset
 from quollara.core.errors import (
     ExecutionError,
@@ -22,7 +23,6 @@ from quollara.core.errors import (
     SuiteDefinitionError,
     UnsupportedDatasetError,
 )
-from quollara.core.export import FailingRows as CapturedFailingRows
 from quollara.core.planning import CheckKeys, by_check_id, plan_checks
 from quollara.core.result import (
     CheckResult,

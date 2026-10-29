@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from quollara.core import ir
-from quollara.core.export import FailingRows
+from quollara.core.capture import FailingRows
 from quollara.core.rule import Rule
 from quollara.core.runtime import Plan
 

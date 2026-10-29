@@ -12,6 +12,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from quollara.core import arrow, ir, typecheck
+from quollara.core.capture import FailingRows, InMemoryRows
 from quollara.core.dataset import (
     Dataset,
     Snapshot,
@@ -25,7 +26,6 @@ from quollara.core.errors import (
     SourceError,
     UnsupportedDatasetError,
 )
-from quollara.core.export import FailingRows, InMemoryRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
 from quollara.core.words import written

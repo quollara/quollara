@@ -12,8 +12,8 @@ import pytest
 from hypothesis import assume
 
 from quollara.core import ir, typecheck
+from quollara.core.capture import CapturedRows, FailingRows
 from quollara.core.dataset import Dataset, SnapshotDataset
-from quollara.core.export import CapturedRows, FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 from quollara.runtimes.polars import PolarsRuntime

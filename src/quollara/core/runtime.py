@@ -10,8 +10,8 @@ from typing import Any, Protocol
 import pyarrow as pa
 
 from quollara.core import ir
+from quollara.core.capture import CapturedRows
 from quollara.core.dataset import Dataset
-from quollara.core.export import CapturedRows
 from quollara.core.result import SnapshotInfo
 
 

@@ -16,6 +16,7 @@ from typing import Any
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
+from quollara.core.capture import FailingRows
 from quollara.core.dataset import Dataset, read_error
 from quollara.core.errors import (
     ExecutionError,
@@ -24,7 +25,6 @@ from quollara.core.errors import (
     SourceError,
     UnsupportedDatasetError,
 )
-from quollara.core.export import FailingRows
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan
 from quollara.core.sql import (
