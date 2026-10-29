@@ -9,7 +9,13 @@ from typing import Any, cast
 
 import pyarrow as pa
 
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.errors import (
+    Detail,
+    ErrorType,
+    ExecutionError,
+    QuollaraError,
+    SourceError,
+)
 from quollara.core.result import SnapshotInfo
 from quollara.core.sql import (
     SqlParameter,
@@ -18,6 +24,7 @@ from quollara.core.sql import (
     SqlRelation,
     SqlWhere,
 )
+from quollara.sources._engine import UNMAPPED, Meaning, engine_error
 from quollara.sources.bigquery._schema import declared_schema
 from quollara.sources.bigquery._source import BigQueryTable
 
@@ -48,6 +55,119 @@ def _parameter(parameter: SqlParameter) -> Any:
         kind = "STRING"
     return bigquery.ScalarQueryParameter(
         parameter.name, kind, cast(Any, parameter.value)
+    )
+
+
+# What BigQuery's error reasons mean, as its troubleshooting page documents
+# them. The client reports a reason it does not know, such as
+# bytesBilledLimitExceeded, as HTTP 500, so the reason decides, never the
+# status.
+_REASONS = {
+    "notFound": Meaning(ErrorType.NOT_FOUND),
+    "accessDenied": Meaning(ErrorType.PERMISSION_DENIED),
+    "billingNotEnabled": Meaning(
+        ErrorType.PERMISSION_DENIED,
+        helps="Enable billing for the project that runs the queries.",
+    ),
+    "bytesBilledLimitExceeded": Meaning(
+        ErrorType.LIMIT_EXCEEDED,
+        "refused the query: it would bill more than maximum_bytes_billed allows",
+        "Raise maximum_bytes_billed, or check fewer rows with where=.",
+    ),
+    "quotaExceeded": Meaning(ErrorType.LIMIT_EXCEEDED),
+    "rateLimitExceeded": Meaning(
+        ErrorType.LIMIT_EXCEEDED, helps="Wait a moment, and run again."
+    ),
+    "resourcesExceeded": Meaning(ErrorType.LIMIT_EXCEEDED),
+    "responseTooLarge": Meaning(ErrorType.LIMIT_EXCEEDED),
+    "billingTierLimitExceeded": Meaning(ErrorType.LIMIT_EXCEEDED),
+    "timeout": Meaning(ErrorType.TIMED_OUT),
+    "backendError": Meaning(ErrorType.UNAVAILABLE),
+    "internalError": Meaning(ErrorType.UNAVAILABLE),
+    "jobBackendError": Meaning(ErrorType.UNAVAILABLE),
+    "jobInternalError": Meaning(ErrorType.UNAVAILABLE),
+    "tableUnavailable": Meaning(ErrorType.UNAVAILABLE),
+    "notImplemented": Meaning(ErrorType.NOT_SUPPORTED),
+}
+
+_NO_CREDENTIALS = Meaning(
+    ErrorType.PERMISSION_DENIED,
+    "found no usable credentials",
+    "Sign in with gcloud auth application-default login, or give the source a client.",
+)
+
+
+def _failure(
+    exc: BaseException,
+    error: type[QuollaraError] = ExecutionError,
+    job: Any = None,
+    cap: int | None = None,
+) -> QuollaraError:
+    """Says what went wrong in BigQuery, by its reason; never its message."""
+    import requests
+    from google.api_core.exceptions import (
+        BadGateway,
+        DeadlineExceeded,
+        GatewayTimeout,
+        ServiceUnavailable,
+    )
+    from google.auth.exceptions import DefaultCredentialsError, RefreshError
+
+    reason = _reason(exc)
+    details = _details(job)
+    if reason is not None:
+        meaning = _REASONS.get(reason, UNMAPPED)
+        if reason == "bytesBilledLimitExceeded" and cap is not None:
+            details["maximum_bytes_billed"] = cap
+    elif isinstance(exc, DefaultCredentialsError | RefreshError):
+        meaning = _NO_CREDENTIALS
+    # Without a reason, only statuses that BigQuery gives one meaning decide;
+    # it answers 403 for a quota as well as for a denied permission.
+    elif isinstance(exc, BadGateway | ServiceUnavailable):
+        meaning = Meaning(ErrorType.UNAVAILABLE)
+    elif isinstance(exc, GatewayTimeout | DeadlineExceeded):
+        meaning = Meaning(ErrorType.TIMED_OUT)
+    elif isinstance(exc, requests.Timeout | TimeoutError):
+        meaning = Meaning(ErrorType.TIMED_OUT, "did not answer in time")
+    elif isinstance(exc, requests.ConnectionError):
+        meaning = Meaning(ErrorType.UNAVAILABLE, "could not be reached")
+    else:
+        meaning = UNMAPPED
+    return engine_error("BigQuery", reason, meaning, exc, error=error, details=details)
+
+
+def _reason(exc: BaseException) -> str | None:
+    """The first reason a Google API error gives, such as ``"notFound"``."""
+    from google.api_core.exceptions import GoogleAPICallError
+
+    if not isinstance(exc, GoogleAPICallError):
+        return None
+    for error in exc.errors:
+        if isinstance(error, dict) and error.get("reason"):
+            return str(error["reason"])
+    return None
+
+
+def _details(job: Any) -> dict[str, Detail]:
+    # A job's ID and location find it in the console and in INFORMATION_SCHEMA.
+    return {} if job is None else {"job_id": job.job_id, "location": job.location}
+
+
+def _needs_partition_filter(table: Any) -> SourceError:
+    """The error for a table that BigQuery reads only through a partition filter."""
+    partitioning = table.time_partitioning or table.range_partitioning
+    column = getattr(partitioning, "field", None)
+    if column is None:
+        # Ingestion-time partitions are told by a pseudo-column, which a
+        # suite cannot name.
+        return SourceError(
+            "the table requires a filter on its ingestion-time partitions",
+            error_type=ErrorType.NOT_SUPPORTED,
+        )
+    return SourceError(
+        f"the table requires a filter on its partitioning column {column!r}",
+        error_type=ErrorType.INVALID_DEFINITION,
+        helps=f"Give the suite a where= that selects partitions by {column}.",
     )
 
 
@@ -104,12 +224,18 @@ class _Relation:
             )
             return job.result(timeout=source.timeout, job_retry=None)
         except BadRequest as exc:
-            raise SqlQueryError(f"bigquery rejected expression: {exc.message}") from exc
+            # Rejected: the shared execution tries fewer checks per query.
+            reason = _reason(exc)
+            raise SqlQueryError(
+                f"bigquery rejected expression ({reason or type(exc).__name__})",
+                engine_code=reason,
+                details=_details(job),
+            ) from exc
         except (GoogleAPICallError, TimeoutError) as exc:
             if job is not None:
                 with suppress(GoogleAPICallError, TimeoutError):
                     job.cancel(timeout=source.timeout)
-            raise ExecutionError(f"bigquery job failed: {exc}") from exc
+            raise _failure(exc, job=job, cap=source.maximum_bytes_billed) from exc
 
     def query(self, query: SqlQuery) -> list[dict[str, Any]]:
         return [dict(row.items()) for row in self._job(query)]
@@ -172,11 +298,20 @@ def open_table(
             before.table_type != "TABLE"
             or before.external_data_configuration is not None
         ):
-            raise SourceError("BigQuery source accepts native tables only")
+            raise SourceError(
+                "BigQuery source accepts native tables only",
+                error_type=ErrorType.NOT_SUPPORTED,
+            )
         schema = declared_schema([field.to_api_repr() for field in before.schema])
         unknown = set(dataset.order_by) - set(schema.names)
         if unknown:
-            raise SourceError(f"order_by columns not found: {sorted(unknown)}")
+            raise SourceError(
+                f"order_by columns not found: {sorted(unknown)}",
+                error_type=ErrorType.NOT_FOUND,
+            )
+        if where is None and before.require_partition_filter:
+            # BigQuery would refuse every query; say why before any is billed.
+            raise _needs_partition_filter(before)
         condition = None if where is None else where(schema)
         relation = _Relation(
             dataset, client, schema, source.location or before.location
@@ -198,8 +333,8 @@ def open_table(
         after = client.get_table(dataset.table_id, timeout=source.timeout)
         if before.etag != after.etag:
             raise SourceError(
-                "BigQuery table changed while acquiring its declared schema; "
-                "retry the run"
+                "BigQuery table changed while acquiring its declared schema",
+                error_type=ErrorType.UNAVAILABLE,
             )
         relation.snapshot = SnapshotInfo(
             source=f"bigquery://{dataset.table_id}",
@@ -218,7 +353,10 @@ def open_table(
             client.close()
         if isinstance(exc, SourceError):
             raise
-        raise SourceError(str(exc)) from exc
+        if isinstance(exc, QuollaraError):
+            # A read raises SourceError; the chain keeps what the error says.
+            raise SourceError(str(exc)) from exc
+        raise _failure(exc, SourceError) from exc
     try:
         yield relation
     finally:

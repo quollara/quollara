@@ -6,10 +6,25 @@ from unittest.mock import Mock, create_autospec
 
 import pyarrow as pa
 import pytest
-from google.api_core.exceptions import BadRequest, Forbidden, ServiceUnavailable
+import requests
+from google.api_core.exceptions import (
+    BadRequest,
+    Forbidden,
+    GatewayTimeout,
+    InternalServerError,
+    NotFound,
+    ServiceUnavailable,
+)
+from google.auth.exceptions import DefaultCredentialsError
 from google.cloud import bigquery
 
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.errors import (
+    ErrorType,
+    ExecutionError,
+    SourceError,
+    details_of,
+    error_type_of,
+)
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources.bigquery import BigQuery
 from quollara.sources.bigquery._client import _parameter
@@ -27,6 +42,7 @@ def mock_client() -> Any:
     )
     client.get_table.return_value = table
     job = create_autospec(bigquery.QueryJob, instance=True)
+    job.job_id, job.location = "job-1", "US"
     job.session_info = SimpleNamespace(session_id="session")
     job.result.return_value = [
         bigquery.Row((datetime(2026, 1, 1, tzinfo=UTC),), {"read_at": 0})
@@ -114,16 +130,143 @@ class TestOpenTable:
     def test_failed_acquisition_closes_owned_clients(
         self, mock_client: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        mock_client.get_table.side_effect = cast(Any, Forbidden)("no access")
+        mock_client.get_table.side_effect = cast(Any, Forbidden)(
+            "Access Denied: Table project:dataset.table",
+            errors=[{"reason": "accessDenied"}],
+        )
         monkeypatch.setattr(
             "google.cloud.bigquery.Client", lambda **kwargs: mock_client
         )
         with (
-            pytest.raises(SourceError, match="no access"),
+            pytest.raises(SourceError) as excinfo,
             BigQuery(project="project").table("project.dataset.table").open_sql(),
         ):
             pytest.fail("permission failure must be a source error")
         mock_client.close.assert_called_once()
+        error = excinfo.value
+        assert str(error) == "BigQuery reported accessDenied"
+        assert (error.error_type, error.engine_code) == (
+            ErrorType.PERMISSION_DENIED,
+            "accessDenied",
+        )
+
+    @pytest.mark.parametrize(
+        ("failure", "message", "error_type"),
+        [
+            (
+                cast(Any, NotFound)(
+                    "Not found: Table project:dataset.table",
+                    errors=[{"reason": "notFound"}],
+                ),
+                "BigQuery reported notFound",
+                ErrorType.NOT_FOUND,
+            ),
+            (
+                requests.ConnectionError("bigquery.googleapis.com unreachable"),
+                "BigQuery could not be reached (ConnectionError)",
+                ErrorType.UNAVAILABLE,
+            ),
+            (
+                requests.ReadTimeout("read timed out"),
+                "BigQuery did not answer in time (ReadTimeout)",
+                ErrorType.TIMED_OUT,
+            ),
+            (
+                cast(Any, Forbidden)("rate limited, without a reason"),
+                "BigQuery failed (Forbidden)",
+                None,
+            ),
+        ],
+        ids=["not-found", "unreachable", "timeout", "no-reason"],
+    )
+    def test_a_failed_lookup_is_typed_without_googles_text(
+        self, mock_client: Any, failure: Exception, message: str, error_type: Any
+    ) -> None:
+        mock_client.get_table.side_effect = failure
+        with (
+            pytest.raises(SourceError) as excinfo,
+            BigQuery(client=mock_client).table("project.dataset.table").open_sql(),
+        ):
+            pytest.fail("a failed lookup must not open the read")
+        assert str(excinfo.value) == message
+        assert excinfo.value.error_type == error_type
+
+    @pytest.mark.parametrize(
+        ("partitioning", "message", "error_type"),
+        [
+            (
+                {"timePartitioning": {"type": "DAY", "field": "day"}},
+                "the table requires a filter on its partitioning column 'day'",
+                ErrorType.INVALID_DEFINITION,
+            ),
+            (
+                {"timePartitioning": {"type": "DAY"}},
+                "the table requires a filter on its ingestion-time partitions",
+                ErrorType.NOT_SUPPORTED,
+            ),
+        ],
+        ids=["column", "ingestion-time"],
+    )
+    def test_a_table_that_requires_a_partition_filter_needs_a_where(
+        self,
+        mock_client: Any,
+        partitioning: dict[str, Any],
+        message: str,
+        error_type: Any,
+    ) -> None:
+        mock_client.get_table.return_value._properties.update(
+            {"requirePartitionFilter": True, **partitioning}
+        )
+        table = BigQuery(client=mock_client).table("project.dataset.table")
+        with pytest.raises(SourceError) as excinfo, table.open_sql():
+            pytest.fail("BigQuery would refuse every query of the run")
+
+        assert str(excinfo.value) == message
+        assert excinfo.value.error_type == error_type
+        mock_client.query.assert_not_called()
+        with table.open_sql(lambda schema: SqlQuery("TRUE")):
+            pass
+
+    def test_a_query_that_fails_while_reading_fails_the_read(
+        self, mock_client: Any
+    ) -> None:
+        mock_client.query.return_value.result.side_effect = cast(
+            Any, ServiceUnavailable
+        )("offline")
+        table = BigQuery(client=mock_client).table("project.dataset.table")
+        with pytest.raises(SourceError) as excinfo, table.open_sql():
+            pytest.fail("a read whose time query failed must not open")
+
+        error = excinfo.value
+        assert str(error) == "BigQuery failed (ServiceUnavailable)"
+        assert (error_type_of(error), details_of(error)) == (
+            ErrorType.UNAVAILABLE,
+            {"job_id": "job-1", "location": "US"},
+        )
+
+    def test_missing_credentials_say_how_to_sign_in(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def no_credentials(**kwargs: Any) -> Any:
+            raise cast(Any, DefaultCredentialsError)(
+                "File /secret/key.json was not found."
+            )
+
+        monkeypatch.setattr("google.cloud.bigquery.Client", no_credentials)
+        with (
+            pytest.raises(SourceError) as excinfo,
+            BigQuery(project="project").table("project.dataset.table").open_sql(),
+        ):
+            pytest.fail("a read without credentials must not open")
+        error = excinfo.value
+        assert str(error) == (
+            "BigQuery found no usable credentials (DefaultCredentialsError)"
+        )
+        assert (error.error_type, error.helps) == (
+            ErrorType.PERMISSION_DENIED,
+            "Sign in with gcloud auth application-default login, or give the "
+            "source a client.",
+        )
 
     def test_a_condition_selects_the_rows_every_query_reads(
         self, mock_client: Any
@@ -173,19 +316,42 @@ class TestRelation:
             .open_sql() as relation
         ):
             mock_client.query.side_effect = [
-                cast(Any, BadRequest)("invalid expression"),
+                cast(Any, BadRequest)(
+                    "Bad int64 value: abc", errors=[{"reason": "invalidQuery"}]
+                ),
                 mock_client.query.return_value,
             ]
-            with pytest.raises(SqlQueryError, match="invalid expression"):
+            with pytest.raises(SqlQueryError) as excinfo:
                 relation.query(SqlQuery("SELECT broken"))
             assert relation.query(SqlQuery("SELECT good"))[0]["read_at"].year == 2026
             mock_client.query.side_effect = None
+        # BigQuery's text can quote values; the run logs it.
+        assert str(excinfo.value) == "bigquery rejected expression (invalidQuery)"
+        assert excinfo.value.engine_code == "invalidQuery"
 
     @pytest.mark.parametrize(
-        "failure", [cast(Any, ServiceUnavailable)("offline"), TimeoutError("late")]
+        ("failure", "message", "error_type"),
+        [
+            (
+                cast(Any, ServiceUnavailable)("offline"),
+                "BigQuery failed (ServiceUnavailable)",
+                ErrorType.UNAVAILABLE,
+            ),
+            (
+                cast(Any, GatewayTimeout)("late"),
+                "BigQuery failed (GatewayTimeout)",
+                ErrorType.TIMED_OUT,
+            ),
+            (
+                TimeoutError("late"),
+                "BigQuery did not answer in time (TimeoutError)",
+                ErrorType.TIMED_OUT,
+            ),
+        ],
+        ids=["unavailable", "gateway-timeout", "client-timeout"],
     )
     def test_job_failures_are_execution_errors(
-        self, mock_client: Any, failure: Exception
+        self, mock_client: Any, failure: Exception, message: str, error_type: Any
     ) -> None:
         with (
             BigQuery(client=mock_client)
@@ -193,9 +359,77 @@ class TestRelation:
             .open_sql() as relation
         ):
             mock_client.query.return_value.result.side_effect = [failure, []]
-            with pytest.raises(ExecutionError, match="job failed"):
+            with pytest.raises(ExecutionError) as excinfo:
                 relation.query(SqlQuery("SELECT 1"))
             mock_client.query.return_value.cancel.assert_called_once()
+        assert str(excinfo.value) == message
+        assert excinfo.value.error_type == error_type
+        assert excinfo.value.details == {"job_id": "job-1", "location": "US"}
+
+    @pytest.mark.parametrize(
+        ("reason", "error_type"),
+        [
+            ("notFound", ErrorType.NOT_FOUND),
+            ("accessDenied", ErrorType.PERMISSION_DENIED),
+            ("billingNotEnabled", ErrorType.PERMISSION_DENIED),
+            ("quotaExceeded", ErrorType.LIMIT_EXCEEDED),
+            ("rateLimitExceeded", ErrorType.LIMIT_EXCEEDED),
+            ("resourcesExceeded", ErrorType.LIMIT_EXCEEDED),
+            ("responseTooLarge", ErrorType.LIMIT_EXCEEDED),
+            ("billingTierLimitExceeded", ErrorType.LIMIT_EXCEEDED),
+            ("timeout", ErrorType.TIMED_OUT),
+            ("backendError", ErrorType.UNAVAILABLE),
+            ("internalError", ErrorType.UNAVAILABLE),
+            ("jobBackendError", ErrorType.UNAVAILABLE),
+            ("jobInternalError", ErrorType.UNAVAILABLE),
+            ("tableUnavailable", ErrorType.UNAVAILABLE),
+            ("notImplemented", ErrorType.NOT_SUPPORTED),
+            ("stopped", None),
+        ],
+    )
+    def test_a_failed_job_is_typed_by_its_reason_not_its_status(
+        self, mock_client: Any, reason: str, error_type: Any
+    ) -> None:
+        # The client reports a reason it does not know as HTTP 500.
+        failure = cast(Any, InternalServerError)(
+            "the job failed", errors=[{"reason": reason}]
+        )
+        with (
+            BigQuery(client=mock_client)
+            .table("project.dataset.table")
+            .open_sql() as relation
+        ):
+            mock_client.query.return_value.result.side_effect = [failure]
+            with pytest.raises(ExecutionError) as excinfo:
+                relation.query(SqlQuery("SELECT 1"))
+        error = excinfo.value
+        assert str(error) == f"BigQuery reported {reason}"
+        assert (error.error_type, error.engine_code) == (error_type, reason)
+
+    def test_a_query_over_the_byte_cap_says_to_raise_it(self, mock_client: Any) -> None:
+        failure = cast(Any, InternalServerError)(
+            "Query exceeded limit for bytes billed: 1048576.",
+            errors=[{"reason": "bytesBilledLimitExceeded"}],
+        )
+        source = BigQuery(client=mock_client, maximum_bytes_billed=1024**2)
+        with source.table("project.dataset.table").open_sql() as relation:
+            mock_client.query.return_value.result.side_effect = [failure]
+            with pytest.raises(ExecutionError) as excinfo:
+                relation.query(SqlQuery("SELECT 1"))
+        error = excinfo.value
+        assert str(error) == (
+            "BigQuery refused the query: it would bill more than "
+            "maximum_bytes_billed allows (bytesBilledLimitExceeded)"
+        )
+        assert (error.error_type, error.helps) == (
+            ErrorType.LIMIT_EXCEEDED,
+            "Raise maximum_bytes_billed, or check fewer rows with where=.",
+        )
+        assert error.details == {
+            "job_id": "job-1",
+            "location": "US",
+            "maximum_bytes_billed": 1048576,
+        }
 
     def test_fetch_uses_arrow_without_storage_api(self, mock_client: Any) -> None:
         with (

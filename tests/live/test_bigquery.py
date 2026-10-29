@@ -227,10 +227,17 @@ class TestBigQuery:
                 runtime=BigQueryRuntime(),
             )
 
+            # Without where=, BigQuery would refuse every query; the read
+            # says so before any is sent.
             assert whole.status is qa.Status.ERROR
             assert whole.error is not None
-            assert whole.error.step is qa.Step.COMPUTE
-            assert "partition elimination" in whole.error.message
+            assert (whole.error.step, whole.error.type) == (
+                qa.Step.READ,
+                qa.ErrorType.INVALID_DEFINITION,
+            )
+            assert "requires a filter on its partitioning column 'day'" in (
+                whole.error.message
+            )
             assert today.error is None
             assert (today.row_count, today.where) == (2, "day is 2026-10-27")
             assert today.checks[0].failing_count == 1
