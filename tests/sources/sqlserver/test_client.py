@@ -300,18 +300,46 @@ class TestOpenTable:
         assert (error.error_type, error.engine_code) == (error_type, state)
 
     @pytest.mark.parametrize(
-        "state", ["42S02", "42S22", "42000", "22003", "22012", "22018"]
+        ("state", "message", "error_type"),
+        [
+            (
+                "42S02",
+                "SQL Server could not find the table (42S02)",
+                ErrorType.NOT_FOUND,
+            ),
+            (
+                "42S22",
+                "SQL Server could not find a column (42S22)",
+                ErrorType.NOT_FOUND,
+            ),
+            (
+                "42000",
+                "SQL Server denied the query, for a missing permission or SQL it "
+                "cannot run (42000)",
+                None,
+            ),
+            ("22003", "SQL Server reported 22003", None),
+            ("22012", "SQL Server reported 22012", None),
+            ("22018", "SQL Server reported 22018", None),
+        ],
     )
-    def test_a_rejected_expression_keeps_its_sqlstate(
-        self, mock_connection: Any, state: str
+    def test_a_rejected_expression_is_typed_by_its_sqlstate(
+        self,
+        mock_connection: Any,
+        state: str,
+        message: str,
+        error_type: ErrorType | None,
     ) -> None:
         with SQLServer(connection_string="x").table("x").open_sql() as relation:
             mock_connection.query_error = sqlstate_to_exception(state, "sensitive")
             with pytest.raises(SqlQueryError) as excinfo:
                 relation.query(SqlQuery("SELECT test"))
 
-        assert "sensitive" not in str(excinfo.value)
-        assert excinfo.value.engine_code == state
+        # Worded and typed as SQL Server's run errors are; it fails only its
+        # checks.
+        error = excinfo.value
+        assert str(error) == message
+        assert (error.error_type, error.engine_code) == (error_type, state)
 
     def test_fetch_uses_declared_types_for_all_null_values(
         self, mock_connection: Any

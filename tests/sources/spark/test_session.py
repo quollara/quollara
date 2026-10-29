@@ -78,8 +78,9 @@ class TestOpenFrame:
                 relation.query(SqlQuery("SELECT nonexistent"))
             assert relation.query(SqlQuery("SELECT 7 AS value")) == [{"value": 7}]
         condition = "UNRESOLVED_COLUMN.WITHOUT_SUGGESTION"
-        assert str(excinfo.value) == f"spark rejected expression ({condition})"
+        assert str(excinfo.value) == f"Spark reported {condition}"
         assert excinfo.value.engine_code == condition
+        assert excinfo.value.details == {"sqlstate": "42703"}
 
     def test_a_failed_job_is_typed_by_its_condition_without_sparks_text(
         self, spark_session: SparkSession

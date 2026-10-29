@@ -136,11 +136,8 @@ class _Relation:
             )
             return result.toArrow()
         except (AnalysisException, ArithmeticException, ParseException) as exc:
-            condition, _ = _condition(exc)
-            shown = condition or type(exc).__name__
-            raise SqlQueryError(
-                f"spark rejected expression ({shown})", engine_code=condition
-            ) from exc
+            # It fails only the checks this query computes.
+            raise _failure(exc, SqlQueryError) from exc
         except Exception as exc:
             raise _failure(exc) from exc
 
@@ -150,7 +147,9 @@ class _Relation:
             return table.to_pylist()
         except (OverflowError, ValueError, pa.ArrowException) as exc:
             raise SqlQueryError(
-                f"spark scalar cannot be represented in Python ({type(exc).__name__})"
+                f"a Spark result cannot be represented in Python "
+                f"({type(exc).__name__})",
+                error_type=ErrorType.NOT_SUPPORTED,
             ) from exc
 
     def fetch(self, query: SqlQuery) -> pa.Table:

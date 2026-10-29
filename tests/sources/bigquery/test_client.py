@@ -326,7 +326,7 @@ class TestRelation:
             assert relation.query(SqlQuery("SELECT good"))[0]["read_at"].year == 2026
             mock_client.query.side_effect = None
         # BigQuery's text can quote values; the run logs it.
-        assert str(excinfo.value) == "bigquery rejected expression (invalidQuery)"
+        assert str(excinfo.value) == "BigQuery reported invalidQuery"
         assert excinfo.value.engine_code == "invalidQuery"
 
     @pytest.mark.parametrize(

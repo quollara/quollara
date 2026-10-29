@@ -225,12 +225,7 @@ class _Relation:
             return job.result(timeout=source.timeout, job_retry=None)
         except BadRequest as exc:
             # Rejected: the shared execution tries fewer checks per query.
-            reason = _reason(exc)
-            raise SqlQueryError(
-                f"bigquery rejected expression ({reason or type(exc).__name__})",
-                engine_code=reason,
-                details=_details(job),
-            ) from exc
+            raise _failure(exc, SqlQueryError, job=job) from exc
         except (GoogleAPICallError, TimeoutError) as exc:
             if job is not None:
                 with suppress(GoogleAPICallError, TimeoutError):

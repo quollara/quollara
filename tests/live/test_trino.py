@@ -187,6 +187,32 @@ class TestTrinoRuntime:
             assert result.values == {"rows": 1}
             assert str(result.errors["bad"]) == "add result does not fit signed Int64"
 
+    def test_a_query_trino_rejects_is_its_checks_error_with_trinos_code(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        with native_table(trino_connect, "email varchar", [("a@x.org",)]) as dataset:
+            # Over Joni's limit on repeats: Trino rejects the pattern's query.
+            checks = [qa.rules.Matches("email", "a{100001}"), qa.rules.NotNull("email")]
+            suite = qa.Suite("emails", dataset=dataset, checks=checks)
+            result = qa.run(suite, runtime=TrinoRuntime())
+
+        rejected, other = result.checks
+        assert other.status is qa.Status.PASSED
+        error = rejected.error
+        assert error is not None
+        assert (error.step, error.type, error.raised_by, error.cause) == (
+            qa.Step.COMPUTE,
+            qa.ErrorType.UNKNOWN,
+            "TrinoTable",
+            "trino.exceptions.TrinoUserError",
+        )
+        assert error.engine_code == "INVALID_FUNCTION_ARGUMENT"
+        assert error.message == (
+            "Could not compute the check: Trino reported INVALID_FUNCTION_ARGUMENT. "
+            "The full error is in the 'quollara' log."
+        )
+        assert set(error.details) == {"query_id"}
+
     def test_unsupported_columns_leave_other_checks_running(
         self, trino_connect: Callable[[], Any]
     ) -> None:

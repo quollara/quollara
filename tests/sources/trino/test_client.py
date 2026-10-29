@@ -450,8 +450,16 @@ class TestOpenTable:
             {"query_id": "20261029_0002"},
         )
 
-    def test_a_rejected_expression_keeps_its_name_for_the_checks_error(
-        self, mock_connection: Any
+    @pytest.mark.parametrize(
+        ("name", "error_type"),
+        [
+            ("DIVISION_BY_ZERO", None),
+            ("NOT_SUPPORTED", ErrorType.NOT_SUPPORTED),
+            ("COLUMN_NOT_FOUND", ErrorType.NOT_FOUND),
+        ],
+    )
+    def test_a_rejected_expression_is_typed_by_its_name_for_the_checks_error(
+        self, mock_connection: Any, name: str, error_type: ErrorType | None
     ) -> None:
         with (
             _source(mock_connection)
@@ -459,16 +467,18 @@ class TestOpenTable:
             .open_sql() as relation
         ):
             mock_connection.query_error = TrinoUserError(
-                {"errorName": "DIVISION_BY_ZERO", "message": "secret"},
+                {"errorName": name, "message": "secret"},
                 query_id="20261029_0003",
             )
             with pytest.raises(SqlQueryError) as excinfo:
                 relation.query(SqlQuery("SELECT test"))
 
+        # Worded and typed as Trino's run errors are; it fails only its checks.
         error = excinfo.value
-        assert str(error) == "trino rejected expression (DIVISION_BY_ZERO)"
-        assert (error.engine_code, error.details) == (
-            "DIVISION_BY_ZERO",
+        assert str(error) == f"Trino reported {name}"
+        assert (error.error_type, error.engine_code, error.details) == (
+            error_type,
+            name,
             {"query_id": "20261029_0003"},
         )
 

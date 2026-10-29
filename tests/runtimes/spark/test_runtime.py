@@ -209,8 +209,8 @@ class TestSparkRuntime:
             assert result.values == {"good": 7}
             assert typed(result.errors) == {
                 "date": (
-                    ErrorType.UNKNOWN,
-                    "spark scalar cannot be represented in Python (OverflowError)",
+                    ErrorType.NOT_SUPPORTED,
+                    "a Spark result cannot be represented in Python (OverflowError)",
                 )
             }
 

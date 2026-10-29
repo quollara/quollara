@@ -136,16 +136,14 @@ def _execute(connection: Any, query: SqlQuery) -> tuple[list[Any], list[list[Any
         return list(cursor.description or []), rows
     except TrinoUserError as exc:
         name = exc.error_name
-        if name in _RUN_FAILURES:
-            raise _failure(exc) from exc
-        raise SqlQueryError(
-            f"trino rejected expression ({name})",
-            engine_code=name,
-            details=_details(exc),
+        # Any other name fails only the checks this query computes.
+        raise _failure(
+            exc, ExecutionError if name in _RUN_FAILURES else SqlQueryError
         ) from exc
     except (TrinoDataError, ValueError, OverflowError) as exc:
         raise SqlQueryError(
-            f"trino result cannot be represented exactly ({type(exc).__name__})"
+            f"a Trino result cannot be represented exactly ({type(exc).__name__})",
+            error_type=ErrorType.NOT_SUPPORTED,
         ) from exc
     except Exception as exc:
         # Never include connection details, SQL text, or data in diagnostics.

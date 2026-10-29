@@ -168,9 +168,8 @@ class _Relation:
                     engine_code=state,
                 ) from exc
             if isinstance(exc, (DataError, IntegrityError, ProgrammingError)):
-                raise SqlQueryError(
-                    f"sqlserver rejected expression ({category})", engine_code=state
-                ) from exc
+                # It fails only the checks this query computes.
+                raise _failure(exc, SqlQueryError) from exc
             raise _failure(exc) from exc
 
     def _snapshot_lost(self) -> bool:
