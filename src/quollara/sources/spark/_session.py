@@ -12,7 +12,12 @@ from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.errors import (
+    ErrorType,
+    ExecutionError,
+    QuollaraError,
+    SourceError,
+)
 from quollara.core.result import SnapshotInfo
 from quollara.core.sql import (
     SqlQuery,
@@ -21,6 +26,7 @@ from quollara.core.sql import (
     SqlWhere,
     unused_identifier,
 )
+from quollara.sources._engine import UNMAPPED, Meaning, engine_error
 from quollara.sources.spark._schema import declared_schema
 
 if TYPE_CHECKING:
@@ -45,6 +51,58 @@ def _parameter(value: Any) -> Any:
     if isinstance(value, Decimal):
         return str(value)
     return value
+
+
+# What Spark's error conditions mean. Any UNSUPPORTED_FEATURE condition is a
+# feature this Spark cannot run.
+_CONDITIONS = {
+    "TABLE_OR_VIEW_NOT_FOUND": Meaning(ErrorType.NOT_FOUND),
+    "PATH_NOT_FOUND": Meaning(ErrorType.NOT_FOUND),
+    "FAILED_READ_FILE.FILE_NOT_EXIST": Meaning(
+        ErrorType.NOT_FOUND,
+        "could not find a file the DataFrame reads",
+        "Recreate the DataFrame from the files as they are now.",
+    ),
+    "INSUFFICIENT_PERMISSIONS": Meaning(ErrorType.PERMISSION_DENIED),
+}
+_UNSUPPORTED = Meaning(ErrorType.NOT_SUPPORTED)
+
+
+def _condition(exc: BaseException) -> tuple[str | None, str | None]:
+    """A Spark error's condition and SQLSTATE, from Python's or the JVM's error."""
+    from pyspark.errors import PySparkException
+
+    if isinstance(exc, PySparkException):
+        return exc.getCondition(), exc.getSqlState()
+    # A failure inside a Spark job can reach Python as py4j's error, which
+    # holds the JVM's exception. Spark's own exceptions there have a
+    # condition; any other has none, and asking fails.
+    java = getattr(exc, "java_exception", None)
+    if java is None:
+        return None, None
+    try:
+        return java.getCondition(), java.getSqlState()
+    except Exception:
+        return None, None
+
+
+def _failure(
+    exc: BaseException, error: type[QuollaraError] = ExecutionError
+) -> QuollaraError:
+    """Says what went wrong in Spark, by its condition; never its message."""
+    from pyspark.errors import PythonException
+
+    condition, state = _condition(exc)
+    if condition is not None:
+        meaning = _CONDITIONS.get(condition) or (
+            _UNSUPPORTED if condition.startswith("UNSUPPORTED_FEATURE") else UNMAPPED
+        )
+    elif isinstance(exc, PythonException):
+        meaning = Meaning(None, "could not run the DataFrame's Python code")
+    else:
+        meaning = UNMAPPED
+    details = {"sqlstate": state} if state else None
+    return engine_error("Spark", condition, meaning, exc, error=error, details=details)
 
 
 class _Relation:
@@ -78,9 +136,13 @@ class _Relation:
             )
             return result.toArrow()
         except (AnalysisException, ArithmeticException, ParseException) as exc:
-            raise SqlQueryError(f"spark rejected expression: {exc}") from exc
+            condition, _ = _condition(exc)
+            shown = condition or type(exc).__name__
+            raise SqlQueryError(
+                f"spark rejected expression ({shown})", engine_code=condition
+            ) from exc
         except Exception as exc:
-            raise ExecutionError(f"spark job failed: {exc}") from exc
+            raise _failure(exc) from exc
 
     def query(self, query: SqlQuery) -> list[dict[str, Any]]:
         table = self._execute(query)
@@ -88,7 +150,7 @@ class _Relation:
             return table.to_pylist()
         except (OverflowError, ValueError, pa.ArrowException) as exc:
             raise SqlQueryError(
-                f"spark scalar cannot be represented in Python: {exc}"
+                f"spark scalar cannot be represented in Python ({type(exc).__name__})"
             ) from exc
 
     def fetch(self, query: SqlQuery) -> pa.Table:
@@ -150,27 +212,36 @@ def open_frame(
     try:
         try:
             if not isinstance(frame, DataFrame):
-                raise ValueError(
+                raise SourceError(
                     "SparkDataFrame requires a classic PySpark DataFrame; "
-                    "Spark Connect is not supported"
+                    "Spark Connect is not supported",
+                    error_type=ErrorType.NOT_SUPPORTED,
                 )
             if frame.isStreaming:
-                raise ValueError(
+                raise SourceError(
                     "SparkDataFrame requires a batch DataFrame; "
-                    "streaming is not supported"
+                    "streaming is not supported",
+                    error_type=ErrorType.NOT_SUPPORTED,
                 )
             owner = frame.sparkSession
             if not owner.version.startswith("4.0."):
-                raise ValueError(
+                raise SourceError(
                     "SparkDataFrame needs Apache Spark 4.0; "
-                    f"this session runs Spark {owner.version}"
+                    f"this session runs Spark {owner.version}",
+                    error_type=ErrorType.NOT_SUPPORTED,
                 )
             schema = declared_schema(frame.schema.jsonValue())
             if len(set(schema.names)) != len(schema.names):
-                raise ValueError("SparkDataFrame requires unique column names")
+                raise SourceError(
+                    "SparkDataFrame requires unique column names",
+                    error_type=ErrorType.INVALID_DEFINITION,
+                )
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:
-                raise ValueError(f"order_by columns not found: {sorted(unknown)}")
+                raise SourceError(
+                    f"order_by columns not found: {sorted(unknown)}",
+                    error_type=ErrorType.NOT_FOUND,
+                )
             condition = None if where is None else where(schema)
             row_id = unused_identifier("_quollara_row_id", schema.names)
             # A global temporary view transfers the analyzed native plan to a
@@ -232,7 +303,7 @@ def open_frame(
         except SourceError:
             raise
         except Exception as exc:
-            raise SourceError(str(exc)) from exc
+            raise _failure(exc, SourceError) from exc
         yield relation
     finally:
         failed = sys.exception() is not None
@@ -251,5 +322,5 @@ def open_frame(
         except Exception as exc:
             if not failed:
                 raise ExecutionError(
-                    f"Spark could not drop its views or cached copy: {exc}"
+                    "Spark could not drop its views or cached copy"
                 ) from exc

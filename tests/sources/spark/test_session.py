@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -5,9 +6,11 @@ import pyarrow as pa
 import pyspark
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as sf
+from pyspark.sql.types import StringType
 from support.spark import spark_session as spark_session
 
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.errors import ErrorType, ExecutionError, SourceError
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources import SparkDataFrame
 
@@ -71,9 +74,70 @@ class TestOpenFrame:
         self, spark_session: SparkSession
     ) -> None:
         with SparkDataFrame(spark_session.range(1)).open_sql() as relation:
-            with pytest.raises(SqlQueryError, match="rejected"):
+            with pytest.raises(SqlQueryError) as excinfo:
                 relation.query(SqlQuery("SELECT nonexistent"))
             assert relation.query(SqlQuery("SELECT 7 AS value")) == [{"value": 7}]
+        condition = "UNRESOLVED_COLUMN.WITHOUT_SUGGESTION"
+        assert str(excinfo.value) == f"spark rejected expression ({condition})"
+        assert excinfo.value.engine_code == condition
+
+    def test_a_failed_job_is_typed_by_its_condition_without_sparks_text(
+        self, spark_session: SparkSession
+    ) -> None:
+        with (
+            SparkDataFrame(spark_session.range(1)).open_sql() as relation,
+            pytest.raises(ExecutionError) as excinfo,
+        ):
+            relation.query(SqlQuery("SELECT raise_error('secret value')"))
+
+        error = excinfo.value
+        assert not isinstance(error, SqlQueryError)
+        assert str(error) == "Spark reported USER_RAISED_EXCEPTION"
+        assert (error.error_type, error.engine_code, error.details) == (
+            None,
+            "USER_RAISED_EXCEPTION",
+            {"sqlstate": "P0001"},
+        )
+
+    def test_input_files_gone_are_not_found_with_sparks_condition(
+        self, spark_session: SparkSession, tmp_path: Path
+    ) -> None:
+        folder = tmp_path / "rows.parquet"
+        spark_session.range(3).write.parquet(str(folder))
+        frame = spark_session.read.parquet(str(folder))
+        shutil.rmtree(folder)
+
+        with pytest.raises(SourceError) as excinfo, SparkDataFrame(frame).open_sql():
+            pytest.fail("a frame whose files are gone was read")
+
+        error = excinfo.value
+        assert str(error) == (
+            "Spark could not find a file the DataFrame reads "
+            "(FAILED_READ_FILE.FILE_NOT_EXIST)"
+        )
+        assert (error.error_type, error.engine_code, error.details) == (
+            ErrorType.NOT_FOUND,
+            "FAILED_READ_FILE.FILE_NOT_EXIST",
+            {"sqlstate": "KD001"},
+        )
+        assert error.helps == "Recreate the DataFrame from the files as they are now."
+
+    def test_the_frames_own_python_code_failing_is_named_without_its_text(
+        self, spark_session: SparkSession
+    ) -> None:
+        @sf.udf(StringType())
+        def code(value: int) -> str:
+            raise ValueError(f"customer {value} has no code")
+
+        frame = spark_session.range(2).withColumn("code", code("id"))
+
+        with pytest.raises(SourceError) as excinfo, SparkDataFrame(frame).open_sql():
+            pytest.fail("a frame whose code fails was read")
+
+        assert str(excinfo.value) == (
+            "Spark could not run the DataFrame's Python code (PythonException)"
+        )
+        assert excinfo.value.error_type is None
 
     def test_rejects_wrong_input_and_streaming_before_a_job(
         self, spark_session: SparkSession
@@ -84,10 +148,11 @@ class TestOpenFrame:
             (spark_session.readStream.format("rate").load(), "batch"),
         ]:
             with (
-                pytest.raises(SourceError, match=reason),
+                pytest.raises(SourceError, match=reason) as excinfo,
                 SparkDataFrame(frame).open_sql(),
             ):
                 pytest.fail("unsupported input was accepted")
+            assert excinfo.value.error_type == ErrorType.NOT_SUPPORTED
 
     def test_pyspark_other_than_4_0_is_refused_by_its_version(
         self, monkeypatch: pytest.MonkeyPatch
@@ -114,25 +179,28 @@ class TestOpenFrame:
         assert str(excinfo.value) == (
             "SparkDataFrame needs Apache Spark 4.0; this session runs Spark 4.1.0"
         )
+        assert excinfo.value.error_type == ErrorType.NOT_SUPPORTED
 
     def test_unknown_order_column_is_a_source_error(
         self, spark_session: SparkSession
     ) -> None:
         with (
-            pytest.raises(SourceError, match="order_by columns not found"),
+            pytest.raises(SourceError, match="order_by columns not found") as excinfo,
             SparkDataFrame(spark_session.range(1), order_by=["missing"]).open_sql(),
         ):
             pytest.fail("invalid ordering was accepted")
+        assert excinfo.value.error_type == ErrorType.NOT_FOUND
 
     def test_ambiguous_duplicate_names_fail_at_acquisition(
         self, spark_session: SparkSession
     ) -> None:
         frame = spark_session.sql("SELECT 1 AS duplicate, 2 AS duplicate")
         with (
-            pytest.raises(SourceError, match="unique column names"),
+            pytest.raises(SourceError, match="unique column names") as excinfo,
             SparkDataFrame(frame).open_sql(),
         ):
             pytest.fail("ambiguous columns were accepted")
+        assert excinfo.value.error_type == ErrorType.INVALID_DEFINITION
 
     def test_a_condition_selects_the_rows_the_checkpoint_holds(
         self, spark_session: SparkSession, tmp_path: Path
