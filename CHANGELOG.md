@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Remove `qa.export`, its Parquet destinations and manifests, and export
+  fields from results and JSON. Reports no longer show a Failing rows
+  section or export counts. Request failing rows in memory with
+  `qa.FailingRows(limit=...)`, passed to `qa.run(failing_rows=...)`; read
+  them with `all()` or `for_check()`. Transfer failures now appear in
+  `runtime_error`, keeping the run `ERROR` and completed checks unchanged.
+  For runtime authors: the capture contract moves from `core.export` to
+  `core.capture`, and `materialize()` raises `ExecutionError`, as
+  `ExportError` is gone.
+
 - Declaring a BigQuery, Spark, SQL Server or Trino source without its
   extra raises `qa.MissingDependencyError`, which is also an `ImportError`,
   with the command that installs it: "BigQuery tables need the bigquery
@@ -21,7 +31,7 @@
   Polars and Spark match `a` and `b`. Write `\[` for the character `[`.
 
 - For runtime authors: `ComputeResult.failing_rows` is the one field for
-  captured failing rows, a `core.export.CapturedRows` with counts and
+  captured failing rows, a `core.capture.CapturedRows` with counts and
   `materialize()`; `pending_rows` is gone. Rows already in memory are
   returned as `InMemoryRows`.
 

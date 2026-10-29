@@ -14,9 +14,9 @@ reports an `ERROR` that says why.
   types, and only empty fields are missing values.
 - **Reports for people and machines:** the terminal, HTML, notebooks, and
   versioned JSON.
-- **Failing rows go where you choose:** memory, a Parquet file, or a
-  partitioned dataset in object storage. Reports hold no rows, though they
-  can show a single value, such as a column's largest.
+- **See failing rows in memory:** request them explicitly, with a limit
+  per check. Results and reports hold no rows, though they can show a
+  single value, such as a column's largest.
 
 ## Install
 
@@ -242,7 +242,7 @@ suite = qa.Suite(
     dataset=words,
     checks=[qa.rules.NotNull("word"), qa.rules.Unique("word")],
 )
-failures = qa.export.Parquet("word_failures.parquet", limit=5)
+failures = qa.FailingRows(limit=5)
 result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=failures)
 ```
 
@@ -257,34 +257,34 @@ this source's current capabilities. A suite's `where=` is applied as the table
 is read, so BigQuery prunes the partitions it rules out, and a table that
 requires a partition filter can be checked with one.
 
-Rules, `where=`, results, and export destinations have the same interfaces as
+Rules, `where=`, results, and failing-row views have the same interfaces as
 with Polars. The runtime implements the IR's null, NaN, exact arithmetic, and
 mean-accuracy semantics. Unsupported types or expressions produce explicit
 errors for affected checks. Unparameterized BIGNUMERIC, GEOGRAPHY, JSON, and
 INTERVAL have no supported exact logical mapping in this release; requesting
-evidence containing unsupported columns reports an export error.
+evidence containing unsupported columns reports a runtime error.
 
 `order_by` names source columns that order evidence. Choose a unique
 ordering key for repeatable evidence across runs. Without ordering, the
 selected evidence has a stable order only within its run.
 Identical source rows stay separate; one row failing several checks is
-captured once with its check memberships. A destination's limit applies per
+captured once with its check memberships. The view's limit applies per
 check, while metrics always describe the entire applicable dataset. `None`
 captures all matching rows and materializes that evidence in client memory.
 
-Evidence transfer and destination writes finish before the read is
-released. Transfer failures preserve completed check outcomes and appear
-in `result.failing_rows.error`. A release failure also preserves completed
+Failing-row transfer finishes before the read is released. Transfer
+failures preserve completed check outcomes, make the run `ERROR`, and
+appear in `result.runtime_error`. A release failure also preserves completed
 results and is recorded as a runtime error. Reports remain independent of
 BigQuery and never contain the failing rows themselves.
 
 `maximum_bytes_billed` caps **each job**, rather than the whole run. It
 defaults to one GiB; `timeout` defaults to 60 seconds. A run sends one job to
 read the server's time, one for all its checks, whatever their `where=`
-conditions, and one to transfer failing rows when a destination asks for
-them. Each job bills the columns it reads: the checks read the columns they
-use, and the transfer reads every column of the rows it returns. Query jobs execute in the
-configured project/location. You can provide an existing Google BigQuery
+conditions, and one to transfer failing rows when the run asks for them.
+Each job bills the columns it reads: the checks read the columns they use,
+and the transfer reads every column of the rows it returns. Query jobs
+execute in the configured project/location. You can provide an existing Google BigQuery
 `client=`; caller-owned clients are not closed. Otherwise the source owns
 its client and discovers credentials from the environment when read.
 
@@ -306,17 +306,17 @@ suite = qa.Suite(
     dataset=qa.sources.SparkDataFrame(frame, name="orders", order_by=["order_id"]),
     checks=[qa.rules.NotNull("order_id"), qa.rules.Between("amount", low=0)],
 )
-failures = qa.export.Memory(limit=100)
+failures = qa.FailingRows(limit=100)
 result = qa.run(suite, runtime=SparkRuntime(), failing_rows=failures)
 qa.report.show(result)
 ```
 
 Install `quollara[spark]` when PySpark is not already supplied by your
 environment. The source retains one native materialized read through checks
-and export, then releases its resources without stopping your SparkSession.
-Input rows remain in Spark. Selected failing rows still collect to Arrow on
-the driver, so use an export limit for large data. Spark Connect and streaming
-are outside this first integration.
+and failing-row transfer, then releases its resources without stopping your
+SparkSession. Input rows remain in Spark. Selected failing rows still collect
+to Arrow on the driver, so set a failing-row limit for large data. Spark
+Connect and streaming are outside this first integration.
 
 ### Native SQL Server tables
 
@@ -338,7 +338,7 @@ suite = qa.Suite(
 result = qa.run(
     suite,
     runtime=SQLServerRuntime(),
-    failing_rows=qa.export.Memory(limit=100),
+    failing_rows=qa.FailingRows(limit=100),
 )
 qa.report.show(result)
 ```
@@ -355,15 +355,16 @@ statements; a factory controls its own login timeout.
 The database must have `ALLOW_SNAPSHOT_ISOLATION ON`, configured by its
 administrator. The reader needs permission to select the table and see its
 column metadata. Each run holds one SNAPSHOT transaction from reading the
-table's metadata until its export finishes, and checks and exports from the
-table itself, as of the transaction's start: nothing is copied. Other sessions
-keep writing, unblocked; `tempdb` holds the earlier versions of the rows they
-change, until the run ends. If an error ends the transaction, or the table's
-columns change during the run, the run fails rather than read outside its
-snapshot. Source tables are not modified. Only scalar results and selected failing
-rows cross to Python; failing rows use the usual Arrow export boundary. Input
-loading is an explicit operation outside the runtime. File and in-memory
-datasets cannot bind to `SQLServerRuntime`.
+table's metadata until its checks and any requested failing rows are done.
+Checks and failing rows come from the table itself, as of the transaction's
+start: nothing is copied. Other sessions keep writing, unblocked; `tempdb`
+holds the earlier versions of the rows they change, until the run ends. If an
+error ends the transaction, or the table's columns change during the run, the
+run fails rather than read outside its snapshot. Source tables are not
+modified. Only scalar results and selected failing rows cross to Python;
+failing rows use the usual Arrow transfer. Input loading is an explicit
+operation outside the runtime. File and in-memory datasets cannot bind to
+`SQLServerRuntime`.
 
 Use a unique `order_by` key for repeatable evidence samples. Without one, row
 identities are stable within the run, with arbitrary order between runs.
@@ -380,8 +381,9 @@ In particular, regular expressions, nested values, and timezone-aware values
 are outside this release. `datetime2` and `time` support at most six fractional
 digits; legacy `datetime`, `datetimeoffset`, seven-digit temporal precision,
 XML, spatial, and variant types are reported as unsupported. Unrepresentable
-numeric results are errors. Exporting a row with an unsupported type or invalid
-Unicode fails explicitly and preserves the completed check results.
+numeric results are errors. Transferring a failing row with an unsupported
+type or invalid Unicode fails explicitly and preserves the completed check
+results.
 
 ### Native Trino tables and views
 
@@ -405,7 +407,7 @@ result = qa.run(
         qa.rules.NotNull("order_id"), qa.rules.Between("amount", low=0),
     ]),
     runtime=TrinoRuntime(),
-    failing_rows=qa.export.Memory(limit=100),
+    failing_rows=qa.FailingRows(limit=100),
 )
 qa.report.show(result)
 ```
@@ -438,13 +440,13 @@ otherwise order is fixed only within the run.
 
 Only metadata, scalar results and selected failing rows reach Python. Checks
 never download the input to Arrow or fall back to local execution. Failing
-rows use the existing Arrow export boundary, so set a limit for large data.
+rows use the existing Arrow transfer, so set a limit for large data.
 Files and in-memory datasets cannot bind to `TrinoRuntime`.
 
 The dialect implements portable null/NaN comparisons, exact checked addition,
 scopes, duplicate detection, strict regex/date validation, nested ROW/ARRAY
 expressions, and aggregate/mean semantics. Unsupported types affect only checks
-that use them; evidence containing such columns reports an export error.
+that use them; evidence containing such columns reports a runtime error.
 Supported declared types include booleans, integers, REAL/DOUBLE, VARCHAR,
 VARBINARY, DECIMAL up to precision 38, DATE, TIME without a time zone and
 TIMESTAMP with or without a time zone at precision up to six, plus supported
@@ -538,7 +540,7 @@ field and element selections keep that null. To require a value, use
 Selections retain the leaf's exact declared type, including decimal precision
 and scale and timestamp timezone/unit. Polars, BigQuery, Spark and Trino
 implement the same IR operations; SQL Server has no struct or list columns.
-Reports identify missing selections, and exports retain the
+Reports identify missing selections, and captured rows keep the
 original parent rows and nested schema. Several checks using the same root
 column need distinct `name=` values, as with other `Satisfies` checks.
 
@@ -570,7 +572,7 @@ dataset window operations such as `is_duplicated` are invalid inside an element
 predicate. They can be applied to the resulting parent-row verdict instead.
 
 Each predicate produces one verdict per original row. Unknown verdicts are
-reported as missing predicate inputs, and failing-row exports retain complete
+reported as missing predicate inputs, and failing-row capture keeps complete
 parent rows. Polars uses native list evaluation for simple element predicates
 and vectorized expansion/reduction for nested or correlated predicates;
 BigQuery evaluates correlated array subqueries remotely. Costs grow with the
@@ -793,13 +795,11 @@ result.passed         # False
   become results. In a pipeline, `result.raise_for_failures()` raises if any
   check did not pass, or a run-level operation failed.
 - **Run-level errors:** `read_error` says why the data could not be read,
-  and `runtime_error` why the runtime failed after reading; `failing_rows`
-  says where the failing rows went, how many, or why they could not be
-  written. Any of these makes the run `ERROR`, even for an empty suite or a
-  suite with only aggregate checks, while the checks keep their own results
-  and `status_counts` counts only theirs.
+  and `runtime_error` why computation, failing-row transfer or release
+  failed. Either makes the run `ERROR`, while completed checks keep their
+  own results and `status_counts` counts only theirs.
 - **Completion timing:** `finished_at` and `duration` include the requested
-  destination write, whether that write succeeds or fails.
+  failing-row transfer, whether it succeeds or fails.
 
 ## Reports
 
@@ -811,9 +811,9 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 ```
 
 - **Read top to bottom:** the suite and its status, then labeled sections:
-  Summary, Data, Checks, Failing rows, and Run. Each problem is shown once,
-  in the section it concerns: a read error under Data, a failed write under
-  Failing rows, a runtime failure under Run.
+  Summary, Data, Checks, and Run. Each problem is shown once, in the section
+  it concerns: a read error under Data, a check error under Checks, a runtime
+  failure under Run.
 - **Observed and Required:** a share is shown as a percentage, and what a
   check required as a range, such as `≥ 98%`, `10 to 20`, or `100%`.
 - **Skipped rows:** a check that left rows out because a value was missing
@@ -826,77 +826,38 @@ page = qa.report.to_html(result)    # one self-contained HTML page
   same way everywhere.
 - **The HTML page** loads nothing and runs no JavaScript, so you can attach or
   archive it.
-- **Links:** the snapshot's source and the failing rows' location are links
-  in terminals and HTML.
+- **Links:** the snapshot's source is a link in terminals and HTML.
 
 ## Failing rows
 
-Reports hold no rows, though they can show a single value, such as a
-column's largest. To act on the rows themselves, pass a destination:
+Rows stay outside results and reports. To see them in memory, request a view:
 
 ```python
-failures = qa.export.Memory(limit=100)
+failures = qa.FailingRows(limit=100)
 result = qa.run(suite, failing_rows=failures)
 
 failures.all()                          # every failing row once, with the checks it failed
 failures.for_check("between:quantity")  # one check's failing rows
+failures.run_id                         # the run whose rows are held
 ```
 
-```python
-qa.run(suite, failing_rows=qa.export.Parquet("failures/orders.parquet"))
-```
-
-<!-- skip: needs object storage -->
-```python
-qa.run(suite, failing_rows=qa.export.ParquetDataset("s3://lake/quality/orders/"))
-```
-
-- **`Parquet`** writes one file, replaced by each run that saves.
-- **`ParquetDataset`** adds a partition per run, such as
-  `run_date=2026-10-20/run_id=…/`, which lake engines read as one table across
-  runs. A `_manifest.json`, written last, marks a run's partition as
-  complete.
-- **Every file** records which run and which snapshot its rows came from,
-  with the same fields as the JSON report, joined on `run_id`.
-- **Locations:** local paths, or `s3://`, `gs://`, and `abfs://` with
-  credentials from the environment; or pass `filesystem=` a configured
-  `pyarrow.fs.FileSystem`.
-- **A failed write is not silent:** the run becomes `ERROR`, and the report's
-  Failing rows section says why. The checks keep their results.
-- **A run that read nothing writes nothing:** the rows an earlier run saved
-  stay as they were.
-- **A column Parquet cannot hold,** such as an interval, is left out of the
-  saved rows, and recorded in the file's provenance and as a warning in the
-  report's Failing rows section. Run-end encoded columns are saved decoded.
-
-If your data already has a column named `run_id`, give the export's partition
-metadata a different name. The original data columns and the report's logical
-`run_id` stay unchanged:
-
-```python
-destination = qa.export.ParquetDataset(
-    "failures/orders/",
-    partition_names={"run_id": "quollara_run_id"},
-)
-```
-
-This writes directories such as
-`run_date=2026-10-20/quollara_run_id=…/`. `partition_names` can rename any
-selected `partition_by` key (`suite`, `dataset`, or `run_date`) and the
-mandatory `run_id`. Names must be distinct, start with an ASCII letter, and
-contain only ASCII letters, digits, or underscores. They must not clash with
-the written data columns.
-
-The root's `_quollara_dataset.json` reserves the effective partition layout;
-every writer to that root must use the same keys, order, and names. The
-mapping is also recorded in each run's manifest and Parquet metadata. To
-change an established layout, use a new root. A root that already holds files
-but no `_quollara_dataset.json` is refused: write to a new or empty root.
-
-Serialize the first write to a new root: Arrow's filesystem API has
-no portable conditional-create operation to coordinate concurrent setup.
-After setup, the layout is immutable. Its reservation remains even if a run
-fails; the failed run's partial partition is removed as before.
+- **Explicit capture:** without a view, a run captures no rows.
+- **Per-check limit:** `limit=100` keeps at most 100 failing rows per check,
+  selected inside the engine. `None` keeps them all; zero keeps none.
+  Counts in the result still describe every row the check applies to.
+- **Passing checks:** captured rows include the failures a check tolerated.
+- **Original values:** each check's rows keep the source columns and types.
+  `all()` adds `failed_checks`, with leading underscores if that name is
+  already taken. A source row shared by checks appears once; identical
+  source rows remain separate.
+- **Failed transfer:** the run becomes `ERROR`, with the reason in
+  `runtime_error` and the report's Run section. Completed checks keep their
+  outcomes. Earlier rows and their `run_id` stay in the view, as they do
+  when a run could not read or compute its data.
+- **Read after a run:** before the first successful load, `all()` and
+  `for_check()` raise `LookupError`. `check_ids` lists captured checks in
+  suite order, including checks with no failing rows. Asking for a check
+  whose rows were not captured raises `KeyError`.
 
 ## In pipelines
 
