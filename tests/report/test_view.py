@@ -1,16 +1,17 @@
 import json
+import re
 from dataclasses import replace
 from html import escape
-from typing import Any
 
 import pytest
 from support.text_report import section
 
 import quollara as qa
-from quollara.core.result import Requirement, SnapshotInfo, Status
+from quollara.core.errors import ErrorType
+from quollara.core.result import Requirement, SnapshotInfo, Status, Step
 
 from .html_tree import parse
-from .results import STARTED, check, run_result
+from .results import STARTED, check, not_run, problem, run_result
 
 REASON = "could not write <orders> & requests"
 ROUNDING_NOTE = (
@@ -102,34 +103,84 @@ class TestView:
             status=status,
             error="could not compute" if status is Status.ERROR else None,
         )
-        result = run_result(
-            checked, runtime_error="could not run" if status is Status.NOT_RUN else None
-        )
+        stopped = problem(Step.COMPUTE) if status is Status.NOT_RUN else None
+        result = run_result(checked, error=stopped)
 
         assert "rounding" not in qa.report.to_text(result, width=1000)
         assert "rounding" not in qa.report.to_html(result)
 
-    @pytest.mark.parametrize(
-        ("errors", "recorded"),
-        [
-            ({"read_error": REASON}, ("read_error",)),
-            ({"runtime_error": REASON}, ("runtime_error",)),
-        ],
-        ids=["read", "runtime"],
-    )
-    def test_run_errors_are_shown_even_with_no_checks(
-        self, errors: dict[str, Any], recorded: tuple[str, ...]
-    ) -> None:
-        result = run_result(**errors)
+    @pytest.mark.parametrize("step", list(Step), ids=str)
+    def test_run_errors_are_shown_even_with_no_checks(self, step: Step) -> None:
+        result = run_result(error=problem(step, REASON))
 
         assert qa.report.to_text(result, width=1000).count(REASON) == 1
         assert qa.report.to_html(result).count(escape(REASON)) == 1
         document = json.loads(qa.report.to_json(result))
-        value: Any = document
-        for key in recorded:
-            value = value[key]
-        assert value == REASON
+        assert document["error"]["message"] == REASON
         assert document["status"] == "error"
+
+    @pytest.mark.parametrize(
+        ("step", "shown_in", "not_in"),
+        [
+            (Step.READ, "Data", "Run"),
+            (Step.COMPUTE, "Run", "Data"),
+            (Step.LOAD_FAILING_ROWS, "Run", "Data"),
+            (Step.CLEAN_UP, "Run", "Data"),
+        ],
+        ids=str,
+    )
+    def test_a_problem_is_shown_once_in_the_section_of_its_step(
+        self, step: Step, shown_in: str, not_in: str
+    ) -> None:
+        error = problem(
+            step,
+            "Could not load the failing rows: SQLite could not send them "
+            "(ConnectionError). Run again. The checks' results are kept.",
+            error_type=ErrorType.UNAVAILABLE,
+            raised_by="SQLiteRuntime",
+            cause="ConnectionError",
+        )
+        checks = (check(),) if step.checks_ran else (not_run("not_null:order_id"),)
+
+        text = qa.report.to_text(run_result(*checks, error=error), width=1000)
+
+        shown = section(text, shown_in)
+        assert (
+            shown["Error"],
+            shown["Error type"],
+            shown["Raised by"],
+            shown["Cause"],
+        ) == (error.message, "unavailable", "SQLiteRuntime", "ConnectionError")
+        assert "Error" not in section(text, not_in)
+        assert text.count(error.message) == 1
+
+    def test_warnings_follow_the_error_with_the_same_lines(self) -> None:
+        error = problem(Step.LOAD_FAILING_ROWS, "Could not load the failing rows.")
+        warning = problem(
+            Step.CLEAN_UP,
+            "Could not clean up after the checks: could not end the read.",
+            error_type=ErrorType.UNKNOWN,
+            raised_by="SQLiteDataset",
+            cause=None,
+        )
+
+        text = qa.report.to_text(
+            run_result(check(), error=error, warnings=(warning,)), width=1000
+        )
+
+        lines = text.splitlines()
+        run = lines[lines.index("Run") + 1 :]
+        labels = [re.split(r" {2,}", line.strip())[0] for line in run]
+        assert labels[labels.index("Error") :][:7] == [
+            "Error",
+            "Error type",
+            "Raised by",
+            "Cause",
+            "Warning",
+            "Warning type",
+            "Raised by",
+        ]
+        assert section(text, "Run")["Warning"] == warning.message
 
     def test_snapshot_details_are_shown_in_every_format_and_escaped_in_html(
         self,

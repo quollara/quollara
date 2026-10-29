@@ -125,8 +125,7 @@ class TestTrinoRuntime:
                 runtime=TrinoRuntime(),
                 failing_rows=failures,
             )
-            assert result.read_error is None
-            assert result.runtime_error is None
+            assert result.error is None
             assert all(check.status == qa.Status.FAILED for check in result.checks)
             expected = 2 if limit is None else min(limit, 2)
             assert failures.all().num_rows == expected

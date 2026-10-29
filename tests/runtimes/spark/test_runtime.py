@@ -38,7 +38,7 @@ class TestSparkRuntime:
 
         result = qa.run(suite, runtime=SparkRuntime())
 
-        assert result.runtime_error is None
+        assert result.error is None
         assert [check.failing_count for check in result.checks] == [
             max(0, 11 - high) for _ in range(10) for high in range(30)
         ]

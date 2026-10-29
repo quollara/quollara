@@ -142,8 +142,8 @@ class TestPolarsRuntime:
             PolarsRuntime().bind(NameOnlyDataset())
 
         assert str(excinfo.value) == (
-            "polars cannot read dataset 'orders': it reads a dataset by taking a "
-            "snapshot of it, and NameOnlyDataset has no snapshot()"
+            "PolarsRuntime reads a dataset by taking a snapshot of it, and "
+            "NameOnlyDataset has no snapshot()"
         )
 
     def test_bind_reads_nothing_until_its_context_is_entered(self) -> None:
@@ -159,7 +159,9 @@ class TestPolarsRuntime:
         assert execution.snapshot.source == "in-memory dict"
         assert dataset.snapshots == 1
 
-    def test_a_snapshot_that_fails_on_entering_names_the_dataset(self) -> None:
+    def test_an_unexpected_snapshot_failure_on_entering_is_a_source_error(
+        self,
+    ) -> None:
         class Unreadable:
             name = "orders"
 
@@ -171,7 +173,7 @@ class TestPolarsRuntime:
         with pytest.raises(SourceError) as excinfo, binding:
             pass
 
-        assert str(excinfo.value) == "could not read dataset 'orders': disk unavailable"
+        assert str(excinfo.value) == "Unreadable raised OSError"
 
     @pytest.mark.parametrize(
         ("where", "kept"),
@@ -239,9 +241,7 @@ class TestPolarsRuntime:
         with pytest.raises(SourceError) as excinfo:
             compute(PolarsRuntime(), table, Plan({"rows": ir.row_count()}), where)
 
-        assert str(excinfo.value).startswith(
-            f"could not read dataset 'in_memory': {problem}"
-        )
+        assert str(excinfo.value).startswith(problem)
 
     def test_a_condition_on_a_column_the_source_could_not_read_is_a_read_error(
         self,
@@ -263,8 +263,7 @@ class TestPolarsRuntime:
             pass
 
         assert str(excinfo.value) == (
-            "could not read dataset 'orders': where=: column 'day' could not be "
-            "read as declared: not a date"
+            "where=: column 'day' could not be read as declared: not a date"
         )
 
 

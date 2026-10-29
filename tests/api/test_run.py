@@ -1,9 +1,12 @@
 import dataclasses
+import json
+import logging
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from html import escape
 from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -21,11 +24,12 @@ from quollara import __version__ as version
 from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
 from quollara.core.errors import (
+    ErrorType,
     ExecutionError,
     SourceError,
     UnsupportedDatasetError,
 )
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import ErrorInfo, SnapshotInfo, Step
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 from quollara.rules import Between, NotNull, Satisfies
@@ -170,7 +174,7 @@ class SkipsMissingWards(Exploding):
 class FailingDataset:
     """Dataset whose snapshot raises the given exception."""
 
-    def __init__(self, error: Exception) -> None:
+    def __init__(self, error: BaseException) -> None:
         self.error = error
 
     @property
@@ -197,6 +201,9 @@ class FailingRuntime:
 
     name = "failing"
 
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error or ExecutionError("out of memory")
+
     def bind(
         self, dataset: Dataset, where: ir.Expr | None = None
     ) -> AbstractContextManager[Execution]:
@@ -207,18 +214,19 @@ class FailingRuntime:
     @contextmanager
     def _read(self, dataset: SnapshotDataset) -> Iterator[Execution]:
         snapshot = take_snapshot(dataset)
-        yield OutOfMemory(snapshot.info, snapshot.table.schema)
+        yield FailingExecution(snapshot.info, snapshot.table.schema, self.error)
 
 
 @dataclass(frozen=True)
-class OutOfMemory:
+class FailingExecution:
     """An execution that fails as a whole, after its snapshot was taken."""
 
     snapshot: SnapshotInfo
     schema: pa.Schema
+    error: Exception
 
     def compute(self, plan: Plan) -> ComputeResult:
-        raise ExecutionError("out of memory")
+        raise self.error
 
 
 @pytest.fixture
@@ -310,21 +318,40 @@ class TestRun:
         assert [check.failing_count for check in result.checks] == [1, 1]
         assert all(check.error is None for check in result.checks)
         assert result.status is Status.ERROR
-        error = (
-            "could not load failing rows: "
-            "could not transfer SQLite failing rows: ConnectionError"
+        message = (
+            "Could not load the failing rows: SQLite could not send them "
+            "(ConnectionError). Run again. The full error is in the 'quollara' "
+            "log. The checks' results are kept."
         )
-        if release_fails:
-            error += "; release failed"
-        assert result.runtime_error == error
+        assert result.error == ErrorInfo(
+            Step.LOAD_FAILING_ROWS,
+            ErrorType.UNAVAILABLE,
+            "SQLiteRuntime",
+            message,
+            cause="ConnectionError",
+        )
+        assert result.warnings == (
+            (
+                ErrorInfo(
+                    Step.CLEAN_UP,
+                    ErrorType.UNKNOWN,
+                    "SQLiteDataset",
+                    "Could not clean up after the checks: release failed. The "
+                    "checks' results are kept.",
+                ),
+            )
+            if release_fails
+            else ()
+        )
+        assert "private value" not in json.dumps(result.to_dict())
         assert failures.run_id == previous.run_id
         assert failures.for_check("not_null:Ward")["Ward"].to_pylist() == [None]
         assert not dataset.relation.held
-        with pytest.raises(ChecksFailedError, match="could not load failing rows"):
+        with pytest.raises(ChecksFailedError, match="Could not load the failing rows"):
             result.raise_for_failures()
-        assert result.to_dict()["runtime_error"] == error
-        assert section(qa.report.to_text(result, width=2000), "Run")["Error"] == error
-        assert qa.report.to_html(result).count(error) == 1
+        assert result.to_dict()["error"]["message"] == message
+        assert section(qa.report.to_text(result, width=2000), "Run")["Error"] == message
+        assert qa.report.to_html(result).count(escape(message)) == 1
 
     def test_transfer_finishes_before_release_and_is_included_in_duration(self) -> None:
         dataset = SQLiteDataset(pa.table({"n": [None, 1]}))
@@ -349,13 +376,144 @@ class TestRun:
         ):
             result = qa.run(suite, runtime=SQLiteRuntime(), failing_rows=failures)
 
-        assert result.runtime_error == "release failed"
+        assert result.error is not None
+        assert result.error.message == (
+            "Could not clean up after the checks: release failed. The checks' "
+            "results are kept."
+        )
         assert result.checks[0].status is Status.FAILED
         assert result.duration == timedelta(seconds=7)
         assert result.to_dict()["duration_seconds"] == 7
         assert failures.run_id == result.run_id
         assert failures.for_check("not_null:n")["n"].to_pylist() == [None]
         assert not dataset.relation.held
+
+    @pytest.mark.parametrize(
+        ("error", "reason", "cause"),
+        [
+            (ExecutionError("could not end the read"), "could not end the read.", None),
+            (
+                SourceError("could not drop the working table"),
+                "could not drop the working table.",
+                None,
+            ),
+            (
+                RuntimeError("socket closed"),
+                "SQLiteDataset raised RuntimeError. The full error is in the "
+                "'quollara' log.",
+                "RuntimeError",
+            ),
+        ],
+        ids=["execution error", "source error", "unexpected error"],
+    )
+    def test_a_failure_while_cleaning_up_keeps_the_decided_checks(
+        self, error: Exception, reason: str, cause: str | None
+    ) -> None:
+        dataset = SQLiteDataset(pa.table({"n": [None, 1]}))
+        dataset.release_error = error
+        failures = qa.FailingRows()
+        suite = qa.Suite("numbers", dataset=dataset, checks=[qa.rules.NotNull("n")])
+
+        result = qa.run(suite, runtime=SQLiteRuntime(), failing_rows=failures)
+
+        assert result.error == ErrorInfo(
+            Step.CLEAN_UP,
+            ErrorType.UNKNOWN,
+            "SQLiteDataset",
+            f"Could not clean up after the checks: {reason} The checks' results "
+            "are kept.",
+            cause=cause,
+        )
+        assert result.check("not_null:n").status is Status.FAILED
+        assert (result.row_count, result.check("not_null:n").failing_count) == (2, 1)
+        assert failures.run_id == result.run_id
+        assert "socket closed" not in json.dumps(result.to_dict())
+
+    def test_an_unexpected_error_while_computing_is_recorded(self) -> None:
+        result = run_checks(NotNull("Ward"), runtime=FailingRuntime(KeyError("x")))
+
+        assert result.error == ErrorInfo(
+            Step.COMPUTE,
+            ErrorType.UNKNOWN,
+            "FailingRuntime",
+            "Could not compute the checks: FailingRuntime raised KeyError. "
+            "The full error is in the 'quollara' log. No check ran.",
+            cause="KeyError",
+        )
+        assert result.check("not_null:Ward").status is Status.NOT_RUN
+
+    @pytest.mark.parametrize(
+        ("error", "error_type", "helps"),
+        [
+            (
+                FileNotFoundError("orders.csv"),
+                ErrorType.NOT_FOUND,
+                "Check that it exists and that the name is right. ",
+            ),
+            (
+                PermissionError(),
+                ErrorType.PERMISSION_DENIED,
+                "Grant access and run again. ",
+            ),
+            (
+                TimeoutError(),
+                ErrorType.TIMED_OUT,
+                "Raise the timeout, or check fewer rows with where=. ",
+            ),
+            (ConnectionResetError(), ErrorType.UNAVAILABLE, "Run again. "),
+            (
+                MemoryError(),
+                ErrorType.LIMIT_EXCEEDED,
+                "Raise the limit, or check fewer rows with where=. ",
+            ),
+            (OSError("disk unavailable"), ErrorType.UNKNOWN, ""),
+        ],
+        ids=str,
+    )
+    def test_the_message_says_what_helps_for_what_went_wrong(
+        self, error: Exception, error_type: ErrorType, helps: str
+    ) -> None:
+        result = run_checks(NotNull("Ward"), dataset=FailingDataset(error))
+
+        cause = type(error).__name__
+        assert result.error is not None
+        assert result.error.type is error_type
+        assert result.error.message == (
+            f"Could not read dataset 'failing': FailingDataset raised {cause}. "
+            f"{helps}The full error is in the 'quollara' log. No check ran."
+        )
+
+    def test_an_interrupt_is_not_recorded_but_raised(self) -> None:
+        with pytest.raises(KeyboardInterrupt):
+            run_checks(NotNull("Ward"), dataset=FailingDataset(KeyboardInterrupt()))
+
+    def test_every_error_and_warning_is_logged_in_full(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        dataset = SQLiteDataset(pa.table({"n": [None, 1]}))
+        dataset.release_error = RuntimeError("socket closed")
+        suite = qa.Suite("numbers", dataset=dataset, checks=[qa.rules.NotNull("n")])
+
+        with (
+            patch.object(
+                dataset.relation,
+                "fetch",
+                autospec=True,
+                side_effect=ConnectionError("private value"),
+            ),
+            caplog.at_level(logging.WARNING, logger="quollara"),
+        ):
+            result = qa.run(
+                suite, runtime=SQLiteRuntime(), failing_rows=qa.FailingRows()
+            )
+
+        assert result.error is not None
+        assert [(r.name, r.levelno, r.getMessage()) for r in caplog.records] == [
+            ("quollara.api", logging.WARNING, result.error.message),
+            ("quollara.api", logging.WARNING, result.warnings[0].message),
+        ]
+        assert "ConnectionError: private value" in caplog.text
+        assert "RuntimeError: socket closed" in caplog.text
 
     def test_one_overflowing_rule_preserves_other_rule_outcomes(self) -> None:
         failures = qa.FailingRows()
@@ -434,7 +592,7 @@ class TestRun:
             "1361129467683753853853498429727072845824: "
             "integers must be between -2**127 and 2**127 - 1"
         )
-        assert (result.read_error, result.runtime_error) == (None, None)
+        assert result.error is None
 
     @pytest.mark.parametrize(
         ("rule", "error"),
@@ -521,10 +679,16 @@ class TestRun:
         assert result.snapshot is None
         assert [c.status for c in result.checks] == [Status.NOT_RUN, Status.NOT_RUN]
         assert {c.error for c in result.checks} == {None}
-        assert result.read_error == "could not read dataset 'failing': disk unavailable"
-        assert result.runtime_error is None
+        assert result.error == ErrorInfo(
+            Step.READ,
+            ErrorType.UNKNOWN,
+            "FailingDataset",
+            "Could not read dataset 'failing': FailingDataset raised OSError. "
+            "The full error is in the 'quollara' log. No check ran.",
+            cause="OSError",
+        )
         assert result.status is Status.ERROR
-        with pytest.raises(ChecksFailedError, match="read error: could not read"):
+        with pytest.raises(ChecksFailedError, match="Could not read dataset"):
             result.raise_for_failures()
 
     def test_a_dataset_the_runtime_cannot_read_means_no_check_runs(self) -> None:
@@ -533,9 +697,13 @@ class TestRun:
         )
 
         assert [c.status for c in result.checks] == [Status.NOT_RUN, Status.NOT_RUN]
-        assert result.read_error == (
-            "polars cannot read dataset 'orders': it reads a dataset by taking a "
-            "snapshot of it, and NameOnlyDataset has no snapshot()"
+        assert result.error == ErrorInfo(
+            Step.READ,
+            ErrorType.NOT_SUPPORTED,
+            "PolarsRuntime",
+            "Could not read dataset 'orders': PolarsRuntime reads a dataset by "
+            "taking a snapshot of it, and NameOnlyDataset has no snapshot(). Use "
+            "a source and runtime that support it. No check ran.",
         )
         assert (result.row_count, result.snapshot) == (None, None)
         with pytest.raises(ChecksFailedError):
@@ -548,7 +716,16 @@ class TestRun:
             NotNull("Ward"), dataset=dataset, runtime=SnapshotRefusing()
         )
 
-        assert result.read_error == "refusing reads no snapshots"
+        assert result.error is not None
+        assert (result.error.step, result.error.type, result.error.raised_by) == (
+            Step.READ,
+            ErrorType.NOT_SUPPORTED,
+            "SnapshotRefusing",
+        )
+        assert result.error.message == (
+            "Could not read dataset 'counted': refusing reads no snapshots. Use a "
+            "source and runtime that support it. No check ran."
+        )
         assert result.check("not_null:Ward").status is Status.NOT_RUN
         assert dataset.snapshots == 0
 
@@ -557,9 +734,12 @@ class TestRun:
 
         result = run_checks(NotNull("Ward"), dataset=dataset)
 
-        assert result.read_error == (
-            "could not read dataset 'failing': https://example.org/a.csv: HTTP 404"
+        assert result.error is not None
+        assert result.error.message == (
+            "Could not read dataset 'failing': https://example.org/a.csv: HTTP 404. "
+            "No check ran."
         )
+        assert (result.error.raised_by, result.error.cause) == ("FailingDataset", None)
 
     def test_a_sql_source_that_fails_as_it_opens_is_a_read_error(self) -> None:
         class BrokenSql:
@@ -575,7 +755,14 @@ class TestRun:
             NotNull("Ward"), dataset=BrokenSql(), runtime=SQLiteRuntime()
         )
 
-        assert result.read_error == "could not read dataset 'orders': 'token'"
+        assert result.error == ErrorInfo(
+            Step.READ,
+            ErrorType.UNKNOWN,
+            "BrokenSql",
+            "Could not read dataset 'orders': BrokenSql raised KeyError. The full "
+            "error is in the 'quollara' log. No check ran.",
+            cause="KeyError",
+        )
         assert [c.status for c in result.checks] == [Status.NOT_RUN]
 
     def test_the_result_records_the_snapshot_that_was_checked(self) -> None:
@@ -603,8 +790,12 @@ class TestRun:
         result = run_checks(NotNull("Ward"), runtime=FailingRuntime())
 
         assert result.check("not_null:Ward").status is Status.NOT_RUN
-        assert result.runtime_error == "out of memory"
-        assert result.read_error is None
+        assert result.error == ErrorInfo(
+            Step.COMPUTE,
+            ErrorType.UNKNOWN,
+            "FailingRuntime",
+            "Could not compute the checks: out of memory. No check ran.",
+        )
         assert result.runtime == "failing"
 
     @pytest.mark.parametrize("stage", ["source", "runtime"])
@@ -622,10 +813,10 @@ class TestRun:
         assert result.checks == ()
         assert result.status is Status.ERROR
         assert not result.passed
-        error = result.read_error if stage == "source" else result.runtime_error
-        assert error is not None
-        said = "read error" if stage == "source" else "runtime error"
-        with pytest.raises(ChecksFailedError, match=said):
+        assert result.error is not None
+        assert result.error.step is (Step.READ if stage == "source" else Step.COMPUTE)
+        said = "read dataset" if stage == "source" else "compute the checks"
+        with pytest.raises(ChecksFailedError, match=f"Could not {said}"):
             result.raise_for_failures()
 
     def test_the_runtime_is_handed_only_well_typed_keys(self) -> None:
@@ -840,7 +1031,8 @@ class TestRun:
             qa.rules.NotNull("Ward"), failures=failures, dataset=dataset
         )
 
-        assert result.read_error is not None
+        assert result.error is not None
+        assert result.error.step is Step.READ
         assert result.check("not_null:Ward").status is qa.Status.NOT_RUN
         assert failures.run_id == first.run_id
         assert failures.for_check("not_null:Ward").column("Ward").to_pylist() == [None]
@@ -1031,7 +1223,14 @@ class TestRun:
 
         result = qa.run(suite)
 
-        assert result.read_error == f"could not read dataset 'orders': {error}"
+        assert result.error is not None
+        assert result.error.message == (
+            f"Could not read dataset 'orders': {error}. No check ran."
+        )
+        assert (result.error.step, result.error.raised_by) == (
+            Step.READ,
+            "PolarsRuntime",
+        )
         assert result.status is qa.Status.ERROR
         assert [c.status for c in result.checks] == [qa.Status.NOT_RUN]
         assert result.row_count is None

@@ -4,10 +4,10 @@ import pytest
 from support.text_report import section
 
 import quollara as qa
-from quollara.core.result import Requirement, RunResult, SnapshotInfo, Status
+from quollara.core.result import Requirement, RunResult, SnapshotInfo, Status, Step
 
 from .html_tree import Element, parse
-from .results import RUN_ID, STARTED, check, errored, not_run, run_result
+from .results import RUN_ID, STARTED, check, errored, not_run, problem, run_result
 
 SNAPSHOT = SnapshotInfo(
     source="https://example.org/orders.csv",
@@ -189,7 +189,7 @@ class TestToHtml:
             not_run("a:x"),
             not_run("b:y"),
             row_count=None,
-            read_error="could not read dataset 'orders': no such file",
+            error=problem(Step.READ),
         )
 
         root = page(result)
@@ -203,7 +203,7 @@ class TestToHtml:
         ]
         assert [row.classes for row in rows(root)] == [{"qa-not_run"}] * 2
         assert texts(root, "Data")["Error"] == (
-            "could not read dataset 'orders': no such file"
+            "Could not read dataset 'orders': no such file. No check ran."
         )
 
     def test_a_run_without_checks_has_no_table(self) -> None:

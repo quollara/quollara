@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime
+from types import FrameType
 from typing import assert_never
 
 import pyarrow as pa
@@ -18,19 +20,24 @@ from quollara.core import ir, typecheck
 from quollara.core.capture import FailingRows as CapturedFailingRows
 from quollara.core.dataset import Dataset
 from quollara.core.errors import (
-    ExecutionError,
-    SourceError,
+    ErrorType,
+    QuollaraError,
     SuiteDefinitionError,
     UnsupportedDatasetError,
+    cause_of,
+    causes,
+    error_type_of,
 )
 from quollara.core.planning import CheckKeys, by_check_id, plan_checks
 from quollara.core.result import (
     CheckResult,
+    ErrorInfo,
     HasCheckId,
     RunResult,
     Severity,
     SnapshotInfo,
     Status,
+    Step,
 )
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.runtime import ComputeResult, Runtime
@@ -222,11 +229,17 @@ def run(
     The runtime reads the dataset once, as a snapshot by default, computes every
     check on that read, and each check's rule decides from the computed values.
     If the suite has a ``where=`` condition, the read holds only the rows it
-    selects. The result records what was read and when. Nothing is raised: if
-    the data cannot be read, or the runtime fails, no check runs, every check
-    is ``NOT_RUN``, and the run records the reason. A ``where=`` condition that
-    does not fit the data, such as one naming a missing column, is a read
-    error.
+    selects. The result records what was read and when.
+
+    Nothing is raised: whatever fails, and wherever, the result's ``error``
+    says where the run stopped, what went wrong, and why. If the data cannot
+    be read, or the checks cannot be computed, every check is ``NOT_RUN``.
+    A ``where=`` condition that does not fit the data, such as one naming a
+    missing column, stops the run while reading. Once the checks are decided
+    they keep their results, even if loading the failing rows or cleaning
+    up fails. A failure after the run's error is one of its ``warnings``.
+    Each error and warning is also logged, in full, by the ``quollara``
+    logger.
 
     Example::
 
@@ -240,9 +253,9 @@ def run(
             :class:`~quollara.runtimes.polars.PolarsRuntime` by default.
         failing_rows: An in-memory view to load from the same read. Every
             check with a row-level condition captures its rows, whatever its
-            status. If transfer fails, the run is ``ERROR`` and records why
-            in ``runtime_error``; the checks keep their results and the view
-            keeps its earlier rows and run ID.
+            status. If loading them fails, the run is ``ERROR`` and records
+            why; the checks keep their results and the view keeps its
+            earlier rows and run ID.
 
     Returns:
         The result of every check, in suite order. Its finish time includes
@@ -266,8 +279,7 @@ def run(
         snapshot: SnapshotInfo | None,
         row_count: int | None = None,
         *,
-        read_error: str | None = None,
-        runtime_error: str | None = None,
+        error: ErrorInfo | None = None,
     ) -> RunResult:
         return RunResult(
             run_id=run_id,
@@ -280,18 +292,22 @@ def run(
             row_count=row_count,
             checks=checks,
             snapshot=snapshot,
-            read_error=read_error,
-            runtime_error=runtime_error,
+            error=error,
             where=None if suite.where is None else in_words(suite.where),
         )
 
+    def stopped(step: Step, exc: Exception) -> ErrorInfo:
+        return _error_info(step, exc, suite.dataset, runtime)
+
     snapshot: SnapshotInfo | None = None
-    read_error = runtime_error = None
+    # Where the run is, so a failure says where it stopped, whatever its class.
+    step = Step.READ
     completed: RunResult | None = None
     try:
         # bind() reads nothing; entering its context reads the data.
         with runtime.bind(suite.dataset, where=suite.where) as execution:
             snapshot = execution.snapshot
+            step = Step.COMPUTE
             # Type errors are found once, here, so they read the same on
             # every runtime; the runtime is handed only well-typed keys.
             unreadable = execution.snapshot.unreadable_columns
@@ -313,32 +329,109 @@ def run(
                     )
                     failing_rows._keep(run_id, captured)
                 except Exception as exc:
-                    result = replace(
-                        result, runtime_error=f"could not load failing rows: {exc}"
-                    )
+                    error = stopped(Step.LOAD_FAILING_ROWS, exc)
+                    result = replace(result, error=error)
                 result = replace(result, finished_at=_utc_now())
             completed = result
-            return completed
-    except (UnsupportedDatasetError, SourceError) as exc:
-        read_error = str(exc)
-    except ExecutionError as exc:
-        runtime_error = str(exc)
+            step = Step.CLEAN_UP
+        return completed
+    except Exception as exc:
+        # Every attempt leaves a record, whatever was raised.
+        error = stopped(step, exc)
         if completed is not None:
-            # Keep both failures if transfer and release each failed.
-            reasons = [completed.runtime_error, runtime_error]
-            return replace(
-                completed,
-                runtime_error="; ".join(reason for reason in reasons if reason),
-                finished_at=_utc_now(),
-            )
+            # The checks were decided before cleaning up, so they stand. A
+            # run has one error; a later failure is a warning.
+            if completed.error is None:
+                return replace(completed, error=error, finished_at=_utc_now())
+            warnings = (*completed.warnings, error)
+            return replace(completed, warnings=warnings, finished_at=_utc_now())
     # No check ran; the view retains any rows from its earlier run.
     checks = tuple(_not_run(check) for check in suite.checks)
-    return result_of(
-        checks,
-        snapshot,
-        read_error=read_error,
-        runtime_error=runtime_error,
-    )
+    return result_of(checks, snapshot, error=error)
+
+
+_logger = logging.getLogger(__name__)
+
+_STOPPED = {
+    Step.READ: "Could not read dataset {dataset!r}",
+    Step.COMPUTE: "Could not compute the checks",
+    Step.LOAD_FAILING_ROWS: "Could not load the failing rows",
+    Step.CLEAN_UP: "Could not clean up after the checks",
+}
+
+_HELPS = {
+    ErrorType.INVALID_DATA: "Fix the data and run again.",
+    ErrorType.NOT_FOUND: "Check that it exists and that the name is right.",
+    ErrorType.PERMISSION_DENIED: "Grant access and run again.",
+    ErrorType.LIMIT_EXCEEDED: "Raise the limit, or check fewer rows with where=.",
+    ErrorType.TIMED_OUT: "Raise the timeout, or check fewer rows with where=.",
+    ErrorType.UNAVAILABLE: "Run again.",
+    ErrorType.NOT_SUPPORTED: "Use a source and runtime that support it.",
+    ErrorType.UNKNOWN: "",
+}
+
+
+def _error_info(
+    step: Step, error: Exception, dataset: Dataset, runtime: Runtime
+) -> ErrorInfo:
+    """Records a failure, and logs it in full."""
+    error_type = error_type_of(error)
+    cause = cause_of(error)
+    raised_by = _raised_by(step, error, dataset, runtime)
+    # Quollara's messages are its own words. Others can quote the data, so
+    # only their class is recorded, and the error itself is logged.
+    if isinstance(error, QuollaraError):
+        reason = str(error).rstrip(".") or type(error).__name__
+    else:
+        reason = f"{raised_by} raised {cause}"
+    parts = [
+        f"{_STOPPED[step].format(dataset=dataset.name)}: {reason}.",
+        _HELPS[error_type],
+        "" if cause is None else "The full error is in the 'quollara' log.",
+        "The checks' results are kept." if step.checks_ran else "No check ran.",
+    ]
+    message = " ".join(part for part in parts if part)
+    _logger.warning("%s", message, exc_info=error)
+    return ErrorInfo(step, error_type, raised_by, message, cause=cause)
+
+
+def _raised_by(
+    step: Step, error: BaseException, dataset: Dataset, runtime: Runtime
+) -> str:
+    """Returns the class of the part that raised an error, as the user wrote it.
+
+    The frame nearest to where the original error was raised decides: one in
+    the dataset's or runtime's own code, or in Quollara's sources, file
+    readers or runtimes. Otherwise it is the part the run was using.
+    """
+    for frame in _frames(error):
+        owner = frame.f_locals.get("self")
+        module = str(frame.f_globals.get("__name__", ""))
+        if owner is dataset or module.startswith(_SOURCE_MODULES):
+            return type(dataset).__name__
+        if owner is runtime or module.startswith(_RUNTIME_MODULES):
+            return type(runtime).__name__
+    # The runtime computes and loads rows, and refuses what it cannot read;
+    # the dataset reads and cleans up.
+    uses_runtime = step in (Step.COMPUTE, Step.LOAD_FAILING_ROWS)
+    if uses_runtime or isinstance(error, UnsupportedDatasetError):
+        return type(runtime).__name__
+    return type(dataset).__name__
+
+
+_SOURCE_MODULES = ("quollara.sources.", "quollara.formats.")
+_RUNTIME_MODULES = ("quollara.runtimes.",)
+
+
+def _frames(error: BaseException) -> Iterator[FrameType]:
+    """Yields the frames an error passed through, nearest its origin first."""
+    for link in reversed(list(causes(error))):
+        frames = []
+        trace = link.__traceback__
+        while trace is not None:
+            frames.append(trace.tb_frame)
+            trace = trace.tb_next
+        yield from reversed(frames)
 
 
 def _utc_now() -> datetime:

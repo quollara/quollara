@@ -7,14 +7,17 @@ from typing import Any
 
 import pytest
 
-from quollara.core.errors import ChecksFailedError
+from quollara.core.errors import ChecksFailedError, ErrorType
 from quollara.core.result import (
     CheckResult,
+    Detail,
+    ErrorInfo,
     Requirement,
     RunResult,
     Severity,
     SnapshotInfo,
     Status,
+    Step,
     Unit,
 )
 
@@ -36,11 +39,21 @@ def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
     )
 
 
+UNREADABLE = "Could not read dataset 'licences': no such file. No check ran."
+
+
+def problem(step: Step, message: str = UNREADABLE) -> ErrorInfo:
+    return ErrorInfo(
+        step, ErrorType.NOT_FOUND, "File", message, cause="FileNotFoundError"
+    )
+
+
 def run_result(
     *checks: CheckResult,
     started_at: datetime = STARTED,
     finished_at: datetime = FINISHED,
-    read_error: str | None = None,
+    error: ErrorInfo | None = None,
+    warnings: tuple[ErrorInfo, ...] = (),
 ) -> RunResult:
     return RunResult(
         run_id="run-1",
@@ -52,7 +65,8 @@ def run_result(
         finished_at=finished_at,
         row_count=160039,
         checks=checks,
-        read_error=read_error,
+        error=error,
+        warnings=warnings,
     )
 
 
@@ -513,7 +527,7 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 1,
+            "schema_version": 2,
             "run_id": "run-1",
             "suite": "business_licences",
             "dataset": "licences",
@@ -534,8 +548,8 @@ class TestRunResult:
                 "failed": 1,
                 "error": 0,
             },
-            "read_error": None,
-            "runtime_error": None,
+            "error": None,
+            "warnings": [],
             "checks": [
                 {
                     "check_id": "not_null:a",
@@ -593,51 +607,113 @@ class TestRunResult:
 
         assert "checks: 'licence_present', 'not_null:a'" in str(excinfo.value)
 
-    @pytest.mark.parametrize(
-        ("errors", "recorded", "said"),
-        [
-            ({"read_error": "disk unavailable"}, ("read_error",), "read error"),
-            (
-                {"runtime_error": "disk unavailable"},
-                ("runtime_error",),
-                "runtime error",
-            ),
-        ],
-        ids=["read", "runtime"],
-    )
-    @pytest.mark.parametrize("checks", [(), (check(Status.PASSED),)])
-    def test_run_errors_fail_even_without_failed_checks(
-        self,
-        errors: dict[str, Any],
-        recorded: tuple[str, ...],
-        said: str,
-        checks: tuple[CheckResult, ...],
-    ) -> None:
-        result = replace(run_result(*checks), **errors)
+    @pytest.mark.parametrize("step", list(Step), ids=str)
+    def test_a_run_error_fails_the_run_whatever_its_checks(self, step: Step) -> None:
+        checked = check(Status.PASSED if step.checks_ran else Status.NOT_RUN)
+        result = run_result(checked, error=problem(step))
 
         assert result.status is Status.ERROR
         assert not result.passed
         assert result.status_counts[Status.ERROR] == 0
-        value: Any = result.to_dict()
-        for key in recorded:
-            value = value[key]
-        assert value == "disk unavailable"
-        with pytest.raises(
-            ChecksFailedError, match=f"{said}: disk unavailable"
-        ) as excinfo:
+        assert result.to_dict()["error"] == {
+            "step": step.value,
+            "type": "not_found",
+            "raised_by": "File",
+            "cause": "FileNotFoundError",
+            "engine_code": None,
+            "message": UNREADABLE,
+            "details": {},
+        }
+        with pytest.raises(ChecksFailedError, match="no such file") as excinfo:
             result.raise_for_failures()
         assert excinfo.value.result is result
 
-    def test_checks_that_did_not_run_need_a_run_error(self) -> None:
-        with pytest.raises(ValueError, match="a check did not run"):
-            run_result(check(Status.NOT_RUN))
+    def test_warnings_are_recorded_but_do_not_change_the_status(self) -> None:
+        warning = problem(Step.CLEAN_UP, "Could not clean up after the checks.")
 
-        result = run_result(check(Status.NOT_RUN), read_error="no such file")
+        result = run_result(check(Status.PASSED), warnings=(warning,))
 
-        assert result.status is Status.ERROR
+        assert result.status is Status.PASSED
+        assert result.to_dict()["warnings"] == [warning.to_dict()]
+
+    @pytest.mark.parametrize(
+        ("status", "error", "message"),
+        [
+            (Status.NOT_RUN, None, "a check did not run, but the run did not stop"),
+            (
+                Status.NOT_RUN,
+                problem(Step.CLEAN_UP),
+                "a check did not run, but the run did not stop",
+            ),
+            (
+                Status.PASSED,
+                problem(Step.READ),
+                "the run stopped before its checks, but a check ran",
+            ),
+            (
+                Status.FAILED,
+                problem(Step.COMPUTE),
+                "the run stopped before its checks, but a check ran",
+            ),
+        ],
+        ids=["no error", "after the checks", "while reading", "while computing"],
+    )
+    def test_checks_must_agree_with_where_the_run_stopped(
+        self, status: Status, error: ErrorInfo | None, message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            run_result(check(status), error=error)
+
+    def test_raise_for_failures_names_the_checks_then_the_run_error(self) -> None:
+        result = run_result(check(Status.NOT_RUN), error=problem(Step.READ))
+
         with pytest.raises(ChecksFailedError) as excinfo:
             result.raise_for_failures()
         assert str(excinfo.value) == (
             "suite 'business_licences' did not pass: 1 of 1 checks did not pass: "
-            "not_null:a (not_run); read error: no such file"
+            "not_null:a (not_run); Could not read dataset 'licences': no such "
+            "file. No check ran."
         )
+
+
+class TestStep:
+    def test_the_checks_ran_only_once_they_were_computed(self) -> None:
+        assert {step for step in Step if step.checks_ran} == {
+            Step.LOAD_FAILING_ROWS,
+            Step.CLEAN_UP,
+        }
+
+
+class TestErrorInfo:
+    def test_to_dict_is_plain_json(self) -> None:
+        error = ErrorInfo(
+            Step.COMPUTE,
+            ErrorType.LIMIT_EXCEEDED,
+            "BigQueryTable",
+            "Could not compute the checks: over the byte cap. No check ran.",
+            cause="google.api_core.exceptions.InternalServerError",
+            engine_code="bytesBilledLimitExceeded",
+            details={"job_id": "j1", "maximum_bytes_billed": 1048576},
+        )
+
+        assert json.loads(json.dumps(error.to_dict(), allow_nan=False)) == {
+            "step": "compute",
+            "type": "limit_exceeded",
+            "raised_by": "BigQueryTable",
+            "cause": "google.api_core.exceptions.InternalServerError",
+            "engine_code": "bytesBilledLimitExceeded",
+            "message": "Could not compute the checks: over the byte cap. No check ran.",
+            "details": {"job_id": "j1", "maximum_bytes_billed": 1048576},
+        }
+
+    def test_details_are_a_copy_that_cannot_change(self) -> None:
+        details: dict[str, Detail] = {"job_id": "j1"}
+        error = ErrorInfo(
+            Step.COMPUTE, ErrorType.UNKNOWN, "BigQueryTable", "m", details=details
+        )
+
+        details["job_id"] = "j2"
+
+        assert error.details == {"job_id": "j1"}
+        with pytest.raises(TypeError):
+            error.details["job_id"] = "j3"  # type: ignore[index]

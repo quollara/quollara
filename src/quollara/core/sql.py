@@ -15,7 +15,7 @@ import pyarrow as pa
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset, read_error
-from quollara.core.errors import ExecutionError
+from quollara.core.errors import ExecutionError, QuollaraError
 from quollara.core.result import SnapshotInfo
 
 
@@ -165,16 +165,15 @@ def open_read(
         The held read, until the context exits.
 
     Raises:
-        SourceError: If the read cannot be opened, with a message naming the
-            dataset: ``could not read dataset 'orders': <reason>``.
-        ExecutionError: If the runtime fails as a whole, unchanged, on
-            entering or as the source releases the read.
+        QuollaraError: If the read cannot be opened: the source's own error,
+            or a ``SourceError`` from :func:`read_error` for an unexpected
+            one. Errors as the source cleans up are raised unchanged.
     """
     with ExitStack() as stack:
         try:
             relation = stack.enter_context(dataset.open_sql(where))
-        except ExecutionError:
+        except QuollaraError:
             raise
         except Exception as exc:
-            raise read_error(dataset.name, exc) from exc
+            raise read_error(dataset, exc) from exc
         yield relation

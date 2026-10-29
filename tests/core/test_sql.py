@@ -32,28 +32,24 @@ class Failing:
 
 class TestOpenRead:
     @pytest.mark.parametrize(
-        ("error", "message"),
-        [
-            (KeyError("token"), "'token'"),
-            (SourceError("table not found"), "table not found"),
-        ],
-        ids=["unexpected", "source_error"],
+        "error",
+        [SourceError("table not found"), ExecutionError("service unavailable")],
+        ids=["source error", "runtime error"],
     )
-    def test_names_the_dataset_in_any_failure_to_open(
-        self, error: Exception, message: str
-    ) -> None:
-        with pytest.raises(SourceError) as excinfo, open_read(Failing(error)):
-            pytest.fail("a failed read must not open")
-
-        assert str(excinfo.value) == f"could not read dataset 'orders': {message}"
-
-    def test_a_runtime_failure_is_not_a_read_error(self) -> None:
-        error = ExecutionError("service unavailable")
-
-        with pytest.raises(ExecutionError) as excinfo, open_read(Failing(error)):
+    def test_a_quollara_error_is_raised_unchanged(self, error: Exception) -> None:
+        with pytest.raises(type(error)) as excinfo, open_read(Failing(error)):
             pytest.fail("a failed read must not open")
 
         assert excinfo.value is error
+
+    def test_an_unexpected_error_names_only_who_raised_what(self) -> None:
+        error = KeyError("token")
+
+        with pytest.raises(SourceError) as excinfo, open_read(Failing(error)):
+            pytest.fail("a failed read must not open")
+
+        assert str(excinfo.value) == "Failing raised KeyError"
+        assert excinfo.value.__cause__ is error
 
     def test_holds_the_read_until_the_context_exits(self) -> None:
         dataset = SQLiteDataset(pa.table({"n": [1, 2]}))

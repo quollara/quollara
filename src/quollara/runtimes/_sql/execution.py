@@ -17,7 +17,7 @@ import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.capture import FailingRows
-from quollara.core.dataset import Dataset, read_error
+from quollara.core.dataset import Dataset
 from quollara.core.errors import (
     ExecutionError,
     IRTypeError,
@@ -83,9 +83,11 @@ def bind(
             engine's dialect.
     """
     if not isinstance(dataset, SqlDataset) or dataset.dialect != engine.name:
+        offers = dataset.dialect if isinstance(dataset, SqlDataset) else "none"
         raise UnsupportedDatasetError(
-            f"{engine.name} cannot read dataset {dataset.name!r}: it reads a "
-            f"native {engine.title} SQL relation; {engine.hint}"
+            f"the {engine.title} runtime reads only native {engine.title} SQL "
+            f"relations, and {type(dataset).__name__} offers {offers}; "
+            f"{engine.hint}"
         )
     return _bound(engine, dataset, where)
 
@@ -99,10 +101,7 @@ def _bound(
         if where is not None:
             # Only now is it known which columns the source could not read.
             unreadable = relation.snapshot.unreadable_columns
-            try:
-                _checked(where, relation.schema, unreadable)
-            except SourceError as exc:
-                raise read_error(dataset.name, exc) from exc
+            _checked(where, relation.schema, unreadable)
         execution = _Execution(engine, relation)
         try:
             yield execution
@@ -327,14 +326,12 @@ class _PendingRows:
                 for key, flag in flags.items()
             }
         except QuollaraError as exc:
-            raise ExecutionError(
-                f"could not transfer {engine.title} failing rows: {exc}"
-            ) from exc
+            raise ExecutionError(f"{engine.title} could not send them: {exc}") from exc
         except Exception as exc:
             # Other messages can quote the user's values; sources make their
             # own errors safe to report.
             raise ExecutionError(
-                f"could not transfer {engine.title} failing rows: {type(exc).__name__}"
+                f"{engine.title} could not send them ({type(exc).__name__})"
             ) from exc
         indices = {
             key: pa.array(selected.get(key, []), pa.int64()) for key in self._counts

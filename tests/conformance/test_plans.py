@@ -555,4 +555,4 @@ class TestSuiteWhere:
         with pytest.raises(SourceError) as excinfo:
             compute(runtime, EVENTS, Plan({"rows": ROWS}), where)
 
-        assert str(excinfo.value).endswith(f"': {message}")
+        assert str(excinfo.value) == message

@@ -1,5 +1,4 @@
 from dataclasses import replace
-from typing import Any
 
 import pyarrow as pa
 import pytest
@@ -33,12 +32,16 @@ def computed(dataset: SQLiteDataset, plan: Plan) -> ComputeResult:
 class TestBind:
     def test_refuses_other_datasets_before_reading(self) -> None:
         dataset = CountingDataset({"n": [1]})
-        with pytest.raises(UnsupportedDatasetError, match="SQLite SQL relation; load"):
+        with pytest.raises(UnsupportedDatasetError) as excinfo:
             bind(SQLITE, dataset)
+        assert str(excinfo.value) == (
+            "the SQLite runtime reads only native SQLite SQL relations, and "
+            "CountingDataset offers none; load it into SQLite"
+        )
         assert dataset.snapshots == 0
         other = SQLiteDataset(numbers())
         other.dialect = "trino"
-        with pytest.raises(UnsupportedDatasetError, match="'sqlite table'"):
+        with pytest.raises(UnsupportedDatasetError, match="SQLiteDataset offers trino"):
             bind(SQLITE, other)
 
     def test_holds_the_read_only_inside_the_binding(self) -> None:
@@ -90,7 +93,7 @@ class TestBind:
         with pytest.raises(SourceError) as excinfo, bind(SQLITE, dataset, where):
             pass
 
-        assert str(excinfo.value) == f"could not read dataset 'sqlite table': {problem}"
+        assert str(excinfo.value) == problem
 
     def test_a_condition_on_a_column_the_source_could_not_read_is_a_read_error(
         self,
@@ -277,7 +280,7 @@ class TestBind:
             pending = execution.compute(plan).failing_rows
             assert pending is not None
             dataset.relation.connection.execute("DROP TABLE data")
-            with pytest.raises(ExecutionError, match="rows: sqlite rejected query: no"):
+            with pytest.raises(ExecutionError, match="them: sqlite rejected query: no"):
                 pending.materialize()
 
         # Arrow quotes the value it cannot convert, which can be the user's.
@@ -289,18 +292,23 @@ class TestBind:
             with pytest.raises(ExecutionError) as raised:
                 pending.materialize()
         message = str(raised.value)
-        assert message == "could not transfer SQLite failing rows: ArrowInvalid"
+        assert message == "SQLite could not send them (ArrowInvalid)"
 
     def test_a_failed_release_keeps_the_completed_results(self) -> None:
         dataset = SQLiteDataset(pa.table({"n": [1, 2]}))
-        dataset.release_error = ExecutionError("could not release the read")
+        dataset.release_error = ExecutionError("could not end the read")
         suite = qa.Suite("s", dataset=dataset, checks=[qa.rules.NotNull("n")])
 
         result = qa.run(suite, runtime=SQLiteRuntime())
 
         assert result.status is qa.Status.ERROR
         assert result.checks[0].status is qa.Status.PASSED
-        assert result.runtime_error == "could not release the read"
+        assert result.error is not None
+        assert result.error.step is qa.Step.CLEAN_UP
+        assert result.error.message == (
+            "Could not clean up after the checks: could not end the read. The "
+            "checks' results are kept."
+        )
 
     def test_a_failed_service_fails_the_run(self) -> None:
         dataset = SQLiteDataset(numbers())
@@ -310,5 +318,8 @@ class TestBind:
         result = qa.run(suite, runtime=SQLiteRuntime())
 
         assert result.checks[0].status is qa.Status.NOT_RUN
-        runtime_error: Any = result.runtime_error
-        assert runtime_error.startswith("sqlite failed: Cannot operate on a closed")
+        assert result.error is not None
+        assert result.error.step is qa.Step.COMPUTE
+        assert result.error.message.startswith(
+            "Could not compute the checks: sqlite failed: Cannot operate on a closed"
+        )

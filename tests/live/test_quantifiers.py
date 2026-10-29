@@ -109,8 +109,7 @@ class TestListPredicates:
             runtime=BigQueryRuntime(),
             failing_rows=failures,
         )
-        assert result.read_error is None, result.read_error
-        assert result.runtime_error is None, result.runtime_error
+        assert result.error is None, result.error
         assert failures.run_id == result.run_id
         assert [check.failing_count for check in result.checks] == [1, 3]
         assert [check.skipped for check in result.checks] == [1, 1]

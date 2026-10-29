@@ -12,7 +12,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, assert_never
 
-from quollara.core.errors import ChecksFailedError
+from quollara.core.errors import ChecksFailedError, ErrorType
 
 type Scalar = (
     bool | int | float | str | Decimal | date | datetime | time | timedelta | None
@@ -339,6 +339,78 @@ class SnapshotInfo:
         return record
 
 
+class Step(StrEnum):
+    """Where a run stopped, which says what it kept."""
+
+    READ = "read"
+    """Reading the data. No check ran."""
+
+    COMPUTE = "compute"
+    """Computing and deciding the checks. No check ran."""
+
+    LOAD_FAILING_ROWS = "load_failing_rows"
+    """Loading the failing rows asked for. The checks' results are kept."""
+
+    CLEAN_UP = "clean_up"
+    """Cleaning up after the checks. Their results are kept."""
+
+    @property
+    def checks_ran(self) -> bool:
+        """True if the checks had been decided when a run stopped here."""
+        return self in (Step.LOAD_FAILING_ROWS, Step.CLEAN_UP)
+
+
+type Detail = str | int | float | bool | None
+"""A fact about an error, such as a job ID, kept as plain JSON."""
+
+
+@dataclass(frozen=True, slots=True)
+class ErrorInfo:
+    """What went wrong in a run, in fields a program can act on.
+
+    It is plain data, not an exception: a run records it and never raises.
+
+    Attributes:
+        step: Where the run stopped.
+        type: What went wrong.
+        raised_by: Which part reported it: the dataset's or the runtime's
+            class, as the suite's author wrote it, such as ``"File"`` or
+            ``"BigQueryRuntime"``.
+        message: What failed, why, what helps, and what was kept, in
+            Quollara's words. Other errors' messages can quote the data, so
+            they are left out, and logged by the ``quollara`` logger.
+        cause: The original error's class, such as ``"ConnectionError"``;
+            None if Quollara found the problem itself.
+        engine_code: The engine's own code for the error, or None.
+        details: Facts about this error, such as a job ID. Copied into an
+            immutable mapping.
+    """
+
+    step: Step
+    type: ErrorType
+    raised_by: str
+    message: str
+    cause: str | None = None
+    engine_code: str | None = None
+    details: Mapping[str, Detail] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Copies ``details`` into an immutable mapping."""
+        object.__setattr__(self, "details", MappingProxyType(dict(self.details)))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the error as a JSON-compatible dictionary."""
+        return {
+            "step": self.step.value,
+            "type": self.type.value,
+            "raised_by": self.raised_by,
+            "cause": self.cause,
+            "engine_code": self.engine_code,
+            "message": self.message,
+            "details": dict(self.details),
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class RunResult:
     """The result of running a suite against a dataset.
@@ -357,10 +429,11 @@ class RunResult:
         checks: The result of every check in the suite, in suite order.
         snapshot: The snapshot of the dataset that the checks ran on, or
             None if no snapshot could be taken.
-        read_error: Why the data could not be read, or None. Then no check
-            ran.
-        runtime_error: Why computation, failing-row transfer or release
-            failed, or None. Completed checks keep their outcomes.
+        error: Why the run could not complete, or None. If it stopped while
+            reading or computing, no check ran; after that, every check
+            keeps its result.
+        warnings: Problems that did not change how the run ended, such as a
+            failure after its error, in the order they happened.
         where: The suite's ``where=`` condition in words, such as
             ``"day is 2026-10-27"``, or None if the run checked every row.
     """
@@ -375,8 +448,8 @@ class RunResult:
     row_count: int | None
     checks: tuple[CheckResult, ...]
     snapshot: SnapshotInfo | None = None
-    read_error: str | None = None
-    runtime_error: str | None = None
+    error: ErrorInfo | None = None
+    warnings: tuple[ErrorInfo, ...] = ()
     where: str | None = None
 
     def __post_init__(self) -> None:
@@ -384,19 +457,19 @@ class RunResult:
 
         Raises:
             ValueError: If a timestamp is naive, or the run finished before it
-                started; or a check did not run while the run has no read
-                or runtime error.
+                started; or a check did not run although the run did not stop
+                before the checks, or one ran although it did.
         """
         _require_aware("started_at", self.started_at)
         _require_aware("finished_at", self.finished_at)
         if self.finished_at < self.started_at:
             raise ValueError("finished_at must not be earlier than started_at")
-        if (
-            self.read_error is None
-            and self.runtime_error is None
-            and any(check.status is Status.NOT_RUN for check in self.checks)
-        ):
-            raise ValueError("a check did not run, but the run has no error")
+        not_run = [check.status is Status.NOT_RUN for check in self.checks]
+        if self.error is None or self.error.step.checks_ran:
+            if any(not_run):
+                raise ValueError("a check did not run, but the run did not stop")
+        elif not all(not_run):
+            raise ValueError("the run stopped before its checks, but a check ran")
 
     @property
     def passed(self) -> bool:
@@ -407,11 +480,11 @@ class RunResult:
     def status(self) -> Status:
         """The run's status, ranked ERROR > FAILED > NOT_RUN > WARNED > PASSED.
 
-        A read or runtime error makes the run ERROR whatever its checks'
-        statuses. Otherwise this is the worst check status; a run with no
-        checks has passed.
+        An error makes the run ERROR whatever its checks' statuses; warnings
+        do not. Otherwise this is the worst check status; a run with no checks
+        has passed.
         """
-        if self.read_error is not None or self.runtime_error is not None:
+        if self.error is not None:
             return Status.ERROR
         return Status.worst(check.status for check in self.checks)
 
@@ -459,7 +532,7 @@ class RunResult:
 
         Raises:
             ChecksFailedError: If the run did not pass. The message names each
-                check that did not pass and its status, plus run-level errors.
+                check that did not pass and its status, then the run's error.
         """
         if self.passed:
             return
@@ -471,10 +544,8 @@ class RunResult:
                 f"{len(not_passing)} of {len(self.checks)} checks did not pass: "
                 f"{details}"
             )
-        if self.read_error is not None:
-            reasons.append(f"read error: {self.read_error}")
-        if self.runtime_error is not None:
-            reasons.append(f"runtime error: {self.runtime_error}")
+        if self.error is not None:
+            reasons.append(self.error.message)
         message = f"suite {self.suite!r} did not pass: {'; '.join(reasons)}"
         raise ChecksFailedError(message, self)
 
@@ -490,7 +561,7 @@ class RunResult:
         their string values.
         """
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,
@@ -505,8 +576,8 @@ class RunResult:
             "status": self.status.value,
             "passed": self.passed,
             "status_counts": {s.value: n for s, n in self.status_counts.items()},
-            "read_error": self.read_error,
-            "runtime_error": self.runtime_error,
+            "error": None if self.error is None else self.error.to_dict(),
+            "warnings": [warning.to_dict() for warning in self.warnings],
             "checks": [check.to_dict() for check in self.checks],
         }
 

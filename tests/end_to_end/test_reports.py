@@ -31,7 +31,7 @@ class TestReports:
         assert "         1 of 3 rows are missing order_id" in lines
         assert "         1 of 2 values do not match" in lines
         assert "         1 row skipped: sku is missing" in lines
-        assert document["schema_version"] == 1
+        assert document["schema_version"] == 2
         assert [
             (check["check_id"], check["skipped"], check["missing_columns"])
             for check in document["checks"]

@@ -13,25 +13,32 @@ class TestSnapshotDataset:
         assert not isinstance(Letters(), SnapshotDataset)
 
 
-class TestTakeSnapshot:
-    @pytest.mark.parametrize(
-        ("error", "message"),
-        [
-            (OSError("disk unavailable"), "disk unavailable"),
-            (SourceError("HTTP 404"), "HTTP 404"),
-        ],
-        ids=["unexpected", "source_error"],
-    )
-    def test_names_the_dataset_in_any_failure(
-        self, error: Exception, message: str
-    ) -> None:
-        class Failing:
-            name = "orders"
+class Failing:
+    """A user-written source whose snapshot raises."""
 
-            def snapshot(self) -> Any:
-                raise error
+    name = "orders"
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def snapshot(self) -> Any:
+        raise self.error
+
+
+class TestTakeSnapshot:
+    def test_a_sources_own_error_is_raised_unchanged(self) -> None:
+        error = SourceError("HTTP 404")
 
         with pytest.raises(SourceError) as excinfo:
-            take_snapshot(Failing())
+            take_snapshot(Failing(error))
 
-        assert str(excinfo.value) == f"could not read dataset 'orders': {message}"
+        assert excinfo.value is error
+
+    def test_an_unexpected_error_names_only_who_raised_what(self) -> None:
+        error = OSError("disk unavailable")
+
+        with pytest.raises(SourceError) as excinfo:
+            take_snapshot(Failing(error))
+
+        assert str(excinfo.value) == "Failing raised OSError"
+        assert excinfo.value.__cause__ is error

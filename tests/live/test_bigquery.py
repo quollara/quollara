@@ -133,8 +133,7 @@ class TestBigQuery:
         )
         failures = qa.FailingRows(limit=limit)
         result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=failures)
-        assert result.read_error is None, result.read_error
-        assert result.runtime_error is None, result.runtime_error
+        assert result.error is None, result.error
         assert failures.run_id == result.run_id
         assert [check.status for check in result.checks] == [
             qa.Status.PASSED,
@@ -177,11 +176,14 @@ class TestBigQuery:
         assert result.checks[0].failing_count == 1
         # A message that is not a Quollara or source error can quote data, so
         # only its type is reported.
-        error = result.runtime_error or ""
-        assert error.endswith(
-            "could not transfer BigQuery failing rows: ConnectionError"
+        assert result.error is not None
+        assert result.error.step is qa.Step.LOAD_FAILING_ROWS
+        assert result.error.cause == "ConnectionError"
+        assert result.error.message.startswith(
+            "Could not load the failing rows: BigQuery could not send them "
+            "(ConnectionError)."
         )
-        assert "evidence transport unavailable" not in error
+        assert "evidence transport unavailable" not in result.error.message
 
     def test_a_suite_where_reads_a_table_that_requires_a_partition_filter(
         self, native_table: BigQueryTable
@@ -226,8 +228,10 @@ class TestBigQuery:
             )
 
             assert whole.status is qa.Status.ERROR
-            assert "partition elimination" in (whole.runtime_error or "")
-            assert today.runtime_error is None
+            assert whole.error is not None
+            assert whole.error.step is qa.Step.COMPUTE
+            assert "partition elimination" in whole.error.message
+            assert today.error is None
             assert (today.row_count, today.where) == (2, "day is 2026-10-27")
             assert today.checks[0].failing_count == 1
         finally:

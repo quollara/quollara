@@ -8,6 +8,8 @@ class TestPublicApi:
         assert set(qa.__all__) == {
             "CheckResult",
             "ChecksFailedError",
+            "ErrorInfo",
+            "ErrorType",
             "FailingRows",
             "MissingDependencyError",
             "QuollaraError",
@@ -15,6 +17,7 @@ class TestPublicApi:
             "Severity",
             "SnapshotInfo",
             "Status",
+            "Step",
             "Suite",
             "SuiteDefinitionError",
             "__version__",

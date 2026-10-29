@@ -10,7 +10,9 @@ from quollara.runtimes.sqlserver import SQLServerRuntime
 class TestSQLServerRuntime:
     def test_refuses_other_datasets_before_reading(self) -> None:
         dataset = CountingDataset({"n": [1]})
-        message = "native SQL Server SQL relation; upload data outside Quollara"
+        message = (
+            "native SQL Server SQL relations, and CountingDataset offers none; upload"
+        )
         with pytest.raises(UnsupportedDatasetError, match=message):
             SQLServerRuntime().bind(dataset)
         assert dataset.snapshots == 0

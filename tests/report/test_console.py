@@ -15,6 +15,7 @@ from quollara.core.result import (
     Requirement,
     SnapshotInfo,
     Status,
+    Step,
     Unit,
 )
 
@@ -25,6 +26,7 @@ from .results import (
     check,
     errored,
     not_run,
+    problem,
     run_result,
 )
 
@@ -411,23 +413,22 @@ class TestToText:
         assert lines.index(error) == lines.index("Checks") + 1
 
     @pytest.mark.parametrize(
-        ("field", "where", "cause"),
+        ("step", "where", "cause"),
         [
-            ("read_error", "Data", "the data could not be read (see Data)"),
-            ("runtime_error", "Run", "the runtime failed (see Run)"),
+            (Step.READ, "Data", "the data could not be read (see Data)"),
+            (Step.COMPUTE, "Run", "the checks could not be computed (see Run)"),
         ],
-        ids=["read", "runtime"],
+        ids=["read", "compute"],
     )
     def test_checks_that_did_not_run_say_why_once(
-        self, field: str, where: str, cause: str
+        self, step: Step, where: str, cause: str
     ) -> None:
-        error = "could not read dataset 'orders': no such file"
+        error = "Could not read dataset 'orders': no such file. No check ran."
         result = run_result(
             not_run("not_null:order_id"),
             not_run("unique:order_id", description="order_id is unique"),
             row_count=None,
-            read_error=error if field == "read_error" else None,
-            runtime_error=error if field == "runtime_error" else None,
+            error=problem(step, error),
         )
 
         text = qa.report.to_text(result, width=200)

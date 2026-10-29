@@ -23,21 +23,26 @@ from quollara._version import __version__
 from quollara.api import FailingRows, Suite, run
 from quollara.core.errors import (
     ChecksFailedError,
+    ErrorType,
     MissingDependencyError,
     QuollaraError,
     SuiteDefinitionError,
 )
 from quollara.core.result import (
     CheckResult,
+    ErrorInfo,
     RunResult,
     Severity,
     SnapshotInfo,
     Status,
+    Step,
 )
 
 __all__ = [
     "CheckResult",
     "ChecksFailedError",
+    "ErrorInfo",
+    "ErrorType",
     "FailingRows",
     "MissingDependencyError",
     "QuollaraError",
@@ -45,6 +50,7 @@ __all__ = [
     "Severity",
     "SnapshotInfo",
     "Status",
+    "Step",
     "Suite",
     "SuiteDefinitionError",
     "__version__",

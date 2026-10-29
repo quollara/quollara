@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 
 import pyarrow as pa
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import QuollaraError, SourceError
 from quollara.core.result import SnapshotInfo
 
 
@@ -75,8 +75,8 @@ def take_snapshot(dataset: SnapshotDataset) -> Snapshot:
     """Takes a snapshot of a dataset, for a runtime that reads snapshots.
 
     Any failure, including an unexpected one from a user-written source, is
-    reported the same way, so a run can make every check ``ERROR`` with the
-    reason.
+    reported as a ``SourceError``, so a run can make every check ``NOT_RUN``
+    with the reason.
 
     Args:
         dataset: The dataset to read.
@@ -85,26 +85,29 @@ def take_snapshot(dataset: SnapshotDataset) -> Snapshot:
         The dataset's snapshot.
 
     Raises:
-        SourceError: If the snapshot cannot be taken, with a message naming
-            the dataset: ``could not read dataset 'orders': <reason>``.
+        QuollaraError: If the snapshot cannot be taken: the source's own
+            error, or a ``SourceError`` from :func:`read_error`.
     """
     try:
         return dataset.snapshot()
+    except QuollaraError:
+        raise
     except Exception as exc:
-        raise read_error(dataset.name, exc) from exc
+        raise read_error(dataset, exc) from exc
 
 
-def read_error(name: str, reason: object) -> SourceError:
-    """Returns the error for a dataset that could not be read.
+def read_error(dataset: object, error: Exception) -> SourceError:
+    """Returns the error for a source whose own code failed unexpectedly.
 
-    Every way of reading reports a failure with it, so each read error names
-    its dataset in the same words.
+    Its message names only who raised what, such as ``"MySource raised
+    KeyError"``: another error's text can quote the data. Raise it from
+    ``error``, so the run records the original as its cause and logs it.
 
     Args:
-        name: The dataset's name.
-        reason: What went wrong, such as the source's own error.
+        dataset: The dataset whose source failed.
+        error: The error it raised.
 
     Returns:
-        ``SourceError("could not read dataset 'orders': <reason>")``.
+        The error to raise.
     """
-    return SourceError(f"could not read dataset {name!r}: {reason}")
+    return SourceError(f"{type(dataset).__name__} raised {type(error).__name__}")

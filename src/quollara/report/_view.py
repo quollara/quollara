@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, assert_never
 
-from quollara.core.result import CheckResult, RunResult, Status
+from quollara.core.result import CheckResult, ErrorInfo, RunResult, Status, Step
 from quollara.report._values import duration, rounding_only, shown, shown_measure
 
 type DetailKind = Literal["error", "message", "note"]
@@ -146,8 +146,7 @@ def _data(result: RunResult) -> Section:
             Field("Warning", f"{name} was read as text: {reason}")
             for name, reason in snapshot.unreadable_columns.items()
         )
-    if result.read_error is not None:
-        fields.append(Field("Error", result.read_error))
+    fields.extend(_problems(result, data=True))
     return Section("Data", tuple(fields))
 
 
@@ -158,8 +157,7 @@ def _run(result: RunResult) -> Section:
         Field("Duration", duration(result.duration, places=2)),
         Field("Runtime", result.runtime),
     ]
-    if result.runtime_error is not None:
-        fields.append(Field("Error", result.runtime_error))
+    fields.extend(_problems(result, data=False))
     fields.append(Field("Quollara version", result.quollara_version))
     return Section("Run", tuple(fields))
 
@@ -201,9 +199,29 @@ def _checks_note(result: RunResult) -> Detail | None:
 
 
 def _not_run_cause(result: RunResult) -> str:
-    if result.read_error is not None:
+    if result.error is not None and result.error.step is Step.READ:
         return "the data could not be read (see Data)"
-    return "the runtime failed (see Run)"
+    return "the checks could not be computed (see Run)"
+
+
+def _problems(result: RunResult, *, data: bool) -> list[Field]:
+    # Each problem is shown once, in the section of the step it happened in:
+    # reading under Data, the rest under Run.
+    problems: list[tuple[str, ErrorInfo]] = [("Warning", w) for w in result.warnings]
+    if result.error is not None:
+        problems.insert(0, ("Error", result.error))
+    fields = []
+    for label, problem in problems:
+        if (problem.step is Step.READ) is not data:
+            continue
+        fields += [
+            Field(label, problem.message),
+            Field(f"{label} type", problem.type.value.replace("_", " ")),
+            Field("Raised by", problem.raised_by),
+        ]
+        if problem.cause is not None:
+            fields.append(Field("Cause", problem.cause))
+    return fields
 
 
 def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:

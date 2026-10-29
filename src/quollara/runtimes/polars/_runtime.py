@@ -17,7 +17,6 @@ from quollara.core.dataset import (
     Dataset,
     Snapshot,
     SnapshotDataset,
-    read_error,
     take_snapshot,
 )
 from quollara.core.errors import (
@@ -68,8 +67,7 @@ class PolarsRuntime:
         """
         if not isinstance(dataset, SnapshotDataset):
             raise UnsupportedDatasetError(
-                f"polars cannot read dataset {dataset.name!r}: it reads a "
-                "dataset by taking a snapshot of it, and "
+                "PolarsRuntime reads a dataset by taking a snapshot of it, and "
                 f"{type(dataset).__name__} has no snapshot()"
             )
         return _snapshot_of(dataset, where)
@@ -82,10 +80,7 @@ def _snapshot_of(
     # Nothing is read until the runner enters the context.
     snapshot = take_snapshot(dataset)
     if where is not None:
-        try:
-            snapshot = _selected(snapshot, where)
-        except SourceError as exc:
-            raise read_error(dataset.name, exc) from exc
+        snapshot = _selected(snapshot, where)
     yield _SnapshotExecution(snapshot)
 
 

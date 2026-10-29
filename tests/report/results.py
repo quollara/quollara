@@ -2,14 +2,17 @@
 
 from datetime import UTC, datetime, timedelta
 
+from quollara.core.errors import ErrorType
 from quollara.core.result import (
     CheckResult,
+    ErrorInfo,
     Requirement,
     RunResult,
     Scalar,
     Severity,
     SnapshotInfo,
     Status,
+    Step,
     Unit,
 )
 
@@ -84,13 +87,25 @@ def not_run(
     )
 
 
+def problem(
+    step: Step,
+    message: str = "Could not read dataset 'orders': no such file. No check ran.",
+    *,
+    error_type: ErrorType = ErrorType.NOT_FOUND,
+    raised_by: str = "File",
+    cause: str | None = "FileNotFoundError",
+) -> ErrorInfo:
+    """A run's error or warning, at ``step``."""
+    return ErrorInfo(step, error_type, raised_by, message, cause=cause)
+
+
 def run_result(
     *checks: CheckResult,
     row_count: int | None = 10000,
     duration: timedelta = timedelta(microseconds=421337),
     snapshot: SnapshotInfo | None = None,
-    read_error: str | None = None,
-    runtime_error: str | None = None,
+    error: ErrorInfo | None = None,
+    warnings: tuple[ErrorInfo, ...] = (),
 ) -> RunResult:
     return RunResult(
         run_id=RUN_ID,
@@ -103,8 +118,8 @@ def run_result(
         row_count=row_count,
         checks=checks,
         snapshot=snapshot,
-        read_error=read_error,
-        runtime_error=runtime_error,
+        error=error,
+        warnings=warnings,
     )
 
 

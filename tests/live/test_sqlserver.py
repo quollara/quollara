@@ -95,7 +95,8 @@ class TestSQLServer:
                 qa.Status.ERROR,
                 qa.Status.FAILED,
             ]
-            assert result.runtime_error is not None
+            assert result.error is not None
+            assert result.error.step is qa.Step.LOAD_FAILING_ROWS
 
     def test_invalid_unicode_outside_a_suite_where_leaves_the_column_readable(
         self, sqlserver_connection_string: str
@@ -158,8 +159,7 @@ class TestSQLServer:
                 runtime=SQLServerRuntime(),
                 failing_rows=failures,
             )
-            assert result.runtime_error is None
-            assert result.read_error is None
+            assert result.error is None
             assert failures.run_id == result.run_id
             assert [c.failing_count for c in result.checks] == [4, 2, 1]
             assert [failures.for_check(c).num_rows for c in result.checks] == (
