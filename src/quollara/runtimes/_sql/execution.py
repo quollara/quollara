@@ -8,6 +8,7 @@ one more, sent only on request.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -45,6 +46,9 @@ from quollara.runtimes._sql.compiler import (
 # Plan keys are strings; the execution's own metrics have tuple keys.
 type _Key = str | tuple[str, int]
 _ROWS: _Key = ("rows", 0)
+
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -192,10 +196,19 @@ class _Execution:
             batch[key] = (node, where)
         values, failures = self._measure(batch)
         if _ROWS in failures:
-            raise SqlQueryError(failures[_ROWS])
+            # Even counting the rows was rejected: the run cannot go on, and
+            # its error says why.
+            raise failures[_ROWS]
+        for failure in failures.values():
+            # A key's error names the engine's code, never the engine's own
+            # text, which can quote the data; the text is logged instead.
+            if failure.__cause__ is not None:
+                _logger.warning(
+                    "A check could not be computed: %s", failure, exc_info=failure
+                )
         for number, scope in enumerate(scopes):
             if ("scope", number) in failures:
-                problems[scope] = failures[("scope", number)]
+                problems[scope] = str(failures[("scope", number)])
         for key in nodes:
             where = plan.scopes.get(key)
             if where in problems:
@@ -204,7 +217,7 @@ class _Execution:
                 errors[key] = typecheck.about_where(problems[where])
                 values.pop(key, None)
             elif key in failures:
-                errors[key] = failures[key]
+                errors[key] = str(failures[key])
         limit = plan.failing_rows_limit
         counts: dict[str, int] = {}
         for key, condition in plan.failing_rows.items():
@@ -227,18 +240,18 @@ class _Execution:
 
     def _measure(
         self, nodes: Mapping[_Key, tuple[ir.Agg, ir.Expr | None]]
-    ) -> tuple[dict[_Key, Any], dict[_Key, str]]:
+    ) -> tuple[dict[_Key, Any], dict[_Key, SqlQueryError]]:
         """Computes metrics in one query, halving it to isolate rejected keys.
 
         Returns:
-            Values by key, and the problem of each key without a value.
+            Values by key, and the error of each key without a value.
         """
         try:
             query = self.compiler().metrics(list(nodes.values()))
             row = self.relation.query(query)[0]
         except SqlQueryError as exc:
             if len(nodes) == 1:
-                return {}, {key: str(exc) for key in nodes}
+                return {}, dict.fromkeys(nodes, exc)
             # Halving finds one rejected key in about 2 log2(n) queries,
             # where retrying each key alone takes n.
             items = list(nodes.items())
@@ -247,10 +260,10 @@ class _Execution:
             high, high_failures = self._measure(dict(items[middle:]))
             return {**low, **high}, {**low_failures, **high_failures}
         values: dict[_Key, Any] = {}
-        failures: dict[_Key, str] = {}
+        failures: dict[_Key, SqlQueryError] = {}
         for index, (key, (node, _)) in enumerate(nodes.items()):
             if row[f"errors_{index}"]:
-                failures[key] = self._problem(node)
+                failures[key] = SqlQueryError(self._problem(node))
                 continue
             value = row[f"value_{index}"]
             if isinstance(node, ir.Mean) and value is not None:
