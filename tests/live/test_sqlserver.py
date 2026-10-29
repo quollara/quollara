@@ -7,7 +7,7 @@ from support.sqlserver import sqlserver_connection_string as sqlserver_connectio
 
 import quollara as qa
 from quollara.core import ir, typecheck
-from quollara.core.errors import ExportError
+from quollara.core.errors import ExecutionError
 from quollara.core.runtime import Plan
 from quollara.core.sql import SqlQuery
 from quollara.runtimes.sqlserver import SQLServerRuntime
@@ -89,14 +89,13 @@ class TestSQLServer:
                     checks=[qa.rules.NotNull("s"), qa.rules.Between("id", low=1)],
                 ),
                 runtime=SQLServerRuntime(),
-                failing_rows=qa.export.Memory(),
+                failing_rows=qa.FailingRows(),
             )
             assert [c.status for c in result.checks] == [
                 qa.Status.ERROR,
                 qa.Status.FAILED,
             ]
-            assert result.failing_rows is not None
-            assert result.failing_rows.error is not None
+            assert result.runtime_error is not None
 
     def test_invalid_unicode_outside_a_suite_where_leaves_the_column_readable(
         self, sqlserver_connection_string: str
@@ -117,7 +116,7 @@ class TestSQLServer:
             finally:
                 cursor.close()
                 writer.close()
-            failures = qa.export.Memory()
+            failures = qa.FailingRows()
             result = qa.run(
                 qa.Suite(
                     "unicode",
@@ -148,7 +147,7 @@ class TestSQLServer:
                 (5, None, True),
             ],
         ) as dataset:
-            destination = qa.export.Memory(limit=limit)
+            failures = qa.FailingRows(limit=limit)
             checks = [
                 qa.rules.Unique("s"),
                 qa.rules.Unique("s", name="active", where=ir.col("active")),
@@ -157,17 +156,16 @@ class TestSQLServer:
             result = qa.run(
                 qa.Suite("native", dataset=dataset, checks=checks),
                 runtime=SQLServerRuntime(),
-                failing_rows=destination,
+                failing_rows=failures,
             )
             assert result.runtime_error is None
             assert result.read_error is None
-            assert result.failing_rows is not None
-            assert result.failing_rows.error is None
+            assert failures.run_id == result.run_id
             assert [c.failing_count for c in result.checks] == [4, 2, 1]
-            assert [c.exported_rows for c in result.checks] == (
+            assert [failures.for_check(c).num_rows for c in result.checks] == (
                 [4, 2, 1] if limit is None else [limit] * 3
             )
-            assert destination.all().num_rows == (5 if limit is None else 3 * limit)
+            assert failures.all().num_rows == (5 if limit is None else 3 * limit)
 
     def test_updates_after_acquisition_do_not_change_metrics_or_evidence(
         self, sqlserver_connection_string: str
@@ -191,7 +189,7 @@ class TestSQLServer:
                 assert result.values == {"dups": 2}
                 assert result.failing_rows is not None
                 assert result.failing_rows.materialize().rows["n"].to_pylist() == [1, 1]
-            with pytest.raises(ExportError, match="released"):
+            with pytest.raises(ExecutionError, match="released"):
                 result.failing_rows.materialize()
 
     def test_unsupported_and_overflow_checks_leave_other_keys_running(

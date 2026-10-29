@@ -102,12 +102,10 @@ def to_text(result: RunResult, *, width: int = _DEFAULT_WIDTH) -> str:
 
 
 def _report(page: ReportView) -> Group:
-    # Read top to bottom: the headline, labeled facts, the checks, what
-    # became of the failing rows, the run.
+    # Read top to bottom: the headline, labeled facts, the checks, the run.
     status = status_label(page.status)
     headline = (page.suite, "bold"), ": ", (status, _style(page.status))
-    after = () if page.failing_rows is None else (page.failing_rows,)
-    sections = (*page.sections, *after, page.run)
+    sections = (*page.sections, page.run)
     label_width = max(len(field.label) for s in sections for field in s.fields)
     parts: list[RenderableType] = [Text.assemble(*headline)]
     for section in page.sections:
@@ -117,8 +115,7 @@ def _report(page: ReportView) -> Group:
         if (note := page.checks_note) is not None:
             parts.append(Text(note.text, style=_detail_style(note.kind)))
         parts.append(_table(page))
-    for section in (*after, page.run):
-        parts += [Text(), *_section(section, label_width)]
+    parts += [Text(), *_section(page.run, label_width)]
     return Group(*parts)
 
 

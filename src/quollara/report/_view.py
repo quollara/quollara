@@ -74,8 +74,6 @@ class ReportView:
         checks_note: Said once above the checks: why they did not run, or an
             error every check has.
         rows: The checks, in suite order.
-        failing_rows: What became of the failing rows, shown after the
-            checks; None if the run was given no destination for them.
         run: The run's own facts, shown last.
     """
 
@@ -84,7 +82,6 @@ class ReportView:
     sections: tuple[Section, ...]
     checks_note: Detail | None
     rows: tuple[Row, ...]
-    failing_rows: Section | None
     run: Section
 
 
@@ -102,7 +99,6 @@ def view(result: RunResult) -> ReportView:
         sections=(_summary(result), _data(result)),
         checks_note=checks_note,
         rows=tuple(rows),
-        failing_rows=_failing_rows(result),
         run=_run(result),
     )
 
@@ -116,7 +112,7 @@ def link_target(location: str) -> str | None:
     """Returns the URI a location can link to, or None if it is not a place.
 
     A local absolute path becomes a ``file://`` URI, a URI is kept, and other
-    text, such as ``"memory"``, has no target. Renderers decide which schemes
+    text, such as ``"in-memory dict"``, has no target. Renderers decide which schemes
     they make links of.
     """
     if "://" in location:
@@ -153,28 +149,6 @@ def _data(result: RunResult) -> Section:
     if result.read_error is not None:
         fields.append(Field("Error", result.read_error))
     return Section("Data", tuple(fields))
-
-
-def _failing_rows(result: RunResult) -> Section | None:
-    outcome = result.failing_rows
-    if outcome is None:
-        return None
-    fields: tuple[Field, ...]
-    if outcome.rows is not None:
-        fields = (
-            Field("Saved to", outcome.location, "location"),
-            Field("Rows saved", str(outcome.rows)),
-            *(
-                Field("Warning", f"{name} was not saved: {reason}")
-                for name, reason in outcome.left_out.items()
-            ),
-        )
-    elif outcome.error is not None:
-        fields = (Field("Error", outcome.error),)
-    else:
-        cause = _not_run_cause(result)
-        fields = (Field("Not saved", f"{cause}; {outcome.location} is unchanged"),)
-    return Section("Failing rows", fields)
 
 
 def _run(result: RunResult) -> Section:
@@ -238,7 +212,6 @@ def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:
         _detail(check, row_errors=row_errors),
         _skipped_note(check),
         _applies_note(check, read),
-        _export_note(check),
         _rounding_note(check),
     )
     return Row(
@@ -288,15 +261,6 @@ def _either(columns: tuple[str, ...]) -> str:
     if len(columns) <= 1:
         return "".join(columns)
     return f"{', '.join(columns[:-1])} or {columns[-1]}"
-
-
-def _export_note(check: CheckResult) -> Detail | None:
-    # Every failing row is usually exported, so this is said only when a
-    # limit kept fewer, and the saved rows are not all of them.
-    exported, failing = check.exported_rows, check.failing_count
-    if exported is None or failing is None or exported >= failing:
-        return None
-    return Detail(f"{exported} of {failing} failing rows exported", "note")
 
 
 def _detail(check: CheckResult, *, row_errors: bool) -> Detail | None:

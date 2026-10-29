@@ -7,7 +7,7 @@ import quollara as qa
 from quollara.core.result import Requirement, RunResult, SnapshotInfo, Status
 
 from .html_tree import Element, parse
-from .results import RUN_ID, STARTED, check, errored, not_run, run_result, saved
+from .results import RUN_ID, STARTED, check, errored, not_run, run_result
 
 SNAPSHOT = SnapshotInfo(
     source="https://example.org/orders.csv",
@@ -86,15 +86,14 @@ class TestToHtml:
 
     def test_sections_label_every_fact_and_read_top_to_bottom(self) -> None:
         result = run_result(
-            check(exported_rows=0),
+            check(),
             SKU_FAILED,
             snapshot=SNAPSHOT,
-            failing_rows=saved("/data/failures/orders.parquet"),
         )
 
         root = page(result)
 
-        assert titles(root) == ["Summary", "Data", "Checks", "Failing rows", "Run"]
+        assert titles(root) == ["Summary", "Data", "Checks", "Run"]
         assert texts(root, "Summary") == {
             "Checks": "1 passed, 0 warned, 1 failed, 0 errors (2 checks)",
             "Rows read": "10000",
@@ -105,10 +104,6 @@ class TestToHtml:
             "Modified at": "2026-10-17T06:11:21+00:00",
             "Read at": "2026-10-19T14:03:07+00:00",
             "SHA-256": "3f9a1c2b4d5e" + "7" * 52,
-        }
-        assert texts(root, "Failing rows") == {
-            "Saved to": "/data/failures/orders.parquet",
-            "Rows saved": "0",
         }
         assert texts(root, "Run") == {
             "Run ID": RUN_ID,
@@ -154,7 +149,7 @@ class TestToHtml:
         ]
 
     def test_the_columns_are_observed_required_and_failing(self) -> None:
-        root = page(run_result(check(exported_rows=0), failing_rows=saved("memory")))
+        root = page(run_result(check()))
 
         assert [th.text for th in root.all("th")] == [
             "Status",
@@ -163,16 +158,6 @@ class TestToHtml:
             "Required",
             "Failing",
         ]
-
-    def test_a_note_says_when_a_limit_kept_fewer_failing_rows(self) -> None:
-        limited = check(
-            "matches:sku", Status.FAILED, failing_count=12, exported_rows=10
-        )
-
-        row = rows(page(run_result(limited, failing_rows=saved("memory"))))[0]
-
-        note = row.one("div", "qa-detail-note")
-        assert note.text == "10 of 12 failing rows exported"
 
     def test_a_note_says_how_many_rows_a_check_skipped_and_why(self) -> None:
         skipping = check("in_set:status", skipped=177, missing_columns=("status",))
@@ -286,7 +271,6 @@ class TestToHtml:
                 ),
             ),
             snapshot=SnapshotInfo(source=HOSTILE, taken_at=STARTED),
-            failing_rows=saved(HOSTILE),
         )
 
         root = page(result)
@@ -319,13 +303,17 @@ class TestToHtml:
     def test_only_http_https_and_file_locations_become_links(
         self, location: str, href: str | None, code: bool
     ) -> None:
-        root = page(run_result(check(exported_rows=0), failing_rows=saved(location)))
+        root = page(
+            run_result(
+                check(), snapshot=SnapshotInfo(source=location, taken_at=STARTED)
+            )
+        )
 
-        exported = fields(root, "Failing rows")["Saved to"]
+        source = fields(root, "Data")["Source"]
 
-        assert exported.text == location
-        assert [a.attrs["href"] for a in exported.all("a")] == ([href] if href else [])
-        assert bool(exported.all("code")) is code
+        assert source.text == location
+        assert [a.attrs["href"] for a in source.all("a")] == ([href] if href else [])
+        assert bool(source.all("code")) is code
         assert all(
             not e.attrs["href"].lower().startswith("javascript")
             for e in root.all()

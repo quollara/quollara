@@ -3,7 +3,7 @@
 A SQL runtime is an engine: a name and a dialect. Its source holds a stable
 server-side read, and only scalar results and requested failing rows leave
 the engine. A plan takes one query, whatever its scopes; failing rows take
-one more, sent only at export.
+one more, sent only on request.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import pyarrow as pa
 from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset, read_error
 from quollara.core.errors import (
-    ExportError,
+    ExecutionError,
     IRTypeError,
     QuollaraError,
     SourceError,
@@ -76,7 +76,7 @@ def bind(
             source applies it in its read.
 
     Returns:
-        A context holding the source's stable remote read through export.
+        A context holding the source's stable remote read through failing-row transfer.
 
     Raises:
         UnsupportedDatasetError: If the dataset offers no SQL read in this
@@ -304,7 +304,7 @@ class _PendingRows:
         execution = self._execution
         engine = execution.engine
         if not execution.active:
-            raise ExportError(f"{engine.title} read has been released")
+            raise ExecutionError(f"{engine.title} read has been released")
         schema = execution.schema
         conditions = {
             key: self._plan.failing_rows[key]
@@ -327,18 +327,18 @@ class _PendingRows:
                 for key, flag in flags.items()
             }
         except QuollaraError as exc:
-            raise ExportError(
+            raise ExecutionError(
                 f"could not transfer {engine.title} failing rows: {exc}"
             ) from exc
         except Exception as exc:
             # Other messages can quote the user's values; sources make their
             # own errors safe to report.
-            raise ExportError(
+            raise ExecutionError(
                 f"could not transfer {engine.title} failing rows: {type(exc).__name__}"
             ) from exc
         indices = {
             key: pa.array(selected.get(key, []), pa.int64()) for key in self._counts
         }
         if any(len(indices[key]) != count for key, count in self._counts.items()):
-            raise ExportError(f"{engine.name} returned incomplete failing rows")
+            raise ExecutionError(f"{engine.name} returned incomplete failing rows")
         return FailingRows(rows, indices)

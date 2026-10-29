@@ -1,6 +1,4 @@
-"""List predicates execute remotely and export original parent rows."""
-
-from pathlib import Path
+"""List predicates execute remotely and capture original parent rows."""
 
 import pytest
 from support.bigquery import native_table as native_table
@@ -84,8 +82,8 @@ class TestListPredicates:
             }
 
     @pytest.mark.parametrize("limit", [None, 1, 0])
-    def test_exports_failing_parents_with_membership_and_limits(
-        self, nested_table: BigQueryTable, tmp_path: Path, limit: int | None
+    def test_captures_failing_parents_with_membership_and_limits(
+        self, nested_table: BigQueryTable, limit: int | None
     ) -> None:
         groups = ir.col("payload").field("groups")
         positive = groups.list_all(
@@ -98,7 +96,7 @@ class TestListPredicates:
                 lambda item: item.field("quantity").gt(0)
             )
         )
-        destination = qa.export.ParquetDataset(tmp_path, limit=limit)
+        failures = qa.FailingRows(limit=limit)
         result = qa.run(
             qa.Suite(
                 "arrays",
@@ -109,16 +107,15 @@ class TestListPredicates:
                 ],
             ),
             runtime=BigQueryRuntime(),
-            failing_rows=destination,
+            failing_rows=failures,
         )
         assert result.read_error is None, result.read_error
         assert result.runtime_error is None, result.runtime_error
-        assert result.failing_rows is not None
-        assert result.failing_rows.saved, result.failing_rows.error
+        assert failures.run_id == result.run_id
         assert [check.failing_count for check in result.checks] == [1, 3]
         assert [check.skipped for check in result.checks] == [1, 1]
         assert result.checks[0].missing_columns == (str(positive),)
-        assert destination.all().column("id").to_pylist() == (
+        assert failures.all().column("id").to_pylist() == (
             [2, 3, 5] if limit is None else [2, 5] if limit == 1 else []
         )
 

@@ -10,7 +10,6 @@ import pytest
 from quollara.core.errors import ChecksFailedError
 from quollara.core.result import (
     CheckResult,
-    FailingRowsResult,
     Requirement,
     RunResult,
     Severity,
@@ -42,7 +41,6 @@ def run_result(
     started_at: datetime = STARTED,
     finished_at: datetime = FINISHED,
     read_error: str | None = None,
-    failing_rows: FailingRowsResult | None = None,
 ) -> RunResult:
     return RunResult(
         run_id="run-1",
@@ -55,7 +53,6 @@ def run_result(
         row_count=160039,
         checks=checks,
         read_error=read_error,
-        failing_rows=failing_rows,
     )
 
 
@@ -539,7 +536,6 @@ class TestRunResult:
             },
             "read_error": None,
             "runtime_error": None,
-            "failing_rows": None,
             "checks": [
                 {
                     "check_id": "not_null:a",
@@ -559,7 +555,6 @@ class TestRunResult:
                     "applies_to": None,
                     "message": None,
                     "error": None,
-                    "exported_rows": None,
                 }
             ],
         }
@@ -607,13 +602,8 @@ class TestRunResult:
                 ("runtime_error",),
                 "runtime error",
             ),
-            (
-                {"failing_rows": FailingRowsResult("memory", error="disk unavailable")},
-                ("failing_rows", "error"),
-                "failing rows not saved",
-            ),
         ],
-        ids=["read", "runtime", "failing rows"],
+        ids=["read", "runtime"],
     )
     @pytest.mark.parametrize("checks", [(), (check(Status.PASSED),)])
     def test_run_errors_fail_even_without_failed_checks(
@@ -651,42 +641,3 @@ class TestRunResult:
             "suite 'business_licences' did not pass: 1 of 1 checks did not pass: "
             "not_null:a (not_run); read error: no such file"
         )
-
-    def test_failing_rows_left_unsaved_need_a_run_error(self) -> None:
-        unsaved = FailingRowsResult("memory")
-
-        with pytest.raises(ValueError, match="no failing rows were saved"):
-            run_result(failing_rows=unsaved)
-
-        assert run_result(failing_rows=unsaved, read_error="no such file").to_dict()[
-            "failing_rows"
-        ] == {"location": "memory", "rows": None, "error": None, "left_out": {}}
-
-
-class TestFailingRowsResult:
-    @pytest.mark.parametrize(
-        ("outcome", "saved"),
-        [
-            (FailingRowsResult("memory", rows=0), True),
-            (FailingRowsResult("memory", error="disk full"), False),
-            (FailingRowsResult("memory"), False),
-        ],
-        ids=["saved", "not written", "not attempted"],
-    )
-    def test_says_whether_the_rows_were_saved(
-        self, outcome: FailingRowsResult, saved: bool
-    ) -> None:
-        assert outcome.saved is saved
-
-    @pytest.mark.parametrize(
-        ("rows", "error", "message"),
-        [
-            (3, "disk full", "both saved and not saved"),
-            (-1, None, "must not be negative"),
-        ],
-    )
-    def test_invalid_outcomes_are_rejected(
-        self, rows: int, error: str | None, message: str
-    ) -> None:
-        with pytest.raises(ValueError, match=message):
-            FailingRowsResult("memory", rows=rows, error=error)

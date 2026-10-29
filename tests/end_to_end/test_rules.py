@@ -51,8 +51,8 @@ LICENCES = qa.sources.InMemory(
 )
 
 
-def run(*checks: Rule) -> tuple[qa.RunResult, qa.export.Memory]:
-    failures = qa.export.Memory()
+def run(*checks: Rule) -> tuple[qa.RunResult, qa.FailingRows]:
+    failures = qa.FailingRows()
     suite = qa.Suite("licences", dataset=LICENCES, checks=checks)
     return qa.run(suite, failing_rows=failures), failures
 
@@ -71,7 +71,7 @@ class TestBuiltInRules:
                 "area": ["3", "N/A", None],
             }
         )
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         result = qa.run(
             qa.Suite(
                 "row expressions",
@@ -96,14 +96,18 @@ class TestBuiltInRules:
         assert [check.failing_count for check in result.checks] == [1, 1, 1]
         assert result.checks[0].skipped == 1
 
-    def test_in_set_exports_the_values_outside_the_set(self) -> None:
+    def test_in_set_captures_the_values_outside_the_set(self) -> None:
         rule = qa.rules.InSet("Category", ["TOW TRUCK OWNER", "BUILDING RENOVATOR"])
 
         result, failures = run(rule)
 
         check = result.check(rule)
         assert check.status is qa.Status.FAILED
-        assert (check.observed, check.failing_count, check.exported_rows) == (
+        assert (
+            check.observed,
+            check.failing_count,
+            failures.for_check(rule).num_rows,
+        ) == (
             0.75,
             1,
             1,
@@ -152,13 +156,13 @@ class TestBuiltInRules:
             == "ge cannot compare col('Ward') (int64) with '1' (string)"
         )
 
-    def test_unique_ignores_null_keys_and_exports_every_duplicate(self) -> None:
+    def test_unique_ignores_null_keys_and_captures_every_duplicate(self) -> None:
         rule = qa.rules.Unique("Licence No.")
 
         result, failures = run(rule)
 
         check = result.check(rule)
-        assert (check.failing_count, check.exported_rows) == (2, 2)
+        assert (check.failing_count, failures.for_check(rule).num_rows) == (2, 2)
         assert failures.for_check(rule).column("Licence No.").to_pylist() == [
             "B02-4741962",
             "B02-4741962",

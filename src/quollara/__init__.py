@@ -13,14 +13,14 @@ Example::
     qa.report.show(result)  # a table of every check, in the terminal or notebook
     result.raise_for_failures()
 
-    failures = qa.export.Memory()
+    failures = qa.FailingRows()
     qa.run(suite, failing_rows=failures)
     failures.all()  # every failing row once, with the checks it failed
 """
 
-from quollara import export, formats, report, rules, sources, testing
+from quollara import formats, report, rules, sources, testing
 from quollara._version import __version__
-from quollara.api import Suite, run
+from quollara.api import FailingRows, Suite, run
 from quollara.core.errors import (
     ChecksFailedError,
     MissingDependencyError,
@@ -29,7 +29,6 @@ from quollara.core.errors import (
 )
 from quollara.core.result import (
     CheckResult,
-    FailingRowsResult,
     RunResult,
     Severity,
     SnapshotInfo,
@@ -39,7 +38,7 @@ from quollara.core.result import (
 __all__ = [
     "CheckResult",
     "ChecksFailedError",
-    "FailingRowsResult",
+    "FailingRows",
     "MissingDependencyError",
     "QuollaraError",
     "RunResult",
@@ -49,7 +48,6 @@ __all__ = [
     "Suite",
     "SuiteDefinitionError",
     "__version__",
-    "export",
     "formats",
     "report",
     "rules",

@@ -41,7 +41,7 @@ class BigQueryRuntime:
             where: The condition that selects the rows to check, or None.
 
         Returns:
-            A context holding the source's stable remote read through export.
+            A context holding the source's stable read through failing-row transfer.
 
         Raises:
             UnsupportedDatasetError: If the dataset has no BigQuery SQL read.

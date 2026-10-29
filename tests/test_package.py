@@ -62,7 +62,6 @@ class TestPackage:
             "quollara.rules",
             "quollara.runtimes",
             "quollara.report",
-            "quollara.export",
         ],
     )
     def test_subpackage_is_importable_and_documented(self, module: str) -> None:

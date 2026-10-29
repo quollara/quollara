@@ -135,7 +135,7 @@ class TestEvaluate:
         self, rule: Rule, where: ir.Expr | None
     ) -> None:
         rule = dataclasses.replace(rule, where=where)
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         dataset = qa.sources.InMemory(pa.Table.from_pylist(ORDERS), name="orders")
         suite = qa.Suite("orders", dataset=dataset, checks=[rule])
         check = qa.run(suite, failing_rows=failures).checks[0]
@@ -160,8 +160,8 @@ class TestEvaluate:
             check.message,
         )
         if rule.failing_rows() is not None:
-            exported = failures.for_check(rule).column("id").to_pylist()
-            assert [ORDERS[i]["id"] for i in tried.failing] == exported
+            captured = failures.for_check(rule).column("id").to_pylist()
+            assert [ORDERS[i]["id"] for i in tried.failing] == captured
 
     @pytest.mark.parametrize(
         ("rule", "rows", "verdicts"),
@@ -554,7 +554,7 @@ class TestEvaluate:
     def test_agrees_with_runs_on_explicit_meanings(
         self, rule: Rule, table: pa.Table, verdicts: tuple[str, ...]
     ) -> None:
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         result = qa.run(
             qa.Suite("s", dataset=qa.sources.InMemory(table), checks=[rule]),
             failing_rows=failures,
@@ -567,8 +567,8 @@ class TestEvaluate:
         assert tried.outcome.failing_count == result.failing_count
         assert tried.outcome.skipped == result.skipped
         assert tried.outcome.message == result.message
-        exported = failures.for_check(rule)
-        assert exported.select(table.column_names).to_pylist() == [
+        captured = failures.for_check(rule)
+        assert captured.select(table.column_names).to_pylist() == [
             table.to_pylist()[i] for i in tried.failing
         ]
 

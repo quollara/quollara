@@ -1,15 +1,17 @@
 """Suites and runs: where datasets, checks, and runtimes come together."""
 
-# This is the only module that wires sources, rules, runtimes, and exports
+# This is the only module that wires sources, rules, and runtimes
 # together; every other package depends on quollara.core alone.
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime
 from typing import assert_never
+
+import pyarrow as pa
 
 from quollara._version import __version__
 from quollara.core import ir, typecheck
@@ -20,11 +22,11 @@ from quollara.core.errors import (
     SuiteDefinitionError,
     UnsupportedDatasetError,
 )
-from quollara.core.export import FailingRowDestination, FailingRows
+from quollara.core.export import FailingRows as CapturedFailingRows
 from quollara.core.planning import CheckKeys, by_check_id, plan_checks
 from quollara.core.result import (
     CheckResult,
-    FailingRowsResult,
+    HasCheckId,
     RunResult,
     Severity,
     SnapshotInfo,
@@ -115,11 +117,105 @@ class Suite:
             first_index[check_id] = index
 
 
+class FailingRows:
+    """An in-memory view of the last run whose failing rows were loaded.
+
+    Example::
+
+        failures = qa.FailingRows(limit=100)
+        result = qa.run(suite, failing_rows=failures)
+        failures.all()                                   # every failing row once
+        failures.for_check("not_null:customer_email")    # one check's rows
+
+    Pass this view to ``qa.run(..., failing_rows=...)`` to request capture.
+    Every check with a row-level condition captures its failing rows,
+    whatever its status, so a passing check captures the rows it tolerated.
+    A failed read or transfer leaves earlier rows and their ``run_id`` alone.
+    Rows stay outside the run result, including when it is serialized.
+    """
+
+    def __init__(self, *, limit: int | None = None) -> None:
+        """Creates an empty view.
+
+        Args:
+            limit: The most failing rows to keep per check, in read order.
+                None keeps every failing row.
+
+        Raises:
+            ValueError: If limit is negative.
+        """
+        if limit is not None and limit < 0:
+            raise ValueError("limit must not be negative")
+        self._limit = limit
+        self._run_id: str | None = None
+        self._rows: CapturedFailingRows | None = None
+
+    @property
+    def limit(self) -> int | None:
+        """The most rows to keep per check; None keeps all."""
+        return self._limit
+
+    @property
+    def run_id(self) -> str | None:
+        """The run whose rows are held, or None before a successful load."""
+        return self._run_id
+
+    @property
+    def check_ids(self) -> tuple[str, ...]:
+        """The checks whose rows were captured, in suite order.
+
+        A check whose rows all passed is included, with no rows.
+        """
+        return () if self._rows is None else self._rows.check_ids
+
+    def all(self) -> pa.Table:
+        """Returns every captured row once, with the checks it failed.
+
+        Returns:
+            The original columns and types plus a ``failed_checks`` column
+            of check IDs in suite order. Leading underscores are added to
+            its name until it differs from the original columns.
+
+        Raises:
+            LookupError: If no run has successfully loaded rows into this view.
+        """
+        return self._held().combined()
+
+    def for_check(self, check: str | HasCheckId) -> pa.Table:
+        """Returns one check's captured rows with the original schema.
+
+        Args:
+            check: A check ID, such as ``"not_null:order_id"`` or the
+                ``name=`` given to the check, or the rule object itself.
+
+        Returns:
+            The check's rows in read order; an empty table if none failed.
+
+        Raises:
+            LookupError: If no run has successfully loaded rows into this view.
+            KeyError: If the check was not in the run, has no row-level
+                condition, or its condition could not be computed.
+        """
+        return self._held().for_check(check)
+
+    def _held(self) -> CapturedFailingRows:
+        if self._rows is None:
+            raise LookupError(
+                "no failing rows yet: pass this view to "
+                "qa.run(..., failing_rows=...) first"
+            )
+        return self._rows
+
+    def _keep(self, run_id: str, rows: CapturedFailingRows) -> None:
+        self._rows = rows
+        self._run_id = run_id
+
+
 def run(
     suite: Suite,
     *,
     runtime: Runtime | None = None,
-    failing_rows: FailingRowDestination | None = None,
+    failing_rows: FailingRows | None = None,
 ) -> RunResult:
     """Runs every check in a suite on one read of its dataset.
 
@@ -134,7 +230,7 @@ def run(
 
     Example::
 
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         result = qa.run(suite, failing_rows=failures)
         failures.all()
 
@@ -142,15 +238,15 @@ def run(
         suite: The suite to run.
         runtime: The runtime that computes the checks; a new
             :class:`~quollara.runtimes.polars.PolarsRuntime` by default.
-        failing_rows: Where to keep the rows that fail each check, from the same
-            read. Every check with a row-level condition keeps its rows,
-            whatever its status. If they cannot be written, the run is
-            ``ERROR`` and records why in ``failing_rows``; the checks keep
-            their results. If nothing was read, nothing is written.
+        failing_rows: An in-memory view to load from the same read. Every
+            check with a row-level condition captures its rows, whatever its
+            status. If transfer fails, the run is ``ERROR`` and records why
+            in ``runtime_error``; the checks keep their results and the view
+            keeps its earlier rows and run ID.
 
     Returns:
         The result of every check, in suite order. Its finish time includes
-        writing the failing rows.
+        loading the failing rows.
     """
     if runtime is None:
         # Imported here, so that importing Quollara does not load Polars.
@@ -172,7 +268,6 @@ def run(
         *,
         read_error: str | None = None,
         runtime_error: str | None = None,
-        failing_rows: FailingRowsResult | None = None,
     ) -> RunResult:
         return RunResult(
             run_id=run_id,
@@ -187,7 +282,6 @@ def run(
             snapshot=snapshot,
             read_error=read_error,
             runtime_error=runtime_error,
-            failing_rows=failing_rows,
             where=None if suite.where is None else in_words(suite.where),
         )
 
@@ -209,84 +303,41 @@ def run(
             )
             result = result_of(checks, snapshot, computed.row_count)
 
-            # Failing rows are valid until the context ends, so they are
-            # exported inside it.
-            def captured() -> FailingRows:
-                rows = computed.failing_rows
-                return by_check_id(
-                    suite.checks, None if rows is None else rows.materialize()
-                )
-
-            completed = _saved(result, failing_rows, captured)
+            # Transfer while the runtime still holds the same read. Failure
+            # cannot undo completed check outcomes or replace earlier rows.
+            if failing_rows is not None:
+                try:
+                    rows = computed.failing_rows
+                    captured = by_check_id(
+                        suite.checks, None if rows is None else rows.materialize()
+                    )
+                    failing_rows._keep(run_id, captured)
+                except Exception as exc:
+                    result = replace(
+                        result, runtime_error=f"could not load failing rows: {exc}"
+                    )
+                result = replace(result, finished_at=_utc_now())
+            completed = result
             return completed
     except (UnsupportedDatasetError, SourceError) as exc:
         read_error = str(exc)
     except ExecutionError as exc:
         runtime_error = str(exc)
         if completed is not None:
-            # A release failure cannot undo already computed checks or a
-            # successful export. Keep them and expose the runtime failure.
+            # Keep both failures if transfer and release each failed.
+            reasons = [completed.runtime_error, runtime_error]
             return replace(
-                completed, runtime_error=runtime_error, finished_at=_utc_now()
+                completed,
+                runtime_error="; ".join(reason for reason in reasons if reason),
+                finished_at=_utc_now(),
             )
-    # No check ran, so there are no failing rows to save, and any rows saved
-    # before stay as they are.
+    # No check ran; the view retains any rows from its earlier run.
     checks = tuple(_not_run(check) for check in suite.checks)
-    unsaved = None
-    if failing_rows is not None:
-        unsaved = FailingRowsResult(failing_rows.location)
     return result_of(
         checks,
         snapshot,
         read_error=read_error,
         runtime_error=runtime_error,
-        failing_rows=unsaved,
-    )
-
-
-def _saved(
-    result: RunResult,
-    destination: FailingRowDestination | None,
-    captured: Callable[[], FailingRows],
-) -> RunResult:
-    """Saves the failing rows, if asked, and records when the run finished."""
-    if destination is None:
-        return result
-    # The user asked for these rows, so a failed write must show in the
-    # result rather than escape run() or pass silently. The checks' results
-    # stand: only saving their rows failed.
-    try:
-        failing = captured()
-        left_out = destination.receive(result, failing)
-    except Exception as exc:
-        reason = f"could not write failing rows to {destination.location}: {exc}"
-        return _not_saved(result, destination, reason)
-    if not _names_to_reasons(left_out):
-        # The destination broke its contract, so what it kept is unknown.
-        reason = (
-            f"{type(destination).__name__} returned {type(left_out).__name__} for "
-            "the columns it left out; it must return a mapping of column names "
-            "to why, empty if it kept every column"
-        )
-        return _not_saved(result, destination, reason)
-    rows = failing.rows.num_rows
-    outcome = FailingRowsResult(destination.location, rows, left_out=left_out)
-    return replace(result, failing_rows=outcome, finished_at=_utc_now())
-
-
-def _not_saved(
-    result: RunResult, destination: FailingRowDestination, reason: str
-) -> RunResult:
-    """Records that the failing rows were not saved, and why."""
-    checks = tuple(replace(check, exported_rows=None) for check in result.checks)
-    outcome = FailingRowsResult(destination.location, error=reason)
-    return replace(result, checks=checks, failing_rows=outcome, finished_at=_utc_now())
-
-
-def _names_to_reasons(value: object) -> bool:
-    return isinstance(value, Mapping) and all(
-        isinstance(name, str) and isinstance(reason, str)
-        for name, reason in value.items()
     )
 
 
@@ -365,21 +416,19 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
     rows_error = computed.errors.get(keys.failing_rows)
     if rows_error is not None and rows_error not in errors:
         errors.append(f"could not find the failing rows: {rows_error}")
-    captured = computed.failing_rows
-    exported_rows = None if captured is None else captured.counts.get(keys.failing_rows)
     if errors:
-        return _errored(check, "; ".join(dict.fromkeys(errors)), exported_rows)
+        return _errored(check, "; ".join(dict.fromkeys(errors)))
 
     values = {name: computed.values[key] for name, key in metric_keys.items()}
     try:
         outcome = check.evaluate(values)
     except Exception as exc:
         message = f"evaluate raised {type(exc).__name__}: {exc}"
-        return _errored(check, message, exported_rows)
+        return _errored(check, message)
     if not isinstance(outcome, Outcome):
         kind = type(outcome).__name__
         message = f"evaluate returned {kind}, not an Outcome"
-        return _errored(check, message, exported_rows)
+        return _errored(check, message)
 
     stated = definition(check)
     applies_to = None
@@ -401,7 +450,6 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         missing_columns=outcome.missing_columns,
         applies_to=applies_to,
         message=outcome.message,
-        exported_rows=exported_rows,
     )
 
 
@@ -428,7 +476,7 @@ def _not_run(check: Rule) -> CheckResult:
     )
 
 
-def _errored(check: Rule, error: str, exported_rows: int | None = None) -> CheckResult:
+def _errored(check: Rule, error: str) -> CheckResult:
     stated = definition(check)
     return CheckResult(
         check_id=check.check_id,
@@ -439,5 +487,4 @@ def _errored(check: Rule, error: str, exported_rows: int | None = None) -> Check
         status=Status.ERROR,
         definition=stated,
         error=error,
-        exported_rows=exported_rows,
     )

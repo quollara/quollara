@@ -73,8 +73,6 @@ def _report(page: ReportView) -> str:
     if page.rows:
         note = "" if page.checks_note is None else _checks_note(page.checks_note)
         parts.append(f"<section><h2>Checks</h2>\n{note}{_table(page)}</section>")
-    if page.failing_rows is not None:
-        parts.append(_section(page.failing_rows))
     parts += [_section(page.run), "</div>"]
     return "\n".join(parts)
 

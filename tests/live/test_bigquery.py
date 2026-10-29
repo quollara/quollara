@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 import pyarrow as pa
 import pytest
@@ -120,8 +119,8 @@ class TestBigQuery:
             assert math.isclose(result.values["mean"], 2.5e307, rel_tol=1e-15)
 
     @pytest.mark.parametrize("limit", [None, 1, 0])
-    def test_exports_keep_schema_and_check_membership(
-        self, native_table: BigQueryTable, tmp_path: Path, limit: int | None
+    def test_captures_keep_schema_and_check_membership(
+        self, native_table: BigQueryTable, limit: int | None
     ) -> None:
         suite = qa.Suite(
             "native",
@@ -132,27 +131,26 @@ class TestBigQuery:
                 qa.rules.Satisfies(ir.col("active")),
             ],
         )
-        destination = qa.export.Parquet(tmp_path / "rows.parquet", limit=limit)
-        result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=destination)
+        failures = qa.FailingRows(limit=limit)
+        result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=failures)
         assert result.read_error is None, result.read_error
         assert result.runtime_error is None, result.runtime_error
-        assert result.failing_rows is not None
-        assert result.failing_rows.error is None, result.failing_rows.error
+        assert failures.run_id == result.run_id
         assert [check.status for check in result.checks] == [
             qa.Status.PASSED,
             qa.Status.FAILED,
             qa.Status.FAILED,
         ]
         assert [check.failing_count for check in result.checks] == [1, 4, 2]
-        assert [check.exported_rows for check in result.checks] == (
+        assert [failures.for_check(check).num_rows for check in result.checks] == (
             [1, 4, 2] if limit is None else [limit] * 3
         )
-        assert destination.all().num_rows == (4 if limit is None else limit * 2)
-        assert destination.for_check(suite.checks[0]).schema.field(
+        assert failures.all().num_rows == (4 if limit is None else limit * 2)
+        assert failures.for_check(suite.checks[0]).schema.field(
             "amount"
         ).type == pa.decimal128(10, 2)
         if limit is None:
-            rows = destination.all().to_pylist()
+            rows = failures.all().to_pylist()
             assert [row["id"] for row in rows] == [1, 2, 3, 4]
             assert rows[0]["failed_checks"] == ["unique:sku", "satisfies:active"]
             assert rows[2]["amount"] is None
@@ -173,17 +171,13 @@ class TestBigQuery:
             dataset=native_table,
             checks=[qa.rules.NotNull("amount", mostly=0.75)],
         )
-        result = qa.run(
-            suite, runtime=BigQueryRuntime(), failing_rows=qa.export.Memory()
-        )
+        result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=qa.FailingRows())
         assert result.status is qa.Status.ERROR
         assert result.checks[0].status is qa.Status.PASSED
         assert result.checks[0].failing_count == 1
-        assert result.checks[0].exported_rows is None
-        assert result.failing_rows is not None
         # A message that is not a Quollara or source error can quote data, so
         # only its type is reported.
-        error = result.failing_rows.error or ""
+        error = result.runtime_error or ""
         assert error.endswith(
             "could not transfer BigQuery failing rows: ConnectionError"
         )

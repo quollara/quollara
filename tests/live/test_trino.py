@@ -13,7 +13,7 @@ from support.trino import trino_connect as trino_connect
 
 import quollara as qa
 from quollara.core import ir, typecheck
-from quollara.core.errors import ExportError
+from quollara.core.errors import ExecutionError
 from quollara.core.runtime import Plan
 from quollara.core.sql import SqlQuery, SqlQueryError
 from quollara.runtimes.trino import TrinoRuntime
@@ -49,7 +49,7 @@ class TestTrinoRuntime:
                     2,
                 ]
                 held = execution.snapshot.details["working_table"]
-            with pytest.raises(ExportError, match="released"):
+            with pytest.raises(ExecutionError, match="released"):
                 result.failing_rows.materialize()
             with trino_connect() as reader:
                 rows = (
@@ -115,7 +115,7 @@ class TestTrinoRuntime:
         self, trino_connect: Callable[[], Any], limit: int | None
     ) -> None:
         with native_table(trino_connect, "n bigint", [(1,), (1,), (None,)]) as dataset:
-            destination = qa.export.Memory(limit=limit)
+            failures = qa.FailingRows(limit=limit)
             result = qa.run(
                 qa.Suite(
                     "s",
@@ -123,18 +123,18 @@ class TestTrinoRuntime:
                     checks=[qa.rules.Unique("n"), qa.rules.Between("n", low=2)],
                 ),
                 runtime=TrinoRuntime(),
-                failing_rows=destination,
+                failing_rows=failures,
             )
             assert result.read_error is None
             assert result.runtime_error is None
             assert all(check.status == qa.Status.FAILED for check in result.checks)
             expected = 2 if limit is None else min(limit, 2)
-            assert destination.all().num_rows == expected
+            assert failures.all().num_rows == expected
             for check in result.checks:
                 assert check.failing_count == 2
-                assert check.exported_rows == expected
+                assert failures.for_check(check).num_rows == expected
                 assert (
-                    destination.for_check(check.check_id)["n"].to_pylist()
+                    failures.for_check(check.check_id)["n"].to_pylist()
                     == [1] * expected
                 )
 
@@ -212,7 +212,7 @@ class TestTrinoRuntime:
             assert result.values == {"rows": 1, "nested": 2}
             assert set(result.errors) == {"precise", "bad"}
 
-    def test_views_are_materialized_once_and_export_nested_values(
+    def test_views_are_materialized_once_and_capture_nested_values(
         self, trino_connect: Callable[[], Any]
     ) -> None:
         with native_table(

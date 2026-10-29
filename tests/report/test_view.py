@@ -7,7 +7,7 @@ import pytest
 from support.text_report import section
 
 import quollara as qa
-from quollara.core.result import FailingRowsResult, Requirement, SnapshotInfo, Status
+from quollara.core.result import Requirement, SnapshotInfo, Status
 
 from .html_tree import parse
 from .results import STARTED, check, run_result
@@ -114,12 +114,8 @@ class TestView:
         [
             ({"read_error": REASON}, ("read_error",)),
             ({"runtime_error": REASON}, ("runtime_error",)),
-            (
-                {"failing_rows": FailingRowsResult("memory", error=REASON)},
-                ("failing_rows", "error"),
-            ),
         ],
-        ids=["read", "runtime", "failing rows"],
+        ids=["read", "runtime"],
     )
     def test_run_errors_are_shown_even_with_no_checks(
         self, errors: dict[str, Any], recorded: tuple[str, ...]

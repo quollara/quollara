@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from pathlib import Path
 
 import pyarrow as pa
 import pytest
@@ -98,8 +97,8 @@ class TestNavigation:
                 assert reference.aggregate(node, rows) == expected[key]
 
     @pytest.mark.parametrize("limit", [None, 1, 0])
-    def test_nested_conditions_export_parent_rows_and_preserve_nested_decimals(
-        self, nested_table: BigQueryTable, tmp_path: Path, limit: int | None
+    def test_nested_conditions_capture_parent_rows_and_preserve_nested_decimals(
+        self, nested_table: BigQueryTable, limit: int | None
     ) -> None:
         payload = ir.col("payload")
         quantity = (
@@ -117,16 +116,15 @@ class TestNavigation:
                 qa.rules.Satisfies(quantity.ge(3), name="large"),
             ],
         )
-        destination = qa.export.ParquetDataset(tmp_path, limit=limit)
-        result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=destination)
+        failures = qa.FailingRows(limit=limit)
+        result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=failures)
         assert result.read_error is None, result.read_error
         assert result.runtime_error is None, result.runtime_error
-        assert result.failing_rows is not None
-        assert result.failing_rows.saved, result.failing_rows.error
+        assert failures.run_id == result.run_id
         assert [check.failing_count for check in result.checks] == [1, 2]
         assert [check.skipped for check in result.checks] == [3, 3]
         assert result.checks[0].missing_columns == (str(quantity),)
-        rows = destination.all()
+        rows = failures.all()
         assert rows.column("id").to_pylist() == (
             [4, 5] if limit is None else [4, 5] if limit == 1 else []
         )

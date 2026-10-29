@@ -110,7 +110,7 @@ class Execution(Protocol):
 
     It exists only inside the ``with`` block of :meth:`Runtime.bind`.
     Everything it computes, failing rows included, stays valid until that
-    block ends, so the runner exports failing rows inside it.
+    block ends, so the runner transfers failing rows inside it.
     """
 
     @property

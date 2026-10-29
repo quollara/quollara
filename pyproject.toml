@@ -121,9 +121,9 @@ root_package = "quollara"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Sources, rules, runtimes, reports and export are independent"
+name = "Sources, rules, runtimes, reports are independent"
 type = "independence"
-modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
+modules = ["quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report"]
 
 [[tool.importlinter.contracts]]
 name = "Source connectors are independent of each other"
@@ -142,30 +142,30 @@ modules = ["quollara.runtimes.polars", "quollara.runtimes.bigquery", "quollara.r
 name = "Core imports no other Quollara package"
 type = "forbidden"
 source_modules = ["quollara.core"]
-forbidden_modules = ["quollara.api", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.testing"]
+forbidden_modules = ["quollara.api", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.testing"]
 
 [[tool.importlinter.contracts]]
 name = "Format readers depend on core, never on source access or execution"
 type = "forbidden"
 source_modules = ["quollara.formats"]
-forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.testing"]
+forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.testing"]
 
 [[tool.importlinter.contracts]]
 name = "Only sources and the composition root use format readers"
 type = "forbidden"
-source_modules = ["quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.testing"]
+source_modules = ["quollara.rules", "quollara.runtimes", "quollara.report", "quollara.testing"]
 forbidden_modules = ["quollara.formats"]
 
 [[tool.importlinter.contracts]]
 name = "Trying rules on example rows depends on core alone"
 type = "forbidden"
 source_modules = ["quollara.testing"]
-forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
+forbidden_modules = ["quollara.api", "quollara.sources", "quollara.rules", "quollara.runtimes", "quollara.report"]
 
 [[tool.importlinter.contracts]]
 name = "Runs never use the reference evaluator"
 type = "forbidden"
-source_modules = ["quollara.api", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export"]
+source_modules = ["quollara.api", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report"]
 forbidden_modules = ["quollara.core.reference"]
 
 [[tool.importlinter.contracts]]
@@ -179,20 +179,20 @@ name = "Polars is used only by the Polars runtime"
 type = "forbidden"
 # api, the composition root, may reach polars through the Polars runtime.
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.report", "quollara.export", "quollara.api", "quollara.testing"]
+source_modules = ["quollara.core", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.report", "quollara.api", "quollara.testing"]
 forbidden_modules = ["polars"]
 
 [[tool.importlinter.contracts]]
 name = "rich is used only by the reports"
 type = "forbidden"
-source_modules = ["quollara.core", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.export", "quollara.api", "quollara.testing"]
+source_modules = ["quollara.core", "quollara.sources", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.api", "quollara.testing"]
 forbidden_modules = ["rich"]
 
 [[tool.importlinter.contracts]]
 name = "Google API access stays in source connectors"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.api", "quollara.testing"]
 forbidden_modules = ["google"]
 
 [[tool.importlinter.contracts]]
@@ -200,7 +200,7 @@ name = "httpx is used only by the sources"
 type = "forbidden"
 # api, the composition root, may reach httpx through the sources.
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.api", "quollara.testing"]
 forbidden_modules = ["httpx"]
 
 [[tool.importlinter.contracts]]
@@ -213,19 +213,19 @@ forbidden_modules = ["pandas"]
 name = "PySpark access stays in the Spark source adapter"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.sqlserver", "quollara.sources.trino"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.sqlserver", "quollara.sources.trino"]
 forbidden_modules = ["pyspark"]
 
 [[tool.importlinter.contracts]]
 name = "SQL Server driver access stays in the SQL Server source adapter"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.trino"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.trino"]
 forbidden_modules = ["mssql_python"]
 
 [[tool.importlinter.contracts]]
 name = "Trino driver access stays in the Trino source adapter"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.export", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver"]
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.api", "quollara.testing", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver"]
 forbidden_modules = ["trino"]

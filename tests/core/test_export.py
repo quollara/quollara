@@ -71,9 +71,9 @@ class TestFailingRows:
         assert rows.num_rows == 0
         assert rows.schema == ROWS.schema
 
-    def test_unknown_check_raises_key_error_listing_exported_checks(self) -> None:
+    def test_unknown_check_raises_key_error_listing_captured_checks(self) -> None:
         with pytest.raises(
-            KeyError, match="no failing rows were exported for check 'x'"
+            KeyError, match="no failing rows were captured for check 'x'"
         ) as excinfo:
             FAILING.for_check("x")
 

@@ -7,7 +7,7 @@ from support.spark import spark_session as spark_session
 
 import quollara as qa
 from quollara.core import ir, typecheck
-from quollara.core.errors import ExportError, UnsupportedDatasetError
+from quollara.core.errors import ExecutionError, UnsupportedDatasetError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.runtimes.spark import SparkRuntime
 from quollara.sources import InMemory, SparkDataFrame
@@ -43,7 +43,7 @@ class TestSparkRuntime:
             max(0, 11 - high) for _ in range(10) for high in range(30)
         ]
 
-    def test_exports_equal_rows_once_per_identity_and_keeps_memberships(
+    def test_captures_equal_rows_once_per_identity_and_keeps_memberships(
         self, spark_session: SparkSession
     ) -> None:
         frame = spark_session.createDataFrame(
@@ -83,7 +83,7 @@ class TestSparkRuntime:
                 "missing": [2],
             }
             assert failing.rows.schema == execution.schema
-        with pytest.raises(ExportError, match="released"):
+        with pytest.raises(ExecutionError, match="released"):
             pending.materialize()
 
     def test_errors_are_independent_even_when_scope_or_limit_hides_overflow(
@@ -185,7 +185,7 @@ class TestSparkRuntime:
             assert result.values == {"good": 1}
             assert "unsupported" in result.errors
             assert result.failing_rows is not None
-            with pytest.raises(ExportError, match="unsupported Spark logical"):
+            with pytest.raises(ExecutionError, match="unsupported Spark logical"):
                 result.failing_rows.materialize()
 
     def test_unrepresentable_python_scalar_is_isolated_from_other_metrics(

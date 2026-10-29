@@ -10,7 +10,6 @@ import quollara as qa
 from quollara.core import ir
 from quollara.core.errors import (
     ExecutionError,
-    ExportError,
     SourceError,
     UnsupportedDatasetError,
 )
@@ -221,7 +220,7 @@ class TestBind:
         with pytest.raises(SqlQueryError, match="no such table"):
             computed(dataset, Plan({"rows": ir.row_count()}))
 
-    def test_failing_rows_wait_for_export_and_come_once_each(self) -> None:
+    def test_failing_rows_wait_for_transfer_and_come_once_each(self) -> None:
         dataset = SQLiteDataset(numbers())
         n, s = ir.col("n"), ir.col("s")
         plan = Plan(
@@ -268,7 +267,7 @@ class TestBind:
             Plan({}, failing_rows={"a": ir.col("s").eq("a")}),
         )
         assert result.failing_rows is not None
-        with pytest.raises(ExportError, match="SQLite read has been released"):
+        with pytest.raises(ExecutionError, match="SQLite read has been released"):
             result.failing_rows.materialize()
 
     def test_transfer_failures_keep_only_safe_messages(self) -> None:
@@ -278,7 +277,7 @@ class TestBind:
             pending = execution.compute(plan).failing_rows
             assert pending is not None
             dataset.relation.connection.execute("DROP TABLE data")
-            with pytest.raises(ExportError, match="rows: sqlite rejected query: no"):
+            with pytest.raises(ExecutionError, match="rows: sqlite rejected query: no"):
                 pending.materialize()
 
         # Arrow quotes the value it cannot convert, which can be the user's.
@@ -287,7 +286,7 @@ class TestBind:
         with bind(SQLITE, dataset) as execution:
             pending = execution.compute(plan).failing_rows
             assert pending is not None
-            with pytest.raises(ExportError) as raised:
+            with pytest.raises(ExecutionError) as raised:
                 pending.materialize()
         message = str(raised.value)
         assert message == "could not transfer SQLite failing rows: ArrowInvalid"

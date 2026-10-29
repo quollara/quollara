@@ -1,4 +1,4 @@
-"""Arrow helpers shared by core, runtimes, and export destinations."""
+"""Arrow helpers shared by core, runtimes, and failing-row capture."""
 
 # Code that builds an Arrow type from a type known only at run time belongs
 # here, and gives pyarrow concrete values: its type stubs make parametric

@@ -24,7 +24,7 @@ class TestFileSource:
             ],
         )
 
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
 
         result = qa.run(suite, failing_rows=failures)
 

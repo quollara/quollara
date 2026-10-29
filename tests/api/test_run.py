@@ -4,8 +4,6 @@ from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from html import escape
-from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -13,9 +11,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pytest
 from support.datasets import CountingDataset, NameOnlyDataset
-from support.rules import MeanAtLeast
 from support.runtime import RecordingRuntime
-from support.sql import SQLiteRuntime
+from support.sql import SQLiteDataset, SQLiteRuntime
 from support.text_report import section
 
 import quollara as qa
@@ -25,16 +22,13 @@ from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
 from quollara.core.errors import (
     ExecutionError,
-    ExportError,
     SourceError,
     UnsupportedDatasetError,
 )
-from quollara.core.export import FailingRows
-from quollara.core.result import FailingRowsResult, SnapshotInfo
+from quollara.core.result import SnapshotInfo
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 from quollara.rules import Between, NotNull, Satisfies
-from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
 
 LICENCES_WITH_PHONES = qa.sources.InMemory(
@@ -66,8 +60,8 @@ class IllTypedCondition(Rule):
         return ir.col("Ward")
 
 
-def run_exporting(
-    *checks: Rule, failures: qa.export.Memory, dataset: Dataset = LICENCES_WITH_PHONES
+def run_capturing(
+    *checks: Rule, failures: qa.FailingRows, dataset: Dataset = LICENCES_WITH_PHONES
 ) -> qa.RunResult:
     suite = qa.Suite("business_licences", dataset=dataset, checks=checks)
     return qa.run(suite, failing_rows=failures)
@@ -82,72 +76,6 @@ class UnavailableDataset:
 
     def snapshot(self) -> Snapshot:
         raise OSError("disk unavailable")
-
-
-class ReleaseTracking:
-    """The Polars runtime, noting when it lets go of what it read."""
-
-    name = "release-tracking"
-
-    def __init__(self) -> None:
-        self.released = False
-        self._polars = PolarsRuntime()
-
-    def bind(
-        self, dataset: Dataset, where: ir.Expr | None = None
-    ) -> AbstractContextManager[Execution]:
-        return self._tracked(self._polars.bind(dataset, where))
-
-    @contextmanager
-    def _tracked(
-        self, binding: AbstractContextManager[Execution]
-    ) -> Iterator[Execution]:
-        with binding as execution:
-            yield execution
-        self.released = True
-
-
-class ReceivedWhileHeld(qa.export.Memory):
-    """Memory that notes whether the runtime still held the data on receipt."""
-
-    def __init__(self, runtime: ReleaseTracking) -> None:
-        super().__init__()
-        self.runtime = runtime
-        self.held_on_receipt: bool | None = None
-
-    def _store(self, result: qa.RunResult, failing: FailingRows) -> Mapping[str, str]:
-        self.held_on_receipt = not self.runtime.released
-        return super()._store(result, failing)
-
-
-class Unwritable(qa.export.Destination):
-    """A destination whose writes fail, as a full disk would."""
-
-    def __init__(self, error: Exception) -> None:
-        super().__init__()
-        self.error = error
-
-    @property
-    def location(self) -> str:
-        return "/full/disk/failures.parquet"
-
-    def _store(self, result: qa.RunResult, failing: FailingRows) -> Mapping[str, str]:
-        raise self.error
-
-    def _load(self) -> FailingRows:
-        raise AssertionError("nothing was ever stored")
-
-
-class ForgetsWhatItLeftOut(qa.export.Memory):
-    """Memory that keeps the rows but returns no record of left-out columns."""
-
-    def __init__(self, returned: Any) -> None:
-        super().__init__()
-        self.returned = returned
-
-    def _store(self, result: qa.RunResult, failing: FailingRows) -> Mapping[str, str]:
-        super()._store(result, failing)
-        return self.returned  # type: ignore[no-any-return]
 
 
 LICENCES = InMemory(
@@ -350,8 +278,87 @@ class AmountsAboveZero(Rule):
 
 
 class TestRun:
+    @pytest.mark.parametrize("release_fails", [False, True])
+    def test_failed_transfer_keeps_completed_checks_and_previous_rows(
+        self, release_fails: bool
+    ) -> None:
+        failures = qa.FailingRows()
+        previous = run_capturing(qa.rules.NotNull("Ward"), failures=failures)
+        dataset = SQLiteDataset(pa.table({"n": [None, 1]}))
+        if release_fails:
+            dataset.release_error = ExecutionError("release failed")
+        suite = qa.Suite(
+            "numbers",
+            dataset=dataset,
+            checks=[
+                qa.rules.NotNull("n", mostly=0.5),
+                qa.rules.NotNull("n", name="strict"),
+            ],
+        )
+        with patch.object(
+            dataset.relation,
+            "fetch",
+            autospec=True,
+            side_effect=ConnectionError("private value"),
+        ):
+            result = qa.run(suite, runtime=SQLiteRuntime(), failing_rows=failures)
+
+        assert [check.status for check in result.checks] == [
+            Status.PASSED,
+            Status.FAILED,
+        ]
+        assert [check.failing_count for check in result.checks] == [1, 1]
+        assert all(check.error is None for check in result.checks)
+        assert result.status is Status.ERROR
+        error = (
+            "could not load failing rows: "
+            "could not transfer SQLite failing rows: ConnectionError"
+        )
+        if release_fails:
+            error += "; release failed"
+        assert result.runtime_error == error
+        assert failures.run_id == previous.run_id
+        assert failures.for_check("not_null:Ward")["Ward"].to_pylist() == [None]
+        assert not dataset.relation.held
+        with pytest.raises(ChecksFailedError, match="could not load failing rows"):
+            result.raise_for_failures()
+        assert result.to_dict()["runtime_error"] == error
+        assert section(qa.report.to_text(result, width=2000), "Run")["Error"] == error
+        assert qa.report.to_html(result).count(error) == 1
+
+    def test_transfer_finishes_before_release_and_is_included_in_duration(self) -> None:
+        dataset = SQLiteDataset(pa.table({"n": [None, 1]}))
+        dataset.release_error = ExecutionError("release failed")
+        failures = qa.FailingRows()
+        suite = qa.Suite("numbers", dataset=dataset, checks=[qa.rules.NotNull("n")])
+        now = STARTED
+        fetch = dataset.relation.fetch
+
+        def delayed_fetch(query: Any) -> pa.Table:
+            nonlocal now
+            assert dataset.relation.held
+            rows = fetch(query)
+            now += timedelta(seconds=7)
+            return rows
+
+        with (
+            patch.object(
+                dataset.relation, "fetch", autospec=True, side_effect=delayed_fetch
+            ),
+            patch("quollara.api._utc_now", autospec=True, side_effect=lambda: now),
+        ):
+            result = qa.run(suite, runtime=SQLiteRuntime(), failing_rows=failures)
+
+        assert result.runtime_error == "release failed"
+        assert result.checks[0].status is Status.FAILED
+        assert result.duration == timedelta(seconds=7)
+        assert result.to_dict()["duration_seconds"] == 7
+        assert failures.run_id == result.run_id
+        assert failures.for_check("not_null:n")["n"].to_pylist() == [None]
+        assert not dataset.relation.held
+
     def test_one_overflowing_rule_preserves_other_rule_outcomes(self) -> None:
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         result = qa.run(
             qa.Suite(
                 "integer overflow",
@@ -694,14 +701,13 @@ class TestRun:
 
         assert first.run_id != second.run_id
 
-    def test_counts_stay_in_the_result_and_rows_go_to_the_destination(self) -> None:
-        failures = qa.export.Memory()
+    def test_counts_stay_in_the_result_and_rows_stay_in_the_view(self) -> None:
+        failures = qa.FailingRows()
 
-        result = run_exporting(qa.rules.NotNull("Business Phone"), failures=failures)
+        result = run_capturing(qa.rules.NotNull("Business Phone"), failures=failures)
 
         check = result.check("not_null:Business Phone")
-        assert (check.failing_count, check.exported_rows) == (3, 3)
-        assert result.failing_rows == FailingRowsResult("memory", rows=3)
+        assert check.failing_count == 3
         assert failures.run_id == result.run_id
         assert failures.for_check(check.check_id).column(
             "Business Phone"
@@ -711,12 +717,13 @@ class TestRun:
             None,
         ]
 
-    def test_exported_rows_respect_the_limit(self) -> None:
-        failures = qa.export.Memory(limit=2)
+    def test_captured_rows_respect_the_limit(self) -> None:
+        failures = qa.FailingRows(limit=2)
 
-        result = run_exporting(qa.rules.NotNull("Business Phone"), failures=failures)
+        result = run_capturing(qa.rules.NotNull("Business Phone"), failures=failures)
 
-        assert result.check("not_null:Business Phone").exported_rows == 2
+        assert result.check("not_null:Business Phone").failing_count == 3
+        assert failures.for_check("not_null:Business Phone").num_rows == 2
         assert failures.for_check("not_null:Business Phone").column(
             "Ward"
         ).to_pylist() == [
@@ -724,19 +731,19 @@ class TestRun:
             None,
         ]
 
-    def test_passing_check_exports_the_rows_it_tolerated(self) -> None:
-        failures = qa.export.Memory()
+    def test_passing_check_captures_the_rows_it_tolerated(self) -> None:
+        failures = qa.FailingRows()
         rule = qa.rules.NotNull("Licence No.", mostly=0.5)
 
-        result = run_exporting(rule, failures=failures)
+        result = run_capturing(rule, failures=failures)
 
         assert result.check(rule).status is qa.Status.PASSED
         assert failures.for_check(rule).num_rows == 2
 
     def test_all_combines_checks_with_reasons_in_suite_order(self) -> None:
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
 
-        run_exporting(
+        run_capturing(
             qa.rules.NotNull("Licence No."), qa.rules.NotNull("Ward"), failures=failures
         )
 
@@ -749,7 +756,7 @@ class TestRun:
     def test_failing_rows_of_a_dataset_without_columns_keep_their_count(
         self,
     ) -> None:
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         table = pa.table({"Ward": [5, 25]}).drop_columns(["Ward"])
         never = Satisfies(ir.lit(False), name="never")
 
@@ -758,7 +765,7 @@ class TestRun:
             failing_rows=failures,
         )
 
-        assert result.check(never).exported_rows == 2
+        assert result.check(never).failing_count == 2
         assert failures.for_check(never).num_rows == 2
         assert failures.all().column("failed_checks").to_pylist() == [
             ["never"],
@@ -766,31 +773,30 @@ class TestRun:
         ]
 
     def test_rows_can_be_found_by_name(self) -> None:
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
 
-        run_exporting(qa.rules.NotNull("Ward", name="ward_present"), failures=failures)
+        run_capturing(qa.rules.NotNull("Ward", name="ward_present"), failures=failures)
 
         assert failures.for_check("ward_present").num_rows == 1
 
-    def test_missing_column_exports_nothing_for_that_check(self) -> None:
-        failures = qa.export.Memory()
+    def test_missing_column_captures_nothing_for_that_check(self) -> None:
+        failures = qa.FailingRows()
 
-        result = run_exporting(
+        result = run_capturing(
             qa.rules.NotNull("Phone"), qa.rules.NotNull("Ward"), failures=failures
         )
 
         phone = result.check("not_null:Phone")
         assert phone.status is qa.Status.ERROR
         assert phone.error == "column 'Phone' not found"
-        assert phone.exported_rows is None
         assert failures.check_ids == ("not_null:Ward",)
 
     def test_a_failing_row_condition_that_cannot_run_makes_the_check_an_error(
         self,
     ) -> None:
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
 
-        result = run_exporting(IllTypedCondition(), failures=failures)
+        result = run_capturing(IllTypedCondition(), failures=failures)
 
         check = result.check("ill_typed_condition")
         assert check.status is qa.Status.ERROR
@@ -800,15 +806,15 @@ class TestRun:
         )
 
     def test_a_rerun_replaces_the_held_rows(self) -> None:
-        failures = qa.export.Memory()
-        run_exporting(qa.rules.NotNull("Ward"), failures=failures)
+        failures = qa.FailingRows()
+        run_capturing(qa.rules.NotNull("Ward"), failures=failures)
 
-        second = run_exporting(qa.rules.NotNull("Licence No."), failures=failures)
+        second = run_capturing(qa.rules.NotNull("Licence No."), failures=failures)
 
         assert failures.run_id == second.run_id
         assert failures.check_ids == ("not_null:Licence No.",)
 
-    def test_without_a_destination_no_rows_are_captured(self) -> None:
+    def test_without_a_view_no_rows_are_captured(self) -> None:
         runtime = RecordingRuntime()
         suite = qa.Suite(
             "s", dataset=LICENCES_WITH_PHONES, checks=[qa.rules.NotNull("Ward")]
@@ -817,8 +823,7 @@ class TestRun:
         result = qa.run(suite, runtime=runtime)
 
         assert dict(runtime.plans[0].failing_rows) == {}
-        assert result.failing_rows is None
-        assert result.check("not_null:Ward").exported_rows is None
+        assert result.check("not_null:Ward").failing_count == 1
 
     @pytest.mark.parametrize(
         "dataset",
@@ -828,178 +833,25 @@ class TestRun:
     def test_a_run_that_read_nothing_leaves_the_saved_rows_alone(
         self, dataset: Dataset
     ) -> None:
-        failures = qa.export.Memory()
-        first = run_exporting(qa.rules.NotNull("Ward"), failures=failures)
+        failures = qa.FailingRows()
+        first = run_capturing(qa.rules.NotNull("Ward"), failures=failures)
 
-        result = run_exporting(
+        result = run_capturing(
             qa.rules.NotNull("Ward"), failures=failures, dataset=dataset
         )
 
         assert result.read_error is not None
         assert result.check("not_null:Ward").status is qa.Status.NOT_RUN
-        assert result.failing_rows == FailingRowsResult("memory")
         assert failures.run_id == first.run_id
         assert failures.for_check("not_null:Ward").column("Ward").to_pylist() == [None]
 
-    def test_failing_rows_are_exported_before_the_runtime_lets_go_of_the_data(
-        self,
-    ) -> None:
-        runtime = ReleaseTracking()
-        failures = ReceivedWhileHeld(runtime)
-        suite = qa.Suite(
-            "licences", dataset=LICENCES_WITH_PHONES, checks=[qa.rules.NotNull("Ward")]
-        )
+    def test_rows_stay_out_of_the_serialized_result(self) -> None:
+        failures = qa.FailingRows()
+        data = run_capturing(qa.rules.NotNull("Ward"), failures=failures).to_dict()
 
-        result = qa.run(suite, runtime=runtime, failing_rows=failures)
-
-        assert failures.held_on_receipt is True
-        assert runtime.released
-        assert result.check("not_null:Ward").exported_rows == 1
-
-    def test_to_dict_records_where_rows_went_and_how_many(self) -> None:
-        failures = qa.export.Memory()
-
-        data = run_exporting(qa.rules.NotNull("Ward"), failures=failures).to_dict()
-
-        assert data["failing_rows"] == {
-            "location": "memory",
-            "rows": 1,
-            "error": None,
-            "left_out": {},
-        }
-        assert data["checks"][0]["exported_rows"] == 1
-
-    @pytest.mark.parametrize(
-        "error",
-        [ExportError("disk full"), RuntimeError("disk full")],
-        ids=["export error", "unexpected exception"],
-    )
-    def test_a_failed_write_leaves_the_checks_results_alone(
-        self, error: Exception
-    ) -> None:
-        suite = qa.Suite(
-            "s",
-            dataset=LICENCES_WITH_PHONES,
-            checks=[qa.rules.NotNull("Ward"), MeanAtLeast("Ward")],
-        )
-
-        result = qa.run(suite, failing_rows=Unwritable(error))
-
-        not_null = result.check("not_null:Ward")
-        assert (not_null.status, not_null.error) == (qa.Status.FAILED, None)
-        assert not_null.failing_count == 1
-        assert not_null.exported_rows is None
-        assert result.check("mean_at_least:Ward").status is qa.Status.PASSED
-        assert result.failing_rows == FailingRowsResult(
-            "/full/disk/failures.parquet",
-            error="could not write failing rows to /full/disk/failures.parquet: "
-            "disk full",
-        )
-        assert result.status is qa.Status.ERROR
-        with pytest.raises(qa.ChecksFailedError, match="failing rows not saved"):
-            result.raise_for_failures()
-
-    @pytest.mark.parametrize(
-        ("returned", "named"),
-        [(None, "NoneType"), (["Ward"], "list"), ({"Ward": 1}, "dict")],
-        ids=["nothing", "not a mapping", "reasons not text"],
-    )
-    def test_a_destination_that_returns_no_left_out_columns_did_not_save(
-        self, returned: Any, named: str
-    ) -> None:
-        suite = qa.Suite(
-            "s", dataset=LICENCES_WITH_PHONES, checks=[qa.rules.NotNull("Ward")]
-        )
-
-        result = qa.run(suite, failing_rows=ForgetsWhatItLeftOut(returned))
-
-        check = result.check("not_null:Ward")
-        assert (check.status, check.failing_count) == (qa.Status.FAILED, 1)
-        assert check.exported_rows is None
-        assert result.failing_rows == FailingRowsResult(
-            "memory",
-            error=f"ForgetsWhatItLeftOut returned {named} for the columns it left "
-            "out; it must return a mapping of column names to why, empty if it "
-            "kept every column",
-        )
-        assert result.status is qa.Status.ERROR
-
-    @pytest.mark.parametrize("with_checks", [False, True])
-    def test_a_real_failed_write_is_visible_without_row_level_checks(
-        self, tmp_path: Path, with_checks: bool
-    ) -> None:
-        blocked = tmp_path / "<blocked>"
-        blocked.write_text("A file cannot also be an output directory.")
-        suite = qa.Suite(
-            "licences",
-            dataset=LICENCES_WITH_PHONES,
-            checks=[MeanAtLeast("Ward")] if with_checks else [],
-        )
-
-        result = qa.run(suite, failing_rows=qa.export.Parquet(blocked / "rows.parquet"))
-
-        assert result.status is qa.Status.ERROR
-        assert not result.passed
-        assert result.failing_rows is not None
-        error = result.failing_rows.error
-        assert error is not None
-        assert "could not write failing rows" in error
-        assert str(blocked) in error
-        assert result.status_counts[qa.Status.ERROR] == 0
-        if with_checks:
-            assert result.check("mean_at_least:Ward").observed == 10.0
-            assert result.check("mean_at_least:Ward").status is qa.Status.PASSED
-        with pytest.raises(qa.ChecksFailedError, match="could not write failing rows"):
-            result.raise_for_failures()
-
-        # A run-level failure must remain visible in every public reporting format.
-        assert result.to_dict()["failing_rows"]["error"] == error
-        assert section(qa.report.to_text(result, width=2000), "Failing rows") == {
-            "Error": error
-        }
-        assert escape(error) in qa.report.to_html(result)
-        assert '"status": "error"' in qa.report.to_json(result)
-
-    @pytest.mark.parametrize("fails", [False, True])
-    def test_finish_time_includes_successful_and_failed_destination_writes(
-        self,
-        fails: bool,
-    ) -> None:
-        now = datetime(2026, 10, 20, tzinfo=UTC)
-        started = now
-
-        class TimedMemory(qa.export.Memory):
-            def _store(
-                self, result: qa.RunResult, failing: FailingRows
-            ) -> Mapping[str, str]:
-                nonlocal now
-                left_out = super()._store(result, failing)
-                now += timedelta(seconds=7)
-                if fails:
-                    raise ExportError("disk unavailable")
-                return left_out
-
-        with patch("quollara.api._utc_now", autospec=True, side_effect=lambda: now):
-            result = run_exporting(MeanAtLeast("Ward"), failures=TimedMemory())
-
-        assert result.started_at == started
-        assert result.finished_at == now
-        assert result.duration == timedelta(seconds=7)
-        assert result.to_dict()["duration_seconds"] == 7
-        assert result.passed is not fails
-
-    def test_a_run_that_read_nothing_does_not_try_to_write(self) -> None:
-        suite = qa.Suite("unreadable", dataset=UnavailableDataset(), checks=[])
-
-        result = qa.run(suite, failing_rows=Unwritable(ExportError("disk full")))
-
-        assert result.read_error is not None
-        assert "disk unavailable" in result.read_error
-        assert result.failing_rows == FailingRowsResult("/full/disk/failures.parquet")
-        with pytest.raises(qa.ChecksFailedError) as excinfo:
-            result.raise_for_failures()
-        assert "disk unavailable" in str(excinfo.value)
-        assert "disk full" not in str(excinfo.value)
+        assert "failing_rows" not in data
+        assert "exported_rows" not in data["checks"][0]
+        assert failures.for_check("not_null:Ward").num_rows == 1
 
     @pytest.mark.parametrize(
         "rule",
@@ -1044,7 +896,7 @@ class TestRun:
         assert (check.failing_count, check.skipped, check.applies_to) == (0, 1, 2)
 
     def test_failing_rows_are_the_rows_in_scope_that_fail(self) -> None:
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         rule = qa.rules.NotNull("amount", where=PAID)
         suite = qa.Suite(
             "orders", dataset=qa.sources.InMemory(ORDER_TABLE), checks=[rule]
@@ -1138,7 +990,7 @@ class TestRun:
         ]
 
     def test_failing_rows_come_from_the_rows_a_suite_where_selects(self) -> None:
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         rule = qa.rules.NotNull("amount")
         dataset = qa.sources.InMemory(ORDER_TABLE, name="orders")
         suite = qa.Suite("orders", dataset=dataset, where=PAID, checks=[rule])

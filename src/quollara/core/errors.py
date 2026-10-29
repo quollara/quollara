@@ -37,13 +37,6 @@ class UnsupportedDatasetError(QuollaraError):
     """
 
 
-class ExportError(QuollaraError):
-    """Failing rows could not be kept by their destination.
-
-    Destinations describe the problem; the runner adds the location.
-    """
-
-
 class ExecutionError(QuollaraError):
     """A runtime failed as a whole, rather than for individual metrics."""
 
@@ -60,7 +53,8 @@ class ChecksFailedError(QuollaraError):
     """A run did not pass: a check or a run operation failed.
 
     Raised by ``RunResult.raise_for_failures()``, which lets a script or an
-    orchestrator task fail when checks, execution, or a requested export fail.
+    orchestrator task fail when checks, execution, or a requested failing-row
+    transfer fail.
 
     Attributes:
         result: The run result that did not pass.

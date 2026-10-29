@@ -370,7 +370,7 @@ class Rule(ABC):
     def failing_rows(self) -> ir.Expr | None:
         """Returns the condition that is true for this rule's failing rows.
 
-        The rows it selects are what failing-row export captures. Where the
+        The rows it selects are what failing-row capture selects. Where the
         rule reports a ``failing_count``, the condition must select exactly
         that many rows.
 

@@ -16,7 +16,7 @@ from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 
 
 class RemoteRows:
-    """Captured rows a runtime would transfer only at export."""
+    """Captured rows a runtime would transfer only on request."""
 
     @property
     def counts(self) -> Mapping[str, int]:

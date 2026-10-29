@@ -188,7 +188,7 @@ class TestQuantifierComposition:
         assert_predicate(runtime, table, expr, [None, all_])
         assert_predicate(runtime, table.slice(0, 0), expr, [])
 
-    def test_scopes_and_missing_diagnostics_export_original_parent_rows(
+    def test_scopes_and_missing_diagnostics_capture_original_parent_rows(
         self, runtime: Runtime
     ) -> None:
         table = pa.table({"id": [1, 2, 3, 4], "x": [[1, None], [-1], [-1], []]})

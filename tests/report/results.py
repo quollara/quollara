@@ -4,7 +4,6 @@ from datetime import UTC, datetime, timedelta
 
 from quollara.core.result import (
     CheckResult,
-    FailingRowsResult,
     Requirement,
     RunResult,
     Scalar,
@@ -34,7 +33,6 @@ def check(
     missing_columns: tuple[str, ...] = (),
     applies_to: int | None = None,
     message: str | None = None,
-    exported_rows: int | None = None,
 ) -> CheckResult:
     return CheckResult(
         check_id=check_id,
@@ -51,7 +49,6 @@ def check(
         missing_columns=missing_columns,
         applies_to=applies_to,
         message=message,
-        exported_rows=exported_rows,
     )
 
 
@@ -92,7 +89,6 @@ def run_result(
     row_count: int | None = 10000,
     duration: timedelta = timedelta(microseconds=421337),
     snapshot: SnapshotInfo | None = None,
-    failing_rows: FailingRowsResult | None = None,
     read_error: str | None = None,
     runtime_error: str | None = None,
 ) -> RunResult:
@@ -109,13 +105,7 @@ def run_result(
         snapshot=snapshot,
         read_error=read_error,
         runtime_error=runtime_error,
-        failing_rows=failing_rows,
     )
-
-
-def saved(location: str, rows: int = 0) -> FailingRowsResult:
-    """Failing rows that a run saved at ``location``."""
-    return FailingRowsResult(location, rows=rows)
 
 
 RESULT = run_result(check())

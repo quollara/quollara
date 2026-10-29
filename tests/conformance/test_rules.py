@@ -53,21 +53,21 @@ def row_rules(draw: st.DrawFn) -> RowRule:
 
 class TestBuiltInRules:
     @given(table=tables(), rules=st.lists(row_rules(), min_size=1, max_size=3))
-    def test_rules_export_their_failing_rows_and_pass_by_mostly(
+    def test_rules_capture_their_failing_rows_and_pass_by_mostly(
         self, runtime: Runtime, table: pa.Table, rules: list[RowRule]
     ) -> None:
         checks = [
             dataclasses.replace(rule, name=f"check_{i}") for i, rule in enumerate(rules)
         ]
         table = holdable(runtime, table, plan_checks(checks, failing_rows=True))
-        failures = qa.export.Memory()
+        failures = qa.FailingRows()
         suite = qa.Suite("contract", dataset=qa.sources.InMemory(table), checks=checks)
 
         result = qa.run(suite, runtime=runtime, failing_rows=failures)
 
         for rule, check in zip(checks, result.checks, strict=True):
             assert check.error is None, (rule, check.error)
-            assert check.exported_rows == (check.failing_count or 0), rule
+            assert failures.for_check(rule).num_rows == (check.failing_count or 0), rule
             if check.observed is None:
                 assert check.status is qa.Status.PASSED, rule
             else:
