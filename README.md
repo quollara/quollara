@@ -808,15 +808,26 @@ result.error.step        # Step.READ: where the run stopped
 result.error.type        # ErrorType.NOT_FOUND: what went wrong
 result.error.raised_by   # 'File': the part that reported it
 result.error.cause       # 'FileNotFoundError': the original error's class
+result.error.engine_code # the service's own code, such as CKAN's 'Not Found Error'
+result.error.details     # facts, such as {'http_status': 404}
 result.error.message     # what failed, why, what helps, and what was kept
 result.warnings          # later problems, such as a failed clean-up after the error
 ```
 
 - **Steps:** `read` and `compute` mean no check ran. `load_failing_rows`
   and `clean_up` mean the checks were decided, and keep their results.
-- **Types:** `invalid_data`, `not_found`, `permission_denied`,
-  `limit_exceeded`, `timed_out`, `unavailable`, `not_supported`, or
-  `unknown`. An `unknown` error still names its cause exactly.
+- **Types:** `invalid_data`, `invalid_definition`, `not_found`,
+  `permission_denied`, `limit_exceeded`, `timed_out`, `unavailable`,
+  `not_supported`, or `unknown`. `invalid_definition` means the suite or
+  its source cannot work as defined, such as `member=` for a file that is
+  not a ZIP archive. An `unknown` error still names its cause exactly.
+- **HTTP:** a download or a CKAN request that fails is typed by its status,
+  which `details` records: 401, 403 and 407 are `permission_denied`; 404
+  and 410 `not_found`; 408 and 504 `timed_out`; 429 `limit_exceeded`; 500,
+  502 and 503 `unavailable`.
+- **What helps:** the message says the specific fix when the part that
+  raised the error knows one, such as "Select one with member=."; otherwise
+  the general advice for its type.
 - **What goes in the record:** Quollara's own words, and only the class of
   any other error, whose message can quote the data. The full error, with
   its traceback, is logged at `WARNING` by the `quollara` logger, so it shows

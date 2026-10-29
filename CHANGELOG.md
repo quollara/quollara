@@ -17,6 +17,21 @@
 - For runtime authors: `read_error(dataset, error)` names only who raised
   what, and the runner, not the runtime, names the dataset. SQL runtimes'
   refusals name the class and dialect offered.
+- Files, downloads, CKAN portals, ZIP archives, in-memory data and the
+  Polars runtime say what went wrong: a CSV that is not valid in its
+  encoding is `invalid_data`, an HTTP 404 `not_found` with `{"http_status":
+  404}` in `details`, CKAN's own error kind is the `engine_code`, and so
+  on. A new type, `invalid_definition`, is a suite or source that cannot
+  work as defined, such as several ZIP members and no `member=`. Messages
+  say the specific fix, such as "Select one with member=.", in place of the
+  general advice, and never copy another library's text: httpx's, Arrow's,
+  zipfile's and Polars' messages are named by their class, and logged.
+- An error in a custom reader of a ZIP member is no longer reported as
+  "could not read the ZIP archive"; it is the reader's own error.
+- For source and runtime authors: `QuollaraError` takes `engine_code=`,
+  `details=` and `helps=` beside `error_type=`, and a run records them. The
+  `helps` sentence is also the exception's note, so it shows under the
+  message in a traceback.
 
 - Remove `qa.export`, its Parquet destinations and manifests, and export
   fields from results and JSON. Reports no longer show a Failing rows
