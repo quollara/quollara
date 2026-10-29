@@ -26,6 +26,7 @@ from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snaps
 from quollara.core.errors import (
     ErrorType,
     ExecutionError,
+    QuollaraError,
     SourceError,
     UnsupportedDatasetError,
 )
@@ -131,6 +132,59 @@ class Contradicting(Exploding):
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         return Outcome(passed=True, observed=0.5, required=Requirement(minimum=0.85))
+
+
+@dataclass(frozen=True)
+class Leaking(Exploding):
+    """A rule whose evaluate() fails with a value from the data in its message."""
+
+    rule_type: ClassVar[str] = "leaking"
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        raise ValueError(f"licence {values['rows']} of A12-3456 has no ward")
+
+
+@dataclass(frozen=True)
+class Refusing(Exploding):
+    """A rule whose evaluate() raises a Quollara error in its own words."""
+
+    rule_type: ClassVar[str] = "refusing"
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        raise QuollaraError(
+            "the licences have no issue dates",
+            error_type=ErrorType.INVALID_DATA,
+            helps="Load the issue dates first.",
+        )
+
+
+@dataclass(frozen=True)
+class TwoMissing(Rule):
+    """A custom rule whose two metrics read two different missing columns."""
+
+    rule_type: ClassVar[str] = "two_missing"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"a": ir.count(ir.col("Phone")), "b": ir.count(ir.col("Fax"))}
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome(passed=True)
+
+    def describe(self) -> str:
+        return "phone and fax are counted"
+
+
+NOT_FOUND = "Check the names against the data's columns."
+FIX_DEFINITION = "Fix the definition and run again."
+LOGGED = "The full error is in the 'quollara' log."
+
+
+def computing(
+    reason: str, error_type: ErrorType = ErrorType.NOT_FOUND, *, helps: str = NOT_FOUND
+) -> ErrorInfo:
+    """The error of a check whose values Polars could not compute, as the run says."""
+    message = f"Could not compute the check: {reason}. {helps}"
+    return ErrorInfo(Step.COMPUTE, error_type, "PolarsRuntime", message)
 
 
 @dataclass(frozen=True)
@@ -644,8 +698,15 @@ class TestRun:
             qa.Status.FAILED,
         ]
         assert result.checks[2].failing == 1
-        assert result.checks[0].error is not None
-        assert "signed Int64" in result.checks[0].error
+        # Polars quotes the sum; the record says the overflow in its own words.
+        assert result.checks[0].error == ErrorInfo(
+            Step.COMPUTE,
+            ErrorType.INVALID_DATA,
+            "PolarsRuntime",
+            "Could not compute the check: add result does not fit signed Int64. "
+            f"Fix the data and run again. {LOGGED}",
+            cause="polars.exceptions.InvalidOperationError",
+        )
 
     def test_passing_check(self) -> None:
         rule = NotNull("Ward", mostly=0.75)
@@ -684,7 +745,9 @@ class TestRun:
         result = run_checks(NotNull("Phone"), NotNull("Ward", mostly=0.5))
 
         assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
-        assert result.check("not_null:Phone").error == "column 'Phone' not found"
+        assert result.check("not_null:Phone").error == computing(
+            "column 'Phone' not found"
+        )
 
     def test_a_literal_the_runtime_cannot_hold_is_an_error_for_that_check_only(
         self,
@@ -694,33 +757,138 @@ class TestRun:
         result = run_checks(beyond, NotNull("Ward", mostly=0.5))
 
         assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
-        assert result.check(beyond).error == (
+        assert result.check(beyond).error == computing(
             "polars cannot represent the literal "
             "1361129467683753853853498429727072845824: "
-            "integers must be between -2**127 and 2**127 - 1"
+            "integers must be between -2**127 and 2**127 - 1",
+            ErrorType.NOT_SUPPORTED,
+            helps="Use a source and runtime that support it.",
         )
         assert result.error is None
 
     @pytest.mark.parametrize(
-        ("rule", "error"),
+        ("rule", "error_type", "cause", "message"),
         [
-            (Exploding(), "evaluate raised KeyError: 'missing'"),
-            (NotAnOutcome(), "evaluate returned bool, not an Outcome"),
+            (
+                Exploding(),
+                ErrorType.UNKNOWN,
+                "KeyError",
+                f"Exploding.evaluate raised KeyError. {LOGGED}",
+            ),
+            (
+                NotAnOutcome(),
+                ErrorType.INVALID_DEFINITION,
+                None,
+                "NotAnOutcome.evaluate returned bool, not an Outcome. "
+                f"{FIX_DEFINITION}",
+            ),
             (
                 Contradicting(),
-                "evaluate raised ValueError: passed is True, but the observed value "
-                "0.5 is outside the required range",
+                ErrorType.UNKNOWN,
+                "ValueError",
+                f"Contradicting.evaluate raised ValueError. {LOGGED}",
+            ),
+            (
+                Refusing(),
+                ErrorType.INVALID_DATA,
+                None,
+                "the licences have no issue dates. Load the issue dates first.",
             ),
         ],
-        ids=["raises", "wrong type", "contradicts its range"],
+        ids=["raises", "wrong type", "contradicts its range", "in its own words"],
     )
     def test_misbehaving_rule_is_an_error_for_that_check_only(
-        self, rule: Rule, error: str
+        self, rule: Rule, error_type: ErrorType, cause: str | None, message: str
     ) -> None:
         result = run_checks(rule, NotNull("Ward", mostly=0.5))
 
         assert [c.status for c in result.checks] == [Status.ERROR, Status.PASSED]
-        assert result.check(rule).error == error
+        # The rule's own code stopped it, so the rule raised it.
+        assert result.check(rule).error == ErrorInfo(
+            Step.DECIDE,
+            error_type,
+            type(rule).__name__,
+            f"Could not decide the check: {message}",
+            cause=cause,
+        )
+
+    def test_a_rules_error_text_is_logged_with_the_check_not_recorded(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="quollara"):
+            result = run_checks(Leaking())
+
+        error = result.check("leaking").error
+        assert error is not None
+        assert "A12-3456" not in json.dumps(result.to_dict())
+        [record] = caplog.records
+        assert (record.name, record.levelno) == ("quollara.api", logging.WARNING)
+        assert record.getMessage() == f"Check 'leaking': {error.message}"
+        assert record.exc_info is not None
+        logged = record.exc_info[1]
+        assert logged is not None
+        assert "A12-3456" in str(logged.__cause__)
+
+    def test_quollaras_own_findings_are_whole_in_the_record_and_not_logged(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.DEBUG, logger="quollara"):
+            result = run_checks(NotNull("Phone"), NotAnOutcome())
+
+        assert [c.status for c in result.checks] == [Status.ERROR, Status.ERROR]
+        assert caplog.records == []
+
+    def test_a_query_the_engine_rejects_is_that_checks_error_with_its_code(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        dataset = SQLiteDataset(pa.table({"s": ["a", None]}))
+        # SQLite has no REGEXP, so it rejects the pattern's query.
+        checks = [qa.rules.Matches("s", "a"), NotNull("s")]
+        suite = qa.Suite("s", dataset=dataset, checks=checks)
+
+        with caplog.at_level(logging.WARNING, logger="quollara"):
+            result = qa.run(suite, runtime=SQLiteRuntime())
+
+        rejected, other = result.checks
+        assert other.status is Status.FAILED
+        assert rejected.error == ErrorInfo(
+            Step.COMPUTE,
+            ErrorType.UNKNOWN,
+            "SQLiteRuntime",
+            "Could not compute the check: sqlite rejected query: no such function: "
+            f"REGEXP. {LOGGED}",
+            cause="sqlite3.OperationalError",
+            engine_code="SQLITE_ERROR",
+        )
+        [record] = caplog.records
+        assert record.getMessage() == f"Check 'matches:s': {rejected.error.message}"
+
+    def test_a_column_the_source_could_not_read_is_the_sources_error(self) -> None:
+        class Unreadable:
+            name = "orders"
+
+            def snapshot(self) -> Snapshot:
+                info = SnapshotInfo(
+                    source="orders.csv",
+                    taken_at=STARTED,
+                    unreadable_columns={"quantity": "not an integer"},
+                )
+                return Snapshot(pa.table({"quantity": ["1", "?"]}), info)
+
+        result = run_checks(Between("quantity", 1, 5), dataset=Unreadable())
+
+        assert result.checks[0].error == ErrorInfo(
+            Step.COMPUTE,
+            ErrorType.INVALID_DATA,
+            "Unreadable",
+            "Could not compute the check: column 'quantity' could not be read as "
+            "declared: not an integer. Fix the data and run again.",
+        )
+
+    def test_a_check_has_the_first_of_its_errors(self) -> None:
+        check = run_checks(TwoMissing()).checks[0]
+
+        assert check.error == computing("column 'Phone' not found")
 
     def test_the_authors_description_is_shown_and_the_rule_kept_as_its_definition(
         self,
@@ -811,9 +979,12 @@ class TestRun:
         check = run_checks(OverCounting()).checks[0]
 
         assert check.status is Status.ERROR
-        assert check.error == (
-            "the rule counted 5 failing and 3 skipped rows, more than the 4 it "
-            "applies to"
+        assert check.error == ErrorInfo(
+            Step.DECIDE,
+            ErrorType.INVALID_DEFINITION,
+            "OverCounting",
+            "Could not decide the check: OverCounting counted 5 failing and 3 "
+            f"skipped rows, more than the 4 the check applies to. {FIX_DEFINITION}",
         )
         assert counts(check) == (None, None, None, None)
 
@@ -1015,21 +1186,29 @@ class TestRun:
         [
             (
                 Between("status", 1, 5, where=ir.col("missing").eq("x")),
-                "where=: column 'missing' not found",
+                computing("where=: column 'missing' not found"),
             ),
             (
                 Between("status", 1, 5),
-                "between cannot compare col('status') (string) with 1 (integer)",
+                computing(
+                    "between cannot compare col('status') (string) with 1 (integer)",
+                    ErrorType.INVALID_DEFINITION,
+                    helps=FIX_DEFINITION,
+                ),
             ),
             (
                 Between("quantity", 1, 5, where=ir.col("quantity")),
-                "where= expects a boolean, but col('quantity') is int64",
+                computing(
+                    "where= expects a boolean, but col('quantity') is int64",
+                    ErrorType.INVALID_DEFINITION,
+                    helps=FIX_DEFINITION,
+                ),
             ),
         ],
         ids=["broken_where_wins_over_own_error", "own_error", "where_not_boolean"],
     )
-    def test_type_errors_read_as_they_always_have(
-        self, check: Rule, error: str
+    def test_type_errors_are_typed_and_read_as_the_type_checker_says(
+        self, check: Rule, error: ErrorInfo
     ) -> None:
         result = run_checks(check, NotNull("quantity"), dataset=ORDERS)
 
@@ -1149,7 +1328,7 @@ class TestRun:
 
         phone = result.check("not_null:Phone")
         assert phone.status is qa.Status.ERROR
-        assert phone.error == "column 'Phone' not found"
+        assert phone.error == computing("column 'Phone' not found")
         assert failures.check_ids == ("not_null:Ward",)
 
     def test_a_failing_row_condition_that_cannot_run_makes_the_check_an_error(
@@ -1161,9 +1340,12 @@ class TestRun:
 
         check = result.check("ill_typed_condition")
         assert check.status is qa.Status.ERROR
-        assert check.error == (
-            "could not find the failing rows: "
-            "failing_rows expects a boolean, but col('Ward') is int64"
+        assert check.error == ErrorInfo(
+            Step.COMPUTE,
+            ErrorType.INVALID_DEFINITION,
+            "PolarsRuntime",
+            "Could not find the check's failing rows: failing_rows expects a "
+            f"boolean, but col('Ward') is int64. {FIX_DEFINITION}",
         )
 
     def test_a_rerun_replaces_the_held_rows(self) -> None:
@@ -1278,13 +1460,20 @@ class TestRun:
     @pytest.mark.parametrize(
         ("where", "error"),
         [
-            (ir.col("amount"), "where= expects a boolean, but col('amount') is double"),
-            (ir.col("state").eq("paid"), "where=: column 'state' not found"),
+            (
+                ir.col("amount"),
+                computing(
+                    "where= expects a boolean, but col('amount') is double",
+                    ErrorType.INVALID_DEFINITION,
+                    helps=FIX_DEFINITION,
+                ),
+            ),
+            (ir.col("state").eq("paid"), computing("where=: column 'state' not found")),
         ],
         ids=["not-boolean", "missing-column"],
     )
     def test_a_filter_that_cannot_be_computed_is_an_error_that_names_where(
-        self, where: ir.Expr, error: str
+        self, where: ir.Expr, error: ErrorInfo
     ) -> None:
         result = run_on_orders(
             qa.rules.NotNull("amount", where=where), qa.rules.NotNull("order_id")
@@ -1377,15 +1566,24 @@ class TestRun:
         assert "Rows" not in section(qa.report.to_text(every_row), "Data")
 
     @pytest.mark.parametrize(
-        ("where", "error"),
+        ("where", "error_type", "reason"),
         [
-            (ir.col("state").eq("paid"), "where=: column 'state' not found"),
-            (ir.col("amount"), "where= expects a boolean, but col('amount') is double"),
+            (
+                ir.col("state").eq("paid"),
+                ErrorType.NOT_FOUND,
+                f"where=: column 'state' not found. {NOT_FOUND}",
+            ),
+            (
+                ir.col("amount"),
+                ErrorType.INVALID_DEFINITION,
+                "where= expects a boolean, but col('amount') is double. "
+                f"{FIX_DEFINITION}",
+            ),
         ],
         ids=["missing-column", "not-boolean"],
     )
     def test_a_suite_where_that_does_not_fit_the_data_is_a_read_error(
-        self, where: ir.Expr, error: str
+        self, where: ir.Expr, error_type: ErrorType, reason: str
     ) -> None:
         dataset = qa.sources.InMemory(ORDER_TABLE, name="orders")
         rule = qa.rules.NotNull("amount")
@@ -1395,10 +1593,11 @@ class TestRun:
 
         assert result.error is not None
         assert result.error.message == (
-            f"Could not read dataset 'orders': {error}. No check ran."
+            f"Could not read dataset 'orders': {reason} No check ran."
         )
-        assert (result.error.step, result.error.raised_by) == (
+        assert (result.error.step, result.error.type, result.error.raised_by) == (
             Step.READ,
+            error_type,
             "PolarsRuntime",
         )
         assert result.status is qa.Status.ERROR

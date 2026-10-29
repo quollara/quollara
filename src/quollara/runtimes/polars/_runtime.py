@@ -22,7 +22,7 @@ from quollara.core.dataset import (
 from quollara.core.errors import (
     ErrorType,
     ExecutionError,
-    IRTypeError,
+    QuollaraError,
     SourceError,
     UnsupportedDatasetError,
 )
@@ -97,13 +97,12 @@ def _selected(snapshot: Snapshot, where: ir.Expr) -> Snapshot:
         condition = typecheck.check_rows(
             where, table.schema, snapshot.info.unreadable_columns
         )
-    except IRTypeError as exc:
+    except QuollaraError as exc:
         raise SourceError(str(exc)) from exc
     _, errors = _supported({"where": condition}, table.schema)
     if errors:
-        raise SourceError(
-            typecheck.about_where(errors["where"]), error_type=ErrorType.NOT_SUPPORTED
-        )
+        problem = errors["where"]
+        raise SourceError(typecheck.about_where(str(problem))) from problem
     read = _loadable(table, list(ir.referenced_columns(condition)))
     keep = arrow.unused_name("_selected", read.column_names)
     try:
@@ -189,7 +188,7 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
         name = names[scope]
         if name in scope_errors:
             # A filter that cannot be computed leaves nothing to compute.
-            errors[key] = typecheck.about_where(scope_errors[name])
+            errors[key] = typecheck.about_where_error(scope_errors[name])
             metrics.pop(key, None)
             conditions.pop(key, None)
         else:
@@ -247,7 +246,7 @@ def _one_by_one(
     queries: Mapping[str, pl.LazyFrame],
     scoped: Mapping[str, pl.LazyFrame],
     scope_of: Mapping[str, str],
-    errors: dict[str, str],
+    errors: dict[str, QuollaraError],
 ) -> dict[str, pl.DataFrame]:
     """Collects each query on its own, so one failure leaves the others' results.
 
@@ -255,12 +254,12 @@ def _one_by_one(
     computed first, so a scope that fails is the error of every key it
     limits, as a ``where=`` error.
     """
-    failed: dict[str, str] = {}
+    failed: dict[str, QuollaraError] = {}
     for name, rows in scoped.items():
         try:
             rows.select(pl.len()).collect()
         except pl.exceptions.PolarsError as exc:
-            failed[name] = typecheck.about_where(_execution_error(exc))
+            failed[name] = typecheck.about_where_error(_execution_error(exc))
     computed: dict[str, pl.DataFrame] = {}
     for key, query in queries.items():
         if (scope := scope_of.get(key)) in failed:
@@ -296,11 +295,20 @@ def _evidence_positions(
     return values.slice(0, 0) if limit == 0 else values
 
 
-def _execution_error(exc: pl.exceptions.PolarsError) -> str:
-    reason = str(exc).splitlines()[0]
-    if "conversion from `i128` to `i64` failed" in reason:
-        reason = "add result does not fit signed Int64"
-    return f"polars could not compute expression: {reason}"
+def _execution_error(exc: pl.exceptions.PolarsError) -> ExecutionError:
+    # Polars's message can quote the data, so only its class is said, but
+    # for an overflow, which Polars reports as a failed conversion. The run
+    # logs the message.
+    if "conversion from `i128` to `i64` failed" in str(exc):
+        error = ExecutionError(
+            "add result does not fit signed Int64", error_type=ErrorType.INVALID_DATA
+        )
+    else:
+        error = ExecutionError(
+            f"polars could not compute expression ({type(exc).__name__})"
+        )
+    error.__cause__ = exc
+    return error
 
 
 def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
@@ -314,22 +322,29 @@ def _rows_where(frame: pl.LazyFrame, condition: pl.Expr) -> pl.LazyFrame:
 
 def _supported[N: ir.Node](
     nodes: Mapping[str, N], schema: pa.Schema
-) -> tuple[dict[str, N], dict[str, str]]:
+) -> tuple[dict[str, N], dict[str, QuollaraError]]:
     """Splits nodes into those Polars computes faithfully, and errors for the rest."""
     valid: dict[str, N] = {}
-    errors: dict[str, str] = {}
+    errors: dict[str, QuollaraError] = {}
     for key, node in nodes.items():
         if (column_error := _column_error(node, schema)) is not None:
-            errors[key] = column_error
+            errors[key] = _unsupported(column_error)
             continue
         if (pattern_error := _pattern_error(node)) is not None:
             errors[key] = pattern_error
             continue
         if (literal_error := _literal_error(node)) is not None:
-            errors[key] = literal_error
+            errors[key] = _unsupported(literal_error)
             continue
         valid[key] = node
     return valid, errors
+
+
+def _unsupported(message: str, cause: Exception | None = None) -> ExecutionError:
+    """Returns the error of a key Polars cannot compute, raised from ``cause``."""
+    error = ExecutionError(message, error_type=ErrorType.NOT_SUPPORTED)
+    error.__cause__ = cause
+    return error
 
 
 def _translated[N: ir.Node](
@@ -337,7 +352,7 @@ def _translated[N: ir.Node](
     translate: Callable[[N, pa.Schema], pl.Expr],
     schema: pa.Schema,
     frame: pl.LazyFrame,
-    errors: dict[str, str],
+    errors: dict[str, QuollaraError],
 ) -> dict[str, pl.Expr]:
     exprs: dict[str, pl.Expr] = {}
     for key, node in nodes.items():
@@ -349,10 +364,9 @@ def _translated[N: ir.Node](
             # in UTC. That is this key's error, not the whole run's.
             # The message leaves out the expression, so a check's metrics
             # share it and its report shows it once, under its definition.
-            first_line = (str(exc).splitlines() or [""])[0]
-            errors[key] = (
-                "polars could not translate the expression: "
-                f"{type(exc).__name__}: {first_line}"
+            errors[key] = _unsupported(
+                f"polars could not translate the expression ({type(exc).__name__})",
+                exc,
             )
             continue
         try:
@@ -360,25 +374,31 @@ def _translated[N: ir.Node](
         except pl.exceptions.PolarsError as exc:
             # The node passed the core type rules, so this is a bug in the
             # rules or the translation, not in the user's rule.
-            first_line = str(exc).splitlines()[0]
-            errors[key] = (
-                "internal error: polars rejected a type-checked expression: "
-                f"{first_line}"
+            error = ExecutionError(
+                "internal error: polars rejected a type-checked expression "
+                f"({type(exc).__name__})"
             )
+            error.__cause__ = exc
+            errors[key] = error
         else:
             exprs[key] = expr
     return exprs
 
 
-def _pattern_error(node: ir.Node) -> str | None:
-    """Returns why Polars cannot compile a pattern in ``node``, or None."""
+def _pattern_error(node: ir.Node) -> ExecutionError | None:
+    """Returns the error of a pattern in ``node`` Polars cannot compile, or None."""
     for child in ir.walk(node):
         if isinstance(child, ir.RegexMatch):
             try:
                 pl.select(pl.lit("").str.contains(child.pattern))
             except pl.exceptions.PolarsError as exc:
-                reason = str(exc).strip().splitlines()[-1].strip()
-                return f"polars cannot compile pattern {child.pattern!r}: {reason}"
+                # Why, such as a size limit, is in Polars's message, which
+                # the run logs.
+                return _unsupported(
+                    f"polars cannot compile pattern {child.pattern!r} "
+                    f"({type(exc).__name__})",
+                    exc,
+                )
     return None
 
 

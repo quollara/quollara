@@ -31,8 +31,17 @@ class TestFileSource:
         reason = "'N/A' is not a valid int64"
         error = f"column 'ward' could not be read as declared: {reason}"
         assert result.check("not_null:licence").status is qa.Status.FAILED
-        assert result.check("between:ward").error == error
-        assert result.check("scoped").error == f"where=: {error}"
+        # The file could not be read as declared, so the error is the data's.
+        for check_id, said in [("between:ward", error), ("scoped", f"where=: {error}")]:
+            checked = result.check(check_id).error
+            assert checked is not None
+            assert (checked.type, checked.raised_by) == (
+                qa.ErrorType.INVALID_DATA,
+                "File",
+            )
+            assert checked.message == (
+                f"Could not compute the check: {said}. Fix the data and run again."
+            )
         assert result.snapshot is not None
         assert result.snapshot.unreadable_columns == {"ward": reason}
         text = qa.report.to_text(result, width=200)
@@ -66,7 +75,7 @@ class TestFileSource:
         undeclared = result.check("between:order_id")
         assert undeclared.status is qa.Status.ERROR
         assert undeclared.error is not None
-        assert "col('order_id') (string)" in undeclared.error
+        assert "col('order_id') (string)" in undeclared.error.message
         assert result.snapshot is not None
         assert result.snapshot.source == str(path)
         assert result.snapshot.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()

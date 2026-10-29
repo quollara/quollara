@@ -8,9 +8,11 @@ import pyarrow as pa
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
+from support.errors import typed
 from support.runtime import compute
 
 from quollara.core import arrow, ir, typecheck
+from quollara.core.errors import ErrorType
 from quollara.core.reference import aggregate, evaluate
 from quollara.core.runtime import Plan, Runtime
 
@@ -694,7 +696,9 @@ class TestAdd:
         expr = (ir.col("a") + step) + (-step)
         result = compute(runtime, table, Plan({"value": ir.minimum(expr)}))
         assert not result.values
-        assert "add result does not fit signed Int64" in result.errors["value"]
+        assert typed(result.errors) == {
+            "value": (ErrorType.INVALID_DATA, "add result does not fit signed Int64")
+        }
 
     def test_constant_addition_does_not_execute_on_empty_input(
         self, runtime: Runtime
@@ -722,8 +726,9 @@ class TestAdd:
         result = compute(
             runtime, table, Plan({"value": ir.minimum(ir.lit(2**63 - 1) + 1)})
         )
-        assert set(result.errors) == {"value"}
-        assert "signed Int64" in result.errors["value"]
+        assert typed(result.errors) == {
+            "value": (ErrorType.INVALID_DATA, "add result does not fit signed Int64")
+        }
 
 
 class TestCountTrue:

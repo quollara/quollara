@@ -29,7 +29,7 @@ from typing import Any, assert_never, cast
 import pyarrow as pa
 
 from quollara.core import arrow, ir
-from quollara.core.errors import IRTypeError
+from quollara.core.errors import ErrorType, IRTypeError, QuollaraError, SourceError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.words import written
 
@@ -222,7 +222,7 @@ def check(node: ir.Node, bindings: pa.Schema | Bindings) -> TypeFamily:
     if missing:
         names = ", ".join(repr(column) for column in missing)
         noun = "column" if len(missing) == 1 else "columns"
-        raise IRTypeError(f"{noun} {names} not found")
+        raise _not_found(f"{noun} {names} not found")
     return _infer(node, bound)
 
 
@@ -261,7 +261,7 @@ def check_scope(node: ir.Expr, schema: pa.Schema) -> None:
     try:
         check(node, schema)
     except IRTypeError as exc:
-        raise IRTypeError(f"where=: {exc}") from exc
+        raise IRTypeError(f"where=: {exc}", error_type=exc.error_type) from exc
     _expect(node, {TypeFamily.BOOLEAN}, "a boolean", "where=", Bindings(schema))
 
 
@@ -271,11 +271,12 @@ class CheckedPlan:
 
     Attributes:
         plan: The metrics, failing-row conditions, and scopes that type-check.
-        errors: For each key left out, the message for its check.
+        errors: For each key left out, why: an ``IRTypeError``, or a
+            ``SourceError`` for a column the source could not read.
     """
 
     plan: Plan
-    errors: Mapping[str, str]
+    errors: Mapping[str, QuollaraError]
 
     def completed(self, computed: ComputeResult) -> ComputeResult:
         """Returns what a runtime computed, with the keys left out as errors.
@@ -316,15 +317,15 @@ def check_plan(
         key left out.
     """
     unread = unreadable or {}
-    errors: dict[str, str] = {}
+    errors: dict[str, QuollaraError] = {}
     metrics = _well_typed(plan.metrics, schema, check, unread, errors)
     conditions = _well_typed(plan.failing_rows, schema, check_predicate, unread, errors)
-    broken: dict[ir.Expr, str] = {}
+    broken: dict[ir.Expr, QuollaraError] = {}
     resolved_scopes: dict[ir.Expr, ir.Expr] = {}
     for scope in dict.fromkeys(plan.scopes.values()):
         problem = _type_error(scope, schema, check_scope, unread)
         if problem is not None:
-            broken[scope] = about_where(problem)
+            broken[scope] = about_where_error(problem)
         else:
             resolved_scopes[scope] = resolve(scope, schema)
     scopes: dict[str, ir.Expr] = {}
@@ -360,13 +361,13 @@ def check_rows(
         The condition, with its numbers read as :func:`resolve` reads them.
 
     Raises:
-        IRTypeError: If the condition reads a column that could not be read,
-            does not type-check, or is not boolean. The message starts with
-            ``where=``.
+        QuollaraError: If the condition reads a column that could not be
+            read, does not type-check, or is not boolean. The message starts
+            with ``where=``, and the type is the problem's.
     """
     problem = _type_error(node, schema, check_scope, unreadable or {})
     if problem is not None:
-        raise IRTypeError(about_where(problem))
+        raise about_where_error(problem)
     return resolve(node, schema)
 
 
@@ -380,6 +381,25 @@ def about_where(message: str) -> str:
         The message, starting with ``where=``.
     """
     return message if message.startswith("where=") else f"where=: {message}"
+
+
+def about_where_error(error: QuollaraError) -> QuollaraError:
+    """Returns an error about a ``where=`` condition, of the same type.
+
+    Args:
+        error: A problem with the condition that limits a check to some rows.
+
+    Returns:
+        The error itself, if its message starts with ``where=``. Otherwise,
+        an error saying so, caused by it, so that its type, engine code and
+        details are read from it.
+    """
+    message = str(error)
+    if message.startswith("where="):
+        return error
+    worded = QuollaraError(about_where(message))
+    worded.__cause__ = error
+    return worded
 
 
 def resolve[N: ir.Node](node: N, bindings: pa.Schema | Bindings) -> N:
@@ -512,12 +532,9 @@ def access_field(
         schema = bound.schema
         matches = schema.names.count(node.name)
         if not matches:
-            raise IRTypeError(f"column {node.name!r} not found")
+            raise _not_found(f"column {node.name!r} not found")
         if matches > 1:
-            raise IRTypeError(
-                f"column {node.name!r} is ambiguous: the dataset has {matches} "
-                "columns with that name"
-            )
+            raise _ambiguous(node.name, matches)
         return schema.field(node.name)
     if isinstance(node, ir.Field):
         parent = access_field(node.operand, bound)
@@ -526,9 +543,16 @@ def access_field(
             raise IRTypeError(f"field expects a struct, but {node.operand} is {dtype}")
         indices = dtype.get_all_field_indices(node.name)
         if not indices:
-            raise IRTypeError(f"field {node.name!r} not found in {node.operand}")
+            raise IRTypeError(
+                f"field {node.name!r} not found in {node.operand}",
+                error_type=ErrorType.NOT_FOUND,
+            )
         if len(indices) > 1:
-            raise IRTypeError(f"field {node.name!r} is ambiguous in {node.operand}")
+            # The definition cannot choose between them; the data must.
+            raise IRTypeError(
+                f"field {node.name!r} is ambiguous in {node.operand}",
+                error_type=ErrorType.INVALID_DATA,
+            )
         child: pa.Field[pa.DataType] = dtype.field(indices[0])
         return child.with_nullable(parent.nullable or child.nullable)
     if isinstance(node, ir.ListGet):
@@ -551,11 +575,26 @@ def _(node: ir.Col, bindings: Bindings) -> TypeFamily:
     schema = bindings.schema
     matches = schema.names.count(node.name)
     if matches > 1:
-        raise IRTypeError(
-            f"column {node.name!r} is ambiguous: the dataset has {matches} "
-            "columns with that name"
-        )
+        raise _ambiguous(node.name, matches)
     return family_of(schema.field(node.name).type)
+
+
+def _not_found(message: str) -> IRTypeError:
+    # The general advice says "it", where a check can miss several columns.
+    return IRTypeError(
+        message,
+        error_type=ErrorType.NOT_FOUND,
+        helps="Check the names against the data's columns.",
+    )
+
+
+def _ambiguous(name: str, matches: int) -> IRTypeError:
+    # The definition cannot choose between them; the data must.
+    return IRTypeError(
+        f"column {name!r} is ambiguous: the dataset has {matches} columns with "
+        "that name",
+        error_type=ErrorType.INVALID_DATA,
+    )
 
 
 @_infer.register
@@ -730,7 +769,7 @@ def _well_typed[N: ir.Node](
     schema: pa.Schema,
     type_check: Callable[[N, pa.Schema], object],
     unread: Mapping[str, str],
-    errors: dict[str, str],
+    errors: dict[str, QuollaraError],
 ) -> dict[str, N]:
     valid: dict[str, N] = {}
     for key, node in nodes.items():
@@ -747,17 +786,24 @@ def _type_error[N: ir.Node](
     schema: pa.Schema,
     type_check: Callable[[N, pa.Schema], object],
     unread: Mapping[str, str],
-) -> str | None:
+) -> QuollaraError | None:
     try:
         for name in ir.referenced_columns(node):
             if name in unread:
-                return f"column {name!r} could not be read as declared: {unread[name]}"
+                # The source could not read it, so the error is the source's.
+                return SourceError(
+                    f"column {name!r} could not be read as declared: {unread[name]}",
+                    error_type=ErrorType.INVALID_DATA,
+                )
         type_check(node, schema)
     except IRTypeError as exc:
-        return str(exc)
+        return exc
     except Exception as exc:
-        # A plan built by hand can hold anything that is not IR.
-        return f"could not type-check: {type(exc).__name__}: {exc}"
+        # A plan built by hand can hold anything that is not IR. Its message
+        # is another library's, so only its class is said.
+        error = IRTypeError(f"could not type-check ({type(exc).__name__})")
+        error.__cause__ = exc
+        return error
     return None
 
 

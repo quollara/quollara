@@ -1,24 +1,26 @@
-import logging
 import sqlite3
 from dataclasses import replace
 
 import pyarrow as pa
 import pytest
 from support.datasets import CountingDataset
+from support.errors import messages, typed
 from support.sql import SQLITE, SQLiteDataset, SQLiteRuntime
 
 import quollara as qa
 from quollara.core import ir
 from quollara.core.errors import (
+    ErrorType,
     ExecutionError,
     SourceError,
     UnsupportedDatasetError,
+    engine_code_of,
 )
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.sql import SqlQueryError
 from quollara.runtimes._sql.execution import bind
 
-OVERFLOW = "sqlite could not compute expression: add result does not fit signed Int64"
+OVERFLOW = (ErrorType.INVALID_DATA, "add result does not fit signed Int64")
 REJECTED = "sqlite rejected query: no such function: REGEXP"
 
 
@@ -155,25 +157,20 @@ class TestBind:
 
         result = computed(dataset, Plan(metrics))
 
-        assert result.errors == {"regex": REJECTED}
+        assert messages(result.errors) == {"regex": REJECTED}
         assert result.values == {
             f"is {i}": 1 if i in (1, 2, 3) else 0 for i in range(62)
         }
         # 64 metrics with the row count: the whole query, then both halves of
         # the rejected half at each of six levels. One query per key is 65.
         assert len(dataset.relation.queries) == 13
-        # The engine's own text stays out of the error; it is logged once,
-        # with the error that caused it.
-        [record] = caplog.records
-        assert (record.name, record.levelno) == (
-            "quollara.runtimes._sql.execution",
-            logging.WARNING,
-        )
-        assert record.getMessage() == f"A check could not be computed: {REJECTED}"
-        assert record.exc_info is not None
-        logged = record.exc_info[1]
-        assert isinstance(logged, SqlQueryError)
-        assert isinstance(logged.__cause__, sqlite3.OperationalError)
+        # The key's error is the engine's rejection itself, with its code and
+        # the engine's own error, which the run logs with the check.
+        rejected = result.errors["regex"]
+        assert isinstance(rejected, SqlQueryError)
+        assert engine_code_of(rejected) == "SQLITE_ERROR"
+        assert isinstance(rejected.__cause__, sqlite3.OperationalError)
+        assert caplog.records == []
 
     def test_a_scope_with_errors_is_the_error_of_its_keys(self) -> None:
         dataset = SQLiteDataset(pa.table({"n": [2**63 - 1, 0]}))
@@ -186,7 +183,8 @@ class TestBind:
         result = computed(dataset, plan)
 
         assert result.values == {"whole": 2}
-        assert result.errors == {"scoped": f"where=: {OVERFLOW}"}
+        error_type, message = OVERFLOW
+        assert typed(result.errors) == {"scoped": (error_type, f"where=: {message}")}
         assert len(dataset.relation.queries) == 1
 
     def test_a_scope_the_engine_rejects_is_the_error_of_its_keys(self) -> None:
@@ -199,7 +197,8 @@ class TestBind:
         result = computed(dataset, plan)
 
         assert result.values == {"whole": 4}
-        assert result.errors == {"scoped": f"where=: {REJECTED}"}
+        assert messages(result.errors) == {"scoped": f"where=: {REJECTED}"}
+        assert engine_code_of(result.errors["scoped"]) == "SQLITE_ERROR"
 
     def test_an_error_in_any_row_is_the_error_of_its_metric(self) -> None:
         dataset = SQLiteDataset(pa.table({"n": [2**63 - 1, 0]}))
@@ -210,7 +209,7 @@ class TestBind:
         result = computed(dataset, plan)
 
         assert result.values == {"rows": 2}
-        assert result.errors == {"bad": OVERFLOW}
+        assert typed(result.errors) == {"bad": OVERFLOW}
 
     def test_an_error_inside_list_elements_names_its_cause(self) -> None:
         dtype = pa.list_(pa.list_(pa.int64()))
@@ -223,7 +222,7 @@ class TestBind:
         result = computed(dataset, plan)
 
         assert result.values == {"rows": 1}
-        assert result.errors == {"bad": OVERFLOW}
+        assert typed(result.errors) == {"bad": OVERFLOW}
 
     def test_a_node_the_dialect_cannot_lower_is_the_error_of_its_key(self) -> None:
         dataset = SQLiteDataset(numbers())
@@ -232,7 +231,9 @@ class TestBind:
         result = computed(dataset, plan)
 
         assert result.values == {"rows": 4}
-        assert result.errors == {"mean": "test dialect cannot aggregate this node"}
+        assert typed(result.errors) == {
+            "mean": (ErrorType.NOT_SUPPORTED, "test dialect cannot aggregate this node")
+        }
 
     def test_a_table_the_engine_cannot_read_fails_the_computation(
         self, caplog: pytest.LogCaptureFixture

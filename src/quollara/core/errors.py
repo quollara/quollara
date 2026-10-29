@@ -125,7 +125,11 @@ class UnsupportedDatasetError(QuollaraError):
 
 
 class ExecutionError(QuollaraError):
-    """A runtime failed as a whole, rather than for individual metrics."""
+    """A runtime could not compute.
+
+    Raised by ``compute`` when the runtime fails as a whole. As the error of
+    one key in ``ComputeResult.errors``, it is that key's alone.
+    """
 
 
 class IRTypeError(QuollaraError):
@@ -133,7 +137,11 @@ class IRTypeError(QuollaraError):
 
     The message describes the problem in terms of the expression as the user
     wrote it, for example ``~ expects a boolean, but col('quantity') is int64``.
+    It is ``invalid_definition``, unless the raiser says otherwise, as for a
+    missing column.
     """
+
+    error_type = ErrorType.INVALID_DEFINITION
 
 
 class ChecksFailedError(QuollaraError):

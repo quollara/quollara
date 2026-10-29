@@ -77,7 +77,7 @@ class TestNavigation:
             checked = typecheck.check_plan(plan, execution.schema)
             result = checked.completed(execution.compute(checked.plan))
             assert set(result.errors) == {"bad"}, result.errors
-            assert "field 'missing' not found" in result.errors["bad"]
+            assert "field 'missing' not found" in str(result.errors["bad"])
             assert result.values == expected
             # A test-only download provides the identical native values and
             # declared schema to the other implementations; SDK runs stay remote.

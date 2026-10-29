@@ -151,9 +151,12 @@ class TestBuiltInRules:
 
         result, _ = run(rule)
 
-        assert (
-            result.check(rule).error
-            == "ge cannot compare col('Ward') (int64) with '1' (string)"
+        error = result.check(rule).error
+        assert error is not None
+        assert (error.type, error.message) == (
+            qa.ErrorType.INVALID_DEFINITION,
+            "Could not compute the check: ge cannot compare col('Ward') (int64) "
+            "with '1' (string). Fix the definition and run again.",
         )
 
     def test_unique_ignores_null_keys_and_captures_every_duplicate(self) -> None:

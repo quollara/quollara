@@ -4,10 +4,17 @@ from decimal import Decimal
 
 import pyarrow as pa
 import pytest
+from support.errors import messages, typed
 from support.nodes import CONCRETE_NODES, UnknownExpr
 
 from quollara.core import ir, typecheck
-from quollara.core.errors import IRTypeError
+from quollara.core.errors import (
+    ErrorType,
+    IRTypeError,
+    QuollaraError,
+    SourceError,
+    error_type_of,
+)
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.typecheck import TypeFamily
 
@@ -127,39 +134,64 @@ class TestAccessField:
         )
 
     @pytest.mark.parametrize(
-        ("node", "schema", "message"),
+        ("node", "schema", "message", "error_type"),
         [
-            (ir.col("missing"), pa.schema([]), "not found"),
+            (ir.col("missing"), pa.schema([]), "not found", ErrorType.NOT_FOUND),
             (
                 ir.col("x"),
                 pa.schema(AMBIGUOUS_FIELDS),
                 "ambiguous",
+                ErrorType.INVALID_DATA,
             ),
             (
                 ir.col("x").field("a"),
                 pa.schema([("x", pa.int64())]),
                 "expects a struct",
+                ErrorType.INVALID_DEFINITION,
             ),
             (
                 ir.col("x").field("a"),
                 pa.schema([("x", pa.struct([("b", pa.int64())]))]),
                 "not found",
+                ErrorType.NOT_FOUND,
             ),
             (
                 ir.col("x").field("a"),
                 pa.schema([("x", pa.struct([("a", pa.int64()), ("a", pa.string())]))]),
                 "ambiguous",
+                ErrorType.INVALID_DATA,
             ),
-            (ir.col("x").list_get(0), pa.schema([("x", pa.int64())]), "expects a list"),
-            (ir.col("x").list_len(), pa.schema([("x", pa.int64())]), "expects a list"),
-            (ir.lit(1).field("a"), pa.schema([]), "not a column"),
+            (
+                ir.col("x").list_get(0),
+                pa.schema([("x", pa.int64())]),
+                "expects a list",
+                ErrorType.INVALID_DEFINITION,
+            ),
+            (
+                ir.col("x").list_len(),
+                pa.schema([("x", pa.int64())]),
+                "expects a list",
+                ErrorType.INVALID_DEFINITION,
+            ),
+            (
+                ir.lit(1).field("a"),
+                pa.schema([]),
+                "not a column",
+                ErrorType.INVALID_DEFINITION,
+            ),
         ],
     )
     def test_invalid_paths_are_type_errors(
-        self, node: ir.Expr, schema: pa.Schema, message: str
+        self,
+        node: ir.Expr,
+        schema: pa.Schema,
+        message: str,
+        error_type: ErrorType,
     ) -> None:
-        with pytest.raises(IRTypeError, match=message):
+        with pytest.raises(IRTypeError, match=message) as excinfo:
             typecheck.check(node, schema)
+
+        assert excinfo.value.error_type is error_type
 
     def test_leaf_metadata_does_not_inherit_unsupported_siblings(self) -> None:
         field = pa.field(
@@ -415,6 +447,23 @@ class TestCheck:
             "column 'Licence No.' is ambiguous: the dataset has 2 columns with that "
             "name"
         )
+        # The definition cannot choose between them; the data must.
+        assert excinfo.value.error_type is ErrorType.INVALID_DATA
+
+    def test_missing_columns_are_not_found_with_advice_for_several(self) -> None:
+        node = ir.count_where(ir.col("Phone").is_null() & ir.col("Fax").is_null())
+
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(node, SCHEMA)
+
+        assert excinfo.value.error_type is ErrorType.NOT_FOUND
+        assert excinfo.value.helps == "Check the names against the data's columns."
+
+    def test_other_type_errors_are_invalid_definitions(self) -> None:
+        with pytest.raises(IRTypeError) as excinfo:
+            typecheck.check(ir.count_where(~ward), SCHEMA)
+
+        assert excinfo.value.error_type is ErrorType.INVALID_DEFINITION
 
     def test_node_without_a_type_rule_raises(self) -> None:
         with pytest.raises(IRTypeError, match="IR node 'UnknownExpr' has no type rule"):
@@ -602,23 +651,30 @@ class TestCheckPredicate:
 
 class TestCheckScope:
     @pytest.mark.parametrize(
-        ("scope", "message"),
+        ("scope", "message", "error_type"),
         [
             (
                 ir.col("quantity"),
                 "where= expects a boolean, but col('quantity') is int64",
+                ErrorType.INVALID_DEFINITION,
             ),
-            (ir.col("nope").is_null(), "where=: column 'nope' not found"),
+            (
+                ir.col("nope").is_null(),
+                "where=: column 'nope' not found",
+                ErrorType.NOT_FOUND,
+            ),
         ],
         ids=["not-boolean", "missing-column"],
     )
-    def test_names_where_in_every_message(self, scope: ir.Expr, message: str) -> None:
+    def test_names_where_in_every_message_and_keeps_the_type(
+        self, scope: ir.Expr, message: str, error_type: ErrorType
+    ) -> None:
         schema = pa.schema([("quantity", pa.int64())])
 
         with pytest.raises(IRTypeError) as excinfo:
             typecheck.check_scope(scope, schema)
 
-        assert str(excinfo.value) == message
+        assert (str(excinfo.value), excinfo.value.error_type) == (message, error_type)
 
 
 class TestCheckRows:
@@ -630,35 +686,47 @@ class TestCheckRows:
         assert resolved == ir.col("price").gt(ir.lit(decimal.Decimal("1.5")))
 
     @pytest.mark.parametrize(
-        ("where", "unreadable", "message"),
+        ("where", "unreadable", "message", "error_type"),
         [
-            (ir.col("day").is_null(), {}, "where=: column 'day' not found"),
+            (
+                ir.col("day").is_null(),
+                {},
+                "where=: column 'day' not found",
+                ErrorType.NOT_FOUND,
+            ),
             (
                 ir.col("quantity"),
                 {},
                 "where= expects a boolean, but col('quantity') is int64",
+                ErrorType.INVALID_DEFINITION,
             ),
             (
                 ir.col("status").eq("paid"),
                 {"status": "invalid Unicode"},
                 "where=: column 'status' could not be read as declared: "
                 "invalid Unicode",
+                ErrorType.INVALID_DATA,
             ),
         ],
         ids=["missing-column", "not-boolean", "unreadable-column"],
     )
-    def test_names_where_in_every_message(
-        self, where: ir.Expr, unreadable: dict[str, str], message: str
+    def test_names_where_in_every_message_with_the_problems_type(
+        self,
+        where: ir.Expr,
+        unreadable: dict[str, str],
+        message: str,
+        error_type: ErrorType,
     ) -> None:
         fields: list[tuple[str, pa.DataType]] = [
             ("quantity", pa.int64()),
             ("status", pa.string()),
         ]
 
-        with pytest.raises(IRTypeError) as excinfo:
+        with pytest.raises(QuollaraError) as excinfo:
             typecheck.check_rows(where, pa.schema(fields), unreadable)
 
         assert str(excinfo.value) == message
+        assert error_type_of(excinfo.value) is error_type
 
 
 class TestCheckPlan:
@@ -687,7 +755,12 @@ class TestCheckPlan:
         reason = (
             "column 'ward' could not be read as declared: 'N/A' is not a valid int64"
         )
-        assert checked.errors == {"wards": reason, "scoped": f"where=: {reason}"}
+        assert typed(checked.errors) == {
+            "wards": (ErrorType.INVALID_DATA, reason),
+            "scoped": (ErrorType.INVALID_DATA, f"where=: {reason}"),
+        }
+        # The source could not read it, so the error is the source's.
+        assert isinstance(checked.errors["wards"], SourceError)
         assert set(checked.plan.metrics) == {"active"}
         assert set(checked.plan.failing_rows) == {"inactive"}
 
@@ -722,7 +795,7 @@ class TestCheckPlan:
             },
         )
         assert list(checked.errors) == ["bad"]
-        assert "columns of different number types" in checked.errors["bad"]
+        assert "columns of different number types" in str(checked.errors["bad"])
 
     def test_bound_order_after_resolution_is_an_isolated_plan_error(self) -> None:
         schema = pa.schema([("x", pa.decimal128(20, 18))])
@@ -732,7 +805,7 @@ class TestCheckPlan:
         checked = typecheck.check_plan(plan, schema)
 
         assert checked.plan == Plan(metrics={"ok": ir.row_count()})
-        assert checked.errors == {
+        assert messages(checked.errors) == {
             "bad": "between bounds are reversed: 0.100000000000000001 is greater "
             "than 0.1"
         }
@@ -760,10 +833,16 @@ class TestCheckPlan:
         checked = typecheck.check_plan(plan, ORDERS)
 
         assert checked.plan == Plan(metrics={"ok": ir.row_count()})
-        assert checked.errors == {
-            "bad": "gt cannot compare col('status') (string) with 1 (integer)",
-            "bad_cond": "failing_rows expects a boolean, but col('quantity') is int64",
-            "gone": "column 'nope' not found",
+        assert typed(checked.errors) == {
+            "bad": (
+                ErrorType.INVALID_DEFINITION,
+                "gt cannot compare col('status') (string) with 1 (integer)",
+            ),
+            "bad_cond": (
+                ErrorType.INVALID_DEFINITION,
+                "failing_rows expects a boolean, but col('quantity') is int64",
+            ),
+            "gone": (ErrorType.NOT_FOUND, "column 'nope' not found"),
         }
 
     def test_a_broken_scope_is_the_error_of_every_key_it_limits(self) -> None:
@@ -782,11 +861,11 @@ class TestCheckPlan:
 
         # The filter's message replaces the key's own: a filter that cannot be
         # computed leaves nothing to compute.
-        message = "where=: column 'nope' not found"
-        assert checked.errors == {
-            "own_ok": message,
-            "own_broken": message,
-            "cond": message,
+        problem = (ErrorType.NOT_FOUND, "where=: column 'nope' not found")
+        assert typed(checked.errors) == {
+            "own_ok": problem,
+            "own_broken": problem,
+            "cond": problem,
         }
         assert checked.plan == Plan(metrics={"unscoped": ir.row_count()})
 
@@ -799,8 +878,12 @@ class TestCheckPlan:
         checked = typecheck.check_plan(plan, ORDERS)
 
         assert checked.plan == Plan(metrics={})
-        assert checked.errors["odd"].startswith("could not type-check: ")
-        assert checked.errors["rows"].startswith("where=: could not type-check: ")
+        # Only the class of another library's error is said.
+        assert messages(checked.errors) == {
+            "odd": "could not type-check (TypeError)",
+            "rows": "where=: could not type-check (TypeError)",
+        }
+        assert isinstance(checked.errors["odd"].__cause__, TypeError)
 
     def test_completed_adds_the_keys_left_out_to_what_was_computed(self) -> None:
         plan = Plan(metrics={"ok": ir.row_count(), "bad": ir.count(ir.col("nope"))})
@@ -808,9 +891,9 @@ class TestCheckPlan:
 
         result = checked.completed(ComputeResult(row_count=3, values={"ok": 3}))
 
-        assert result == ComputeResult(
-            row_count=3, values={"ok": 3}, errors={"bad": "column 'nope' not found"}
-        )
+        assert (result.row_count, result.values) == (3, {"ok": 3})
+        assert messages(result.errors) == {"bad": "column 'nope' not found"}
+        assert result.errors["bad"] is checked.errors["bad"]
 
 
 class TestResolve:

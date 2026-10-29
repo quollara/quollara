@@ -8,7 +8,6 @@ one more, sent only on request.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -22,7 +21,6 @@ from quollara.core.dataset import Dataset
 from quollara.core.errors import (
     ErrorType,
     ExecutionError,
-    IRTypeError,
     QuollaraError,
     SourceError,
     UnsupportedDatasetError,
@@ -46,9 +44,6 @@ from quollara.runtimes._sql.compiler import (
 # Plan keys are strings; the execution's own metrics have tuple keys.
 type _Key = str | tuple[str, int]
 _ROWS: _Key = ("rows", 0)
-
-
-_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -121,9 +116,7 @@ def _selection(engine: SqlEngine, where: ir.Expr) -> SqlWhere:
         try:
             return SqlCompiler.condition(engine.dialect, schema, resolved)
         except UnsupportedSqlError as exc:
-            raise SourceError(
-                typecheck.about_where(str(exc)), error_type=ErrorType.NOT_SUPPORTED
-            ) from exc
+            raise SourceError(typecheck.about_where(str(exc))) from exc
 
     return condition
 
@@ -133,7 +126,7 @@ def _checked(
 ) -> ir.Expr:
     try:
         return typecheck.check_rows(where, schema, unreadable)
-    except IRTypeError as exc:
+    except QuollaraError as exc:
         raise SourceError(str(exc)) from exc
 
 
@@ -166,13 +159,13 @@ class _Execution:
         error count of each scope. A scope with errors makes the errors of
         its keys.
         """
-        errors: dict[str, str] = {}
+        errors: dict[str, QuollaraError] = {}
         nodes = {
             **plan.metrics,
             **{key: ir.count_where(c) for key, c in plan.failing_rows.items()},
         }
         scopes = list(dict.fromkeys(plan.scopes.values()))
-        problems: dict[ir.Expr, str] = {}
+        problems: dict[ir.Expr, QuollaraError] = {}
         batch: dict[_Key, tuple[ir.Agg, ir.Expr | None]] = {
             _ROWS: (ir.row_count(), None)
         }
@@ -181,7 +174,7 @@ class _Execution:
                 self.compiler().metric(ir.count_where(scope))
                 batch[("scope", number)] = (ir.count_where(scope), None)
             except UnsupportedSqlError as exc:
-                problems[scope] = str(exc)
+                problems[scope] = exc
         # Each key is compiled alone first: a node with no faithful SQL is
         # that key's error, and the query of the other keys stays intact.
         for key, node in nodes.items():
@@ -191,7 +184,7 @@ class _Execution:
             try:
                 self.compiler().metric(node, where)
             except UnsupportedSqlError as exc:
-                errors[key] = str(exc)
+                errors[key] = exc
                 continue
             batch[key] = (node, where)
         values, failures = self._measure(batch)
@@ -199,25 +192,20 @@ class _Execution:
             # Even counting the rows was rejected: the run cannot go on, and
             # its error says why.
             raise failures[_ROWS]
-        for failure in failures.values():
-            # A key's error names the engine's code, never the engine's own
-            # text, which can quote the data; the text is logged instead.
-            if failure.__cause__ is not None:
-                _logger.warning(
-                    "A check could not be computed: %s", failure, exc_info=failure
-                )
+        # A key's error names the engine's code, never the engine's own text,
+        # which can quote the data; the run logs the text, with the check.
         for number, scope in enumerate(scopes):
             if ("scope", number) in failures:
-                problems[scope] = str(failures[("scope", number)])
+                problems[scope] = failures[("scope", number)]
         for key in nodes:
             where = plan.scopes.get(key)
             if where in problems:
                 # Its masked value was computed with the others, but a scope
                 # that cannot be computed decides none of its keys.
-                errors[key] = typecheck.about_where(problems[where])
+                errors[key] = typecheck.about_where_error(problems[where])
                 values.pop(key, None)
             elif key in failures:
-                errors[key] = str(failures[key])
+                errors[key] = failures[key]
         limit = plan.failing_rows_limit
         counts: dict[str, int] = {}
         for key, condition in plan.failing_rows.items():
@@ -226,7 +214,7 @@ class _Execution:
             try:
                 self.compiler().failing_rows({key: condition}, plan.scopes, limit)
             except UnsupportedSqlError as exc:
-                errors[key] = str(exc)
+                errors[key] = exc
                 continue
             count = int(values[key])
             counts[key] = count if limit is None else min(count, limit)
@@ -240,7 +228,7 @@ class _Execution:
 
     def _measure(
         self, nodes: Mapping[_Key, tuple[ir.Agg, ir.Expr | None]]
-    ) -> tuple[dict[_Key, Any], dict[_Key, SqlQueryError]]:
+    ) -> tuple[dict[_Key, Any], dict[_Key, ExecutionError]]:
         """Computes metrics in one query, halving it to isolate rejected keys.
 
         Returns:
@@ -260,10 +248,10 @@ class _Execution:
             high, high_failures = self._measure(dict(items[middle:]))
             return {**low, **high}, {**low_failures, **high_failures}
         values: dict[_Key, Any] = {}
-        failures: dict[_Key, SqlQueryError] = {}
+        failures: dict[_Key, ExecutionError] = {}
         for index, (key, (node, _)) in enumerate(nodes.items()):
             if row[f"errors_{index}"]:
-                failures[key] = SqlQueryError(self._problem(node))
+                failures[key] = self._problem(node)
                 continue
             value = row[f"value_{index}"]
             if isinstance(node, ir.Mean) and value is not None:
@@ -271,7 +259,7 @@ class _Execution:
             values[key] = value
         return values, failures
 
-    def _problem(self, node: ir.Node) -> str:
+    def _problem(self, node: ir.Node) -> ExecutionError:
         # Engines report a failed row expression without a usable cause, so
         # the message names the only one an integer sum can have.
         def integer_add(child: ir.Node, bindings: typecheck.Bindings) -> bool:
@@ -295,12 +283,16 @@ class _Execution:
             ir.rebuild(child, remember)
             return any(integer_add(value, bindings) for value in children)
 
-        cause = (
-            "add result does not fit signed Int64"
-            if integer_add(node, typecheck.Bindings(self.schema))
-            else "numeric result cannot be represented exactly"
+        # An overflow reads the same on every runtime, as the IR defines it.
+        if integer_add(node, typecheck.Bindings(self.schema)):
+            return ExecutionError(
+                "add result does not fit signed Int64",
+                error_type=ErrorType.INVALID_DATA,
+            )
+        return ExecutionError(
+            f"{self.engine.title} cannot represent a numeric result exactly",
+            error_type=ErrorType.NOT_SUPPORTED,
         )
-        return f"{self.engine.name} could not compute expression: {cause}"
 
 
 class _PendingRows:

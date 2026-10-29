@@ -10,7 +10,11 @@ from support.datasets import CountingDataset, Letters
 from quollara.core import ir
 from quollara.core.capture import FailingRows, InMemoryRows
 from quollara.core.dataset import Dataset
-from quollara.core.errors import UnsupportedDatasetError
+from quollara.core.errors import (
+    ExecutionError,
+    QuollaraError,
+    UnsupportedDatasetError,
+)
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 
@@ -29,6 +33,7 @@ class RemoteRows:
 
 
 ROWS = ir.row_count()
+UNSUPPORTED = ExecutionError("not supported here")
 
 
 TAKEN_AT = datetime(2026, 10, 19, 14, 0, tzinfo=UTC)
@@ -74,7 +79,9 @@ class RowListExecution:
         values = {
             k: rows for k, m in plan.metrics.items() if isinstance(m, ir.RowCount)
         }
-        errors = {k: "unsupported" for k in plan.metrics if k not in values}
+        errors: dict[str, QuollaraError] = {
+            k: UNSUPPORTED for k in plan.metrics if k not in values
+        }
         return ComputeResult(row_count=rows, values=values, errors=errors)
 
 
@@ -97,20 +104,20 @@ class TestPlan:
 class TestComputeResult:
     def test_a_condition_captured_remotely_cannot_also_be_an_error(self) -> None:
         with pytest.raises(ValueError, match="'c'"):
-            ComputeResult(0, errors={"c": "bad"}, failing_rows=RemoteRows())
+            ComputeResult(0, errors={"c": UNSUPPORTED}, failing_rows=RemoteRows())
 
     def test_rejects_key_in_both_values_and_errors(self) -> None:
         with pytest.raises(ValueError, match="'m1'"):
-            ComputeResult(
-                row_count=0, values={"m1": 0}, errors={"m1": "missing column"}
-            )
+            ComputeResult(row_count=0, values={"m1": 0}, errors={"m1": UNSUPPORTED})
 
     def test_rejects_a_condition_both_captured_and_failed(self) -> None:
         failing = FailingRows(rows=pa.table({"a": [1]}), indices={"c": pa.array([0])})
 
         with pytest.raises(ValueError, match="'c'"):
             ComputeResult(
-                row_count=1, errors={"c": "boom"}, failing_rows=InMemoryRows(failing)
+                row_count=1,
+                errors={"c": UNSUPPORTED},
+                failing_rows=InMemoryRows(failing),
             )
 
 
@@ -125,7 +132,7 @@ class TestRuntime:
 
         assert execution.snapshot.source == "rows of letters"
         assert result == ComputeResult(
-            row_count=2, values={"rows": 2}, errors={"nulls": "unsupported"}
+            row_count=2, values={"rows": 2}, errors={"nulls": UNSUPPORTED}
         )
 
     def test_a_runtime_refuses_other_ways_of_reading_without_reading(self) -> None:

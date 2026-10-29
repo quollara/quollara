@@ -201,8 +201,8 @@ class CheckResult:
             ``passing + failing + skipped`` is ``applies_to``.
         missing_columns: The columns that were missing in the skipped rows.
         message: Additional detail about the outcome.
-        error: Why the check could not run. Set if and only if ``status`` is
-            ``ERROR``.
+        error: Why the check could not decide, stopped at ``compute`` or
+            ``decide``. Set if and only if ``status`` is ``ERROR``.
     """
 
     check_id: str
@@ -221,14 +221,15 @@ class CheckResult:
     skipped: int | None = None
     missing_columns: tuple[str, ...] = ()
     message: str | None = None
-    error: str | None = None
+    error: ErrorInfo | None = None
 
     def __post_init__(self) -> None:
         """Fills in the statement, and validates ``error`` and the counts.
 
         Raises:
             ValueError: If ``error`` is set without an ``ERROR`` status, or
-                missing with one; ``applies_to`` is missing for a check that
+                missing with one, or stopped at a step a check has not;
+                ``applies_to`` is missing for a check that
                 decided, or set for one that did not; or ``passing``,
                 ``failing`` and ``skipped`` are not given together, are
                 negative, or do not add up to ``applies_to``.
@@ -237,6 +238,8 @@ class CheckResult:
             object.__setattr__(self, "statement", self.description)
         if (self.status is Status.ERROR) != (self.error is not None):
             raise ValueError("error must be set if and only if status is ERROR")
+        if self.error is not None and self.error.step not in _CHECK_STEPS:
+            raise ValueError("a check's error stops at compute or decide")
         decided = self.status not in (Status.ERROR, Status.NOT_RUN)
         if decided != (self.applies_to is not None):
             raise ValueError("applies_to is set if and only if the check decided")
@@ -268,7 +271,8 @@ class CheckResult:
         rows the check applies to, and how many of them passed, failed and
         were skipped for a missing value; each is None where the check has
         no such count. ``missing_columns`` are the columns that were missing
-        in the skipped rows.
+        in the skipped rows. ``error`` is as :meth:`ErrorInfo.to_dict`, or
+        None.
         """
         return {
             "check_id": self.check_id,
@@ -288,7 +292,7 @@ class CheckResult:
             "skipped": self.skipped,
             "missing_columns": list(self.missing_columns),
             "message": self.message,
-            "error": self.error,
+            "error": None if self.error is None else self.error.to_dict(),
         }
 
 
@@ -363,13 +367,23 @@ class SnapshotInfo:
 
 
 class Step(StrEnum):
-    """Where a run stopped, which says what it kept."""
+    """Where a run, or one check, stopped.
+
+    A run stops at ``read``, ``compute``, ``load_failing_rows`` or
+    ``clean_up``, which says what it kept. A check stops at ``compute`` or
+    ``decide``.
+    """
 
     READ = "read"
     """Reading the data. No check ran."""
 
     COMPUTE = "compute"
-    """Computing and deciding the checks. No check ran."""
+    """Computing and deciding the checks: no check ran. For one check,
+    computing its values: they could not be computed."""
+
+    DECIDE = "decide"
+    """For one check only: its rule deciding from its values. It could not
+    decide."""
 
     LOAD_FAILING_ROWS = "load_failing_rows"
     """Loading the failing rows asked for. The checks' results are kept."""
@@ -383,21 +397,26 @@ class Step(StrEnum):
         return self in (Step.LOAD_FAILING_ROWS, Step.CLEAN_UP)
 
 
+_CHECK_STEPS = (Step.COMPUTE, Step.DECIDE)
+
+
 @dataclass(frozen=True, slots=True)
 class ErrorInfo:
-    """What went wrong in a run, in fields a program can act on.
+    """What went wrong in a run, or in one check, in fields a program can act on.
 
     It is plain data, not an exception: a run records it and never raises.
 
     Attributes:
-        step: Where the run stopped.
+        step: Where the run, or the check, stopped.
         type: What went wrong.
         raised_by: Which part reported it: the dataset's or the runtime's
             class, as the suite's author wrote it, such as ``"File"`` or
-            ``"BigQueryRuntime"``.
-        message: What failed, why, what helps, and what was kept, in
-            Quollara's words. Other errors' messages can quote the data, so
-            they are left out, and logged by the ``quollara`` logger.
+            ``"BigQueryRuntime"``; for a check that could not decide, its
+            rule's class.
+        message: What failed, why, what helps, and, for a run, what was
+            kept, in Quollara's words. Other errors' messages can quote the
+            data, so they are left out, and logged by the ``quollara``
+            logger.
         cause: The original error's class, such as ``"ConnectionError"``;
             None if Quollara found the problem itself.
         engine_code: The engine's own code for the error, or None.
@@ -476,13 +495,17 @@ class RunResult:
 
         Raises:
             ValueError: If a timestamp is naive, or the run finished before it
-                started; or a check did not run although the run did not stop
-                before the checks, or one ran although it did.
+                started; its error or a warning stopped at ``decide``, where
+                only a check stops; or a check did not run although the run
+                did not stop before the checks, or one ran although it did.
         """
         _require_aware("started_at", self.started_at)
         _require_aware("finished_at", self.finished_at)
         if self.finished_at < self.started_at:
             raise ValueError("finished_at must not be earlier than started_at")
+        for problem in (self.error, *self.warnings):
+            if problem is not None and problem.step is Step.DECIDE:
+                raise ValueError("only a check stops at decide")
         not_run = [check.status is Status.NOT_RUN for check in self.checks]
         if self.error is None or self.error.step.checks_ran:
             if any(not_run):
@@ -580,7 +603,7 @@ class RunResult:
         their string values.
         """
         return {
-            "schema_version": 3,
+            "schema_version": 4,
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,

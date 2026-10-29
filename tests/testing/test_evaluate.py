@@ -467,7 +467,10 @@ class TestEvaluate:
         with pytest.raises(IRTypeError) as excinfo:
             qa.testing.evaluate(rule, rows)
 
-        assert str(excinfo.value) == check.error
+        # The run's error gives the same reason, of the same type.
+        reason = f"Could not compute the check: {excinfo.value}. "
+        assert check.error.message.startswith(reason)
+        assert excinfo.value.error_type is check.error.type
 
     def test_a_rule_that_hands_no_ir_is_refused(self) -> None:
         with pytest.raises(
@@ -613,6 +616,8 @@ class TestEvaluate:
         ).checks[0]
 
         assert result.status is qa.Status.ERROR
+        assert result.error is not None
         with pytest.raises(IRTypeError) as excinfo:
             qa.testing.evaluate(rule, table)
-        assert str(excinfo.value) == result.error
+        reason = f"Could not compute the check: {excinfo.value}. "
+        assert result.error.message.startswith(reason)

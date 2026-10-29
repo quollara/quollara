@@ -90,7 +90,9 @@ class TestBigQuery:
             checked = typecheck.check_plan(plan, execution.schema)
             result = checked.completed(execution.compute(checked.plan))
             assert set(result.errors) == {"overflow", "overflow_rows"}, result.errors
-            assert all("signed Int64" in message for message in result.errors.values())
+            assert {str(error) for error in result.errors.values()} == {
+                "add result does not fit signed Int64"
+            }
             expected = {
                 "rows": 4,
                 "amounts": 3,

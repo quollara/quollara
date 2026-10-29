@@ -193,7 +193,7 @@ def _checks_note(result: RunResult) -> Detail | None:
     if any(check.status is Status.NOT_RUN for check in result.checks):
         return Detail(f"Not run: {_not_run_cause(result)}.", "message")
     # An error every check has is shown once.
-    errors = {check.error for check in result.checks}
+    errors = {None if c.error is None else c.error.message for c in result.checks}
     shared = errors.pop() if len(errors) == 1 else None
     return Detail(shared, "error") if shared is not None else None
 
@@ -287,7 +287,7 @@ def _detail(check: CheckResult, *, row_errors: bool) -> Detail | None:
             return None
         case Status.ERROR:
             if row_errors and check.error is not None:
-                return Detail(check.error, "error")
+                return Detail(check.error.message, "error")
             return None
         case Status.WARNED | Status.FAILED:
             if check.message is not None:

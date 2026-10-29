@@ -3,11 +3,12 @@ from decimal import Decimal
 import polars as pl
 import pyarrow as pa
 import pytest
+from support.errors import messages, typed
 from support.nodes import UnknownExpr
 from support.runtime import compute
 
 from quollara.core import ir
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.runtime import Plan, Runtime
 from quollara.sources import InMemory
 
@@ -21,6 +22,8 @@ LICENCES = pa.table(
 
 
 ROWS = ir.row_count()
+OVERFLOW = (ErrorType.INVALID_DATA, "add result does not fit signed Int64")
+SCOPE_OVERFLOW = (ErrorType.INVALID_DATA, f"where=: {OVERFLOW[1]}")
 
 
 class TestValues:
@@ -55,55 +58,73 @@ class TestErrors:
         [
             pytest.param(
                 ir.count(ir.col("Licence Number")),
-                "column 'Licence Number' not found",
+                (ErrorType.NOT_FOUND, "column 'Licence Number' not found"),
                 id="missing_column",
             ),
             pytest.param(
                 ir.count_where(ir.col("Ward").is_null() & ir.col("Phone").is_null()),
-                "column 'Phone' not found",
+                (ErrorType.NOT_FOUND, "column 'Phone' not found"),
                 id="missing_column_nested",
             ),
             pytest.param(
                 ir.count_where(ir.col("Ward")),
-                "count_where expects a boolean, but col('Ward') is int64",
+                (
+                    ErrorType.INVALID_DEFINITION,
+                    "count_where expects a boolean, but col('Ward') is int64",
+                ),
                 id="integer_predicate",
             ),
             pytest.param(
                 ir.count_where(~ir.col("Ward")),
-                "~ expects a boolean, but col('Ward') is int64",
+                (
+                    ErrorType.INVALID_DEFINITION,
+                    "~ expects a boolean, but col('Ward') is int64",
+                ),
                 id="not_on_integer",
             ),
             pytest.param(
                 ir.count_where(ir.col("Active") & ir.col("Ward")),
-                "& expects a boolean, but col('Ward') is int64",
+                (
+                    ErrorType.INVALID_DEFINITION,
+                    "& expects a boolean, but col('Ward') is int64",
+                ),
                 id="and_with_integer",
             ),
             pytest.param(
                 ir.count_where(ir.col("Ward").ge("1")),
-                "ge cannot compare col('Ward') (int64) with '1' (string)",
+                (
+                    ErrorType.INVALID_DEFINITION,
+                    "ge cannot compare col('Ward') (int64) with '1' (string)",
+                ),
                 id="incomparable",
             ),
             pytest.param(
                 ir.count_where(ir.col("Ward").matches("^5")),
-                "matches expects a string, but col('Ward') is int64",
+                (
+                    ErrorType.INVALID_DEFINITION,
+                    "matches expects a string, but col('Ward') is int64",
+                ),
                 id="matches_on_integer",
             ),
             pytest.param(
                 ir.count_where(UnknownExpr()),
-                "IR node 'UnknownExpr' has no type rule",
+                (
+                    ErrorType.INVALID_DEFINITION,
+                    "IR node 'UnknownExpr' has no type rule",
+                ),
                 id="node_without_type_rule",
             ),
         ],
     )
     def test_invalid_metric_is_an_error_and_others_still_compute(
-        self, runtime: Runtime, bad_metric: ir.Agg, message: str
+        self, runtime: Runtime, bad_metric: ir.Agg, message: tuple[ErrorType, str]
     ) -> None:
         plan = Plan(metrics={"bad": bad_metric, "rows": ROWS})
 
         result = compute(runtime, LICENCES, plan)
 
         assert result.values == {"rows": 3}
-        assert result.errors == {"bad": message}
+        assert typed(result.errors) == {"bad": message}
 
     def test_a_plan_entry_that_is_not_ir_is_its_own_error(
         self, runtime: Runtime
@@ -117,10 +138,10 @@ class TestErrors:
         result = compute(runtime, LICENCES, plan)
 
         assert result.values == {"rows": 3}
-        assert set(result.errors) == {"not_ir", "bad_condition"}
-        assert result.errors["bad_condition"].startswith(
-            "could not type-check: TypeError"
-        )
+        assert messages(result.errors) == {
+            "not_ir": "could not type-check (TypeError)",
+            "bad_condition": "could not type-check (TypeError)",
+        }
 
     def test_overflow_is_isolated_from_unrelated_metrics_and_evidence(
         self,
@@ -144,11 +165,11 @@ class TestErrors:
             ),
         )
         assert result.values == {"rows": 2, "names": 1}
-        assert set(result.errors) == {"arithmetic", "bad_arithmetic"}
-        assert all(
-            "add result does not fit signed Int64" in message
-            for message in result.errors.values()
-        )
+        # The same words on every runtime, as the IR defines the overflow.
+        assert typed(result.errors) == {
+            "arithmetic": OVERFLOW,
+            "bad_arithmetic": OVERFLOW,
+        }
         assert result.failing_rows is not None
         assert set(result.failing_rows.indices) == {"missing_name"}
         assert result.failing_rows.rows.column("name").to_pylist() == [None]
@@ -169,8 +190,10 @@ class TestErrors:
             ),
         )
         assert result.values == {"whole": 1}
-        assert set(result.errors) == {"scoped", "scoped_rows"}
-        assert all(message.startswith("where=:") for message in result.errors.values())
+        assert typed(result.errors) == {
+            "scoped": SCOPE_OVERFLOW,
+            "scoped_rows": SCOPE_OVERFLOW,
+        }
 
     @pytest.mark.parametrize("scope_failure", [False, True])
     def test_zero_limit_error_is_detected_without_another_failed_query(
@@ -188,9 +211,9 @@ class TestErrors:
                 scopes={"bad": overflow} if scope_failure else {},
             ),
         )
-        assert set(result.errors) == {"bad"}
-        assert "signed Int64" in result.errors["bad"]
-        assert result.errors["bad"].startswith("where=:") is scope_failure
+        assert typed(result.errors) == {
+            "bad": SCOPE_OVERFLOW if scope_failure else OVERFLOW
+        }
         assert result.failing_rows is not None
         assert result.failing_rows.indices == {}
 
@@ -220,8 +243,11 @@ class TestFailingRows:
             "licence": [0],
             "ward": [0],
         }
-        assert result.errors == {
-            "ill_typed": "failing_rows expects a boolean, but col('Ward') is int64"
+        assert typed(result.errors) == {
+            "ill_typed": (
+                ErrorType.INVALID_DEFINITION,
+                "failing_rows expects a boolean, but col('Ward') is int64",
+            )
         }
         assert result.values == {"rows": 3}
 
@@ -302,9 +328,10 @@ class TestFailingRows:
         )
         assert result.row_count == 2
         assert result.values == {}
-        assert set(result.errors) == {"bad_scope", "bad_predicate"}
-        assert result.errors["bad_scope"].startswith("where=:")
-        assert all("signed Int64" in message for message in result.errors.values())
+        assert typed(result.errors) == {
+            "bad_scope": SCOPE_OVERFLOW,
+            "bad_predicate": OVERFLOW,
+        }
         assert result.failing_rows is not None
         assert result.failing_rows.rows.schema == table.schema
         assert result.failing_rows.rows.num_rows == 0
@@ -381,17 +408,29 @@ class TestScopes:
     @pytest.mark.parametrize(
         ("scope", "message"),
         [
-            (ir.col("Ward"), "where= expects a boolean, but col('Ward') is int64"),
-            (ir.col("nope").is_null(), "where=: column 'nope' not found"),
+            (
+                ir.col("Ward"),
+                (
+                    ErrorType.INVALID_DEFINITION,
+                    "where= expects a boolean, but col('Ward') is int64",
+                ),
+            ),
+            (
+                ir.col("nope").is_null(),
+                (ErrorType.NOT_FOUND, "where=: column 'nope' not found"),
+            ),
             (
                 ir.col("Ward").matches("^1"),
-                "where=: matches expects a string, but col('Ward') is int64",
+                (
+                    ErrorType.INVALID_DEFINITION,
+                    "where=: matches expects a string, but col('Ward') is int64",
+                ),
             ),
         ],
         ids=["not-boolean", "missing-column", "ill-typed"],
     )
     def test_a_scope_that_cannot_be_computed_is_the_error_of_its_keys(
-        self, runtime: Runtime, scope: ir.Expr, message: str
+        self, runtime: Runtime, scope: ir.Expr, message: tuple[ErrorType, str]
     ) -> None:
         plan = Plan(
             metrics={"scoped": ROWS, "whole": ROWS},
@@ -402,7 +441,7 @@ class TestScopes:
         result = compute(runtime, LICENCES, plan)
 
         assert result.values == {"whole": 3}
-        assert result.errors == {"scoped": message, "condition": message}
+        assert typed(result.errors) == {"scoped": message, "condition": message}
 
     def test_a_scope_keeps_its_null_rows_where_simplification_would_drop_them(
         self,

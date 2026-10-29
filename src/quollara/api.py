@@ -22,6 +22,7 @@ from quollara.core.dataset import Dataset
 from quollara.core.errors import (
     ErrorType,
     QuollaraError,
+    SourceError,
     SuiteDefinitionError,
     UnsupportedDatasetError,
     cause_of,
@@ -237,12 +238,15 @@ def run(
     Nothing is raised: whatever fails, and wherever, the result's ``error``
     says where the run stopped, what went wrong, and why. If the data cannot
     be read, or the checks cannot be computed, every check is ``NOT_RUN``.
+    A check that cannot decide is ``ERROR``, and its own ``error`` says why
+    in the same way; the other checks are not affected.
     A ``where=`` condition that does not fit the data, such as one naming a
     missing column, stops the run while reading. Once the checks are decided
     they keep their results, even if loading the failing rows or cleaning
     up fails. A failure after the run's error is one of its ``warnings``.
     Each error and warning is also logged, in full, by the ``quollara``
-    logger.
+    logger, as is a check's error that came from another library or the
+    rule's own code.
 
     Example::
 
@@ -317,7 +321,7 @@ def run(
             checked = typecheck.check_plan(plan, execution.schema, unreadable)
             computed = checked.completed(execution.compute(checked.plan))
             checks = tuple(
-                _check_result(index, check, computed)
+                _check_result(index, check, computed, suite.dataset, runtime)
                 for index, check in enumerate(suite.checks)
             )
             result = result_of(checks, snapshot, computed.row_count)
@@ -378,10 +382,24 @@ _HELPS = {
 def _error_info(
     step: Step, error: Exception, dataset: Dataset, runtime: Runtime
 ) -> ErrorInfo:
-    """Records a failure, and logs it in full."""
+    """Records a run's failure, and logs it in full."""
+    info = _recorded(
+        step,
+        _STOPPED[step].format(dataset=dataset.name),
+        error,
+        _raised_by(step, error, dataset, runtime),
+        kept="The checks' results are kept." if step.checks_ran else "No check ran.",
+    )
+    _logger.warning("%s", info.message, exc_info=error)
+    return info
+
+
+def _recorded(
+    step: Step, stopped: str, error: Exception, raised_by: str, *, kept: str = ""
+) -> ErrorInfo:
+    """Records a failure of a run or a check, in the same words."""
     error_type = error_type_of(error)
     cause = cause_of(error)
-    raised_by = _raised_by(step, error, dataset, runtime)
     # Quollara's messages are its own words. Others can quote the data, so
     # only their class is recorded, and the error itself is logged.
     if isinstance(error, QuollaraError):
@@ -392,18 +410,16 @@ def _error_info(
     # gives two different fixes.
     helps = helps_of(error)
     parts = [
-        f"{_STOPPED[step].format(dataset=dataset.name)}: {reason}.",
+        f"{stopped}: {reason}.",
         _HELPS[error_type] if helps is None else helps,
         "" if cause is None else "The full error is in the 'quollara' log.",
-        "The checks' results are kept." if step.checks_ran else "No check ran.",
+        kept,
     ]
-    message = " ".join(part for part in parts if part)
-    _logger.warning("%s", message, exc_info=error)
     return ErrorInfo(
         step,
         error_type,
         raised_by,
-        message,
+        " ".join(part for part in parts if part),
         cause=cause,
         engine_code=engine_code_of(error),
         details=details_of(error),
@@ -417,7 +433,8 @@ def _raised_by(
 
     The frame nearest to where the original error was raised decides: one in
     the dataset's or runtime's own code, or in Quollara's sources, file
-    readers or runtimes. Otherwise it is the part the run was using.
+    readers or runtimes. Otherwise a column the source could not read is the
+    dataset's, and anything else the part the run was using.
     """
     for frame in _frames(error):
         owner = frame.f_locals.get("self")
@@ -426,6 +443,8 @@ def _raised_by(
             return type(dataset).__name__
         if owner is runtime or module.startswith(_RUNTIME_MODULES):
             return type(runtime).__name__
+    if any(isinstance(link, SourceError) for link in causes(error)):
+        return type(dataset).__name__
     # The runtime computes and loads rows, and refuses what it cannot read;
     # the dataset reads and cleans up.
     uses_runtime = step in (Step.COMPUTE, Step.LOAD_FAILING_ROWS)
@@ -514,29 +533,51 @@ def _check_description(check: Rule, index: int, check_id: str) -> None:
     )
 
 
-def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResult:
+def _check_result(
+    index: int,
+    check: Rule,
+    computed: ComputeResult,
+    dataset: Dataset,
+    runtime: Runtime,
+) -> CheckResult:
     keys = CheckKeys(index)
     metric_keys = {name: keys.metric(name) for name in check.metrics()}
+    # A check has one error, as a run has: the first of its keys', in the
+    # order they decide it.
     computed_keys = [*metric_keys.values()]
     if check.where is not None:
         computed_keys.append(keys.applies_to)
-    errors = [computed.errors[key] for key in computed_keys if key in computed.errors]
-    rows_error = computed.errors.get(keys.failing_rows)
-    if rows_error is not None and rows_error not in errors:
-        errors.append(f"could not find the failing rows: {rows_error}")
-    if errors:
-        return _errored(check, "; ".join(dict.fromkeys(errors)))
+    computed_keys.append(keys.failing_rows)
+    for key in computed_keys:
+        if (problem := computed.errors.get(key)) is None:
+            continue
+        stopped = (
+            "Could not find the check's failing rows"
+            if key == keys.failing_rows
+            else "Could not compute the check"
+        )
+        raised_by = _raised_by(Step.COMPUTE, problem, dataset, runtime)
+        info = _check_error(check, Step.COMPUTE, stopped, problem, raised_by)
+        return _errored(check, info)
 
     values = {name: computed.values[key] for name, key in metric_keys.items()}
+    rule = type(check).__name__
     try:
         outcome = check.evaluate(values)
     except Exception as exc:
-        message = f"evaluate raised {type(exc).__name__}: {exc}"
-        return _errored(check, message)
+        # A Quollara error is in its author's words. Any other is said by its
+        # class alone, since its message can quote the data.
+        failure = exc
+        if not isinstance(failure, QuollaraError):
+            failure = QuollaraError(f"{rule}.evaluate raised {type(exc).__name__}")
+            failure.__cause__ = exc
+        return _errored(check, _undecided(check, failure))
     if not isinstance(outcome, Outcome):
-        kind = type(outcome).__name__
-        message = f"evaluate returned {kind}, not an Outcome"
-        return _errored(check, message)
+        failure = QuollaraError(
+            f"{rule}.evaluate returned {type(outcome).__name__}, not an Outcome",
+            error_type=ErrorType.INVALID_DEFINITION,
+        )
+        return _errored(check, _undecided(check, failure))
 
     stated = statement(check)
     # Every row the check applies to is in exactly one count.
@@ -547,12 +588,12 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
     if outcome.failing is not None and outcome.skipped is not None:
         passing = applies_to - outcome.failing - outcome.skipped
         if passing < 0:
-            return _errored(
-                check,
-                f"the rule counted {outcome.failing} failing and "
-                f"{outcome.skipped} skipped rows, more than the {applies_to} "
-                "it applies to",
+            failure = QuollaraError(
+                f"{rule} counted {outcome.failing} failing and {outcome.skipped} "
+                f"skipped rows, more than the {applies_to} the check applies to",
+                error_type=ErrorType.INVALID_DEFINITION,
             )
+            return _errored(check, _undecided(check, failure))
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
@@ -596,7 +637,25 @@ def _not_run(check: Rule) -> CheckResult:
     )
 
 
-def _errored(check: Rule, error: str) -> CheckResult:
+def _undecided(check: Rule, failure: QuollaraError) -> ErrorInfo:
+    """Records why a check's rule could not decide; the rule raised it."""
+    stopped = "Could not decide the check"
+    return _check_error(check, Step.DECIDE, stopped, failure, type(check).__name__)
+
+
+def _check_error(
+    check: Rule, step: Step, stopped: str, failure: QuollaraError, raised_by: str
+) -> ErrorInfo:
+    """Records a check's failure, and logs it if it came from elsewhere."""
+    info = _recorded(step, stopped, failure, raised_by)
+    # Quollara's own findings are whole in the record; another error's text
+    # and traceback are only in the log.
+    if info.cause is not None:
+        _logger.warning("Check %r: %s", check.check_id, info.message, exc_info=failure)
+    return info
+
+
+def _errored(check: Rule, error: ErrorInfo) -> CheckResult:
     stated = statement(check)
     return CheckResult(
         check_id=check.check_id,

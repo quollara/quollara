@@ -14,6 +14,7 @@ from hypothesis import assume
 from quollara.core import ir, typecheck
 from quollara.core.capture import CapturedRows, FailingRows
 from quollara.core.dataset import Dataset, SnapshotDataset
+from quollara.core.errors import QuollaraError
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 from quollara.runtimes.polars import PolarsRuntime
@@ -26,7 +27,7 @@ class Computed:
 
     row_count: int
     values: Mapping[str, Any]
-    errors: Mapping[str, str]
+    errors: Mapping[str, QuollaraError]
     failing_rows: FailingRows | None
 
 

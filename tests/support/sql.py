@@ -166,7 +166,10 @@ class SQLiteRelation:
         try:
             cursor = self.connection.execute(query.text, parameters)
         except sqlite3.OperationalError as exc:
-            raise SqlQueryError(f"sqlite rejected query: {exc}") from exc
+            # As an engine's rejection, with the engine's own code.
+            raise SqlQueryError(
+                f"sqlite rejected query: {exc}", engine_code=exc.sqlite_errorname
+            ) from exc
         except sqlite3.Error as exc:
             raise ExecutionError(f"sqlite failed: {exc}") from exc
         names = [column[0] for column in cursor.description]

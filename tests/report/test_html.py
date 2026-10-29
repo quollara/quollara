@@ -244,7 +244,8 @@ class TestToHtml:
             assert texts(root, title) == section(text, title)
         for checked, row in zip(result.checks, rows(root), strict=True):
             # A check's error or message is shown by both reports, or by neither.
-            detail = checked.error or checked.message or ""
+            error = None if checked.error is None else checked.error.message
+            detail = error or checked.message or ""
             in_html = detail in [shown.text for shown in row.all("div", "qa-detail")]
             assert in_html == (bool(detail) and detail in text)
 

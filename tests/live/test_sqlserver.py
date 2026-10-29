@@ -215,7 +215,9 @@ class TestSQLServer:
             result = checked.completed(execution.compute(checked.plan))
             assert result.values == {"rows": 1}
             assert set(result.errors) == {"overflow", "regex", "precision"}
-            assert "Int64" in result.errors["overflow"]
+            assert (
+                str(result.errors["overflow"]) == "add result does not fit signed Int64"
+            )
 
     def test_quoted_identifiers_and_parameter_values_are_literal(
         self, sqlserver_connection_string: str

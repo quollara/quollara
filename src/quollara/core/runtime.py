@@ -12,6 +12,7 @@ import pyarrow as pa
 from quollara.core import ir
 from quollara.core.capture import CapturedRows
 from quollara.core.dataset import Dataset
+from quollara.core.errors import QuollaraError
 from quollara.core.result import SnapshotInfo
 
 
@@ -77,8 +78,10 @@ class ComputeResult:
         values: Computed metric values by key, as plain Python scalars
             (``int``, ``float``, ``str``, ``bool``, ``None``, and the like),
             never engine-specific types.
-        errors: Messages for metrics or conditions that could not be
-            computed, by key.
+        errors: Why a metric or condition could not be computed, by key: a
+            ``QuollaraError`` in Quollara's words, with its type, the
+            engine's code and details, raised from the engine's or library's
+            own error, if any, which the run logs.
         failing_rows: The captured failing rows, by plan key, which
             ``materialize()`` gives in the table's own schema while the
             binding is held. Their counts describe capture, not transfer: a
@@ -88,7 +91,7 @@ class ComputeResult:
 
     row_count: int
     values: Mapping[str, Any] = field(default_factory=dict)
-    errors: Mapping[str, str] = field(default_factory=dict)
+    errors: Mapping[str, QuollaraError] = field(default_factory=dict)
     failing_rows: CapturedRows | None = None
 
     def __post_init__(self) -> None:
@@ -133,9 +136,11 @@ class Execution(Protocol):
 
         The plan has passed :func:`quollara.core.typecheck.check_plan` for
         :attr:`schema`, so a runtime does not type-check. It computes each
-        key exactly as the IR defines it, or reports that key in
+        key exactly as the IR defines it, or reports that key's error in
         ``ComputeResult.errors``, such as a node it cannot translate or a
-        value it cannot hold, without affecting the other keys. A scoped key
+        value it cannot hold, without affecting the other keys. The error's
+        message never quotes another library's or the engine's text, which
+        can quote the data: its ``__cause__`` holds that. A scoped key
         is computed on its scope's rows alone, and a scope that fails is the
         error of every key it limits. Failing rows come from the same read,
         each row once, in the dataset's own schema.

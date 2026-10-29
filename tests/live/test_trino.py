@@ -163,7 +163,7 @@ class TestTrinoRuntime:
             result = execution.compute(plan)
             assert result.values == {"scoped": 0, "rows": 3}
             assert set(result.errors) == {"overflow", "hidden", "bad_scope"}
-            assert "where=:" in result.errors["bad_scope"]
+            assert str(result.errors["bad_scope"]).startswith("where=:")
 
     def test_list_short_circuit_cannot_hide_later_arithmetic_errors(
         self, trino_connect: Callable[[], Any]
@@ -185,7 +185,7 @@ class TestTrinoRuntime:
                 )
             )
             assert result.values == {"rows": 1}
-            assert "signed Int64" in result.errors["bad"]
+            assert str(result.errors["bad"]) == "add result does not fit signed Int64"
 
     def test_unsupported_columns_leave_other_checks_running(
         self, trino_connect: Callable[[], Any]

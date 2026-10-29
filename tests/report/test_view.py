@@ -11,7 +11,15 @@ from quollara.core.errors import ErrorType
 from quollara.core.result import Requirement, SnapshotInfo, Status, Step
 
 from .html_tree import parse
-from .results import STARTED, check, not_run, problem, run_result
+from .results import (
+    RUN_STEPS,
+    STARTED,
+    check,
+    errored,
+    not_run,
+    problem,
+    run_result,
+)
 
 REASON = "could not write <orders> & requests"
 ROUNDING_NOTE = (
@@ -103,7 +111,7 @@ class TestView:
         checked = replace(
             checked,
             status=status,
-            error="could not compute" if status is Status.ERROR else None,
+            error=errored().error if status is Status.ERROR else None,
             applies_to=checked.applies_to if decided else None,
             passing=checked.passing if decided else None,
             failing=checked.failing if decided else None,
@@ -115,7 +123,7 @@ class TestView:
         assert "rounding" not in qa.report.to_text(result, width=1000)
         assert "rounding" not in qa.report.to_html(result)
 
-    @pytest.mark.parametrize("step", list(Step), ids=str)
+    @pytest.mark.parametrize("step", RUN_STEPS, ids=str)
     def test_run_errors_are_shown_even_with_no_checks(self, step: Step) -> None:
         result = run_result(error=problem(step, REASON))
 

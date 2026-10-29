@@ -24,6 +24,14 @@ STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
 
 
 FINISHED = STARTED + timedelta(seconds=1.5)
+RUN_STEPS = [step for step in Step if step is not Step.DECIDE]
+
+MISSING = ErrorInfo(
+    Step.COMPUTE,
+    ErrorType.NOT_FOUND,
+    "PolarsRuntime",
+    "Could not compute the check: column 'a' not found.",
+)
 
 
 def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
@@ -34,7 +42,7 @@ def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
         columns=("a",),
         severity=Severity.WARN if status is Status.WARNED else Severity.ERROR,
         status=status,
-        error="column 'a' not found" if status is Status.ERROR else None,
+        error=MISSING if status is Status.ERROR else None,
         applies_to=None if status in (Status.ERROR, Status.NOT_RUN) else 0,
     )
 
@@ -248,7 +256,7 @@ class TestCheckResult:
                 columns=(),
                 severity=Severity.ERROR,
                 status=status,
-                error="column 'a' not found" if status is Status.ERROR else None,
+                error=MISSING if status is Status.ERROR else None,
                 applies_to=3,
             )
 
@@ -268,11 +276,10 @@ class TestCheckResult:
         assert (result.applies_to, result.passing, result.failing) == (20, None, None)
 
     @pytest.mark.parametrize(
-        ("status", "error"),
-        [(Status.ERROR, None), (Status.FAILED, "unexpected error message")],
+        ("status", "error"), [(Status.ERROR, None), (Status.FAILED, MISSING)]
     )
     def test_error_is_set_exactly_when_status_is_error(
-        self, status: Status, error: str | None
+        self, status: Status, error: ErrorInfo | None
     ) -> None:
         with pytest.raises(ValueError, match="if and only if"):
             CheckResult(
@@ -283,6 +290,45 @@ class TestCheckResult:
                 severity=Severity.ERROR,
                 status=status,
                 error=error,
+            )
+
+    @pytest.mark.parametrize("step", [Step.COMPUTE, Step.DECIDE], ids=str)
+    def test_an_error_is_recorded_as_a_run_error_is(self, step: Step) -> None:
+        error = replace(MISSING, step=step, details={"query_id": "q1"})
+
+        result = CheckResult(
+            check_id="c",
+            rule_type="k",
+            description="d",
+            columns=(),
+            severity=Severity.ERROR,
+            status=Status.ERROR,
+            error=error,
+        )
+
+        assert result.to_dict()["error"] == {
+            "step": step.value,
+            "type": "not_found",
+            "raised_by": "PolarsRuntime",
+            "cause": None,
+            "engine_code": None,
+            "message": "Could not compute the check: column 'a' not found.",
+            "details": {"query_id": "q1"},
+        }
+
+    @pytest.mark.parametrize(
+        "step", [Step.READ, Step.LOAD_FAILING_ROWS, Step.CLEAN_UP], ids=str
+    )
+    def test_an_error_stops_only_where_a_check_can(self, step: Step) -> None:
+        with pytest.raises(ValueError, match="stops at compute or decide"):
+            CheckResult(
+                check_id="c",
+                rule_type="k",
+                description="d",
+                columns=(),
+                severity=Severity.ERROR,
+                status=Status.ERROR,
+                error=replace(MISSING, step=step),
             )
 
     @pytest.mark.parametrize(
@@ -610,7 +656,7 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 3,
+            "schema_version": 4,
             "run_id": "run-1",
             "suite": "business_licences",
             "dataset": "licences",
@@ -691,7 +737,7 @@ class TestRunResult:
 
         assert "checks: 'licence_present', 'not_null:a'" in str(excinfo.value)
 
-    @pytest.mark.parametrize("step", list(Step), ids=str)
+    @pytest.mark.parametrize("step", RUN_STEPS, ids=str)
     def test_a_run_error_fails_the_run_whatever_its_checks(self, step: Step) -> None:
         checked = check(Status.PASSED if step.checks_ran else Status.NOT_RUN)
         result = run_result(checked, error=problem(step))
@@ -747,6 +793,17 @@ class TestRunResult:
     ) -> None:
         with pytest.raises(ValueError, match=message):
             run_result(check(status), error=error)
+
+    @pytest.mark.parametrize(
+        "stopped",
+        [{"error": problem(Step.DECIDE)}, {"warnings": (problem(Step.DECIDE),)}],
+        ids=["error", "warning"],
+    )
+    def test_a_run_never_stops_where_only_a_check_can(
+        self, stopped: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="only a check stops at decide"):
+            run_result(check(Status.PASSED), **stopped)
 
     def test_raise_for_failures_names_the_checks_then_the_run_error(self) -> None:
         result = run_result(check(Status.NOT_RUN), error=problem(Step.READ))

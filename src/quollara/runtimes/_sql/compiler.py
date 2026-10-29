@@ -24,12 +24,14 @@ from typing import Protocol, runtime_checkable
 import pyarrow as pa
 
 from quollara.core import arrow, ir, typecheck
-from quollara.core.errors import QuollaraError
+from quollara.core.errors import ErrorType, QuollaraError
 from quollara.core.sql import SqlParameter, SqlQuery, unused_identifier
 
 
 class UnsupportedSqlError(QuollaraError):
     """An expression cannot be represented faithfully by a SQL dialect."""
+
+    error_type = ErrorType.NOT_SUPPORTED
 
 
 @dataclass(frozen=True)

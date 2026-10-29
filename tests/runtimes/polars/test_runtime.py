@@ -6,6 +6,7 @@ import polars as pl
 import pyarrow as pa
 import pytest
 from support.datasets import CountingDataset, NameOnlyDataset
+from support.errors import messages, typed
 from support.runtime import compute
 
 from quollara.core import ir
@@ -15,6 +16,8 @@ from quollara.core.errors import (
     ExecutionError,
     SourceError,
     UnsupportedDatasetError,
+    cause_of,
+    error_type_of,
 )
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import Plan
@@ -213,10 +216,15 @@ class TestPolarsRuntime:
     @pytest.mark.parametrize(
         ("where", "problem", "error_type"),
         [
-            (ir.col("day").is_null(), "where=: column 'day' not found", None),
+            (
+                ir.col("day").is_null(),
+                "where=: column 'day' not found",
+                ErrorType.NOT_FOUND,
+            ),
             (
                 ir.col("s").matches("(?:a{1000}){1000}"),
-                "where=: polars cannot compile pattern '(?:a{1000}){1000}'",
+                "where=: polars cannot compile pattern '(?:a{1000}){1000}' "
+                "(ComputeError)",
                 ErrorType.NOT_SUPPORTED,
             ),
             (
@@ -230,13 +238,13 @@ class TestPolarsRuntime:
             (
                 ir.col("t").gt(ZONED_YEAR_ONE),
                 "where=: polars could not compute the condition (OverflowError)",
-                None,
+                ErrorType.UNKNOWN,
             ),
         ],
         ids=["missing-column", "pattern", "unloadable-column", "untranslatable"],
     )
     def test_a_condition_polars_cannot_apply_is_a_read_error(
-        self, where: ir.Expr, problem: str, error_type: ErrorType | None
+        self, where: ir.Expr, problem: str, error_type: ErrorType
     ) -> None:
         table = pa.table(
             {
@@ -249,8 +257,8 @@ class TestPolarsRuntime:
         with pytest.raises(SourceError) as excinfo:
             compute(PolarsRuntime(), table, Plan({"rows": ir.row_count()}), where)
 
-        assert str(excinfo.value).startswith(problem)
-        assert excinfo.value.error_type == error_type
+        assert str(excinfo.value) == problem
+        assert error_type_of(excinfo.value) is error_type
 
     def test_a_condition_on_a_column_the_source_could_not_read_is_a_read_error(
         self,
@@ -290,9 +298,14 @@ class TestCompute:
         result = compute(PolarsRuntime(), table, plan)
 
         assert result.values == {"rows": 2}
-        assert result.errors["bad"].startswith(
-            "polars cannot compile pattern '(?:a{1000}){1000}': "
-        )
+        # Why is in Polars's message, which the run logs.
+        assert typed(result.errors) == {
+            "bad": (
+                ErrorType.NOT_SUPPORTED,
+                "polars cannot compile pattern '(?:a{1000}){1000}' (ComputeError)",
+            )
+        }
+        assert "size limit" in str(result.errors["bad"].__cause__)
 
     @pytest.mark.parametrize(
         ("condition", "expected"),
@@ -332,7 +345,7 @@ class TestCompute:
         result = compute(PolarsRuntime(), LITERALS, plan)
 
         assert result.values == {"rows": 2}
-        assert result.errors == {"bad": message}
+        assert typed(result.errors) == {"bad": (ErrorType.NOT_SUPPORTED, message)}
 
     @pytest.mark.parametrize(("condition", "message"), BEYOND_LIMITS)
     def test_a_literal_polars_cannot_hold_is_an_error_for_that_condition(
@@ -345,7 +358,7 @@ class TestCompute:
 
         result = compute(PolarsRuntime(), LITERALS, plan)
 
-        assert result.errors == {"bad": message}
+        assert messages(result.errors) == {"bad": message}
         assert result.failing_rows is not None
         assert result.failing_rows.for_check("missing").column("n").to_pylist() == [
             None
@@ -363,7 +376,9 @@ class TestCompute:
         result = compute(PolarsRuntime(), LITERALS, plan)
 
         assert result.values == {"rows": 2}
-        assert result.errors == {"scoped": f"where=: {message}"}
+        assert typed(result.errors) == {
+            "scoped": (ErrorType.NOT_SUPPORTED, f"where=: {message}")
+        }
 
     def test_a_value_polars_cannot_translate_is_an_error_for_its_key_only(self) -> None:
         # Converting this zoned literal to UTC leaves Python's range of dates.
@@ -376,14 +391,15 @@ class TestCompute:
 
         result = compute(PolarsRuntime(), LITERALS, plan)
 
-        message = (
-            "polars could not translate the expression: "
-            "OverflowError: date value out of range"
-        )
-        assert result.errors == {
+        # Python's message can quote the value, so only its class is said.
+        message = "polars could not translate the expression (OverflowError)"
+        assert messages(result.errors) == {
             "bad": message,
             "bad_rows": message,
             "scoped": f"where=: {message}",
+        }
+        assert {cause_of(error) for error in result.errors.values()} == {
+            "OverflowError"
         }
         assert result.failing_rows is not None
         assert result.failing_rows.check_ids == ("missing",)
@@ -404,12 +420,38 @@ class TestCompute:
 
         result = compute(PolarsRuntime(), LITERALS, plan)
 
-        assert list(result.errors) == ["rows"]
-        assert result.errors["rows"].startswith(
-            "internal error: polars rejected a type-checked expression: "
-        )
+        assert typed(result.errors) == {
+            "rows": (
+                ErrorType.UNKNOWN,
+                "internal error: polars rejected a type-checked expression "
+                "(ColumnNotFoundError)",
+            )
+        }
         assert result.failing_rows is not None
         assert result.failing_rows.check_ids == ("missing",)
+
+    def test_a_computation_polars_fails_is_said_by_its_class_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A cast that fails on a value stands in for any computation Polars
+        # fails with the data in its message.
+        def failing(node: ir.Node, schema: pa.Schema) -> pl.Expr:
+            return pl.col("n").cast(pl.UInt8, strict=True).sum()
+
+        monkeypatch.setattr(_runtime, "translate", failing)
+        table = pa.table({"n": [300, 1]})
+
+        plan = Plan(metrics={"bad": ir.count(ir.col("n"))})
+
+        result = compute(PolarsRuntime(), table, plan)
+
+        assert typed(result.errors) == {
+            "bad": (
+                ErrorType.UNKNOWN,
+                "polars could not compute expression (InvalidOperationError)",
+            )
+        }
+        assert "300" in str(result.errors["bad"].__cause__)
 
     @pytest.mark.parametrize(("column", "reason"), UNLOADABLE)
     def test_a_column_polars_cannot_load_is_an_error_only_for_what_reads_it(
@@ -428,8 +470,11 @@ class TestCompute:
         result = compute(PolarsRuntime(), table, plan)
 
         assert result.values == {"rows": 2, "missing_n": 1}
-        assert result.errors == {
-            "missing_x": f"polars cannot load column 'x' ({column.type}): {reason}"
+        assert typed(result.errors) == {
+            "missing_x": (
+                ErrorType.NOT_SUPPORTED,
+                f"polars cannot load column 'x' ({column.type}): {reason}",
+            )
         }
         # A failing row keeps every column, the one Polars cannot load too.
         assert result.failing_rows is not None

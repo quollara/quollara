@@ -20,6 +20,8 @@ ALL = Requirement(minimum=1.0)
 """A share required to be 100%, as for a rule without ``mostly``."""
 
 STARTED = datetime(2026, 10, 19, 14, 3, 7, 120004, tzinfo=UTC)
+RUN_STEPS = [step for step in Step if step is not Step.DECIDE]
+"""The steps a run can stop at; only a check stops at ``decide``."""
 RUN_ID = "3f2a9c1e-5b7d-4e0a-9c41-2d8f6a1b0e77"
 
 
@@ -67,10 +69,12 @@ def check(
 
 def errored(
     check_id: str = "in_set:state",
-    error: str = "column 'state' not found",
+    message: str = "Could not compute the check: column 'state' not found.",
     *,
     description: str = "state is one of 'new', 'paid', 'shipped'",
 ) -> CheckResult:
+    """A check that could not compute, with ``message`` as its error's."""
+    error = ErrorInfo(Step.COMPUTE, ErrorType.NOT_FOUND, "PolarsRuntime", message)
     return CheckResult(
         check_id=check_id,
         rule_type=check_id.split(":")[0],

@@ -20,7 +20,6 @@ from typing import Any
 import pyarrow as pa
 
 from quollara.core import arrow, ir, reference, typecheck
-from quollara.core.errors import IRTypeError
 from quollara.core.planning import CheckKeys, plan_checks
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.words import statement, written
@@ -152,7 +151,7 @@ def evaluate(
         outcome on these rows.
 
     Raises:
-        IRTypeError: If the rule cannot run on these columns, with the message
+        IRTypeError: If the rule cannot run on these columns, with the reason
             a run gives.
         TypeError: If the rule hands no IR, its ``evaluate`` returns no
             ``Outcome``, or ``rows`` or ``schema`` has the wrong type.
@@ -165,8 +164,8 @@ def evaluate(
     # its errors, and how it reads numbers, are a run's.
     checked = typecheck.check_plan(plan_checks([rule], failing_rows=True), table.schema)
     if checked.errors:
-        # A run joins a check's distinct errors in the same way.
-        raise IRTypeError("; ".join(dict.fromkeys(checked.errors.values())))
+        # A run's check has the first of its errors, as its reason.
+        raise next(iter(checked.errors.values()))
     plan, keys = checked.plan, CheckKeys(0)
     metrics = {name: plan.metrics[keys.metric(name)] for name in rule.metrics()}
     condition = plan.failing_rows.get(keys.failing_rows)

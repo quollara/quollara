@@ -3,11 +3,12 @@ from typing import Any
 import pyarrow as pa
 import pytest
 from pyspark.sql import SparkSession
+from support.errors import typed
 from support.spark import spark_session as spark_session
 
 import quollara as qa
 from quollara.core import ir, typecheck
-from quollara.core.errors import ExecutionError, UnsupportedDatasetError
+from quollara.core.errors import ErrorType, ExecutionError, UnsupportedDatasetError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.runtimes.spark import SparkRuntime
 from quollara.sources import InMemory, SparkDataFrame
@@ -111,9 +112,12 @@ class TestSparkRuntime:
             )
             assert result.row_count == 3
             assert result.values == {"safe": 2, "scoped": 1}
-            assert set(result.errors) == {"bad", "bad_scope", "zero_limit"}
-            assert all("signed Int64" in text for text in result.errors.values())
-            assert "where" in result.errors["bad_scope"]
+            fits = "add result does not fit signed Int64"
+            assert typed(result.errors) == {
+                "bad": (ErrorType.INVALID_DATA, fits),
+                "bad_scope": (ErrorType.INVALID_DATA, f"where=: {fits}"),
+                "zero_limit": (ErrorType.INVALID_DATA, fits),
+            }
             assert result.failing_rows is not None
             assert result.failing_rows.counts == {}
             assert result.failing_rows.materialize().rows.num_rows == 0
@@ -203,8 +207,12 @@ class TestSparkRuntime:
                 ),
             )
             assert result.values == {"good": 7}
-            assert set(result.errors) == {"date"}
-            assert "represented in Python" in result.errors["date"]
+            assert typed(result.errors) == {
+                "date": (
+                    ErrorType.UNKNOWN,
+                    "spark scalar cannot be represented in Python (OverflowError)",
+                )
+            }
 
     def test_portable_decimal_precision_is_enforced_and_valid_addition_is_exact(
         self, spark_session: SparkSession
@@ -228,4 +236,4 @@ class TestSparkRuntime:
             )
             assert result.values == {"exact": Decimal("1.03")}
             assert set(result.errors) == {"overflow"}
-            assert "exceeding the portable maximum 38" in result.errors["overflow"]
+            assert "exceeding the portable maximum 38" in str(result.errors["overflow"])
