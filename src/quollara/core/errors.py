@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -15,6 +15,11 @@ class ErrorType(StrEnum):
 
     INVALID_DATA = "invalid_data"
     """The data itself is malformed: fix the data."""
+
+    INVALID_DEFINITION = "invalid_definition"
+    """The suite or its source is defined in a way that cannot work here,
+    such as ``member=`` for a file that is not a ZIP archive: fix the
+    definition."""
 
     NOT_FOUND = "not_found"
     """A table, file or column is missing: check the name."""
@@ -29,7 +34,8 @@ class ErrorType(StrEnum):
     """It took longer than the timeout: raise it, or check fewer rows."""
 
     UNAVAILABLE = "unavailable"
-    """The connection was lost, or the server is down: run again."""
+    """Not available right now: the connection was lost, the server is down,
+    or the data changed while it was read. Run again."""
 
     NOT_SUPPORTED = "not_supported"
     """Quollara or the engine cannot do this."""
@@ -38,26 +44,57 @@ class ErrorType(StrEnum):
     """Not recognized; the error's cause names the exact error."""
 
 
+type Detail = str | int | float | bool | None
+"""A fact about an error, such as an HTTP status, kept as plain JSON."""
+
+
 class QuollaraError(Exception):
     """Base class for every error raised by Quollara.
+
+    Its message is in Quollara's own words. Another error's message, which
+    can quote the data, is never copied into it: raise ``from`` that error,
+    and a run logs it.
 
     Attributes:
         error_type: What went wrong, if the code that raised the error knows;
             otherwise None, and a run tells from the error's cause.
+        engine_code: The engine's or service's own code for the error, such
+            as CKAN's ``"Not Found Error"``; None if it gave none.
+        details: Facts about the error, such as ``{"http_status": 404}``.
+        helps: What helps, as a sentence, when the raiser knows better than
+            the general advice for its type; otherwise None. It is also the
+            error's note, so it is shown under the message wherever the
+            error itself is shown, as in a traceback.
     """
 
     error_type: ErrorType | None = None
 
-    def __init__(self, *args: object, error_type: ErrorType | None = None) -> None:
+    def __init__(
+        self,
+        *args: object,
+        error_type: ErrorType | None = None,
+        engine_code: str | None = None,
+        details: Mapping[str, Detail] | None = None,
+        helps: str | None = None,
+    ) -> None:
         """Initializes the error.
 
         Args:
             *args: The message, as for any exception.
             error_type: What went wrong, if the raiser knows.
+            engine_code: The engine's or service's own code, if it gave one.
+            details: Facts about the error; copied.
+            helps: What helps, if the raiser knows better than the type.
         """
         super().__init__(*args)
         if error_type is not None:
             self.error_type = error_type
+        self.engine_code = engine_code
+        # A plain dict, so the error can still be pickled.
+        self.details: dict[str, Detail] = dict(details or {})
+        self.helps = helps
+        if helps is not None:
+            self.add_note(helps)
 
 
 class SuiteDefinitionError(QuollaraError):
@@ -178,6 +215,56 @@ def cause_of(error: BaseException) -> str | None:
     if kind.__module__ == "builtins":
         return kind.__qualname__
     return f"{kind.__module__}.{kind.__qualname__}"
+
+
+def engine_code_of(error: BaseException) -> str | None:
+    """Returns the engine's own code for an error.
+
+    Args:
+        error: The error a run caught.
+
+    Returns:
+        The code of the outermost Quollara error, following
+        ``raise ... from ...``, that has one; None if none has.
+    """
+    for link in causes(error):
+        if isinstance(link, QuollaraError) and link.engine_code is not None:
+            return link.engine_code
+    return None
+
+
+def details_of(error: BaseException) -> dict[str, Detail]:
+    """Returns the facts the Quollara errors in a chain give about it.
+
+    Args:
+        error: The error a run caught.
+
+    Returns:
+        The details of every Quollara error, following ``raise ... from
+        ...``, merged; where two give the same fact, the outer one's value.
+    """
+    merged: dict[str, Detail] = {}
+    for link in reversed(list(causes(error))):
+        if isinstance(link, QuollaraError):
+            merged.update(link.details)
+    return merged
+
+
+def helps_of(error: BaseException) -> str | None:
+    """Returns what helps, as the raiser of an error says.
+
+    Args:
+        error: The error a run caught.
+
+    Returns:
+        The ``helps`` of the outermost Quollara error, following
+        ``raise ... from ...``, that has one; None if none has, and the
+        general advice for the error's type applies.
+    """
+    for link in causes(error):
+        if isinstance(link, QuollaraError) and link.helps is not None:
+            return link.helps
+    return None
 
 
 def causes(error: BaseException) -> Iterator[BaseException]:

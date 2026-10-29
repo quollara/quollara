@@ -7,10 +7,9 @@ from typing import Any
 
 import pytest
 
-from quollara.core.errors import ChecksFailedError, ErrorType
+from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 from quollara.core.result import (
     CheckResult,
-    Detail,
     ErrorInfo,
     Requirement,
     RunResult,

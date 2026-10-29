@@ -26,7 +26,10 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
     cause_of,
     causes,
+    details_of,
+    engine_code_of,
     error_type_of,
+    helps_of,
 )
 from quollara.core.planning import CheckKeys, by_check_id, plan_checks
 from quollara.core.result import (
@@ -361,6 +364,7 @@ _STOPPED = {
 
 _HELPS = {
     ErrorType.INVALID_DATA: "Fix the data and run again.",
+    ErrorType.INVALID_DEFINITION: "Fix the definition and run again.",
     ErrorType.NOT_FOUND: "Check that it exists and that the name is right.",
     ErrorType.PERMISSION_DENIED: "Grant access and run again.",
     ErrorType.LIMIT_EXCEEDED: "Raise the limit, or check fewer rows with where=.",
@@ -384,15 +388,26 @@ def _error_info(
         reason = str(error).strip().rstrip(".") or type(error).__name__
     else:
         reason = f"{raised_by} raised {cause}"
+    # The raiser's own advice replaces the general one, so the message never
+    # gives two different fixes.
+    helps = helps_of(error)
     parts = [
         f"{_STOPPED[step].format(dataset=dataset.name)}: {reason}.",
-        _HELPS[error_type],
+        _HELPS[error_type] if helps is None else helps,
         "" if cause is None else "The full error is in the 'quollara' log.",
         "The checks' results are kept." if step.checks_ran else "No check ran.",
     ]
     message = " ".join(part for part in parts if part)
     _logger.warning("%s", message, exc_info=error)
-    return ErrorInfo(step, error_type, raised_by, message, cause=cause)
+    return ErrorInfo(
+        step,
+        error_type,
+        raised_by,
+        message,
+        cause=cause,
+        engine_code=engine_code_of(error),
+        details=details_of(error),
+    )
 
 
 def _raised_by(

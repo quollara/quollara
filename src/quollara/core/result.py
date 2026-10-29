@@ -12,7 +12,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, assert_never
 
-from quollara.core.errors import ChecksFailedError, ErrorType
+from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 
 type Scalar = (
     bool | int | float | str | Decimal | date | datetime | time | timedelta | None
@@ -358,10 +358,6 @@ class Step(StrEnum):
     def checks_ran(self) -> bool:
         """True if the checks had been decided when a run stopped here."""
         return self in (Step.LOAD_FAILING_ROWS, Step.CLEAN_UP)
-
-
-type Detail = str | int | float | bool | None
-"""A fact about an error, such as a job ID, kept as plain JSON."""
 
 
 @dataclass(frozen=True, slots=True)

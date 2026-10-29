@@ -483,6 +483,61 @@ class TestRun:
             f"{helps}The full error is in the 'quollara' log. No check ran."
         )
 
+    def test_a_definition_that_cannot_work_says_to_fix_it(self) -> None:
+        error = SourceError(
+            "member was specified, but the source is not a ZIP archive",
+            error_type=ErrorType.INVALID_DEFINITION,
+        )
+
+        result = run_checks(NotNull("Ward"), dataset=FailingDataset(error))
+
+        assert result.error is not None
+        assert result.error.type is ErrorType.INVALID_DEFINITION
+        assert result.error.message == (
+            "Could not read dataset 'failing': member was specified, but the "
+            "source is not a ZIP archive. Fix the definition and run again. No "
+            "check ran."
+        )
+
+    def test_the_raisers_advice_replaces_the_general_one(self) -> None:
+        error = SourceError(
+            "ZIP archive has 2 file members: 'a.csv', 'b.csv'",
+            error_type=ErrorType.INVALID_DEFINITION,
+            helps="Select one with member=.",
+        )
+
+        result = run_checks(NotNull("Ward"), dataset=FailingDataset(error))
+
+        assert result.error is not None
+        assert result.error.message == (
+            "Could not read dataset 'failing': ZIP archive has 2 file members: "
+            "'a.csv', 'b.csv'. Select one with member=. No check ran."
+        )
+
+    def test_the_raisers_code_and_facts_are_recorded(self) -> None:
+        cause = SourceError(
+            "HTTP 404", engine_code="Not Found Error", details={"http_status": 404}
+        )
+        error = SourceError(
+            "resource 'abc' was not found",
+            error_type=ErrorType.NOT_FOUND,
+            details={"resource": "abc"},
+        )
+        error.__cause__ = cause
+
+        result = run_checks(NotNull("Ward"), dataset=FailingDataset(error))
+
+        assert result.error is not None
+        assert (result.error.engine_code, dict(result.error.details)) == (
+            "Not Found Error",
+            {"http_status": 404, "resource": "abc"},
+        )
+        recorded = result.to_dict()["error"]
+        assert (recorded["engine_code"], recorded["details"]) == (
+            "Not Found Error",
+            {"http_status": 404, "resource": "abc"},
+        )
+
     def test_an_interrupt_is_not_recorded_but_raised(self) -> None:
         with pytest.raises(KeyboardInterrupt):
             run_checks(NotNull("Ward"), dataset=FailingDataset(KeyboardInterrupt()))
