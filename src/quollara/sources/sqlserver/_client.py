@@ -6,11 +6,17 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
+from functools import cache
 from typing import Any
 
 import pyarrow as pa
 
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.errors import (
+    ErrorType,
+    ExecutionError,
+    QuollaraError,
+    SourceError,
+)
 from quollara.core.result import SnapshotInfo
 from quollara.core.sql import (
     SqlParameter,
@@ -19,6 +25,7 @@ from quollara.core.sql import (
     SqlRelation,
     SqlWhere,
 )
+from quollara.sources._engine import UNMAPPED, Meaning, engine_error
 from quollara.sources.sqlserver._schema import declared_schema
 from quollara.sources.sqlserver._source import SQLServerTable
 
@@ -54,6 +61,67 @@ def _execute(connection: Any, query: SqlQuery) -> list[dict[str, Any]]:
         return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
     finally:
         cursor.close()
+
+
+# What SQLSTATEs mean. mssql-python keeps neither SQL Server's error number
+# nor the SQLSTATE, so the state is told from the driver's class and its fixed
+# description of the state.
+_STATES = {
+    "42S02": Meaning(ErrorType.NOT_FOUND, "could not find the table"),
+    "42S22": Meaning(ErrorType.NOT_FOUND, "could not find a column"),
+    "28000": Meaning(
+        ErrorType.PERMISSION_DENIED,
+        "refused the login",
+        "Check the login, its password and the database name.",
+    ),
+    # SQL Server gives this state to a denied permission and to SQL it cannot
+    # run alike.
+    "42000": Meaning(
+        None, "denied the query, for a missing permission or SQL it cannot run"
+    ),
+    "08001": Meaning(ErrorType.UNAVAILABLE, "could not be reached"),
+    "08004": Meaning(ErrorType.UNAVAILABLE, "refused the connection"),
+    "08S01": Meaning(ErrorType.UNAVAILABLE, "lost the connection"),
+    "08007": Meaning(ErrorType.UNAVAILABLE, "lost the connection"),
+    "HYT00": Meaning(ErrorType.TIMED_OUT, "stopped waiting at the timeout"),
+    "HYT01": Meaning(ErrorType.TIMED_OUT, "did not connect within the timeout"),
+    "40001": Meaning(
+        ErrorType.UNAVAILABLE, "ended the read in a conflict with another session"
+    ),
+    "HY000": UNMAPPED,
+    # Values one check's expression cannot compute: the check's error keeps
+    # the state.
+    "22003": UNMAPPED,
+    "22012": UNMAPPED,
+    "22018": UNMAPPED,
+}
+
+
+def _sqlstate(exc: BaseException) -> str | None:
+    """The SQLSTATE of a driver error, if it is one of those this module knows."""
+    return _known_states().get((type(exc), getattr(exc, "driver_error", None)))
+
+
+@cache
+def _known_states() -> dict[tuple[type, object], str]:
+    # The driver's own table gives each state's class and description.
+    from mssql_python.exceptions import sqlstate_to_exception
+
+    states: dict[tuple[type, object], str] = {}
+    for state in _STATES:
+        known = sqlstate_to_exception(state, "")
+        if known is not None:
+            states[type(known), known.driver_error] = state
+    return states
+
+
+def _failure(
+    exc: BaseException, error: type[QuollaraError] = ExecutionError
+) -> QuollaraError:
+    """Says what went wrong in SQL Server, by its SQLSTATE; never its message."""
+    state = _sqlstate(exc)
+    meaning = UNMAPPED if state is None else _STATES[state]
+    return engine_error("SQL Server", state, meaning, exc, error=error)
 
 
 class _Relation:
@@ -92,18 +160,18 @@ class _Relation:
             category = type(exc).__name__
             # Some errors end the transaction, and later queries would then
             # read the table outside the run's snapshot.
+            state = _sqlstate(exc)
             if self._snapshot_lost():
                 self.active = False
                 raise ExecutionError(
-                    f"sqlserver ended the run's snapshot transaction ({category})"
+                    f"sqlserver ended the run's snapshot transaction ({category})",
+                    engine_code=state,
                 ) from exc
             if isinstance(exc, (DataError, IntegrityError, ProgrammingError)):
                 raise SqlQueryError(
-                    f"sqlserver rejected expression ({category})"
+                    f"sqlserver rejected expression ({category})", engine_code=state
                 ) from exc
-            raise ExecutionError(
-                f"sqlserver session or query failed ({category})"
-            ) from exc
+            raise _failure(exc) from exc
 
     def _snapshot_lost(self) -> bool:
         try:
@@ -192,12 +260,14 @@ def open_table(
             )[0]
             if int(info["version"]) not in (15, 16):
                 raise SourceError(
-                    "SQL Server 2019 or 2022 is required by this integration"
+                    "SQL Server 2019 or 2022 is required by this integration",
+                    error_type=ErrorType.NOT_SUPPORTED,
                 )
             if info["isolation"] != 1:
                 raise SourceError(
-                    "enable ALLOW_SNAPSHOT_ISOLATION on this database before "
-                    "running checks"
+                    "the database does not allow SNAPSHOT isolation",
+                    error_type=ErrorType.NOT_SUPPORTED,
+                    helps="Enable ALLOW_SNAPSHOT_ISOLATION on the database.",
                 )
             table = f"{_quote(dataset.schema_name)}.{_quote(dataset.table_name)}"
             # The quoted object name is still a bound value in catalog queries.
@@ -221,12 +291,17 @@ def open_table(
             before = _execute(connection, metadata)
             if not before:
                 raise SourceError(
-                    "table not found, not visible, or not a supported native disk table"
+                    "table not found, not visible, or not a supported native disk "
+                    "table",
+                    error_type=ErrorType.NOT_FOUND,
                 )
             schema = declared_schema(before)
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:
-                raise SourceError(f"order_by columns not found: {sorted(unknown)}")
+                raise SourceError(
+                    f"order_by columns not found: {sorted(unknown)}",
+                    error_type=ErrorType.NOT_FOUND,
+                )
             rows = SqlQuery(table)
             if where is not None:
                 condition = where(schema)
@@ -239,7 +314,8 @@ def open_table(
             _execute(connection, SqlQuery(f"SELECT TOP (0) * FROM {table}"))
             if _execute(connection, metadata) != before:
                 raise SourceError(
-                    "table metadata changed during acquisition; retry the run"
+                    "table metadata changed during acquisition",
+                    error_type=ErrorType.UNAVAILABLE,
                 )
             checks: list[str] = []
             texts: list[str] = []
@@ -289,10 +365,7 @@ def open_table(
         except SourceError:
             raise
         except Exception as exc:
-            raise SourceError(
-                f"SQL Server acquisition failed ({type(exc).__name__}); verify "
-                "connectivity, permissions and declared types"
-            ) from exc
+            raise _failure(exc, SourceError) from exc
         yield relation
     finally:
         failed = sys.exception() is not None

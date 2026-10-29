@@ -5,9 +5,17 @@ from unittest.mock import Mock, create_autospec
 import mssql_python
 import pyarrow as pa
 import pytest
+from mssql_python.exceptions import sqlstate_to_exception
 
 from quollara.core import ir
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.errors import (
+    ErrorType,
+    ExecutionError,
+    SourceError,
+    engine_code_of,
+    error_type_of,
+    helps_of,
+)
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources.sqlserver import SQLServer
 
@@ -165,17 +173,17 @@ class TestOpenTable:
                 relation.query(SqlQuery("SELECT test"))
 
     @pytest.mark.parametrize(
-        ("change", "reason"),
+        ("change", "reason", "error_type"),
         [
-            ("version", "2019 or 2022"),
-            ("isolation", "ALLOW_SNAPSHOT_ISOLATION"),
-            ("missing", "table not found"),
-            ("order", "order_by"),
-            ("metadata", "metadata changed"),
+            ("version", "2019 or 2022", ErrorType.NOT_SUPPORTED),
+            ("isolation", "does not allow SNAPSHOT", ErrorType.NOT_SUPPORTED),
+            ("missing", "table not found", ErrorType.NOT_FOUND),
+            ("order", "order_by", ErrorType.NOT_FOUND),
+            ("metadata", "metadata changed", ErrorType.UNAVAILABLE),
         ],
     )
     def test_acquisition_failures_release_the_connection(
-        self, mock_connection: Any, change: str, reason: str
+        self, mock_connection: Any, change: str, reason: str, error_type: ErrorType
     ) -> None:
         if change in ("version", "isolation"):
             mock_connection.info[change] = 0
@@ -186,9 +194,33 @@ class TestOpenTable:
         source = SQLServer(connect=lambda: mock_connection).table(
             "x", order_by=["unknown"] if change == "order" else []
         )
-        with pytest.raises(SourceError, match=reason), source.open_sql():
+        with pytest.raises(SourceError, match=reason) as excinfo, source.open_sql():
             pytest.fail("acquisition must fail")
         mock_connection.close.assert_called_once()
+        assert excinfo.value.error_type == error_type
+        if change == "isolation":
+            assert excinfo.value.helps == (
+                "Enable ALLOW_SNAPSHOT_ISOLATION on the database."
+            )
+
+    def test_a_refused_login_says_what_to_check(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        refused = sqlstate_to_exception("28000", "Login failed for user 'secret'.")
+        monkeypatch.setattr(mssql_python, "connect", Mock(side_effect=refused))
+        with (
+            pytest.raises(SourceError) as excinfo,
+            SQLServer(connection_string="secret").table("x").open_sql(),
+        ):
+            pytest.fail("connection must fail")
+
+        error = excinfo.value
+        assert str(error) == "SQL Server refused the login (28000)"
+        assert (error_type_of(error), engine_code_of(error), helps_of(error)) == (
+            ErrorType.PERMISSION_DENIED,
+            "28000",
+            "Check the login, its password and the database name.",
+        )
 
     def test_connection_failure_does_not_expose_secrets(
         self, monkeypatch: pytest.MonkeyPatch
@@ -218,6 +250,68 @@ class TestOpenTable:
             with pytest.raises(ExecutionError if fatal else SqlQueryError) as caught:
                 relation.query(SqlQuery("SELECT test"))
             assert "sensitive" not in str(caught.value)
+
+    @pytest.mark.parametrize(
+        ("state", "message", "error_type"),
+        [
+            (
+                "28000",
+                "SQL Server refused the login (28000)",
+                ErrorType.PERMISSION_DENIED,
+            ),
+            ("08001", "SQL Server could not be reached (08001)", ErrorType.UNAVAILABLE),
+            (
+                "08004",
+                "SQL Server refused the connection (08004)",
+                ErrorType.UNAVAILABLE,
+            ),
+            ("08S01", "SQL Server lost the connection (08S01)", ErrorType.UNAVAILABLE),
+            ("08007", "SQL Server lost the connection (08007)", ErrorType.UNAVAILABLE),
+            (
+                "HYT00",
+                "SQL Server stopped waiting at the timeout (HYT00)",
+                ErrorType.TIMED_OUT,
+            ),
+            (
+                "HYT01",
+                "SQL Server did not connect within the timeout (HYT01)",
+                ErrorType.TIMED_OUT,
+            ),
+            (
+                "40001",
+                "SQL Server ended the read in a conflict with another session (40001)",
+                ErrorType.UNAVAILABLE,
+            ),
+            ("HY000", "SQL Server reported HY000", None),
+        ],
+    )
+    def test_a_failed_query_is_typed_by_its_sqlstate(
+        self, mock_connection: Any, state: str, message: str, error_type: Any
+    ) -> None:
+        # The driver keeps only the state's class and description; the state
+        # is told from them, through the driver's own table.
+        with SQLServer(connection_string="x").table("x").open_sql() as relation:
+            mock_connection.query_error = sqlstate_to_exception(state, "sensitive")
+            with pytest.raises(ExecutionError) as excinfo:
+                relation.query(SqlQuery("SELECT test"))
+
+        error = excinfo.value
+        assert str(error) == message
+        assert (error.error_type, error.engine_code) == (error_type, state)
+
+    @pytest.mark.parametrize(
+        "state", ["42S02", "42S22", "42000", "22003", "22012", "22018"]
+    )
+    def test_a_rejected_expression_keeps_its_sqlstate(
+        self, mock_connection: Any, state: str
+    ) -> None:
+        with SQLServer(connection_string="x").table("x").open_sql() as relation:
+            mock_connection.query_error = sqlstate_to_exception(state, "sensitive")
+            with pytest.raises(SqlQueryError) as excinfo:
+                relation.query(SqlQuery("SELECT test"))
+
+        assert "sensitive" not in str(excinfo.value)
+        assert excinfo.value.engine_code == state
 
     def test_fetch_uses_declared_types_for_all_null_values(
         self, mock_connection: Any
