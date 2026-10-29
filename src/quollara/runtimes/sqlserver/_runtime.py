@@ -14,7 +14,7 @@ _ENGINE = SqlEngine(
     name="sqlserver",
     title="SQL Server",
     dialect=SQLServerDialect(),
-    hint="upload data outside Quollara",
+    hint="Upload data outside Quollara.",
 )
 
 

@@ -14,7 +14,7 @@ _ENGINE = SqlEngine(
     name="bigquery",
     title="BigQuery",
     dialect=BigQueryDialect(),
-    hint="upload data outside Quollara",
+    hint="Upload data outside Quollara.",
 )
 
 

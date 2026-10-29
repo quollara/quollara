@@ -10,11 +10,10 @@ from quollara.runtimes.bigquery import BigQueryRuntime
 class TestBigQueryRuntime:
     def test_refuses_other_datasets_before_reading(self) -> None:
         dataset = CountingDataset({"n": [1]})
-        message = (
-            "native BigQuery SQL relations, and CountingDataset offers none; upload"
-        )
-        with pytest.raises(UnsupportedDatasetError, match=message):
+        message = "native BigQuery SQL relations, and CountingDataset offers none"
+        with pytest.raises(UnsupportedDatasetError, match=message) as excinfo:
             BigQueryRuntime().bind(dataset)
+        assert excinfo.value.helps == "Upload data outside Quollara."
         assert dataset.snapshots == 0
         assert BigQueryRuntime().name == "bigquery"
 

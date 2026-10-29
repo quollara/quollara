@@ -118,7 +118,7 @@ class SQLiteDialect(SqlSyntax):
 
 
 SQLITE = SqlEngine(
-    name="sqlite", title="SQLite", dialect=SQLiteDialect(), hint="load it into SQLite"
+    name="sqlite", title="SQLite", dialect=SQLiteDialect(), hint="Load it into SQLite."
 )
 """A SQL engine for the shared execution, running in this process."""
 

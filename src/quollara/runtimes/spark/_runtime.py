@@ -14,7 +14,7 @@ _ENGINE = SqlEngine(
     name="spark",
     title="Spark",
     dialect=SparkDialect(),
-    hint="create a Spark DataFrame outside Quollara",
+    hint="Create a Spark DataFrame outside Quollara.",
 )
 
 

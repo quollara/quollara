@@ -36,8 +36,9 @@ class TestBind:
             bind(SQLITE, dataset)
         assert str(excinfo.value) == (
             "the SQLite runtime reads only native SQLite SQL relations, and "
-            "CountingDataset offers none; load it into SQLite"
+            "CountingDataset offers none"
         )
+        assert excinfo.value.helps == "Load it into SQLite."
         assert dataset.snapshots == 0
         other = SQLiteDataset(numbers())
         other.dialect = "trino"

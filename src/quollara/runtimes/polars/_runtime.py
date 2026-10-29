@@ -20,6 +20,7 @@ from quollara.core.dataset import (
     take_snapshot,
 )
 from quollara.core.errors import (
+    ErrorType,
     ExecutionError,
     IRTypeError,
     SourceError,
@@ -100,7 +101,9 @@ def _selected(snapshot: Snapshot, where: ir.Expr) -> Snapshot:
         raise SourceError(str(exc)) from exc
     _, errors = _supported({"where": condition}, table.schema)
     if errors:
-        raise SourceError(typecheck.about_where(errors["where"]))
+        raise SourceError(
+            typecheck.about_where(errors["where"]), error_type=ErrorType.NOT_SUPPORTED
+        )
     read = _loadable(table, list(ir.referenced_columns(condition)))
     keep = arrow.unused_name("_selected", read.column_names)
     try:
@@ -111,10 +114,9 @@ def _selected(snapshot: Snapshot, where: ir.Expr) -> Snapshot:
             _load(read).with_columns(predicate.alias(keep)).select(keep).collect()
         )
     except Exception as exc:
-        reason = (str(exc).splitlines() or [""])[0]
+        # Polars's message can quote the data; the run logs it.
         raise SourceError(
-            "where=: polars could not compute the condition: "
-            f"{type(exc).__name__}: {reason}"
+            f"where=: polars could not compute the condition ({type(exc).__name__})"
         ) from exc
     # Rows where the condition is null are left out. arrow.take keeps the
     # exact schema for every type, where filter has no view types.
@@ -148,7 +150,7 @@ class _SnapshotExecution:
             return _compute(self._snapshot.table, plan)
         except pl.exceptions.PanicException as exc:
             # A panic is a bug in Polars; it must not escape the run.
-            raise ExecutionError(f"polars failed: {exc}") from exc
+            raise ExecutionError(f"polars failed ({type(exc).__name__})") from exc
 
 
 def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
@@ -502,5 +504,7 @@ def _load(table: pa.Table) -> pl.LazyFrame:
         # from_arrow returns a DataFrame for a table; its type also allows Series.
         frame = cast(pl.DataFrame, pl.from_arrow(table, rechunk=False))
     except pl.exceptions.PolarsError as exc:
-        raise ExecutionError(f"polars could not load the data: {exc}") from exc
+        raise ExecutionError(
+            f"polars could not load the data ({type(exc).__name__})"
+        ) from exc
     return frame.lazy()

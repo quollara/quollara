@@ -19,6 +19,7 @@ from quollara.core import ir, typecheck
 from quollara.core.capture import FailingRows
 from quollara.core.dataset import Dataset
 from quollara.core.errors import (
+    ErrorType,
     ExecutionError,
     IRTypeError,
     QuollaraError,
@@ -55,7 +56,8 @@ class SqlEngine:
             offer.
         title: The engine's name in messages.
         dialect: The engine's SQL, with the IR's semantics.
-        hint: How to provide data the runtime reads, for its refusals.
+        hint: How to provide data the runtime reads, as a sentence, for its
+            refusals.
     """
 
     name: str
@@ -86,8 +88,8 @@ def bind(
         offers = dataset.dialect if isinstance(dataset, SqlDataset) else "none"
         raise UnsupportedDatasetError(
             f"the {engine.title} runtime reads only native {engine.title} SQL "
-            f"relations, and {type(dataset).__name__} offers {offers}; "
-            f"{engine.hint}"
+            f"relations, and {type(dataset).__name__} offers {offers}",
+            helps=engine.hint,
         )
     return _bound(engine, dataset, where)
 
@@ -115,7 +117,9 @@ def _selection(engine: SqlEngine, where: ir.Expr) -> SqlWhere:
         try:
             return SqlCompiler.condition(engine.dialect, schema, resolved)
         except UnsupportedSqlError as exc:
-            raise SourceError(typecheck.about_where(str(exc))) from exc
+            raise SourceError(
+                typecheck.about_where(str(exc)), error_type=ErrorType.NOT_SUPPORTED
+            ) from exc
 
     return condition
 

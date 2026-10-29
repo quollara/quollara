@@ -10,7 +10,12 @@ from support.runtime import compute
 
 from quollara.core import ir
 from quollara.core.dataset import Snapshot
-from quollara.core.errors import ExecutionError, SourceError, UnsupportedDatasetError
+from quollara.core.errors import (
+    ErrorType,
+    ExecutionError,
+    SourceError,
+    UnsupportedDatasetError,
+)
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import Plan
 from quollara.runtimes.polars import PolarsRuntime, _runtime
@@ -206,29 +211,32 @@ class TestPolarsRuntime:
         assert result.failing_rows.rows.schema == table.schema
 
     @pytest.mark.parametrize(
-        ("where", "problem"),
+        ("where", "problem", "error_type"),
         [
-            (ir.col("day").is_null(), "where=: column 'day' not found"),
+            (ir.col("day").is_null(), "where=: column 'day' not found", None),
             (
                 ir.col("s").matches("(?:a{1000}){1000}"),
                 "where=: polars cannot compile pattern '(?:a{1000}){1000}'",
+                ErrorType.NOT_SUPPORTED,
             ),
             (
                 ir.col("span").is_null(),
                 "where=: polars cannot load column 'span' "
                 "(month_day_nano_interval): it has no type for intervals",
+                ErrorType.NOT_SUPPORTED,
             ),
-            # Converting this zoned literal to UTC leaves Python's range.
+            # Converting this zoned literal to UTC leaves Python's range. Its
+            # message quotes the value, so only its class is said.
             (
                 ir.col("t").gt(ZONED_YEAR_ONE),
-                "where=: polars could not compute the condition: "
-                "OverflowError: date value out of range",
+                "where=: polars could not compute the condition (OverflowError)",
+                None,
             ),
         ],
         ids=["missing-column", "pattern", "unloadable-column", "untranslatable"],
     )
     def test_a_condition_polars_cannot_apply_is_a_read_error(
-        self, where: ir.Expr, problem: str
+        self, where: ir.Expr, problem: str, error_type: ErrorType | None
     ) -> None:
         table = pa.table(
             {
@@ -242,6 +250,7 @@ class TestPolarsRuntime:
             compute(PolarsRuntime(), table, Plan({"rows": ir.row_count()}), where)
 
         assert str(excinfo.value).startswith(problem)
+        assert excinfo.value.error_type == error_type
 
     def test_a_condition_on_a_column_the_source_could_not_read_is_a_read_error(
         self,
@@ -489,9 +498,7 @@ class TestCompute:
 
         monkeypatch.setattr(_runtime, "_compute", panicking)
 
-        with pytest.raises(
-            ExecutionError, match=r"^polars failed: index out of bounds$"
-        ):
+        with pytest.raises(ExecutionError, match=r"^polars failed \(PanicException\)$"):
             compute(
                 PolarsRuntime(), pa.table({"n": [1]}), Plan({"rows": ir.row_count()})
             )

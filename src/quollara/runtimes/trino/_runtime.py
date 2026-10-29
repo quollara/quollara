@@ -14,7 +14,7 @@ _ENGINE = SqlEngine(
     name="trino",
     title="Trino",
     dialect=TrinoDialect(),
-    hint="select an existing Trino table or view",
+    hint="Select an existing Trino table or view.",
 )
 
 

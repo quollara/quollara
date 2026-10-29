@@ -10,11 +10,10 @@ from quollara.runtimes.trino import TrinoRuntime
 class TestTrinoRuntime:
     def test_refuses_other_datasets_before_reading(self) -> None:
         dataset = CountingDataset({"n": [1]})
-        message = (
-            "Trino SQL relations, and CountingDataset offers none; select an existing"
-        )
-        with pytest.raises(UnsupportedDatasetError, match=message):
+        message = "native Trino SQL relations, and CountingDataset offers none"
+        with pytest.raises(UnsupportedDatasetError, match=message) as excinfo:
             TrinoRuntime().bind(dataset)
+        assert excinfo.value.helps == "Select an existing Trino table or view."
         assert dataset.snapshots == 0
         assert TrinoRuntime().name == "trino"
 
