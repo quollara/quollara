@@ -8,6 +8,8 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core.errors import ErrorType, SourceError
+
 
 def declared_schema(columns: Sequence[Sequence[Any]]) -> pa.Schema:
     """Map DB-API column descriptions, including empty result sets.
@@ -24,7 +26,10 @@ def declared_schema(columns: Sequence[Sequence[Any]]) -> pa.Schema:
     """
     names = [str(column[0]) for column in columns]
     if len({name.casefold() for name in names}) != len(names):
-        raise ValueError("Trino relations require unambiguous column names")
+        raise SourceError(
+            "Trino relations require unambiguous column names",
+            error_type=ErrorType.NOT_SUPPORTED,
+        )
     return pa.schema([_field(str(c[0]), str(c[1])) for c in columns])
 
 

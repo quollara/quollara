@@ -6,10 +6,25 @@ from unittest.mock import create_autospec
 import pyarrow as pa
 import pytest
 from trino.dbapi import Connection, Cursor
-from trino.exceptions import TrinoDataError, TrinoUserError
+from trino.exceptions import (
+    Http503Error,
+    Http504Error,
+    TrinoAuthError,
+    TrinoConnectionError,
+    TrinoDataError,
+    TrinoQueryError,
+    TrinoUserError,
+)
 from trino.transaction import IsolationLevel
 
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.errors import (
+    ErrorType,
+    ExecutionError,
+    SourceError,
+    details_of,
+    engine_code_of,
+    error_type_of,
+)
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources.trino import Trino
 
@@ -220,7 +235,7 @@ class TestOpenTable:
             ("changed", "metadata changed"),
             ("lossy", "changed source column types"),
             ("order", "order_by"),
-            ("create", "acquisition failed"),
+            ("create", r"Trino failed \(RuntimeError\)"),
         ],
     )
     def test_acquisition_failures_close_owned_resources(
@@ -238,11 +253,46 @@ class TestOpenTable:
             schema="s",
             order_by=["absent"] if change == "order" else [],
         )
-        with pytest.raises(SourceError, match=reason), dataset.open_sql():
+        with pytest.raises(SourceError, match=reason) as excinfo, dataset.open_sql():
             pytest.fail("acquisition should fail")
         mock_connection.close.assert_called_once()
         if change in ("create", "changed", "lossy"):
             assert mock_connection.calls[-1][0].startswith("DROP TABLE")
+        assert "secret" not in str(excinfo.value)
+
+    def test_a_connection_factory_that_fails_is_named_by_its_class(self) -> None:
+        def connect() -> Any:
+            raise KeyError("TRINO_SECRET")
+
+        dataset = Trino(connect=connect).table("x", catalog="c", schema="s")
+        with pytest.raises(SourceError) as excinfo, dataset.open_sql():
+            pytest.fail("a read without a connection must not open")
+
+        assert str(excinfo.value) == "Trino failed (KeyError)"
+
+    def test_a_failure_while_reading_keeps_trinos_name_and_query(
+        self, mock_connection: Any
+    ) -> None:
+        mock_connection.create_error = TrinoQueryError(
+            {
+                "errorName": "EXCEEDED_TIME_LIMIT",
+                "errorType": "INSUFFICIENT_RESOURCES",
+                "message": "secret",
+            },
+            query_id="20261029_0001",
+        )
+        dataset = _source(mock_connection).table("x", catalog="c", schema="s")
+
+        with pytest.raises(SourceError) as excinfo, dataset.open_sql():
+            pytest.fail("acquisition should fail")
+
+        error = excinfo.value
+        assert str(error) == "Trino reported EXCEEDED_TIME_LIMIT"
+        assert (error_type_of(error), engine_code_of(error)) == (
+            ErrorType.TIMED_OUT,
+            "EXCEEDED_TIME_LIMIT",
+        )
+        assert details_of(error) == {"query_id": "20261029_0001"}
 
     @pytest.mark.parametrize(
         ("error", "expected"),
@@ -253,6 +303,10 @@ class TestOpenTable:
             ),
             (
                 TrinoUserError({"errorName": "TABLE_NOT_FOUND", "message": "secret"}),
+                ExecutionError,
+            ),
+            (
+                TrinoUserError({"errorName": "PERMISSION_DENIED", "message": "secret"}),
                 ExecutionError,
             ),
             (TrinoDataError("secret"), SqlQueryError),
@@ -344,3 +398,120 @@ class TestOpenTable:
                     relation.query(SqlQuery("SELECT test"))
             finally:
                 cursor.close.side_effect = None
+
+    @pytest.mark.parametrize(
+        ("name", "kind", "error_type"),
+        [
+            ("TABLE_NOT_FOUND", "USER_ERROR", ErrorType.NOT_FOUND),
+            ("SCHEMA_NOT_FOUND", "USER_ERROR", ErrorType.NOT_FOUND),
+            ("CATALOG_NOT_FOUND", "USER_ERROR", ErrorType.NOT_FOUND),
+            ("PERMISSION_DENIED", "USER_ERROR", ErrorType.PERMISSION_DENIED),
+            ("EXCEEDED_TIME_LIMIT", "INSUFFICIENT_RESOURCES", ErrorType.TIMED_OUT),
+            (
+                "EXCEEDED_LOCAL_MEMORY_LIMIT",
+                "INSUFFICIENT_RESOURCES",
+                ErrorType.LIMIT_EXCEEDED,
+            ),
+            (
+                "CLUSTER_OUT_OF_MEMORY",
+                "INSUFFICIENT_RESOURCES",
+                ErrorType.LIMIT_EXCEEDED,
+            ),
+            ("NOT_SUPPORTED", "INTERNAL_ERROR", ErrorType.NOT_SUPPORTED),
+            ("NO_NODES_AVAILABLE", "INTERNAL_ERROR", ErrorType.UNAVAILABLE),
+            ("SERVER_STARTING_UP", "INTERNAL_ERROR", ErrorType.UNAVAILABLE),
+            ("SERVER_SHUTTING_DOWN", "INTERNAL_ERROR", ErrorType.UNAVAILABLE),
+            ("ICEBERG_FILESYSTEM_ERROR", "EXTERNAL", None),
+        ],
+    )
+    def test_a_failed_query_is_typed_by_its_error_name(
+        self, mock_connection: Any, name: str, kind: str, error_type: Any
+    ) -> None:
+        error_class = TrinoUserError if kind == "USER_ERROR" else TrinoQueryError
+        failure = error_class(
+            {"errorName": name, "errorType": kind, "message": "secret"},
+            query_id="20261029_0002",
+        )
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation
+        ):
+            mock_connection.query_error = failure
+            with pytest.raises(ExecutionError) as excinfo:
+                relation.query(SqlQuery("SELECT test"))
+
+        error = excinfo.value
+        assert not isinstance(error, SqlQueryError)
+        assert str(error) == f"Trino reported {name}"
+        assert (error.error_type, error.engine_code, error.details) == (
+            error_type,
+            name,
+            {"query_id": "20261029_0002"},
+        )
+
+    def test_a_rejected_expression_keeps_its_name_for_the_checks_error(
+        self, mock_connection: Any
+    ) -> None:
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation
+        ):
+            mock_connection.query_error = TrinoUserError(
+                {"errorName": "DIVISION_BY_ZERO", "message": "secret"},
+                query_id="20261029_0003",
+            )
+            with pytest.raises(SqlQueryError) as excinfo:
+                relation.query(SqlQuery("SELECT test"))
+
+        error = excinfo.value
+        assert str(error) == "trino rejected expression (DIVISION_BY_ZERO)"
+        assert (error.engine_code, error.details) == (
+            "DIVISION_BY_ZERO",
+            {"query_id": "20261029_0003"},
+        )
+
+    @pytest.mark.parametrize(
+        ("failure", "message", "error_type"),
+        [
+            (
+                TrinoConnectionError("secret host"),
+                "Trino could not be reached (TrinoConnectionError)",
+                ErrorType.UNAVAILABLE,
+            ),
+            (
+                Http503Error("secret"),
+                "Trino could not be reached (Http503Error)",
+                ErrorType.UNAVAILABLE,
+            ),
+            (
+                Http504Error("secret"),
+                "Trino did not answer in time (Http504Error)",
+                ErrorType.TIMED_OUT,
+            ),
+            (
+                TrinoAuthError("secret"),
+                "Trino refused the login (TrinoAuthError)",
+                ErrorType.PERMISSION_DENIED,
+            ),
+        ],
+        ids=["connection", "503", "504", "auth"],
+    )
+    def test_a_failure_without_a_name_is_typed_by_its_class(
+        self, mock_connection: Any, failure: Exception, message: str, error_type: Any
+    ) -> None:
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation
+        ):
+            mock_connection.query_error = failure
+            with pytest.raises(ExecutionError) as excinfo:
+                relation.query(SqlQuery("SELECT test"))
+
+        assert str(excinfo.value) == message
+        assert (excinfo.value.error_type, excinfo.value.engine_code) == (
+            error_type,
+            None,
+        )

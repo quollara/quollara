@@ -3,6 +3,7 @@ from typing import Any
 import pyarrow as pa
 import pytest
 
+from quollara.core.errors import ErrorType, SourceError
 from quollara.sources.trino._schema import declared_schema, python_value
 
 
@@ -68,8 +69,9 @@ class TestDeclaredSchema:
         assert b"quollara:unsupported" not in item.type[0].metadata
 
     def test_rejects_case_ambiguous_columns(self) -> None:
-        with pytest.raises(ValueError, match="unambiguous"):
+        with pytest.raises(SourceError, match="unambiguous") as excinfo:
             declared_schema([("x", "bigint"), ("X", "varchar")])
+        assert excinfo.value.error_type == ErrorType.NOT_SUPPORTED
 
 
 class TestPythonValue:

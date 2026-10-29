@@ -12,7 +12,13 @@ from typing import Any
 
 import pyarrow as pa
 
-from quollara.core.errors import ExecutionError, SourceError
+from quollara.core.errors import (
+    Detail,
+    ErrorType,
+    ExecutionError,
+    QuollaraError,
+    SourceError,
+)
 from quollara.core.result import SnapshotInfo
 from quollara.core.sql import (
     SqlParameter,
@@ -21,6 +27,7 @@ from quollara.core.sql import (
     SqlRelation,
     SqlWhere,
 )
+from quollara.sources._engine import UNMAPPED, Meaning, engine_error
 from quollara.sources.trino._schema import declared_schema, python_value
 from quollara.sources.trino._source import TrinoTable
 
@@ -56,6 +63,68 @@ def _bind(query: SqlQuery) -> tuple[str, list[Any]]:
     return sql, values
 
 
+# What Trino's error names mean. Any other name of Trino's
+# INSUFFICIENT_RESOURCES type is a limit, such as a memory limit.
+_NAMES: dict[str | None, Meaning] = {
+    "TABLE_NOT_FOUND": Meaning(ErrorType.NOT_FOUND),
+    "SCHEMA_NOT_FOUND": Meaning(ErrorType.NOT_FOUND),
+    "CATALOG_NOT_FOUND": Meaning(ErrorType.NOT_FOUND),
+    "COLUMN_NOT_FOUND": Meaning(ErrorType.NOT_FOUND),
+    "PERMISSION_DENIED": Meaning(ErrorType.PERMISSION_DENIED),
+    "EXCEEDED_TIME_LIMIT": Meaning(ErrorType.TIMED_OUT),
+    "NOT_SUPPORTED": Meaning(ErrorType.NOT_SUPPORTED),
+    "NO_NODES_AVAILABLE": Meaning(ErrorType.UNAVAILABLE),
+    "SERVER_STARTING_UP": Meaning(ErrorType.UNAVAILABLE),
+    "SERVER_SHUTTING_DOWN": Meaning(ErrorType.UNAVAILABLE),
+}
+_RESOURCES = Meaning(ErrorType.LIMIT_EXCEEDED)
+
+# Names that fail every query of the run, not one expression.
+_RUN_FAILURES: set[str | None] = {
+    "TABLE_NOT_FOUND",
+    "SCHEMA_NOT_FOUND",
+    "CATALOG_NOT_FOUND",
+    "PERMISSION_DENIED",
+}
+
+
+def _failure(
+    exc: BaseException, error: type[QuollaraError] = ExecutionError
+) -> QuollaraError:
+    """Says what went wrong in Trino, by its error name; never its message."""
+    from trino.exceptions import (
+        Http502Error,
+        Http503Error,
+        Http504Error,
+        TrinoAuthError,
+        TrinoConnectionError,
+        TrinoQueryError,
+    )
+
+    if isinstance(exc, TrinoQueryError):
+        name = exc.error_name
+        meaning = _NAMES.get(name) or (
+            _RESOURCES if exc.error_type == "INSUFFICIENT_RESOURCES" else UNMAPPED
+        )
+        return engine_error(
+            "Trino", name, meaning, exc, error=error, details=_details(exc)
+        )
+    if isinstance(exc, TrinoAuthError):
+        meaning = Meaning(ErrorType.PERMISSION_DENIED, "refused the login")
+    elif isinstance(exc, TrinoConnectionError | Http502Error | Http503Error):
+        meaning = Meaning(ErrorType.UNAVAILABLE, "could not be reached")
+    elif isinstance(exc, Http504Error):
+        meaning = Meaning(ErrorType.TIMED_OUT, "did not answer in time")
+    else:
+        meaning = UNMAPPED
+    return engine_error("Trino", None, meaning, exc, error=error)
+
+
+def _details(exc: Any) -> dict[str, Detail]:
+    # The query ID finds the query in Trino's web UI and its logs.
+    return {"query_id": exc.query_id} if exc.query_id else {}
+
+
 def _execute(connection: Any, query: SqlQuery) -> tuple[list[Any], list[list[Any]]]:
     from trino.exceptions import TrinoDataError, TrinoUserError
 
@@ -66,18 +135,21 @@ def _execute(connection: Any, query: SqlQuery) -> tuple[list[Any], list[list[Any
         rows = cursor.fetchall()  # Also waits for CTAS/DDL to finish completely.
         return list(cursor.description or []), rows
     except TrinoUserError as exc:
-        # A lost held table is a run failure, not an unsupported metric.
         name = exc.error_name
-        if name in {"TABLE_NOT_FOUND", "CATALOG_NOT_FOUND", "SCHEMA_NOT_FOUND"}:
-            raise ExecutionError(f"trino read is unavailable ({name})") from exc
-        raise SqlQueryError(f"trino rejected expression ({name})") from exc
+        if name in _RUN_FAILURES:
+            raise _failure(exc) from exc
+        raise SqlQueryError(
+            f"trino rejected expression ({name})",
+            engine_code=name,
+            details=_details(exc),
+        ) from exc
     except (TrinoDataError, ValueError, OverflowError) as exc:
         raise SqlQueryError(
             f"trino result cannot be represented exactly ({type(exc).__name__})"
         ) from exc
     except Exception as exc:
         # Never include connection details, SQL text, or data in diagnostics.
-        raise ExecutionError(f"trino query failed ({type(exc).__name__})") from exc
+        raise _failure(exc) from exc
     finally:
         # Closing cancels outstanding queries, including a failed acquisition.
         failed = sys.exception() is not None
@@ -229,7 +301,10 @@ def open_table(
             source = dataset.source
             connection = source._connect()
             if connection.isolation_level != IsolationLevel.AUTOCOMMIT:
-                raise SourceError("Trino connection factory must use autocommit")
+                raise SourceError(
+                    "Trino connection factory must use autocommit",
+                    error_type=ErrorType.INVALID_DEFINITION,
+                )
             _execute(connection, SqlQuery("SET TIME ZONE 'UTC'"))
             _execute(
                 connection,
@@ -240,7 +315,10 @@ def open_table(
             schema = declared_schema(before)
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:
-                raise SourceError(f"order_by columns not found: {sorted(unknown)}")
+                raise SourceError(
+                    f"order_by columns not found: {sorted(unknown)}",
+                    error_type=ErrorType.NOT_FOUND,
+                )
             condition = None if where is None else where(schema)
             version = _version(connection, dataset.path)
             if version is not None:
@@ -255,8 +333,10 @@ def open_table(
             else:
                 if source.working_catalog is None or source.working_schema is None:
                     raise SourceError(
-                        "this relation has no table version to pin; configure "
-                        "working_catalog and working_schema for a working copy"
+                        "this relation has no table version to pin, and the "
+                        "source has no working catalog for a copy",
+                        error_type=ErrorType.INVALID_DEFINITION,
+                        helps="Give the source working_catalog and working_schema.",
                     )
                 held = (
                     source.working_catalog,
@@ -274,7 +354,8 @@ def open_table(
                 copied = declared_schema(_describe(connection, held))
                 if not schema.equals(copied, check_metadata=True):
                     raise SourceError(
-                        "Trino working catalog changed source column types"
+                        "Trino working catalog changed source column types",
+                        error_type=ErrorType.NOT_SUPPORTED,
                     )
                 read = SqlQuery(_table(held))
                 consistency = (
@@ -283,7 +364,10 @@ def open_table(
                 )
             after = declared_schema(_describe(connection, dataset.path))
             if not schema.equals(after, check_metadata=True):
-                raise SourceError("Trino source metadata changed during acquisition")
+                raise SourceError(
+                    "Trino source metadata changed during acquisition",
+                    error_type=ErrorType.UNAVAILABLE,
+                )
             details = {
                 "consistency": consistency,
                 "ordering": ", ".join(dataset.order_by) or "run-local arbitrary order",
@@ -301,11 +385,11 @@ def open_table(
             )
         except SourceError:
             raise
+        except QuollaraError as exc:
+            # A read raises SourceError; the chain keeps what the error says.
+            raise SourceError(str(exc)) from exc
         except Exception as exc:
-            raise SourceError(
-                f"Trino acquisition failed ({type(exc).__name__}); verify "
-                "connectivity, permissions and types"
-            ) from exc
+            raise _failure(exc, SourceError) from exc
         yield relation
     finally:
         failed = sys.exception() is not None
