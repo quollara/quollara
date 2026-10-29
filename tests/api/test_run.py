@@ -741,6 +741,19 @@ class TestRun:
         )
         assert (result.error.raised_by, result.error.cause) == ("FailingDataset", None)
 
+    @pytest.mark.parametrize(
+        "reason", ["HTTP 404", "HTTP 404.", "HTTP 404\n", "HTTP 404.\n\n"]
+    )
+    def test_a_reason_ends_its_sentence_once(self, reason: str) -> None:
+        dataset = FailingDataset(SourceError(reason))
+
+        result = run_checks(NotNull("Ward"), dataset=dataset)
+
+        assert result.error is not None
+        assert result.error.message == (
+            "Could not read dataset 'failing': HTTP 404. No check ran."
+        )
+
     def test_a_sql_source_that_fails_as_it_opens_is_a_read_error(self) -> None:
         class BrokenSql:
             name = "orders"

@@ -381,7 +381,7 @@ def _error_info(
     # Quollara's messages are its own words. Others can quote the data, so
     # only their class is recorded, and the error itself is logged.
     if isinstance(error, QuollaraError):
-        reason = str(error).rstrip(".") or type(error).__name__
+        reason = str(error).strip().rstrip(".") or type(error).__name__
     else:
         reason = f"{raised_by} raised {cause}"
     parts = [
