@@ -252,7 +252,10 @@ class TestOpenTable:
     ) -> None:
         source = SQLServer(connection_string="x").table("x")
         mock_connection.close.side_effect = RuntimeError("release")
-        with pytest.raises(ExecutionError, match="release"), source.open_sql():
+        with (
+            pytest.raises(ExecutionError, match="could not end the read's transaction"),
+            source.open_sql(),
+        ):
             pass
         with pytest.raises(ValueError, match="original"), source.open_sql():
             raise ValueError("original")

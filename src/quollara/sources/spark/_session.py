@@ -250,4 +250,6 @@ def open_frame(
                     blocks.unpersist(True)
         except Exception as exc:
             if not failed:
-                raise ExecutionError(f"could not release Spark read: {exc}") from exc
+                raise ExecutionError(
+                    f"Spark could not drop its views or cached copy: {exc}"
+                ) from exc

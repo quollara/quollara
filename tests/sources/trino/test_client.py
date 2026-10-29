@@ -308,7 +308,10 @@ class TestOpenTable:
         else:
             mock_connection.close.side_effect = RuntimeError("secret")
         dataset = _source(mock_connection).table("x", catalog="c", schema="s")
-        with pytest.raises(ExecutionError, match="release"), dataset.open_sql():
+        with (
+            pytest.raises(ExecutionError, match="could not drop its working copy"),
+            dataset.open_sql(),
+        ):
             pass
         with pytest.raises(ValueError, match="original"), dataset.open_sql():
             raise ValueError("original")

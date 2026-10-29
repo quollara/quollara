@@ -326,5 +326,5 @@ def open_table(
                 cleanup_error = cleanup_error or exc
             if cleanup_error is not None and not failed:
                 raise ExecutionError(
-                    "could not release Trino working copy"
+                    "Trino could not drop its working copy of the table"
                 ) from cleanup_error

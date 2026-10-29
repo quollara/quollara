@@ -305,4 +305,6 @@ def open_table(
                 connection.close()
             except Exception as exc:
                 if not failed:
-                    raise ExecutionError("could not release SQL Server read") from exc
+                    raise ExecutionError(
+                        "SQL Server could not end the read's transaction"
+                    ) from exc
