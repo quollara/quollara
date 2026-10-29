@@ -74,3 +74,27 @@ class TestBuiltInRules:
                 assert isinstance(check.observed, float)
                 passed = check.status is qa.Status.PASSED
                 assert passed == (check.observed >= rule.mostly), rule
+
+    @given(table=tables(), rules=st.lists(row_rules(), min_size=1, max_size=3))
+    def test_every_row_is_in_one_count_as_the_reference_judges_it(
+        self, runtime: Runtime, table: pa.Table, rules: list[RowRule]
+    ) -> None:
+        checks = [
+            dataclasses.replace(rule, name=f"check_{i}") for i, rule in enumerate(rules)
+        ]
+        table = holdable(runtime, table, plan_checks(checks, failing_rows=False))
+        suite = qa.Suite("contract", dataset=qa.sources.InMemory(table), checks=checks)
+
+        result = qa.run(suite, runtime=runtime)
+
+        for rule, check in zip(checks, result.checks, strict=True):
+            verdicts = qa.testing.evaluate(rule, table).verdicts
+            judged = [verdict for verdict in verdicts if verdict != "out of scope"]
+            expected = (
+                len(judged),
+                judged.count("passes"),
+                judged.count("fails"),
+                sum(verdict.startswith("skipped") for verdict in judged),
+            )
+            counted = (check.applies_to, check.passing, check.failing, check.skipped)
+            assert counted == expected, rule
