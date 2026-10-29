@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- A check's `error` has the run error's fields: where it stopped (`step`,
+  `compute` or the new `decide`), `type`, `raised_by`, `cause`,
+  `engine_code`, `details` and `message`; it used to be text. A query an
+  engine rejects keeps the engine's code and details, such as Trino's
+  `query_id`, on the check's error. A rule's exception is named by its
+  class, and its text, which can quote the data, is logged with the check's
+  ID. A check with several problems has the first. A type error is
+  `invalid_definition`, or `not_found` for a missing column, also when the
+  suite's `where=` names one; that run error was `unknown`. The JSON
+  document's `schema_version` is 4.
+- For runtime authors: `ComputeResult.errors` holds a `QuollaraError` per
+  key, in Quollara's words and with its type, raised from the engine's or
+  library's own error, if any, in place of a message. An `add` that
+  overflows reads "add result does not fit signed Int64" on every runtime.
+
 - Every check that decided says how many rows it applies to
   (`applies_to`): those its `where=` selects, or every row read; it used to
   be set only with `where=`. A check that judges rows one by one also says

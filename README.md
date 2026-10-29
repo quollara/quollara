@@ -842,8 +842,8 @@ result.warnings          # later problems, such as a failed clean-up after the e
   (`FAILED_READ_FILE.FILE_NOT_EXIST` is `not_found`), and SQL Server's
   SQLSTATE (`28000`, a refused login, is `permission_denied`). `details`
   holds BigQuery's `job_id` and `location`, Trino's `query_id`, and Spark's
-  `sqlstate`. A query an engine rejects is the error of the check it
-  computes, named by the engine's code.
+  `sqlstate`. A query an engine rejects is the error of the checks it
+  computes, with the same code, type and `details`.
 - **What helps:** the message says the specific fix when the part that
   raised the error knows one, such as "Select one with member=."; otherwise
   the general advice for its type.
@@ -853,6 +853,29 @@ result.warnings          # later problems, such as a failed clean-up after the e
   on stderr unless your logging configuration says otherwise.
 - **One error per run:** a later failure, such as cleaning up after the
   failing rows could not be loaded, is one of `result.warnings`.
+
+A check that cannot decide is `ERROR`, and its own `error` has the same
+fields. The other checks are not affected:
+
+```python
+error = result.check("not_null:customer").error
+error.step               # Step.COMPUTE: its values could not be computed
+error.type               # ErrorType.NOT_FOUND
+error.raised_by          # 'PolarsRuntime'
+error.message            # "Could not compute the check: column 'customer' not found. ..."
+```
+
+- **Where a check stops:** at `compute`, when its definition does not fit
+  the data, such as a missing column or a type that does not fit, or the
+  runtime or engine cannot compute it; or at `decide`, when its rule's own
+  code fails: `evaluate` raises, returns no `Outcome`, or counts more rows
+  than the check applies to. There `raised_by` is the rule's class. Only a
+  check stops at `decide`.
+- **A rule's own error:** its class only, as in "Positive.evaluate raised
+  ValueError", since its message can quote the data; the log has the rest,
+  with the check's ID. A rule that raises a `QuollaraError` gives its own
+  words, type and `helps`.
+- **One error per check:** the first of its problems, as a run has one.
 
 ## Reports
 
