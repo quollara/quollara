@@ -31,7 +31,7 @@ class TestReports:
         assert "         1 of 3 rows are missing order_id" in lines
         assert "         1 of 2 values do not match" in lines
         assert "         1 row skipped: sku is missing" in lines
-        assert document["schema_version"] == 2
+        assert document["schema_version"] == 3
         assert [
             (check["check_id"], check["skipped"], check["missing_columns"])
             for check in document["checks"]
@@ -74,4 +74,4 @@ class TestReports:
         assert pattern not in text
         assert pattern not in html
         assert check["description"] == "sku is a catalog code"
-        assert check["definition"] == f"sku matches '{pattern}'"
+        assert check["statement"] == f"sku matches '{pattern}'"

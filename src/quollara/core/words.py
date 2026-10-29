@@ -105,12 +105,12 @@ def in_words(condition: ir.Expr) -> str:
     return str(condition)
 
 
-def definition(rule: Rule) -> str:
+def statement(rule: Rule) -> str:
     """Returns a rule's statement, with the rows it is limited to.
 
     This is the rule's ``describe()``, followed by its ``where=`` condition
     in words, such as ``"amount > 0, where status is 'paid'"``. Results keep
-    it as the check's definition.
+    it as the check's statement.
 
     Args:
         rule: The rule to state.

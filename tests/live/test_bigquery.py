@@ -140,7 +140,7 @@ class TestBigQuery:
             qa.Status.FAILED,
             qa.Status.FAILED,
         ]
-        assert [check.failing_count for check in result.checks] == [1, 4, 2]
+        assert [check.failing for check in result.checks] == [1, 4, 2]
         assert [failures.for_check(check).num_rows for check in result.checks] == (
             [1, 4, 2] if limit is None else [limit] * 3
         )
@@ -173,7 +173,7 @@ class TestBigQuery:
         result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=qa.FailingRows())
         assert result.status is qa.Status.ERROR
         assert result.checks[0].status is qa.Status.PASSED
-        assert result.checks[0].failing_count == 1
+        assert result.checks[0].failing == 1
         # A message that is not a Quollara or source error can quote data, so
         # only its type is reported.
         assert result.error is not None
@@ -240,6 +240,6 @@ class TestBigQuery:
             )
             assert today.error is None
             assert (today.row_count, today.where) == (2, "day is 2026-10-27")
-            assert today.checks[0].failing_count == 1
+            assert today.checks[0].failing == 1
         finally:
             client.delete_table(table_id, not_found_ok=True)

@@ -31,12 +31,21 @@ def check(
     observed: Scalar = 1.0,
     unit: Unit | None = Unit.SHARE,
     required: Requirement | None = ALL,
-    failing_count: int | None = 0,
+    failing: int | None = 0,
     skipped: int | None = None,
     missing_columns: tuple[str, ...] = (),
-    applies_to: int | None = None,
+    applies_to: int = 10000,
     message: str | None = None,
 ) -> CheckResult:
+    """A check that decided; it judged rows one by one unless both counts are None.
+
+    It applies to every row a run read, by default, and its passing rows are
+    the rest.
+    """
+    passing = None
+    if failing is not None or skipped is not None:
+        failing, skipped = failing or 0, skipped or 0
+        passing = applies_to - failing - skipped
     return CheckResult(
         check_id=check_id,
         rule_type=check_id.split(":")[0],
@@ -47,10 +56,11 @@ def check(
         observed=observed,
         unit=unit,
         required=required,
-        failing_count=failing_count,
+        applies_to=applies_to,
+        passing=passing,
+        failing=failing,
         skipped=skipped,
         missing_columns=missing_columns,
-        applies_to=applies_to,
         message=message,
     )
 

@@ -37,7 +37,7 @@ class TestNotNull:
             observed=share,
             unit=Unit.SHARE,
             required=Requirement(minimum=mostly),
-            failing_count=missing,
+            failing=missing,
             skipped=0,
             message=f"{missing} of {rows} rows are missing Ward",
         )

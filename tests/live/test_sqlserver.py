@@ -130,7 +130,7 @@ class TestSQLServer:
             )
             assert result.snapshot is not None
             assert result.snapshot.unreadable_columns == {}
-            assert (result.row_count, result.checks[0].failing_count) == (2, 1)
+            assert (result.row_count, result.checks[0].failing) == (2, 1)
             assert failures.all().column("id").to_pylist() == [2]
 
     @pytest.mark.parametrize("limit", [None, 0, 1])
@@ -161,7 +161,7 @@ class TestSQLServer:
             )
             assert result.error is None
             assert failures.run_id == result.run_id
-            assert [c.failing_count for c in result.checks] == [4, 2, 1]
+            assert [c.failing for c in result.checks] == [4, 2, 1]
             assert [failures.for_check(c).num_rows for c in result.checks] == (
                 [4, 2, 1] if limit is None else [limit] * 3
             )

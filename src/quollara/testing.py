@@ -23,7 +23,7 @@ from quollara.core import arrow, ir, reference, typecheck
 from quollara.core.errors import IRTypeError
 from quollara.core.planning import CheckKeys, plan_checks
 from quollara.core.rule import Outcome, Rule, validate_ir
-from quollara.core.words import definition, written
+from quollara.core.words import statement, written
 
 __all__ = ["Evaluation", "evaluate"]
 
@@ -69,7 +69,7 @@ class Evaluation:
     def __str__(self) -> str:
         """Returns the rule, a table of the rows and verdicts, and the outcome."""
         lines = _aligned(self._table())
-        return "\n".join([definition(self.rule), "", *lines, "", self._decision()])
+        return "\n".join([statement(self.rule), "", *lines, "", self._decision()])
 
     def __repr__(self) -> str:
         """Returns the same table as ``str()``, for the interactive prompt."""
@@ -84,7 +84,7 @@ class Evaluation:
             for row in body
         )
         return (
-            f"<div><p><strong>{html.escape(definition(self.rule))}</strong></p>"
+            f"<div><p><strong>{html.escape(statement(self.rule))}</strong></p>"
             f"<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
             f"<p>{html.escape(self._decision())}</p></div>"
         )

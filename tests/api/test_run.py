@@ -29,7 +29,7 @@ from quollara.core.errors import (
     SourceError,
     UnsupportedDatasetError,
 )
-from quollara.core.result import ErrorInfo, SnapshotInfo, Step
+from quollara.core.result import CheckResult, ErrorInfo, SnapshotInfo, Step
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
 from quollara.rules import Between, NotNull, Satisfies
@@ -148,7 +148,7 @@ class MissingWardLimit(Rule):
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         missing = values["missing"]
         return Outcome.within(
-            missing, maximum=2, unit=Unit.COUNT, failing_count=missing
+            missing, maximum=2, unit=Unit.COUNT, failing=missing, skipped=0
         )
 
     def describe(self) -> str:
@@ -167,7 +167,10 @@ class SkipsMissingWards(Exploding):
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         missing = values["missing"]
         return Outcome.passed_if(
-            True, skipped=missing, missing_columns=["Ward"] if missing else []
+            True,
+            failing=0,
+            skipped=missing,
+            missing_columns=["Ward"] if missing else [],
         )
 
 
@@ -275,14 +278,63 @@ class AmountsAboveZero(Rule):
     rule_type: ClassVar[str] = "amounts_above_zero"
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        return {"bad": ir.count_where(ir.col("amount").le(0))}
+        return {
+            "bad": ir.count_where(ir.col("amount").le(0)),
+            "missing": ir.count_where(ir.col("amount").is_null()),
+        }
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         bad = values["bad"]
-        return Outcome.within(bad, maximum=0, unit=Unit.COUNT, failing_count=bad)
+        # A missing amount is neither above zero nor not: it is skipped.
+        missing = values["missing"]
+        return Outcome.within(
+            bad,
+            maximum=0,
+            unit=Unit.COUNT,
+            failing=bad,
+            skipped=missing,
+            missing_columns=["amount"] if missing else [],
+        )
 
     def describe(self) -> str:
         return "amount is above zero"
+
+
+@dataclass(frozen=True)
+class AtMostRows(Rule):
+    """A custom rule that decides from an aggregate, judging no row."""
+
+    rule_type: ClassVar[str] = "at_most_rows"
+    limit: int = 500
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"rows": ir.row_count()}
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome.within(values["rows"], maximum=self.limit, unit=Unit.COUNT)
+
+    def describe(self) -> str:
+        return f"at most {self.limit} rows"
+
+
+@dataclass(frozen=True)
+class OverCounting(Rule):
+    """A custom rule whose counts are more than the rows it applies to."""
+
+    rule_type: ClassVar[str] = "over_counting"
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        return {"rows": ir.row_count()}
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        return Outcome.passed_if(False, failing=5, skipped=3, missing_columns=["Ward"])
+
+    def describe(self) -> str:
+        return "counts too many rows"
+
+
+def counts(check: CheckResult) -> tuple[int | None, ...]:
+    return (check.applies_to, check.passing, check.failing, check.skipped)
 
 
 class TestRun:
@@ -315,7 +367,7 @@ class TestRun:
             Status.PASSED,
             Status.FAILED,
         ]
-        assert [check.failing_count for check in result.checks] == [1, 1]
+        assert [check.failing for check in result.checks] == [1, 1]
         assert all(check.error is None for check in result.checks)
         assert result.status is Status.ERROR
         message = (
@@ -425,7 +477,7 @@ class TestRun:
             cause=cause,
         )
         assert result.check("not_null:n").status is Status.FAILED
-        assert (result.row_count, result.check("not_null:n").failing_count) == (2, 1)
+        assert (result.row_count, result.check("not_null:n").failing) == (2, 1)
         assert failures.run_id == result.run_id
         assert "socket closed" not in json.dumps(result.to_dict())
 
@@ -591,7 +643,7 @@ class TestRun:
             qa.Status.PASSED,
             qa.Status.FAILED,
         ]
-        assert result.checks[2].failing_count == 1
+        assert result.checks[2].failing == 1
         assert result.checks[0].error is not None
         assert "signed Int64" in result.checks[0].error
 
@@ -606,7 +658,7 @@ class TestRun:
         assert check.description == "Ward is present in at least 75% of rows"
         assert check.columns == ("Ward",)
         assert check.severity is Severity.ERROR
-        assert (check.observed, check.unit, check.failing_count) == (
+        assert (check.observed, check.unit, check.failing) == (
             0.75,
             Unit.SHARE,
             1,
@@ -619,7 +671,7 @@ class TestRun:
         check = run_checks(NotNull("Licence No.")).check("not_null:Licence No.")
 
         assert check.status is Status.FAILED
-        assert (check.observed, check.failing_count) == (0.75, 1)
+        assert (check.observed, check.failing) == (0.75, 1)
         assert check.required == Requirement(minimum=1.0)
 
     def test_violated_warning_is_warned_and_the_run_still_passes(self) -> None:
@@ -679,9 +731,9 @@ class TestRun:
         plain = run_checks(NotNull("Licence No.")).check("not_null:Licence No.")
 
         assert check.description == "each licence has a ward"
-        assert check.definition == "Ward is present in at least 75% of rows"
+        assert check.statement == "Ward is present in at least 75% of rows"
         assert (
-            plain.description == plain.definition == "Licence No. has no missing values"
+            plain.description == plain.statement == "Licence No. has no missing values"
         )
 
     def test_an_errored_check_keeps_the_authors_description(self) -> None:
@@ -691,7 +743,7 @@ class TestRun:
 
         assert check.status is Status.ERROR
         assert check.description == "each licence has a phone"
-        assert check.definition == "Phone has no missing values"
+        assert check.statement == "Phone has no missing values"
 
     def test_a_vacuous_pass_has_no_range(self) -> None:
         empty = InMemory(pa.table({"Ward": pa.array([], pa.int64())}), name="empty")
@@ -714,6 +766,56 @@ class TestRun:
         check = run_checks(SkipsMissingWards()).check("skips_missing_wards:Ward")
 
         assert (check.skipped, check.missing_columns) == (1, ("Ward",))
+
+    def test_every_row_a_check_applies_to_is_in_one_count(self) -> None:
+        # Licence No. is missing in 1 of 4 rows; Ward is 5, 25, missing, 6.
+        result = run_checks(NotNull("Licence No."), qa.rules.InSet("Ward", [5, 6]))
+
+        assert [counts(check) for check in result.checks] == [
+            (4, 3, 1, 0),
+            (4, 2, 1, 1),
+        ]
+
+    def test_a_check_with_where_counts_only_its_rows(self) -> None:
+        check = run_checks(
+            NotNull("Ward", where=ir.col("Licence No.").is_not_null())
+        ).checks[0]
+
+        assert counts(check) == (3, 2, 1, 0)
+
+    def test_a_check_of_an_aggregate_applies_to_every_row_read(self) -> None:
+        check = run_checks(AtMostRows()).checks[0]
+
+        assert counts(check) == (4, None, None, None)
+
+    def test_with_no_rows_every_count_is_zero(self) -> None:
+        empty = InMemory(
+            pa.table(
+                {
+                    "Licence No.": pa.array([], pa.string()),
+                    "Ward": pa.array([], pa.int64()),
+                }
+            ),
+            name="licences",
+        )
+
+        result = run_checks(
+            NotNull("Licence No."), qa.rules.InSet("Ward", [5, 6]), dataset=empty
+        )
+
+        assert [counts(check) for check in result.checks] == [(0, 0, 0, 0)] * 2
+
+    def test_a_rule_that_counts_more_rows_than_it_applies_to_is_an_error(
+        self,
+    ) -> None:
+        check = run_checks(OverCounting()).checks[0]
+
+        assert check.status is Status.ERROR
+        assert check.error == (
+            "the rule counted 5 failing and 3 skipped rows, more than the 4 it "
+            "applies to"
+        )
+        assert counts(check) == (None, None, None, None)
 
     def test_an_errored_check_skipped_nothing_it_can_report(self) -> None:
         gone = InMemory({"Licence No.": ["B02-4741962"]}, name="no wards")
@@ -966,7 +1068,7 @@ class TestRun:
         result = run_capturing(qa.rules.NotNull("Business Phone"), failures=failures)
 
         check = result.check("not_null:Business Phone")
-        assert check.failing_count == 3
+        assert check.failing == 3
         assert failures.run_id == result.run_id
         assert failures.for_check(check.check_id).column(
             "Business Phone"
@@ -981,7 +1083,7 @@ class TestRun:
 
         result = run_capturing(qa.rules.NotNull("Business Phone"), failures=failures)
 
-        assert result.check("not_null:Business Phone").failing_count == 3
+        assert result.check("not_null:Business Phone").failing == 3
         assert failures.for_check("not_null:Business Phone").num_rows == 2
         assert failures.for_check("not_null:Business Phone").column(
             "Ward"
@@ -1024,7 +1126,7 @@ class TestRun:
             failing_rows=failures,
         )
 
-        assert result.check(never).failing_count == 2
+        assert result.check(never).failing == 2
         assert failures.for_check(never).num_rows == 2
         assert failures.all().column("failed_checks").to_pylist() == [
             ["never"],
@@ -1082,7 +1184,7 @@ class TestRun:
         result = qa.run(suite, runtime=runtime)
 
         assert dict(runtime.plans[0].failing_rows) == {}
-        assert result.check("not_null:Ward").failing_count == 1
+        assert result.check("not_null:Ward").failing == 1
 
     @pytest.mark.parametrize(
         "dataset",
@@ -1137,7 +1239,7 @@ class TestRun:
                 check.status,
                 check.observed,
                 check.required,
-                check.failing_count,
+                check.failing,
                 check.skipped,
                 check.missing_columns,
                 check.message,
@@ -1153,7 +1255,7 @@ class TestRun:
         ).checks[0]
 
         assert check.status is qa.Status.PASSED
-        assert (check.failing_count, check.skipped, check.applies_to) == (0, 1, 2)
+        assert (check.failing, check.skipped, check.applies_to) == (0, 1, 2)
 
     def test_failing_rows_are_the_rows_in_scope_that_fail(self) -> None:
         failures = qa.FailingRows()
@@ -1210,7 +1312,7 @@ class TestRun:
 
         assert first.description == "amount is at least 0.01, where status is 'paid'"
         assert second.description == "a paid order costs something"
-        assert second.definition == "amount is at least 0.01, where status is 'paid'"
+        assert second.statement == "amount is at least 0.01, where status is 'paid'"
 
     def test_the_filter_does_not_change_the_check_id_or_its_columns(self) -> None:
         check = run_on_orders(qa.rules.NotNull("amount", where=PAID)).checks[0]
@@ -1223,7 +1325,7 @@ class TestRun:
             0
         ]
 
-        assert (whole.failing_count, new.failing_count) == (1, 0)
+        assert (whole.failing, new.failing) == (1, 0)
         assert new.applies_to == 2
 
     @pytest.mark.parametrize(

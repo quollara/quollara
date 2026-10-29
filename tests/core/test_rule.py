@@ -32,7 +32,9 @@ class NoNulls(Rule):
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         nulls = values["nulls"]
-        return Outcome.within(nulls, maximum=0, unit=Unit.COUNT, failing_count=nulls)
+        return Outcome.within(
+            nulls, maximum=0, unit=Unit.COUNT, failing=nulls, skipped=0
+        )
 
     def describe(self) -> str:
         return f"{self.column} has no null values"
@@ -101,7 +103,7 @@ class TestOutcome:
             10,
             within=0,
             unit=Unit.COUNT,
-            failing_count=0,
+            failing=0,
             skipped=1,
             missing_columns=["total"],
             message="orders",
@@ -110,7 +112,7 @@ class TestOutcome:
             observed=10,
             unit=Unit.COUNT,
             required=Requirement(10, 10),
-            failing_count=0,
+            failing=0,
             skipped=1,
             missing_columns=("total",),
             message="orders",
@@ -204,16 +206,41 @@ class TestOutcome:
     @pytest.mark.parametrize("condition", [True, False])
     def test_passed_if_carries_condition_and_details(self, condition: bool) -> None:
         outcome = Outcome.passed_if(
-            condition, observed=0.97, unit=Unit.SHARE, failing_count=12, message="m"
+            condition,
+            observed=0.97,
+            unit=Unit.SHARE,
+            failing=12,
+            skipped=0,
+            message="m",
         )
 
         assert outcome == Outcome(
             passed=condition,
             observed=0.97,
             unit=Unit.SHARE,
-            failing_count=12,
+            failing=12,
+            skipped=0,
             message="m",
         )
+
+    @pytest.mark.parametrize(
+        ("failing", "skipped"), [(3, None), (None, 0)], ids=["failing", "skipped"]
+    )
+    def test_failing_and_skipped_come_together(
+        self, failing: int | None, skipped: int | None
+    ) -> None:
+        # A run counts the passing rows from both.
+        with pytest.raises(ValueError, match="given together"):
+            Outcome(passed=False, failing=failing, skipped=skipped)
+
+    @pytest.mark.parametrize("failing", [-1, True, 1.5])
+    def test_failing_is_a_number_of_rows(self, failing: object) -> None:
+        with pytest.raises(ValueError, match="failing must be a non-negative integer"):
+            Outcome(passed=False, failing=failing, skipped=0)  # type: ignore[arg-type]
+
+    def test_a_vacuous_pass_over_rows_fails_none(self) -> None:
+        assert Outcome.vacuous_pass(skipped=0).failing == 0
+        assert Outcome.vacuous_pass().failing is None
 
     def test_vacuous_pass_passes_without_observation(self) -> None:
         outcome = Outcome.vacuous_pass()
@@ -231,9 +258,11 @@ class TestOutcome:
         "build",
         [
             lambda: Outcome.within(
-                0.5, minimum=1, skipped=2, missing_columns=["quantity"]
+                0.5, minimum=1, failing=0, skipped=2, missing_columns=["quantity"]
             ),
-            lambda: Outcome.passed_if(True, skipped=2, missing_columns=["quantity"]),
+            lambda: Outcome.passed_if(
+                True, failing=0, skipped=2, missing_columns=["quantity"]
+            ),
             lambda: Outcome.vacuous_pass(skipped=2, missing_columns=["quantity"]),
         ],
         ids=["within", "passed_if", "vacuous_pass"],
@@ -282,7 +311,12 @@ class TestOutcome:
         message: str,
     ) -> None:
         with pytest.raises(error) as excinfo:
-            Outcome(passed=True, skipped=skipped, missing_columns=missing_columns)  # type: ignore[arg-type]
+            Outcome(
+                passed=True,
+                failing=0,
+                skipped=skipped,
+                missing_columns=missing_columns,  # type: ignore[arg-type]
+            )
 
         assert str(excinfo.value) == message
 
@@ -294,7 +328,7 @@ class TestOutcome:
         self, observed: float | None, passed: bool
     ) -> None:
         outcome = Outcome.within(
-            observed, minimum=0.98, unit=Unit.SHARE, failing_count=2
+            observed, minimum=0.98, unit=Unit.SHARE, failing=2, skipped=0
         )
 
         assert outcome == Outcome(
@@ -302,7 +336,8 @@ class TestOutcome:
             observed=observed,
             unit=Unit.SHARE,
             required=Requirement(minimum=0.98),
-            failing_count=2,
+            failing=2,
+            skipped=0,
         )
 
     @pytest.mark.parametrize(
@@ -407,7 +442,8 @@ class TestRule:
             observed=0,
             unit=Unit.COUNT,
             required=Requirement(maximum=0),
-            failing_count=0,
+            failing=0,
+            skipped=0,
         )
         assert not rule.evaluate({"nulls": 3}).passed
 

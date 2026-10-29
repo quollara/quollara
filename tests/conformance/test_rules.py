@@ -67,7 +67,7 @@ class TestBuiltInRules:
 
         for rule, check in zip(checks, result.checks, strict=True):
             assert check.error is None, (rule, check.error)
-            assert failures.for_check(rule).num_rows == (check.failing_count or 0), rule
+            assert failures.for_check(rule).num_rows == (check.failing or 0), rule
             if check.observed is None:
                 assert check.status is qa.Status.PASSED, rule
             else:

@@ -21,7 +21,7 @@ def displayed(
 ) -> tuple[str, str]:
     """Returns the Observed and Required cells of a one-check report."""
     result = run_result(
-        check("c", observed=observed, unit=unit, required=required, failing_count=None)
+        check("c", observed=observed, unit=unit, required=required, failing=None)
     )
     lines = qa.report.to_text(result, width=200).splitlines()
     header = next(line for line in lines if line.startswith("Status"))
@@ -42,7 +42,7 @@ def noted(observed: Scalar, unit: Unit | None, required: Requirement | None) -> 
             observed=observed,
             unit=unit,
             required=required,
-            failing_count=None,
+            failing=None,
         )
     )
     return "floating-point rounding" in qa.report.to_text(result, width=1000)

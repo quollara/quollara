@@ -72,7 +72,7 @@ class NotNull(Rule):
             share,
             minimum=self.mostly,
             unit=Unit.SHARE,
-            failing_count=missing,
+            failing=missing,
             skipped=0,
             message=f"{missing} of {rows} rows are missing {self.column}",
         )

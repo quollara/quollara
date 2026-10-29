@@ -130,7 +130,7 @@ class TestTrinoRuntime:
             expected = 2 if limit is None else min(limit, 2)
             assert failures.all().num_rows == expected
             for check in result.checks:
-                assert check.failing_count == 2
+                assert check.failing == 2
                 assert failures.for_check(check).num_rows == expected
                 assert (
                     failures.for_check(check.check_id)["n"].to_pylist()
@@ -301,7 +301,7 @@ class TestTrinoRuntime:
             )
             run = qa.run(suite, runtime=TrinoRuntime())
             assert (run.row_count, run.where) == (2, "day is 2026-10-27")
-            assert run.checks[0].failing_count == 1
+            assert run.checks[0].failing == 1
 
     @pytest.mark.parametrize(
         "setting", ["QUOLLARA_TRINO_ICEBERG_CATALOG", "QUOLLARA_TRINO_DELTA_CATALOG"]

@@ -33,10 +33,11 @@ class Outcome:
             if any.
         required: The range ``observed`` had to be in, if the rule decided
             by one. ``passed`` must agree with it.
-        failing_count: The number of failing values or rows, if applicable.
+        failing: How many rows failed, for a rule that judges rows one by
+            one; None otherwise, as for a custom check of an aggregate.
         skipped: How many rows the rule skipped because a value it needs is
-            missing: they neither pass nor fail. None if the rule does not
-            judge rows one by one, as for a custom aggregate-only check.
+            missing: they neither pass nor fail. Given exactly when
+            ``failing`` is, so that a run can count the rows that passed.
         missing_columns: The columns that were missing in the skipped rows,
             in order; given exactly when ``skipped`` is positive.
         message: Additional detail about the decision.
@@ -46,7 +47,7 @@ class Outcome:
     observed: Scalar = None
     unit: Unit | None = None
     required: Requirement | None = None
-    failing_count: int | None = None
+    failing: int | None = None
     skipped: int | None = None
     missing_columns: tuple[str, ...] = ()
     message: str | None = None
@@ -57,13 +58,14 @@ class Outcome:
         Raises:
             ValueError: If ``passed`` contradicts ``required``, a value does
                 not fit ``unit`` (a share must be a number from 0 to 1, and
-                a count a non-negative integer), ``skipped`` is not a
-                non-negative integer, or ``missing_columns`` is given
-                without skipped rows, or missing with them.
+                a count a non-negative integer), ``failing`` or ``skipped``
+                is not a non-negative integer, one is given without the
+                other, or ``missing_columns`` is given without skipped rows,
+                or missing with them.
             TypeError: If ``observed`` cannot be compared with the range, or
                 ``missing_columns`` holds anything but strings.
         """
-        _check_skipped(self.skipped, self.missing_columns)
+        _check_counts(self.failing, self.skipped, self.missing_columns)
         object.__setattr__(self, "missing_columns", tuple(self.missing_columns))
         required = self.required
         if self.unit is not None:
@@ -85,7 +87,7 @@ class Outcome:
         *,
         observed: Scalar = None,
         unit: Unit | None = None,
-        failing_count: int | None = None,
+        failing: int | None = None,
         skipped: int | None = None,
         missing_columns: Sequence[str] = (),
         message: str | None = None,
@@ -98,7 +100,7 @@ class Outcome:
             condition: Whether the data satisfied the rule.
             observed: The value the rule observed.
             unit: What kind of quantity ``observed`` is.
-            failing_count: The number of failing values or rows.
+            failing: How many rows failed; given with ``skipped``.
             skipped: How many rows the rule skipped because a value it needs
                 is missing.
             missing_columns: The columns missing in the skipped rows.
@@ -112,7 +114,7 @@ class Outcome:
             passed=condition,
             observed=observed,
             unit=unit,
-            failing_count=failing_count,
+            failing=failing,
             skipped=skipped,
             missing_columns=tuple(missing_columns),
             message=message,
@@ -126,7 +128,7 @@ class Outcome:
         minimum: Scalar = None,
         maximum: Scalar = None,
         unit: Unit | None = None,
-        failing_count: int | None = None,
+        failing: int | None = None,
         skipped: int | None = None,
         missing_columns: Sequence[str] = (),
         message: str | None = None,
@@ -146,7 +148,7 @@ class Outcome:
             minimum: The least passing value, or None for no lower end.
             maximum: The greatest passing value, or None for no upper end.
             unit: What kind of quantity ``observed`` and the ends are.
-            failing_count: The number of failing values or rows.
+            failing: How many rows failed; given with ``skipped``.
             skipped: How many rows the rule skipped because a value it needs
                 is missing.
             missing_columns: The columns missing in the skipped rows.
@@ -164,7 +166,7 @@ class Outcome:
             observed=observed,
             unit=unit,
             required=required,
-            failing_count=failing_count,
+            failing=failing,
             skipped=skipped,
             missing_columns=tuple(missing_columns),
             message=message,
@@ -178,7 +180,7 @@ class Outcome:
         *,
         within: int | float | Decimal,
         unit: Unit | None = None,
-        failing_count: int | None = None,
+        failing: int | None = None,
         skipped: int | None = None,
         missing_columns: Sequence[str] = (),
         message: str | None = None,
@@ -201,7 +203,7 @@ class Outcome:
             target: The finite number the observed value should be near.
             within: A finite, non-negative absolute tolerance.
             unit: What kind of quantity ``observed`` and the ends are.
-            failing_count: The number of failing values or rows.
+            failing: How many rows failed; given with ``skipped``.
             skipped: How many rows the rule skipped because a value it needs
                 is missing.
             missing_columns: The columns missing in the skipped rows.
@@ -224,7 +226,7 @@ class Outcome:
             minimum=low,
             maximum=high,
             unit=unit,
-            failing_count=failing_count,
+            failing=failing,
             skipped=skipped,
             missing_columns=missing_columns,
             message=message,
@@ -251,6 +253,7 @@ class Outcome:
         """
         return cls(
             passed=True,
+            failing=None if skipped is None else 0,
             skipped=skipped,
             missing_columns=tuple(missing_columns),
             message=message,
@@ -318,7 +321,7 @@ class Rule(ABC):
         severity: How a violation affects the outcome of a run.
         description: The check in the suite author's words, such as
             ``"sku is a catalog code"``. Reports show it as written instead
-            of ``describe()``, which results keep as the check's definition.
+            of ``describe()``, which results keep as the check's statement.
         where: A condition that limits the check to some rows, such as
             ``ir.col("status").eq("paid")``. The check runs as if the dataset
             held only the rows where the condition is true; a row it cannot
@@ -371,8 +374,8 @@ class Rule(ABC):
         """Returns the condition that is true for this rule's failing rows.
 
         The rows it selects are what failing-row capture selects. Where the
-        rule reports a ``failing_count``, the condition must select exactly
-        that many rows.
+        rule reports ``failing``, the condition must select exactly that
+        many rows.
 
         Returns:
             A boolean row expression, or None if the rule has no row-level
@@ -434,11 +437,21 @@ def validate_ir(rule: Rule, metrics: object, condition: object) -> None:
             raise TypeError(f"{place}: {exc}") from exc
 
 
-def _check_skipped(skipped: int | None, missing_columns: Sequence[str]) -> None:
-    if skipped is not None and (
-        isinstance(skipped, bool) or not isinstance(skipped, int) or skipped < 0
-    ):
-        raise ValueError(f"skipped must be a non-negative integer, got {skipped!r}")
+def _check_counts(
+    failing: int | None, skipped: int | None, missing_columns: Sequence[str]
+) -> None:
+    for name, count in (("failing", failing), ("skipped", skipped)):
+        if count is not None and (
+            isinstance(count, bool) or not isinstance(count, int) or count < 0
+        ):
+            raise ValueError(f"{name} must be a non-negative integer, got {count!r}")
+    # A rule that judges rows one by one says both how many failed and how
+    # many it skipped, so that a run can count the rows that passed.
+    if (failing is None) != (skipped is None):
+        raise ValueError(
+            "failing and skipped are given together, by a rule that judges "
+            "rows one by one, or not at all"
+        )
     if isinstance(missing_columns, str) or not all(
         isinstance(column, str) for column in missing_columns
     ):

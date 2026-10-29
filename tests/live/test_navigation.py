@@ -120,7 +120,7 @@ class TestNavigation:
         result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=failures)
         assert result.error is None, result.error
         assert failures.run_id == result.run_id
-        assert [check.failing_count for check in result.checks] == [1, 2]
+        assert [check.failing for check in result.checks] == [1, 2]
         assert [check.skipped for check in result.checks] == [3, 3]
         assert result.checks[0].missing_columns == (str(quantity),)
         rows = failures.all()

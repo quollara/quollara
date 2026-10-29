@@ -1,4 +1,3 @@
-import dataclasses
 import io
 import re
 import sys
@@ -35,7 +34,7 @@ SKU_FAILED = check(
     Status.FAILED,
     description="sku matches '^[A-Z]{3}-[0-9]{4}$'",
     observed=9976 / 9988,
-    failing_count=12,
+    failing=12,
     message="12 of 9988 values do not match",
 )
 
@@ -211,7 +210,7 @@ class TestToText:
         result = run_result(
             check(),
             SKU_FAILED,
-            check("between:quantity", Status.WARNED, observed=0.9997, failing_count=3),
+            check("between:quantity", Status.WARNED, observed=0.9997, failing=3),
             errored(),
         )
 
@@ -306,7 +305,7 @@ class TestToText:
             errored("in_set:state"),
             check("not_null:order_id"),
             SKU_FAILED,
-            check("between:quantity", Status.WARNED, observed=0.5, failing_count=1),
+            check("between:quantity", Status.WARNED, observed=0.5, failing=1),
         )
 
         lines = lines_of(qa.report.to_text(result))
@@ -335,14 +334,14 @@ class TestToText:
                     "between:quantity",
                     Status.WARNED,
                     observed=0.9997,
-                    failing_count=3,
+                    failing=3,
                     message="3 of 9996 values are outside [1, 100]",
                 ),
                 "3 of 9996 values are outside [1, 100]",
                 True,
             ),
             (
-                check(failing_count=0, message="0 of 10000 rows are missing order_id"),
+                check(failing=0, message="0 of 10000 rows are missing order_id"),
                 "0 of 10000 rows are missing order_id",
                 False,
             ),
@@ -350,7 +349,7 @@ class TestToText:
                 check(
                     observed=0.99,
                     required=Requirement(minimum=0.98),
-                    failing_count=100,
+                    failing=100,
                     message="100 of 10000 rows are missing order_id",
                 ),
                 "100 of 10000 rows are missing order_id",
@@ -361,7 +360,7 @@ class TestToText:
                     observed=None,
                     unit=None,
                     required=None,
-                    failing_count=None,
+                    failing=None,
                     message="no values to check",
                 ),
                 "no values to check",
@@ -374,7 +373,7 @@ class TestToText:
                     observed=10000,
                     unit=Unit.COUNT,
                     required=Requirement(minimum=1),
-                    failing_count=None,
+                    failing=None,
                     message="sku has 10000 present values",
                 ),
                 "sku has 10000 present values",
@@ -459,14 +458,14 @@ class TestToText:
 
     def test_the_columns_are_observed_required_and_failing(self) -> None:
         result = run_result(
-            check("matches:sku", Status.FAILED, failing_count=12),
+            check("matches:sku", Status.FAILED, failing=12),
             check(
                 "present_skus:sku",
                 description="sku has at least one present value",
                 observed=10000,
                 unit=Unit.COUNT,
                 required=Requirement(minimum=1),
-                failing_count=None,
+                failing=None,
             ),
         )
 
@@ -493,7 +492,7 @@ class TestToText:
                     "matches:sku",
                     Status.WARNED,
                     observed=0.5,
-                    failing_count=1,
+                    failing=1,
                     message="1 of 2 values do not match",
                     skipped=1,
                     missing_columns=("sku",),
@@ -505,7 +504,7 @@ class TestToText:
                     "unique:order_id,sku",
                     Status.FAILED,
                     observed=0.9,
-                    failing_count=2,
+                    failing=2,
                     skipped=40,
                     missing_columns=("order_id", "sku"),
                 ),
@@ -531,11 +530,7 @@ class TestToText:
 
     @pytest.mark.parametrize(
         "result",
-        [
-            check(skipped=0),
-            check(skipped=None),
-            dataclasses.replace(errored(), skipped=3, missing_columns=("state",)),
-        ],
+        [check(skipped=0), check(failing=None, skipped=None), errored()],
         ids=["none skipped", "not a row check", "error"],
     )
     def test_no_skipped_note_without_skipped_rows_or_for_an_error(
@@ -551,7 +546,7 @@ class TestToText:
             "not_null:amount",
             Status.FAILED,
             observed=0.75,
-            failing_count=1,
+            failing=1,
             message="1 of 4 rows are missing amount",
             skipped=0,
             applies_to=4,
@@ -562,22 +557,29 @@ class TestToText:
         detail = lines.index("         1 of 4 rows are missing amount")
         assert lines[detail + 1] == "         applies to 4 of 8 rows"
 
-    def test_the_applies_note_follows_the_skipped_note_and_counts_one_row(self) -> None:
+    def test_the_applies_note_follows_the_skipped_note(self) -> None:
         scoped = check(
             "between:amount", skipped=1, missing_columns=("amount",), applies_to=1
         )
 
-        lines = qa.report.to_text(run_result(scoped, row_count=1)).splitlines()
+        lines = qa.report.to_text(run_result(scoped, row_count=2)).splitlines()
 
         skipped = lines.index("         1 row skipped: amount is missing")
-        assert lines[skipped + 1] == "         applies to 1 of 1 row"
+        assert lines[skipped + 1] == "         applies to 1 of 2 rows"
+
+    def test_the_applies_note_counts_one_row(self) -> None:
+        scoped = check("not_null:amount", applies_to=0)
+
+        lines = qa.report.to_text(run_result(scoped, row_count=1)).splitlines()
+
+        assert "         applies to 0 of 1 row" in lines
 
     @pytest.mark.parametrize(
         "result",
-        [check(), dataclasses.replace(errored(), applies_to=3)],
-        ids=["no where", "error"],
+        [check(), errored()],
+        ids=["every row read", "error"],
     )
-    def test_no_applies_note_without_where_or_for_an_error(
+    def test_no_applies_note_for_every_row_read_or_for_an_error(
         self, result: CheckResult
     ) -> None:
         text = qa.report.to_text(run_result(result, check("other")))
@@ -590,7 +592,7 @@ class TestToText:
                 "matches:code",
                 Status.FAILED,
                 description="code matches '^[a-z]+$' [bold]x[/bold] :smile:",
-                failing_count=1,
+                failing=1,
                 message="[red]1 of 2[/red] values do not match",
             )
         )

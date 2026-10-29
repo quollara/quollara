@@ -35,6 +35,7 @@ def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
         severity=Severity.WARN if status is Status.WARNED else Severity.ERROR,
         status=status,
         error="column 'a' not found" if status is Status.ERROR else None,
+        applies_to=None if status in (Status.ERROR, Status.NOT_RUN) else 0,
     )
 
 
@@ -170,11 +171,11 @@ class TestRequirement:
 
 class TestCheckResult:
     @pytest.mark.parametrize(
-        ("definition", "kept"),
+        ("statement", "kept"),
         [("", "a has no null values"), ("a matches '^x$'", "a matches '^x$'")],
         ids=["defaults to the description", "kept"],
     )
-    def test_a_result_always_has_a_definition(self, definition: str, kept: str) -> None:
+    def test_a_result_always_has_a_statement(self, statement: str, kept: str) -> None:
         result = CheckResult(
             check_id="not_null:a",
             rule_type="not_null",
@@ -182,11 +183,89 @@ class TestCheckResult:
             columns=("a",),
             severity=Severity.ERROR,
             status=Status.PASSED,
-            definition=definition,
+            statement=statement,
+            applies_to=0,
         )
 
-        assert result.definition == kept
-        assert result.to_dict()["definition"] == kept
+        assert result.statement == kept
+        assert result.to_dict()["statement"] == kept
+
+    def test_the_four_counts_are_recorded_together(self) -> None:
+        result = CheckResult(
+            check_id="in_set:Ward",
+            rule_type="in_set",
+            description="Ward is one of the 25 wards",
+            columns=("Ward",),
+            severity=Severity.ERROR,
+            status=Status.PASSED,
+            applies_to=20,
+            passing=17,
+            failing=0,
+            skipped=3,
+            missing_columns=("Ward",),
+        )
+
+        recorded = result.to_dict()
+        assert [
+            recorded[key] for key in ("applies_to", "passing", "failing", "skipped")
+        ] == [20, 17, 0, 3]
+
+    @pytest.mark.parametrize(
+        ("counts", "message"),
+        [
+            ((20, 16, 0, 3), "must add up to applies_to"),
+            ((20, 17, None, 3), "given together"),
+            ((20, 21, -1, 0), "must not be negative"),
+            ((None, None, None, None), "applies_to is set if and only if"),
+        ],
+        ids=["do not add up", "one missing", "negative", "no applies_to"],
+    )
+    def test_counts_that_do_not_say_what_happened_are_refused(
+        self, counts: tuple[int | None, ...], message: str
+    ) -> None:
+        applies_to, passing, failing, skipped = counts
+        with pytest.raises(ValueError, match=message):
+            CheckResult(
+                check_id="in_set:Ward",
+                rule_type="in_set",
+                description="d",
+                columns=(),
+                severity=Severity.ERROR,
+                status=Status.PASSED,
+                applies_to=applies_to,
+                passing=passing,
+                failing=failing,
+                skipped=skipped,
+            )
+
+    @pytest.mark.parametrize("status", [Status.ERROR, Status.NOT_RUN])
+    def test_a_check_that_did_not_decide_counts_nothing(self, status: Status) -> None:
+        with pytest.raises(ValueError, match="applies_to is set if and only if"):
+            CheckResult(
+                check_id="c",
+                rule_type="k",
+                description="d",
+                columns=(),
+                severity=Severity.ERROR,
+                status=status,
+                error="column 'a' not found" if status is Status.ERROR else None,
+                applies_to=3,
+            )
+
+    def test_a_check_of_an_aggregate_applies_to_rows_without_judging_them(
+        self,
+    ) -> None:
+        result = CheckResult(
+            check_id="at_most_rows",
+            rule_type="at_most_rows",
+            description="at most 500 rows",
+            columns=(),
+            severity=Severity.ERROR,
+            status=Status.PASSED,
+            applies_to=20,
+        )
+
+        assert (result.applies_to, result.passing, result.failing) == (20, None, None)
 
     @pytest.mark.parametrize(
         ("status", "error"),
@@ -243,6 +322,7 @@ class TestCheckResult:
                 columns=(),
                 severity=Severity.ERROR,
                 status=Status.PASSED,
+                applies_to=1,
                 observed=value,
                 # A range's ends are encoded as observed values are; NaN and
                 # None cannot be an end.
@@ -275,6 +355,7 @@ class TestCheckResult:
                 columns=("a",),
                 severity=Severity.ERROR,
                 status=Status.PASSED,
+                applies_to=100,
                 observed=0.99,
                 unit=Unit.SHARE,
                 required=Requirement(Decimal("0.98"), 1.0),
@@ -286,6 +367,7 @@ class TestCheckResult:
                 columns=("b",),
                 severity=Severity.ERROR,
                 status=Status.PASSED,
+                applies_to=100,
                 observed=date(2026, 10, 20),
                 required=Requirement(minimum=date(2026, 10, 13)),
             ),
@@ -325,7 +407,9 @@ class TestCheckResult:
                 status=Status.PASSED,
                 observed=1.0,
                 unit=Unit.SHARE,
-                failing_count=0,
+                applies_to=10,
+                passing=7,
+                failing=0,
                 skipped=3,
                 missing_columns=("order_id", "sku"),
             )
@@ -526,7 +610,7 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 2,
+            "schema_version": 3,
             "run_id": "run-1",
             "suite": "business_licences",
             "dataset": "licences",
@@ -554,7 +638,7 @@ class TestRunResult:
                     "check_id": "not_null:a",
                     "rule_type": "not_null",
                     "description": "a has no null values",
-                    "definition": "a has no null values",
+                    "statement": "a has no null values",
                     "columns": ["a"],
                     "severity": "error",
                     "status": "failed",
@@ -562,10 +646,11 @@ class TestRunResult:
                     "observed_type": None,
                     "unit": None,
                     "required": None,
-                    "failing_count": None,
+                    "applies_to": 0,
+                    "passing": None,
+                    "failing": None,
                     "skipped": None,
                     "missing_columns": [],
-                    "applies_to": None,
                     "message": None,
                     "error": None,
                 }

@@ -53,7 +53,7 @@ def share_outcome(
         share,
         minimum=mostly,
         unit=Unit.SHARE,
-        failing_count=failing,
+        failing=failing,
         skipped=skipped,
         missing_columns=columns,
         message=f"{failing} of {judged} {unit} {problem}",

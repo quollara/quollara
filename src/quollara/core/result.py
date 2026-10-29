@@ -184,19 +184,22 @@ class CheckResult:
             not those only its ``where=`` condition reads.
         severity: The rule's severity.
         status: The outcome of the check.
-        definition: The rule's own statement, generated from its
+        statement: The rule's own statement, generated from its
             parameters, such as a pattern. Defaults to ``description``.
         observed: The value the check observed, if any.
         unit: What kind of quantity ``observed`` is, if the rule says.
         required: The range ``observed`` had to be in to pass, if the rule
             decided by one.
-        failing_count: The number of failing values or rows, if applicable.
-        skipped: How many rows the check skipped because a value it needs is
-            missing; they neither passed nor failed. None for an ``ERROR``,
-            or a check that does not judge rows one by one.
+        applies_to: How many rows the check applies to: those its
+            ``where=`` selects, or every row read. None for a check that
+            errored or did not run.
+        passing: How many of them passed, for a check that judges rows one
+            by one; otherwise None.
+        failing: How many of them failed, likewise.
+        skipped: How many of them the check skipped because a value it
+            needs is missing; they neither passed nor failed. Likewise.
+            ``passing + failing + skipped`` is ``applies_to``.
         missing_columns: The columns that were missing in the skipped rows.
-        applies_to: How many rows the check's ``where=`` condition selected;
-            None for a check without one, or an ``ERROR``.
         message: Additional detail about the outcome.
         error: Why the check could not run. Set if and only if ``status`` is
             ``ERROR``.
@@ -208,28 +211,45 @@ class CheckResult:
     columns: tuple[str, ...]
     severity: Severity
     status: Status
-    definition: str = ""
+    statement: str = ""
     observed: Scalar = None
     unit: Unit | None = None
     required: Requirement | None = None
-    failing_count: int | None = None
+    applies_to: int | None = None
+    passing: int | None = None
+    failing: int | None = None
     skipped: int | None = None
     missing_columns: tuple[str, ...] = ()
-    applies_to: int | None = None
     message: str | None = None
     error: str | None = None
 
     def __post_init__(self) -> None:
-        """Fills in the definition, and validates ``error``.
+        """Fills in the statement, and validates ``error`` and the counts.
 
         Raises:
             ValueError: If ``error`` is set without an ``ERROR`` status, or
-                missing with one.
+                missing with one; ``applies_to`` is missing for a check that
+                decided, or set for one that did not; or ``passing``,
+                ``failing`` and ``skipped`` are not given together, are
+                negative, or do not add up to ``applies_to``.
         """
-        if not self.definition:
-            object.__setattr__(self, "definition", self.description)
+        if not self.statement:
+            object.__setattr__(self, "statement", self.description)
         if (self.status is Status.ERROR) != (self.error is not None):
             raise ValueError("error must be set if and only if status is ERROR")
+        decided = self.status not in (Status.ERROR, Status.NOT_RUN)
+        if decided != (self.applies_to is not None):
+            raise ValueError("applies_to is set if and only if the check decided")
+        counts = [self.passing, self.failing, self.skipped]
+        given = [count for count in counts if count is not None]
+        if not given:
+            return
+        if len(given) < len(counts):
+            raise ValueError("passing, failing and skipped are given together")
+        if any(count < 0 for count in given):
+            raise ValueError("passing, failing and skipped must not be negative")
+        if sum(given) != self.applies_to:
+            raise ValueError("passing, failing and skipped must add up to applies_to")
 
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
@@ -242,17 +262,19 @@ class CheckResult:
 
         ``unit`` is ``"share"``, ``"count"``, or None. ``required`` is the
         range ``observed`` had to be in, as :meth:`Requirement.to_dict`, or
-        None for a check that did not decide by a range. ``skipped`` is the
-        number of rows skipped for a missing value, or None, and
-        ``missing_columns`` the columns that were missing in them.
-        ``applies_to`` is the number of rows a ``where=`` condition selected,
-        or None.
+        None for a check that did not decide by a range.
+
+        ``applies_to``, ``passing``, ``failing`` and ``skipped`` are the
+        rows the check applies to, and how many of them passed, failed and
+        were skipped for a missing value; each is None where the check has
+        no such count. ``missing_columns`` are the columns that were missing
+        in the skipped rows.
         """
         return {
             "check_id": self.check_id,
             "rule_type": self.rule_type,
             "description": self.description,
-            "definition": self.definition,
+            "statement": self.statement,
             "columns": list(self.columns),
             "severity": self.severity.value,
             "status": self.status.value,
@@ -260,10 +282,11 @@ class CheckResult:
             "observed_type": _type_of(self.observed),
             "unit": self.unit.value if self.unit is not None else None,
             "required": self.required.to_dict() if self.required else None,
-            "failing_count": self.failing_count,
+            "applies_to": self.applies_to,
+            "passing": self.passing,
+            "failing": self.failing,
             "skipped": self.skipped,
             "missing_columns": list(self.missing_columns),
-            "applies_to": self.applies_to,
             "message": self.message,
             "error": self.error,
         }
@@ -557,7 +580,7 @@ class RunResult:
         their string values.
         """
         return {
-            "schema_version": 2,
+            "schema_version": 3,
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,

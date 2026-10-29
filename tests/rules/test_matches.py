@@ -41,7 +41,7 @@ class TestMatches:
             observed=share,
             unit=Unit.SHARE,
             required=Requirement(minimum=mostly),
-            failing_count=invalid,
+            failing=invalid,
             skipped=7,
             missing_columns=("p",),
             message=f"{invalid} of {values} values do not match",

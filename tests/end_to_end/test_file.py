@@ -61,7 +61,7 @@ class TestFileSource:
 
         # Leading zeros survive because undeclared columns are text.
         assert result.check("matches:postal_code").status is qa.Status.PASSED
-        assert result.check("between:quantity").failing_count == 1
+        assert result.check("between:quantity").failing == 1
         # A numeric check on an undeclared column says why it cannot run.
         undeclared = result.check("between:order_id")
         assert undeclared.status is qa.Status.ERROR
@@ -93,6 +93,6 @@ class TestFileSource:
             )
         )
 
-        assert as_value.check(rule).failing_count == 1
+        assert as_value.check(rule).failing == 1
         assert as_value.check(rule).message == "1 of 2 values do not match"
-        assert as_missing.check(rule).failing_count == 0
+        assert as_missing.check(rule).failing == 0

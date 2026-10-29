@@ -59,7 +59,7 @@ class AmountsAboveZero(Rule):
         return c("amount").le(0)
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
-        return Outcome.passed_if(values["bad"] == 0, failing_count=values["bad"])
+        return Outcome.passed_if(values["bad"] == 0, failing=values["bad"])
 
     def describe(self) -> str:
         return "amount is above zero"
@@ -106,7 +106,7 @@ class PerRowAverage(Rule):
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         spread = values["bad"] / (values["rows"] - 1)
-        return Outcome.passed_if(spread == 0, failing_count=values["bad"])
+        return Outcome.passed_if(spread == 0, failing=values["bad"], skipped=0)
 
     def describe(self) -> str:
         return "amount is above zero"
@@ -147,14 +147,14 @@ class TestEvaluate:
         assert (
             outcome.observed,
             outcome.required,
-            outcome.failing_count,
+            outcome.failing,
             outcome.skipped,
             outcome.missing_columns,
             outcome.message,
         ) == (
             check.observed,
             check.required,
-            check.failing_count,
+            check.failing,
             check.skipped,
             check.missing_columns,
             check.message,
@@ -256,14 +256,14 @@ class TestEvaluate:
         assert not tried.passed
         assert tried.outcome.message == "mean is 10.0"
 
-    def test_a_custom_rule_that_does_not_report_skipped_rows_shows_them_passing(
+    def test_a_custom_rule_that_counts_failing_rows_must_count_skipped_ones(
         self,
     ) -> None:
-        tried = qa.testing.evaluate(
-            AmountsAboveZero(), [{"amount": -1.0}, {"amount": None}]
-        )
-
-        assert tried.verdicts == ("fails", "passes")
+        # Its missing amounts would otherwise be counted as passing.
+        with pytest.raises(ValueError, match="failing and skipped are given together"):
+            qa.testing.evaluate(
+                AmountsAboveZero(), [{"amount": -1.0}, {"amount": None}]
+            )
 
     def test_it_prints_as_a_table_of_rows_and_verdicts(self) -> None:
         tried = qa.testing.evaluate(
@@ -564,7 +564,7 @@ class TestEvaluate:
         assert result.error is None
         assert tried.verdicts == verdicts
         assert tried.passed == (result.status is qa.Status.PASSED)
-        assert tried.outcome.failing_count == result.failing_count
+        assert tried.outcome.failing == result.failing
         assert tried.outcome.skipped == result.skipped
         assert tried.outcome.message == result.message
         captured = failures.for_check(rule)

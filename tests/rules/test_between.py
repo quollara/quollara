@@ -36,7 +36,7 @@ class TestBetween:
             observed=0.8,
             unit=Unit.SHARE,
             required=Requirement(minimum=1.0),
-            failing_count=2,
+            failing=2,
             skipped=3,
             missing_columns=("Ward",),
             message="2 of 10 values are outside [1, 25]; values range from 0 to 99",

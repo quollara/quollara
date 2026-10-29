@@ -202,7 +202,7 @@ class TestQuantifierComposition:
         )
         result = qa.run(suite, runtime=runtime)
         assert result.checks[0].skipped == 1
-        assert result.checks[0].failing_count == 2
+        assert result.checks[0].failing == 2
         assert result.checks[0].missing_columns == (str(expr),)
         scoped = compute(
             runtime,

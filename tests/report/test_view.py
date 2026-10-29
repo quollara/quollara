@@ -38,7 +38,7 @@ class TestView:
                 observed=0.1,
                 required=Requirement(maximum=maximum),
                 unit=None,
-                failing_count=None,
+                failing=None,
             )
         )
 
@@ -67,7 +67,7 @@ class TestView:
                 observed=61800666026.48999,
                 required=Requirement(61800666026.49, 61800666026.49),
                 unit=None,
-                failing_count=None,
+                failing=None,
             )
         )
 
@@ -98,10 +98,16 @@ class TestView:
             required=Requirement(61800666026.49),
             unit=None,
         )
+        # A check that did not decide counts nothing.
+        decided = status in (Status.PASSED, Status.FAILED)
         checked = replace(
             checked,
             status=status,
             error="could not compute" if status is Status.ERROR else None,
+            applies_to=checked.applies_to if decided else None,
+            passing=checked.passing if decided else None,
+            failing=checked.failing if decided else None,
+            skipped=checked.skipped if decided else None,
         )
         stopped = problem(Step.COMPUTE) if status is Status.NOT_RUN else None
         result = run_result(checked, error=stopped)

@@ -239,7 +239,7 @@ def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:
         details=tuple(detail for detail in details if detail is not None),
         observed=observed,
         required=required,
-        failing=shown(check.failing_count),
+        failing=shown(check.failing),
     )
 
 
@@ -269,7 +269,7 @@ def _skipped_note(check: CheckResult) -> Detail | None:
 
 def _applies_note(check: CheckResult, read: int | None) -> Detail | None:
     # A check with where= judged a subset; say which share of the data.
-    if check.applies_to is None or read is None or check.status is Status.ERROR:
+    if check.applies_to is None or read is None or check.applies_to == read:
         return None
     rows = "row" if read == 1 else "rows"
     return Detail(f"applies to {check.applies_to} of {read} {rows}", "note")
@@ -296,7 +296,7 @@ def _detail(check: CheckResult, *, row_errors: bool) -> Detail | None:
         case Status.PASSED:
             # "0 of 10000 rows are missing x" adds nothing to a pass. Tolerated
             # failures, and a pass with nothing observed, are worth a line.
-            tolerated = check.failing_count is not None and check.failing_count > 0
+            tolerated = check.failing is not None and check.failing > 0
             if check.message is not None and (tolerated or check.observed is None):
                 return Detail(check.message, "note")
             return None

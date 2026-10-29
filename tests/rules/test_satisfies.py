@@ -49,7 +49,7 @@ class TestSatisfies:
             observed=(100 - failing) / 100,
             unit=Unit.SHARE,
             required=Requirement(minimum=mostly),
-            failing_count=failing,
+            failing=failing,
             skipped=10,
             missing_columns=("shipped_at",),
             message=f"{failing} of 100 rows do not satisfy it",

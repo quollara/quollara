@@ -93,7 +93,7 @@ class TestBuiltInRules:
             failing_rows=failures,
         )
         assert [check.status for check in result.checks] == [qa.Status.FAILED] * 3
-        assert [check.failing_count for check in result.checks] == [1, 1, 1]
+        assert [check.failing for check in result.checks] == [1, 1, 1]
         assert result.checks[0].skipped == 1
 
     def test_in_set_captures_the_values_outside_the_set(self) -> None:
@@ -105,7 +105,7 @@ class TestBuiltInRules:
         assert check.status is qa.Status.FAILED
         assert (
             check.observed,
-            check.failing_count,
+            check.failing,
             failures.for_check(rule).num_rows,
         ) == (
             0.75,
@@ -131,7 +131,7 @@ class TestBuiltInRules:
 
         result, failures = run(rule)
 
-        assert result.check(rule).failing_count == 1
+        assert result.check(rule).failing == 1
         (score,) = failures.for_check(rule).column("Score").to_pylist()
         assert isinstance(score, float)
         assert math.isnan(score)
@@ -162,7 +162,7 @@ class TestBuiltInRules:
         result, failures = run(rule)
 
         check = result.check(rule)
-        assert (check.failing_count, failures.for_check(rule).num_rows) == (2, 2)
+        assert (check.failing, failures.for_check(rule).num_rows) == (2, 2)
         assert failures.for_check(rule).column("Licence No.").to_pylist() == [
             "B02-4741962",
             "B02-4741962",
@@ -224,7 +224,7 @@ class TestBuiltInRules:
         # 1999 and a missing ward is false whatever the ward; a missing date and
         # ward 25 cannot be decided, so that row is skipped.
         assert check.status is qa.Status.FAILED
-        assert (check.failing_count, check.skipped) == (2, 1)
+        assert (check.failing, check.skipped) == (2, 1)
         assert check.missing_columns == ("Issued",)
         assert check.message == "2 of 4 rows do not satisfy it"
         assert failures.for_check(rule).column("Ward").to_pylist() == [99, None]

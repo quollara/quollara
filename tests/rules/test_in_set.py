@@ -40,7 +40,7 @@ class TestInSet:
         )
 
         assert outcome.passed is passed
-        assert outcome.failing_count == invalid
+        assert outcome.failing == invalid
         assert outcome.message == f"{invalid} of 100 values are not in the set"
         assert (outcome.skipped, outcome.missing_columns) == (4, ("Category",))
 

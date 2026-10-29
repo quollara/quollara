@@ -38,7 +38,7 @@ class TestUnique:
         )
 
         assert outcome.passed is passed
-        assert outcome.failing_count == duplicated
+        assert outcome.failing == duplicated
         assert outcome.message == f"{duplicated} of 100 rows have a duplicate"
 
     def test_no_keyed_rows_passes_vacuously(self) -> None:

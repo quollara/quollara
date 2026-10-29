@@ -44,7 +44,7 @@ from quollara.core.result import (
 )
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.runtime import ComputeResult, Runtime
-from quollara.core.words import definition, in_words
+from quollara.core.words import in_words, statement
 
 
 @dataclass(frozen=True, eq=False)
@@ -538,10 +538,21 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         message = f"evaluate returned {kind}, not an Outcome"
         return _errored(check, message)
 
-    stated = definition(check)
-    applies_to = None
-    if check.where is not None:
-        applies_to = computed.values[keys.applies_to]
+    stated = statement(check)
+    # Every row the check applies to is in exactly one count.
+    applies_to = (
+        computed.row_count if check.where is None else computed.values[keys.applies_to]
+    )
+    passing = None
+    if outcome.failing is not None and outcome.skipped is not None:
+        passing = applies_to - outcome.failing - outcome.skipped
+        if passing < 0:
+            return _errored(
+                check,
+                f"the rule counted {outcome.failing} failing and "
+                f"{outcome.skipped} skipped rows, more than the {applies_to} "
+                "it applies to",
+            )
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
@@ -549,14 +560,15 @@ def _check_result(index: int, check: Rule, computed: ComputeResult) -> CheckResu
         columns=check.referenced_columns,
         severity=check.severity,
         status=Status.PASSED if outcome.passed else _violation(check.severity),
-        definition=stated,
+        statement=stated,
         observed=outcome.observed,
         unit=outcome.unit,
         required=outcome.required,
-        failing_count=outcome.failing_count,
+        applies_to=applies_to,
+        passing=passing,
+        failing=outcome.failing,
         skipped=outcome.skipped,
         missing_columns=outcome.missing_columns,
-        applies_to=applies_to,
         message=outcome.message,
     )
 
@@ -572,7 +584,7 @@ def _violation(severity: Severity) -> Status:
 
 
 def _not_run(check: Rule) -> CheckResult:
-    stated = definition(check)
+    stated = statement(check)
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
@@ -580,12 +592,12 @@ def _not_run(check: Rule) -> CheckResult:
         columns=check.referenced_columns,
         severity=check.severity,
         status=Status.NOT_RUN,
-        definition=stated,
+        statement=stated,
     )
 
 
 def _errored(check: Rule, error: str) -> CheckResult:
-    stated = definition(check)
+    stated = statement(check)
     return CheckResult(
         check_id=check.check_id,
         rule_type=check.rule_type,
@@ -593,6 +605,6 @@ def _errored(check: Rule, error: str) -> CheckResult:
         columns=check.referenced_columns,
         severity=check.severity,
         status=Status.ERROR,
-        definition=stated,
+        statement=stated,
         error=error,
     )
