@@ -687,7 +687,7 @@ recent = qa.Suite(
         )
     ],
 )
-qa.run(recent).check("new_ids_are_new").failing_count   # 1: today's 3
+qa.run(recent).check("new_ids_are_new").failing         # 1: today's 3
 ```
 
 ### Conditions across columns
@@ -708,7 +708,7 @@ shipments = qa.sources.InMemory(
 )
 shipped_after = qa.rules.Satisfies(ir.col("shipped_at").ge(ir.col("created_at")))
 shipped = qa.run(qa.Suite("shipments", dataset=shipments, checks=[shipped_after]))
-shipped.check(shipped_after).failing_count   # 1: order 2 shipped before it was made
+shipped.check(shipped_after).failing         # 1: order 2 shipped before it was made
 shipped.check(shipped_after).skipped         # 1: order 3 has not shipped yet
 ```
 
@@ -730,7 +730,7 @@ dates = qa.sources.InMemory(
 )
 valid_date = qa.rules.Satisfies(ir.col("evaluated_on").is_valid_date())
 date_result = qa.run(qa.Suite("dates", dataset=dates, checks=[valid_date]))
-assert date_result.check(valid_date).failing_count == 1
+assert date_result.check(valid_date).failing == 1
 assert date_result.check(valid_date).skipped == 1
 ```
 
@@ -745,7 +745,7 @@ reconciles = qa.rules.Satisfies(
     ir.col("current").eq(ir.col("proactive") + ir.col("reactive"))
 )
 score_result = qa.run(qa.Suite("scores", dataset=scores, checks=[reconciles]))
-assert score_result.check(reconciles).failing_count == 1
+assert score_result.check(reconciles).failing == 1
 ```
 
 `+` and `.add()` accept compatible signed integer, floating-point or decimal operands;
@@ -783,7 +783,9 @@ checks separately when an unknown predicate must not be ignored.
 check = result.check("between:quantity")
 check.status          # Status.FAILED
 check.observed        # 0.75: the share of values that passed
-check.failing_count   # 1
+check.applies_to      # 4: the rows the check applies to
+check.passing         # 3
+check.failing         # 1
 check.skipped         # 0: rows left out because quantity was missing
 check.message         # '1 of 4 values are outside [1, 100]; values range from 1 to 250'
 
@@ -791,6 +793,11 @@ result.snapshot       # where the data came from, when, and its fingerprint
 result.passed         # False
 ```
 
+- **Counts:** `applies_to` is the rows a check applies to: those its
+  `where=` selects, or every row read. A check that judges rows one by one
+  puts each of them in exactly one of `passing`, `failing` and `skipped`,
+  which add up to `applies_to`; a check that decides from an aggregate has
+  only `applies_to`. A check that errored or did not run counts nothing.
 - **Statuses:** `PASSED`; `WARNED` and `FAILED`, the data broke a rule;
   `ERROR`, the check could not decide, for example on a missing column;
   `NOT_RUN`, no check ran because the data could not be read or the checks
@@ -944,15 +951,20 @@ class Positive(Rule):
     column: str
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        return {"not_positive": ir.count_where(ir.col(self.column).le(0))}
+        column = ir.col(self.column)
+        return {
+            "not_positive": ir.count_where(column.le(0)),
+            "missing": ir.count_where(column.is_null()),
+        }
 
     def failing_rows(self) -> ir.Expr:
         return ir.col(self.column).le(0)
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
-        bad = values["not_positive"]
+        bad, missing = values["not_positive"], values["missing"]
         return Outcome.within(
-            bad, maximum=0, unit=Unit.COUNT, failing_count=bad,
+            bad, maximum=0, unit=Unit.COUNT, failing=bad, skipped=missing,
+            missing_columns=[self.column] if missing else [],
             message=f"{bad} values are not positive",
         )
 
@@ -973,9 +985,11 @@ Neither `Outcome.within()` nor an equality comparison adds a tolerance.
 - **Comparisons are methods:** `.eq()`, `.ne()`, `.lt()`, `.le()`, `.gt()`,
   and `.ge()`. Python's `==` compares two expressions as values and gives
   a bool, so a suite rejects a rule built with it, saying to use `.eq()`.
-- **Skipped rows:** a rule that skips rows for a missing value reports them
-  with `skipped=` and `missing_columns=` on its outcome, and reports show
-  them as the built-in rules' are.
+- **Counted rows:** a rule that judges rows one by one gives `failing=` and
+  `skipped=` together on its outcome, with `missing_columns=` for the
+  skipped rows, so a run can count the rows that passed. A rule that gives
+  neither decides from an aggregate. Reports show skipped rows as the
+  built-in rules' are.
 
 ## Testing your checks
 

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Every check that decided says how many rows it applies to
+  (`applies_to`): those its `where=` selects, or every row read; it used to
+  be set only with `where=`. A check that judges rows one by one also says
+  how many `passing`, `failing` and `skipped`, which add up to
+  `applies_to`. `failing_count` is `failing`, on results and on a rule's
+  `Outcome`, and a check with nothing to judge counts 0 failing rows instead
+  of none. The rule's own words are `statement`, in place of `definition`.
+  The JSON document's `schema_version` is 3.
+- For rule authors: an `Outcome` gives `failing` and `skipped` together, or
+  neither, so that a rule cannot leave the rows it did not judge to be
+  counted as passing. A rule whose counts are more than the rows it applies
+  to makes its check an `ERROR`.
+
 - `result.error` replaces `result.read_error` and `result.runtime_error`. It
   says where the run stopped (`step`), what went wrong (`type`), which part
   reported it (`raised_by`), the original error's class (`cause`), and one
