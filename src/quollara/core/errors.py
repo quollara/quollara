@@ -2,14 +2,62 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from quollara.core.result import RunResult
 
 
+class ErrorType(StrEnum):
+    """What went wrong, in words a person or a program can act on."""
+
+    INVALID_DATA = "invalid_data"
+    """The data itself is malformed: fix the data."""
+
+    NOT_FOUND = "not_found"
+    """A table, file or column is missing: check the name."""
+
+    PERMISSION_DENIED = "permission_denied"
+    """Not allowed to read or query: grant access."""
+
+    LIMIT_EXCEEDED = "limit_exceeded"
+    """A cap or quota was hit: raise it, or check fewer rows."""
+
+    TIMED_OUT = "timed_out"
+    """It took longer than the timeout: raise it, or check fewer rows."""
+
+    UNAVAILABLE = "unavailable"
+    """The connection was lost, or the server is down: run again."""
+
+    NOT_SUPPORTED = "not_supported"
+    """Quollara or the engine cannot do this."""
+
+    UNKNOWN = "unknown"
+    """Not recognized; the error's cause names the exact error."""
+
+
 class QuollaraError(Exception):
-    """Base class for every error raised by Quollara."""
+    """Base class for every error raised by Quollara.
+
+    Attributes:
+        error_type: What went wrong, if the code that raised the error knows;
+            otherwise None, and a run tells from the error's cause.
+    """
+
+    error_type: ErrorType | None = None
+
+    def __init__(self, *args: object, error_type: ErrorType | None = None) -> None:
+        """Initializes the error.
+
+        Args:
+            *args: The message, as for any exception.
+            error_type: What went wrong, if the raiser knows.
+        """
+        super().__init__(*args)
+        if error_type is not None:
+            self.error_type = error_type
 
 
 class SuiteDefinitionError(QuollaraError):
@@ -35,6 +83,8 @@ class UnsupportedDatasetError(QuollaraError):
     Raised by ``Runtime.bind`` before anything is read. A run reports it as
     an ``ERROR`` for every check, with the message.
     """
+
+    error_type = ErrorType.NOT_SUPPORTED
 
 
 class ExecutionError(QuollaraError):
@@ -69,3 +119,82 @@ class ChecksFailedError(QuollaraError):
         """
         super().__init__(message)
         self.result = result
+
+
+# Python's own exception classes that say what went wrong, whoever raised
+# them: a driver, the standard library, or a user-written source.
+_BUILT_IN_TYPES: tuple[tuple[type[BaseException], ErrorType], ...] = (
+    (FileNotFoundError, ErrorType.NOT_FOUND),
+    (PermissionError, ErrorType.PERMISSION_DENIED),
+    (TimeoutError, ErrorType.TIMED_OUT),
+    (ConnectionError, ErrorType.UNAVAILABLE),
+    (MemoryError, ErrorType.LIMIT_EXCEEDED),
+)
+
+
+def error_type_of(error: BaseException) -> ErrorType:
+    """Returns what went wrong, from an error and the errors that caused it.
+
+    Follows ``raise ... from ...`` inward. The outermost error that says
+    wins: a Quollara error's own ``error_type``, or a built-in exception
+    class with a known meaning, such as ``ConnectionError``. Anything else is
+    unknown, never a guess.
+
+    Args:
+        error: The error a run caught.
+
+    Returns:
+        The error's type.
+    """
+    for link in causes(error):
+        if isinstance(link, QuollaraError) and link.error_type is not None:
+            return link.error_type
+        for kind, error_type in _BUILT_IN_TYPES:
+            if isinstance(link, kind):
+                return error_type
+    return ErrorType.UNKNOWN
+
+
+def cause_of(error: BaseException) -> str | None:
+    """Returns the class of the original error, unless Quollara found it.
+
+    Args:
+        error: The error a run caught.
+
+    Returns:
+        The class of the innermost error, following ``raise ... from ...``,
+        that is not a Quollara error: a built-in by its name, such as
+        ``"ConnectionError"``, and any other with its module, such as
+        ``"google.api_core.exceptions.Forbidden"``. None if every error in
+        the chain is Quollara's, so Quollara found the problem itself.
+    """
+    original = None
+    for link in causes(error):
+        if not isinstance(link, QuollaraError):
+            original = link
+    if original is None:
+        return None
+    kind = type(original)
+    if kind.__module__ == "builtins":
+        return kind.__qualname__
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
+def causes(error: BaseException) -> Iterator[BaseException]:
+    """Yields an error, then each error it was raised from, outermost first.
+
+    Only explicit causes (``raise ... from ...``) are followed; an error
+    raised while handling another is not caused by it.
+
+    Args:
+        error: The outermost error.
+
+    Yields:
+        The errors, from ``error`` inward.
+    """
+    seen: set[int] = set()
+    link: BaseException | None = error
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        yield link
+        link = link.__cause__
