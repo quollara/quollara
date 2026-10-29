@@ -4,7 +4,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.sources import InMemory
 
 
@@ -64,10 +64,14 @@ class TestInMemory:
     def test_data_arrow_cannot_convert_raises_source_error_on_snapshot(self) -> None:
         dataset = InMemory(pd.DataFrame({"Ward": [5, "five"]}), name="licences")
 
-        with pytest.raises(
-            SourceError, match="could not convert the DataFrame to Arrow"
-        ):
+        with pytest.raises(SourceError) as raised:
             dataset.snapshot()
+
+        # Arrow's message quotes the values.
+        assert str(raised.value) == (
+            "could not convert the DataFrame to Arrow (ArrowInvalid)"
+        )
+        assert raised.value.error_type == ErrorType.NOT_SUPPORTED
 
     @pytest.mark.parametrize(
         ("data", "source"),

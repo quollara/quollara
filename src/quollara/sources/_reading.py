@@ -9,10 +9,53 @@ from typing import Literal
 
 import pyarrow as pa
 
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import Format
 from quollara.formats import Csv, Parquet
 
 type FormatName = Literal["csv", "parquet"]
+
+
+class ReadingError(ValueError):
+    """Reading options that cannot read a payload, and what helps.
+
+    It is a ``ValueError`` when a source is declared. When a payload is
+    known only once it is read, such as a ZIP member, a source raises
+    :meth:`source_error` instead.
+
+    Attributes:
+        reason: What is wrong, without what helps.
+        error_type: ``not_supported`` for a format or compression the built-in
+            readers do not read; ``invalid_definition`` for options that do
+            not fit the payload.
+        helps: What helps, as a sentence, or None.
+    """
+
+    def __init__(
+        self, reason: str, error_type: ErrorType, helps: str | None = None
+    ) -> None:
+        """Initializes the error; its message is the reason, then what helps."""
+        advice = "" if helps is None else f"; {helps[0].lower()}{helps[1:].rstrip('.')}"
+        super().__init__(f"{reason}{advice}")
+        self.reason = reason
+        self.error_type = error_type
+        self.helps = helps
+
+    def __reduce__(
+        self,
+    ) -> tuple[type[ReadingError], tuple[str, ErrorType, str | None]]:
+        """Pickles the error by the arguments it was created with."""
+        return type(self), (self.reason, self.error_type, self.helps)
+
+    def source_error(self, subject: str | None = None) -> SourceError:
+        """Returns the error a run records for this payload.
+
+        Args:
+            subject: What the payload belongs to, said before the reason,
+                such as ``"resource 'abc'"``.
+        """
+        reason = self.reason if subject is None else f"{subject}: {self.reason}"
+        return SourceError(reason, error_type=self.error_type, helps=self.helps)
 
 
 @dataclass(frozen=True)
@@ -177,8 +220,9 @@ def format_named(name: str) -> FormatName:
         case "parquet":
             return "parquet"
         case _:
-            raise ValueError(
-                f"unknown format {name.lower()!r}; expected 'csv' or 'parquet'"
+            raise ReadingError(
+                f"unknown format {name.lower()!r}; expected 'csv' or 'parquet'",
+                ErrorType.NOT_SUPPORTED,
             )
 
 
@@ -194,9 +238,10 @@ def format_of(name: str) -> FormatName:
         case ".parquet" | ".pq":
             return "parquet"
         case _:
-            raise ValueError(
-                f"cannot tell the format of {name!r} from its extension; "
-                "pass format='csv' or format='parquet'"
+            raise ReadingError(
+                f"cannot tell the format of {name!r} from its extension",
+                ErrorType.INVALID_DEFINITION,
+                helps="Pass format='csv' or format='parquet'.",
             )
 
 
@@ -207,15 +252,20 @@ def reject_compressed_name(name: str) -> None:
         ValueError: If the name indicates unsupported compression.
     """
     if PurePath(name).suffix.lower() in {".gz", ".bz2", ".xz", ".zst"}:
-        raise ValueError(f"{name!r} uses unsupported compression; decompress it first")
+        raise ReadingError(
+            f"{name!r} uses unsupported compression",
+            ErrorType.NOT_SUPPORTED,
+            helps="Decompress it first.",
+        )
 
 
 def _built_in(file_format: FormatName, csv: Csv) -> Format:
     if file_format == "csv":
         return csv
     if csv != Csv():
-        raise ValueError(
+        raise ReadingError(
             "schema, null_values, delimiter, and encoding apply to CSV files "
-            "only; Parquet files carry their own types"
+            "only; Parquet files carry their own types",
+            ErrorType.INVALID_DEFINITION,
         )
     return Parquet()

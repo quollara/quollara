@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 
 
 def reject_gzip_content(path: Path) -> None:
@@ -18,9 +18,12 @@ def reject_gzip_content(path: Path) -> None:
         with path.open("rb") as file:
             compressed = file.read(2) == b"\x1f\x8b"
     except OSError as exc:
-        raise SourceError(f"could not read the payload: {exc}") from exc
+        raise SourceError(
+            f"could not read the payload: {exc.strerror or type(exc).__name__}"
+        ) from exc
     if compressed:
         raise SourceError(
-            "the file is gzip-compressed; gzip is not supported yet, "
-            "so decompress it first"
+            "the file is gzip-compressed, which is not supported yet",
+            error_type=ErrorType.NOT_SUPPORTED,
+            helps="Decompress it first.",
         )

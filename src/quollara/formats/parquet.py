@@ -6,7 +6,7 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import ReadResult
 from quollara.formats._common import reject_gzip_content
 
@@ -25,11 +25,25 @@ class Parquet:
             The typed table and format metadata.
 
         Raises:
-            SourceError: If the file is compressed or not valid Parquet.
+            SourceError: If the file is compressed, is not valid Parquet, or
+                uses a Parquet feature Arrow cannot read.
         """
         reject_gzip_content(path)
+        # Arrow's messages name the copy's path, so only their class is
+        # said; the run logs them. Other errors, such as running out of
+        # memory, are told by their own class.
         try:
             table = pq.read_table(path)
-        except (pa.ArrowException, OSError) as exc:
-            raise SourceError(f"could not read the Parquet file: {exc}") from exc
+        except pa.ArrowNotImplementedError as exc:
+            raise SourceError(
+                "the file uses a Parquet feature that cannot be read "
+                f"({type(exc).__name__})",
+                error_type=ErrorType.NOT_SUPPORTED,
+            ) from exc
+        except (pa.ArrowInvalid, OSError) as exc:
+            # Arrow reports a file cut short as an OSError.
+            raise SourceError(
+                f"the file is not valid Parquet ({type(exc).__name__})",
+                error_type=ErrorType.INVALID_DATA,
+            ) from exc
         return ReadResult(table, {"format": "parquet"})

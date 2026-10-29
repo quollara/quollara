@@ -10,9 +10,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import ReadResult
-from quollara.sources._reading import Reading, reject_compressed_name
+from quollara.sources._reading import Reading, ReadingError, reject_compressed_name
 
 
 @dataclass(frozen=True)
@@ -44,9 +44,10 @@ def read_file(path: Path, name: str, reading: Reading) -> ReadResult:
         path, name, member, detect=detect, built_in=reading.built_in
     ) as payload:
         try:
-            result = reading.reader_for(payload.name).read(payload.path)
-        except ValueError as exc:
-            raise SourceError(str(exc)) from exc
+            reader = reading.reader_for(payload.name)
+        except ReadingError as exc:
+            raise exc.source_error() from exc
+        result = reader.read(payload.path)
         return ReadResult(
             result.table,
             {**result.details, **payload.details},
@@ -90,64 +91,110 @@ def selected_payload(
     if not archive:
         if member is not None:
             raise SourceError(
-                "member was specified, but the source is not a ZIP archive"
+                "member was specified, but the source is not a ZIP archive",
+                error_type=ErrorType.INVALID_DEFINITION,
             )
         yield Payload(path, name, {})
         return
+    # zipfile's messages can name the archive's contents, so only their class
+    # is said; the run logs them.
     try:
-        with zipfile.ZipFile(path) as zipped:
-            entries = [entry for entry in zipped.infolist() if not entry.is_dir()]
-            if member is None:
-                if len(entries) != 1:
-                    names = ", ".join(repr(entry.filename) for entry in entries)
-                    raise SourceError(
-                        f"ZIP archive has {len(entries)} file members; select one "
-                        f"with member=; members: {names}"
-                    )
-                selected = entries[0]
-            else:
-                matches = [entry for entry in entries if entry.filename == member]
-                if len(matches) != 1:
-                    raise SourceError(
-                        f"ZIP member {member!r} must identify exactly one file; "
-                        f"found {len(matches)} matches"
-                    )
-                selected = matches[0]
-            if built_in:
+        zipped = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as exc:
+        raise SourceError(
+            f"the file is not a valid ZIP archive ({type(exc).__name__})",
+            error_type=ErrorType.INVALID_DATA,
+        ) from exc
+    except (OSError, ValueError) as exc:
+        raise SourceError(
+            f"could not open the ZIP archive ({type(exc).__name__})"
+        ) from exc
+    with zipped, tempfile.TemporaryDirectory(prefix="quollara-member-") as directory:
+        selected = _selected(zipped, member)
+        if built_in:
+            try:
                 reject_compressed_name(selected.filename)
-            # A member's path is only a label: its bytes go to a file name of
-            # our own, never to a path the archive chooses. Reading to the end
-            # verifies the member's CRC.
-            with tempfile.TemporaryDirectory(prefix="quollara-member-") as directory:
-                output = Path(directory) / "payload"
-                digest = hashlib.sha256()
-                size = 0
-                with zipped.open(selected) as source, output.open("wb") as target:
-                    while chunk := source.read(1024 * 1024):
-                        target.write(chunk)
-                        digest.update(chunk)
-                        size += len(chunk)
-                if size != selected.file_size:
-                    raise SourceError(
-                        f"ZIP member {selected.filename!r} is incomplete: "
-                        f"{selected.file_size} bytes expected, {size} received"
-                    )
-                yield Payload(
-                    output,
-                    selected.filename,
-                    {
-                        "member": selected.filename,
-                        "member_sha256": digest.hexdigest(),
-                    },
-                )
-    except (
-        zipfile.BadZipFile,
-        OSError,
-        RuntimeError,
-        NotImplementedError,
-        ValueError,
-    ) as exc:
-        raise SourceError(f"could not read the ZIP archive: {exc}") from exc
+            except ReadingError as exc:
+                raise exc.source_error() from exc
+        # A member's path is only a label: its bytes go to a file name of our
+        # own, never to a path the archive chooses.
+        output = Path(directory) / "payload"
+        digest = _copied(zipped, selected, output)
+        yield Payload(
+            output,
+            selected.filename,
+            {"member": selected.filename, "member_sha256": digest},
+        )
+
+
+def _selected(zipped: zipfile.ZipFile, member: str | None) -> zipfile.ZipInfo:
+    """Returns the member to read: the one named, or the archive's only file."""
+    entries = [entry for entry in zipped.infolist() if not entry.is_dir()]
+    if member is None:
+        if not entries:
+            raise SourceError(
+                "ZIP archive has no file members",
+                error_type=ErrorType.NOT_FOUND,
+            )
+        if len(entries) > 1:
+            names = ", ".join(repr(entry.filename) for entry in entries)
+            raise SourceError(
+                f"ZIP archive has {len(entries)} file members: {names}",
+                error_type=ErrorType.INVALID_DEFINITION,
+                helps="Select one with member=.",
+            )
+        return entries[0]
+    matches = [entry for entry in entries if entry.filename == member]
+    if len(matches) != 1:
+        # Two members of one name cannot be told apart by any member=.
+        raise SourceError(
+            f"ZIP member {member!r} must identify exactly one file; "
+            f"found {len(matches)} matches",
+            error_type=ErrorType.NOT_FOUND if not matches else ErrorType.INVALID_DATA,
+        )
+    return matches[0]
+
+
+def _copied(zipped: zipfile.ZipFile, selected: zipfile.ZipInfo, output: Path) -> str:
+    """Copies a member's bytes to ``output``, verifying them.
+
+    Reading to the end verifies the member's CRC.
+
+    Returns:
+        The SHA-256 digest of the member's bytes.
+    """
+    shown = repr(selected.filename)
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with zipped.open(selected) as source, output.open("wb") as target:
+            while chunk := source.read(1024 * 1024):
+                target.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+    except zipfile.BadZipFile as exc:
+        raise SourceError(
+            f"ZIP member {shown} is corrupt ({type(exc).__name__})",
+            error_type=ErrorType.INVALID_DATA,
+        ) from exc
+    except (RuntimeError, NotImplementedError) as exc:
+        # zipfile reads no encrypted member, and only some compression methods.
+        raise SourceError(
+            f"ZIP member {shown} is encrypted or compressed in a way that cannot "
+            f"be read ({type(exc).__name__})",
+            error_type=ErrorType.NOT_SUPPORTED,
+        ) from exc
+    except (OSError, ValueError) as exc:
+        raise SourceError(
+            f"could not read ZIP member {shown} ({type(exc).__name__})"
+        ) from exc
+    if size != selected.file_size:
+        raise SourceError(
+            f"ZIP member {shown} is incomplete: {selected.file_size} bytes "
+            f"expected, {size} received",
+            error_type=ErrorType.INVALID_DATA,
+        )
+    return digest.hexdigest()
 
 
 def _zip_name(name: str) -> bool:

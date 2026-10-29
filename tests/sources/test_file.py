@@ -2,20 +2,20 @@ import contextlib
 import gzip
 import hashlib
 import os
-import re
 import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from support.archives import GZIPPED_CSV, GzipCsv
 from support.web import LocalWebServer, Response
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.sources import File
 
 MODIFIED = datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
@@ -146,8 +146,15 @@ class TestFile:
     ) -> None:
         path = write(tmp_path / name, gzip.compress(b"code\nA\n"))
 
-        with pytest.raises(SourceError, match="the file is gzip-compressed"):
+        with pytest.raises(SourceError) as failure:
             File(path).snapshot()
+
+        error = failure.value
+        assert str(error) == "the file is gzip-compressed, which is not supported yet"
+        assert (error.error_type, error.helps) == (
+            ErrorType.NOT_SUPPORTED,
+            "Decompress it first.",
+        )
 
     def test_csv_columns_are_text_exactly_as_written(self, tmp_path: Path) -> None:
         dataset = File(
@@ -216,8 +223,10 @@ class TestFile:
             SourceError,
             match="schema names column 'Quantity', which the file does not have; "
             "its columns: code, quantity",
-        ):
+        ) as failure:
             File(path, schema={"Quantity": pa.int64()}).snapshot()
+
+        assert failure.value.error_type == ErrorType.NOT_FOUND
 
     def test_another_delimiter(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.csv", "code;quantity\nA;5\n")
@@ -242,9 +251,13 @@ class TestFile:
         assert table.num_rows == 0
         assert table.schema.names == ["code", "quantity"]
 
-    def test_an_empty_file_fails(self, tmp_path: Path) -> None:
-        with pytest.raises(SourceError, match="could not read the CSV: Empty CSV file"):
-            File(write(tmp_path / "orders.csv", "")).snapshot()
+    @pytest.mark.parametrize("text", ["", "\ufeff", "\n\n"])
+    def test_a_file_without_a_header_fails(self, tmp_path: Path, text: str) -> None:
+        with pytest.raises(SourceError) as failure:
+            File(write(tmp_path / "orders.csv", text)).snapshot()
+
+        assert str(failure.value) == "could not read the CSV: it has no header row"
+        assert failure.value.error_type == ErrorType.INVALID_DATA
 
     def test_parquet_keeps_its_own_types(self, tmp_path: Path) -> None:
         written = pa.table(
@@ -264,8 +277,22 @@ class TestFile:
     def test_a_file_that_is_not_parquet_fails(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.parquet", "order_id\n7\n")
 
-        with pytest.raises(SourceError, match="could not read the Parquet file"):
+        with pytest.raises(SourceError) as failure:
             File(path).snapshot()
+
+        # Arrow's own message names the temporary copy's path.
+        assert str(failure.value) == "the file is not valid Parquet (ArrowInvalid)"
+        assert failure.value.error_type == ErrorType.INVALID_DATA
+
+    def test_a_parquet_file_cut_short_fails(self, tmp_path: Path) -> None:
+        whole = parquet_bytes(pa.table({"id": list(range(1000))}))
+        path = write(tmp_path / "orders.parquet", whole[: len(whole) // 2] + whole[-8:])
+
+        with pytest.raises(SourceError) as failure:
+            File(path).snapshot()
+
+        assert str(failure.value) == "the file is not valid Parquet (OSError)"
+        assert failure.value.error_type == ErrorType.INVALID_DATA
 
     def test_the_snapshot_records_path_modification_time_and_fingerprint(
         self,
@@ -336,9 +363,16 @@ class TestFile:
                 autospec=True,
                 side_effect=stat_then_append,
             ),
-            pytest.raises(SourceError, match="the file changed while it was read"),
+            pytest.raises(SourceError) as failure,
         ):
             File(path).snapshot()
+
+        error = failure.value
+        assert str(error) == f"{path}: the file changed while it was read"
+        assert (error.error_type, error.helps) == (
+            ErrorType.UNAVAILABLE,
+            "Run again once it is complete.",
+        )
 
     def test_a_csv_url_is_downloaded_and_parsed(
         self, web_server: LocalWebServer
@@ -421,16 +455,42 @@ class TestFile:
         assert snapshot.table.num_rows == 1
         assert snapshot.info.source == url
 
-    def test_an_http_error_fails_naming_the_url_and_status(
+    @pytest.mark.parametrize(
+        ("status", "reason", "error_type"),
+        [
+            (401, "Unauthorized", ErrorType.PERMISSION_DENIED),
+            (403, "Forbidden", ErrorType.PERMISSION_DENIED),
+            (407, "Proxy Authentication Required", ErrorType.PERMISSION_DENIED),
+            (404, "Not Found", ErrorType.NOT_FOUND),
+            (410, "Gone", ErrorType.NOT_FOUND),
+            (408, "Request Timeout", ErrorType.TIMED_OUT),
+            (504, "Gateway Timeout", ErrorType.TIMED_OUT),
+            (429, "Too Many Requests", ErrorType.LIMIT_EXCEEDED),
+            (500, "Internal Server Error", ErrorType.UNAVAILABLE),
+            (502, "Bad Gateway", ErrorType.UNAVAILABLE),
+            (503, "Service Unavailable", ErrorType.UNAVAILABLE),
+            (400, "Bad Request", ErrorType.UNKNOWN),
+            (501, "Not Implemented", ErrorType.UNKNOWN),
+        ],
+    )
+    def test_an_http_error_is_typed_by_its_status(
         self,
         web_server: LocalWebServer,
+        status: int,
+        reason: str,
+        error_type: ErrorType,
     ) -> None:
-        url = web_server.url("/missing.csv")
+        url = web_server.serve("/orders.csv", Response(b"no", status=status))
 
-        with pytest.raises(
-            SourceError, match=f"^{re.escape(url)}: HTTP 404 Not Found$"
-        ):
+        with pytest.raises(SourceError) as failure:
             File(url).snapshot()
+
+        error = failure.value
+        assert str(error) == f"{url}: HTTP {status} {reason}"
+        assert (error.error_type, error.details) == (
+            error_type,
+            {"http_status": status},
+        )
 
     def test_a_download_cut_short_fails(self, web_server: LocalWebServer) -> None:
         url = web_server.serve("/orders.csv", Response(CSV, cut_after=10))
@@ -438,8 +498,10 @@ class TestFile:
         with pytest.raises(
             SourceError,
             match=f"download incomplete: {len(CSV)} bytes expected, 10 received",
-        ):
+        ) as failure:
             File(url).snapshot()
+
+        assert failure.value.error_type == ErrorType.UNAVAILABLE
 
     def test_a_download_without_its_length_is_read(
         self, web_server: LocalWebServer
@@ -454,17 +516,50 @@ class TestFile:
         response = Response(CSV, chunked=True, cut_after=10)
         url = web_server.serve("/orders.csv", response)
 
-        with pytest.raises(
-            SourceError, match=f"^{re.escape(url)}: could not download: "
-        ):
+        with pytest.raises(SourceError) as failure:
             File(url).snapshot()
+
+        assert str(failure.value) == f"{url}: could not download (RemoteProtocolError)"
+        assert failure.value.error_type == ErrorType.UNAVAILABLE
 
     def test_an_unreachable_server_fails(self, web_server: LocalWebServer) -> None:
         url = web_server.url("/orders.csv")
         web_server.close()
 
-        with pytest.raises(SourceError, match=f"{re.escape(url)}: could not download"):
+        with pytest.raises(SourceError) as failure:
             File(url).snapshot()
+
+        # httpx's own message carries the operating system's words.
+        assert str(failure.value) == f"{url}: could not download (ConnectError)"
+        assert failure.value.error_type == ErrorType.UNAVAILABLE
+
+    def test_a_download_that_takes_too_long_fails(self) -> None:
+        url = "http://127.0.0.1:9/orders.csv"
+
+        with (
+            patch(
+                "quollara.sources._fetch.httpx.stream",
+                autospec=True,
+                side_effect=httpx.ReadTimeout("The read operation timed out"),
+            ),
+            pytest.raises(SourceError) as failure,
+        ):
+            File(url).snapshot()
+
+        assert str(failure.value) == f"{url}: could not download (ReadTimeout)"
+        assert failure.value.error_type == ErrorType.TIMED_OUT
+
+    def test_another_download_failure_is_named_by_its_class(
+        self, web_server: LocalWebServer
+    ) -> None:
+        url = web_server.url("/orders.csv")
+        web_server.serve("/orders.csv", Response(status=302, headers={"Location": url}))
+
+        with pytest.raises(SourceError) as failure:
+            File(url).snapshot()
+
+        assert str(failure.value) == f"{url}: could not download (TooManyRedirects)"
+        assert failure.value.error_type == ErrorType.UNKNOWN
 
     def test_a_password_in_the_url_is_never_recorded(
         self, web_server: LocalWebServer
@@ -505,14 +600,27 @@ class TestFile:
         ]
         assert snapshot.info.details["encoding"] == encoding
 
-    @pytest.mark.parametrize("body", [b"name\ncaf\xe9\n", b"nam\xffe\n1\n"])
+    @pytest.mark.parametrize(
+        ("body", "where"),
+        [
+            (b"name\ncaf\xe9\n", "column 'name'"),
+            (b"nam\xffe\n1\n", "the file"),
+        ],
+    )
     def test_utf8_does_not_replace_invalid_bytes(
-        self, tmp_path: Path, body: bytes
+        self, tmp_path: Path, body: bytes, where: str
     ) -> None:
         path = tmp_path / "orders.csv"
         path.write_bytes(body)
-        with pytest.raises(SourceError):
+        with pytest.raises(SourceError) as failure:
             File(path).snapshot()
+
+        error = failure.value
+        assert str(error) == f"{where} is not valid utf-8"
+        assert (error.error_type, error.helps) == (
+            ErrorType.INVALID_DATA,
+            "If the file is in another encoding, give it with encoding=.",
+        )
 
     @pytest.mark.parametrize("encoding", ["not-an-encoding", "base64_codec", "rot_13"])
     def test_encoding_is_validated_before_io(self, encoding: str) -> None:
@@ -529,5 +637,8 @@ class TestFile:
         path = tmp_path / "orders.csv"
         path.write_bytes(b"id\n\x81\n")
 
-        with pytest.raises(SourceError):
+        with pytest.raises(SourceError) as failure:
             File(path, encoding="cp1252").snapshot()
+
+        assert str(failure.value) == "the file is not valid cp1252"
+        assert failure.value.error_type == ErrorType.INVALID_DATA

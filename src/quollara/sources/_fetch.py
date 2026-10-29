@@ -23,7 +23,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 import httpx
 
 from quollara._version import __version__
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 
 type Location = Path | str
 """An absolute local path, or an ``http://`` or ``https://`` URL."""
@@ -137,7 +137,7 @@ def get(url: str, params: Mapping[str, str]) -> httpx.Response:
         )
     except httpx.HTTPError as exc:
         shown = described(url)
-        raise SourceError(f"{shown}: could not reach the server: {exc}") from exc
+        raise _unreachable(f"{shown}: could not reach the server", exc) from exc
 
 
 def _copy_local(source: Path, target: Path) -> Fetched:
@@ -148,13 +148,14 @@ def _copy_local(source: Path, target: Path) -> Fetched:
             digest, copied = _store(chunks, target)
         after = _stat(source)
     except OSError as exc:
-        raise SourceError(f"{source}: {exc.strerror or exc}") from exc
+        raise SourceError(f"{source}: {exc.strerror or type(exc).__name__}") from exc
     # A file being written while it is copied would give a torn snapshot.
     changed = (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
     if changed or copied != before.st_size:
         raise SourceError(
-            f"{source}: the file changed while it was read; run again once it is "
-            "complete"
+            f"{source}: the file changed while it was read",
+            error_type=ErrorType.UNAVAILABLE,
+            helps="Run again once it is complete.",
         )
     modified_at = datetime.fromtimestamp(before.st_mtime_ns / 1e9, UTC)
     return Fetched(target, digest, modified_at)
@@ -167,8 +168,9 @@ def _download(url: str, target: Path) -> Fetched:
             "GET", url, headers=_HEADERS, follow_redirects=True, timeout=_TIMEOUT
         ) as response:
             if not response.is_success:
-                raise SourceError(
-                    f"{shown}: HTTP {response.status_code} {response.reason_phrase}"
+                raise http_error(
+                    f"{shown}: HTTP {response.status_code} {response.reason_phrase}",
+                    response.status_code,
                 )
             try:
                 digest, _ = _store(response.iter_bytes(_CHUNK_SIZE), target)
@@ -180,7 +182,7 @@ def _download(url: str, target: Path) -> Fetched:
             _require_complete(shown, response)
             return Fetched(target, digest, _last_modified(response))
     except httpx.HTTPError as exc:
-        raise SourceError(f"{shown}: could not download: {exc}") from exc
+        raise _unreachable(f"{shown}: could not download", exc) from exc
 
 
 def _require_complete(shown: str, response: httpx.Response) -> None:
@@ -191,8 +193,64 @@ def _require_complete(shown: str, response: httpx.Response) -> None:
     if expected.isdigit() and int(expected) != received:
         raise SourceError(
             f"{shown}: download incomplete: {expected} bytes expected, "
-            f"{received} received"
+            f"{received} received",
+            error_type=ErrorType.UNAVAILABLE,
         )
+
+
+def http_error(
+    message: str,
+    status: int,
+    *,
+    engine_code: str | None = None,
+    helps: str | None = None,
+) -> SourceError:
+    """Returns the error for an HTTP response that is not a success.
+
+    Args:
+        message: What failed, in Quollara's words.
+        status: The response's HTTP status.
+        engine_code: The service's own code for the error, if it gave one.
+        helps: What helps, if the caller knows better than the status.
+
+    Returns:
+        A ``SourceError`` whose type follows the status, which it records in
+        its details as ``http_status``.
+    """
+    return SourceError(
+        message,
+        error_type=_HTTP_TYPES.get(status, ErrorType.UNKNOWN),
+        engine_code=engine_code,
+        details={"http_status": status},
+        helps=helps,
+    )
+
+
+_HTTP_TYPES = {
+    401: ErrorType.PERMISSION_DENIED,
+    403: ErrorType.PERMISSION_DENIED,
+    407: ErrorType.PERMISSION_DENIED,
+    404: ErrorType.NOT_FOUND,
+    410: ErrorType.NOT_FOUND,
+    408: ErrorType.TIMED_OUT,
+    504: ErrorType.TIMED_OUT,
+    429: ErrorType.LIMIT_EXCEEDED,
+    500: ErrorType.UNAVAILABLE,
+    502: ErrorType.UNAVAILABLE,
+    503: ErrorType.UNAVAILABLE,
+}
+
+
+def _unreachable(failed: str, error: httpx.HTTPError) -> SourceError:
+    # httpx's message can name hosts, paths and the operating system's
+    # words; only its class is said, and the run logs the error itself.
+    if isinstance(error, httpx.TimeoutException):
+        error_type = ErrorType.TIMED_OUT
+    elif isinstance(error, httpx.NetworkError | httpx.RemoteProtocolError):
+        error_type = ErrorType.UNAVAILABLE
+    else:
+        error_type = ErrorType.UNKNOWN
+    return SourceError(f"{failed} ({type(error).__name__})", error_type=error_type)
 
 
 def _last_modified(response: httpx.Response) -> datetime | None:

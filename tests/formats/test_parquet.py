@@ -6,7 +6,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.formats import Csv, Parquet
 
 
@@ -35,20 +35,25 @@ class TestParquet:
         assert result.table.schema == table.schema
 
     @pytest.mark.parametrize(
-        "payload",
+        ("payload", "error_type"),
         [
-            pytest.param(b"not parquet", id="not-parquet"),
-            pytest.param(gzip.compress(b"id\n1\n", mtime=0), id="gzip"),
+            pytest.param(b"not parquet", ErrorType.INVALID_DATA, id="not-parquet"),
+            pytest.param(
+                gzip.compress(b"id\n1\n", mtime=0), ErrorType.NOT_SUPPORTED, id="gzip"
+            ),
         ],
     )
     def test_invalid_or_compressed_parquet_is_a_source_error(
-        self, tmp_path: Path, payload: bytes
+        self, tmp_path: Path, payload: bytes, error_type: ErrorType
     ) -> None:
         path = tmp_path / "payload"
         path.write_bytes(payload)
 
-        with pytest.raises(SourceError):
+        with pytest.raises(SourceError) as raised:
             Parquet().read(path)
+
+        assert raised.value.error_type == error_type
+        assert str(path) not in str(raised.value)
 
     @pytest.mark.parametrize("reader", [Csv(), Parquet()])
     def test_missing_payload_is_a_source_error(

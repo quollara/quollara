@@ -7,7 +7,7 @@ from typing import Any
 import pyarrow as pa
 import pytest
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.formats import Csv
 
 
@@ -132,6 +132,7 @@ class TestCsv:
             "could not read the CSV: 1 row does not have the header's 2 fields: "
             f"row 2 has {width} (the header is row 1)"
         )
+        assert raised.value.error_type == ErrorType.INVALID_DATA
 
     def test_a_wrong_width_error_counts_every_such_row_and_quotes_none(
         self, tmp_path: Path
@@ -173,6 +174,7 @@ class TestCsv:
             "could not read the CSV: a row does not have the header's 2 fields; "
             "it has 3"
         )
+        assert raised.value.error_type == ErrorType.INVALID_DATA
 
     def test_blank_lines_and_quoted_newlines_do_not_add_data_records(
         self,
@@ -203,15 +205,34 @@ class TestCsv:
         path = tmp_path / "payload"
         path.write_bytes(b"id,note\n1,ok\n2,caf\xe9\n")
 
-        with pytest.raises(SourceError):
+        with pytest.raises(SourceError) as raised:
             Csv().read(path)
+
+        # Arrow's message says "invalid UTF8" for column #1; the value stays out.
+        assert str(raised.value) == "column 'note' is not valid utf-8"
+        assert raised.value.error_type == ErrorType.INVALID_DATA
+
+    def test_a_failure_it_does_not_recognize_is_named_by_its_class(
+        self, tmp_path: Path
+    ) -> None:
+        # Arrow refuses a field longer than the block it reads at a time.
+        path = tmp_path / "payload"
+        path.write_text(f'id\n"{"a" * 2**21}"\n')
+
+        with pytest.raises(SourceError) as raised:
+            Csv().read(path)
+
+        assert str(raised.value) == "could not read the CSV (ArrowInvalid)"
+        assert raised.value.error_type is None
 
     def test_reader_does_not_implicitly_decompress(self, tmp_path: Path) -> None:
         path = tmp_path / "payload"
         path.write_bytes(gzip.compress(b"id\n1\n"))
 
-        with pytest.raises(SourceError, match="gzip-compressed"):
+        with pytest.raises(SourceError, match="gzip-compressed") as raised:
             Csv().read(path)
+
+        assert raised.value.error_type == ErrorType.NOT_SUPPORTED
 
     def test_a_column_a_value_does_not_fit_is_read_as_text(
         self, tmp_path: Path

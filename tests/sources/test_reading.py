@@ -1,3 +1,4 @@
+import pickle
 from pathlib import Path
 from typing import Any
 
@@ -5,7 +6,9 @@ import pyarrow as pa
 import pytest
 
 import quollara as qa
+from quollara.core.errors import ErrorType
 from quollara.core.format import ReadResult
+from quollara.sources._reading import ReadingError
 
 
 class WholeText:
@@ -55,3 +58,45 @@ class TestReading:
     def test_formats_are_not_additional_source_types(self) -> None:
         assert not hasattr(qa.formats.Csv(), "snapshot")
         assert not hasattr(qa.formats.Parquet(), "snapshot")
+
+
+class TestReadingError:
+    def test_its_message_says_the_reason_then_what_helps(self) -> None:
+        error = ReadingError(
+            "'a.csv.gz' uses unsupported compression",
+            ErrorType.NOT_SUPPORTED,
+            helps="Decompress it first.",
+        )
+
+        assert isinstance(error, ValueError)
+        assert str(error) == (
+            "'a.csv.gz' uses unsupported compression; decompress it first"
+        )
+
+    def test_a_run_records_its_type_and_advice_apart_from_the_reason(self) -> None:
+        error = ReadingError(
+            "cannot tell the format of 'data' from its extension",
+            ErrorType.INVALID_DEFINITION,
+            helps="Pass format='csv' or format='parquet'.",
+        )
+
+        recorded = error.source_error("resource 'abc'")
+
+        assert str(recorded) == (
+            "resource 'abc': cannot tell the format of 'data' from its extension"
+        )
+        assert (recorded.error_type, recorded.helps) == (
+            ErrorType.INVALID_DEFINITION,
+            "Pass format='csv' or format='parquet'.",
+        )
+
+    def test_can_be_pickled(self) -> None:
+        error = ReadingError("unknown format 'xlsx'", ErrorType.NOT_SUPPORTED)
+
+        copy = pickle.loads(pickle.dumps(error))
+
+        assert (str(copy), copy.error_type, copy.helps) == (
+            "unknown format 'xlsx'",
+            ErrorType.NOT_SUPPORTED,
+            None,
+        )

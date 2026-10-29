@@ -15,7 +15,7 @@ from typing import BinaryIO, Literal
 import pyarrow as pa
 import pyarrow.csv as pacsv
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import ReadResult
 from quollara.formats._common import reject_gzip_content
 
@@ -128,7 +128,8 @@ class Csv:
         if missing:
             raise SourceError(
                 f"schema names {_columns(missing)}, which the file does not have; "
-                f"its columns: {', '.join(names)}"
+                f"its columns: {', '.join(names)}",
+                error_type=ErrorType.NOT_FOUND,
             )
         types = {name: self.schema.get(name, pa.string()) for name in names}
         unreadable: dict[str, str] = {}
@@ -153,7 +154,7 @@ class Csv:
                     raise _wrong_widths(path, parse, read, exc) from exc
                 problem = _conversion_problem(exc, names)
                 if problem is None or types[problem[0]] == pa.string():
-                    raise SourceError(f"could not read the CSV: {exc}") from exc
+                    raise _unreadable(exc, names, self.encoding) from exc
                 # A value its declared type cannot hold sets that column
                 # aside, read as text; the other columns keep their types.
                 column, reason = problem
@@ -178,7 +179,37 @@ def _column_names(
     except (pa.ArrowInvalid, UnicodeError, OSError) as exc:
         if _WRONG_WIDTH.search(str(exc)):
             raise _wrong_widths(path, parse, read, exc) from exc
-        raise SourceError(f"could not read the CSV: {exc}") from exc
+        raise _unreadable(exc, [], read.encoding) from exc
+
+
+def _unreadable(exc: Exception, names: list[str], encoding: str) -> SourceError:
+    """Says why a CSV could not be read, without the reader's message.
+
+    Arrow's messages can quote the file, so only what Quollara recognizes is
+    said in words; any other error is named by its class, and the run logs
+    it.
+    """
+    if _EMPTY.search(str(exc)):
+        return SourceError(
+            "could not read the CSV: it has no header row",
+            error_type=ErrorType.INVALID_DATA,
+        )
+    found = _NOT_UTF8.search(str(exc))
+    if isinstance(exc, UnicodeError) or found:
+        index = int(found.group(1)) if found else None
+        where = (
+            f"column {names[index]!r}"
+            if index is not None and index < len(names)
+            else "the file"
+        )
+        return SourceError(
+            f"{where} is not valid {encoding}",
+            error_type=ErrorType.INVALID_DATA,
+            helps="If the file is in another encoding, give it with encoding=.",
+        )
+    # Not every such failure is bad data: Arrow also refuses a valid field
+    # longer than its block. The type is left to the error's class.
+    return SourceError(f"could not read the CSV ({type(exc).__name__})")
 
 
 def _wrong_widths(
@@ -238,14 +269,16 @@ def _wrong_widths(
         expected, actual = match.groups()
         return SourceError(
             f"could not read the CSV: a row does not have the header's {expected} "
-            f"fields; it has {actual}"
+            f"fields; it has {actual}",
+            error_type=ErrorType.INVALID_DATA,
         )
     shown = ", ".join(_row(number, width) for number, width in found[:3])
     more = f", and {len(found) - 3} more" if len(found) > 3 else ""
     rows = "1 row does" if len(found) == 1 else f"{len(found)} rows do"
     return SourceError(
         f"could not read the CSV: {rows} not have the header's {header} fields: "
-        f"{shown}{more} (the header is row 1)"
+        f"{shown}{more} (the header is row 1)",
+        error_type=ErrorType.INVALID_DATA,
     )
 
 
@@ -259,6 +292,12 @@ def _columns(names: list[str]) -> str:
 
 
 _WRONG_WIDTH = re.compile(r"Expected (\d+) columns, got (\d+)")
+
+_EMPTY = re.compile(r"Empty CSV file")
+
+_NOT_UTF8 = re.compile(
+    r"In CSV column #(\d+): CSV conversion error to string: invalid UTF8"
+)
 
 _CONVERSION_ERROR = re.compile(
     r"In CSV column #(\d+): CSV conversion error to (.+?): invalid value '(.*)'"

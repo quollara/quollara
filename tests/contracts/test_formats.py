@@ -9,7 +9,7 @@ from support.ckan import FakeCkanPortal
 from support.web import Response
 
 from quollara.core.dataset import Snapshot, SnapshotDataset
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import Format
 from quollara.formats import Csv, Parquet
 from quollara.sources import Ckan, File
@@ -169,9 +169,12 @@ class TestFormatsAcrossSources:
         ("body", "reader", "message"),
         [
             pytest.param(b"id\n1,extra\n", Csv(), "CSV", id="strict-wrong-width"),
-            pytest.param(b"", Csv(), "CSV", id="strict-empty-file"),
+            pytest.param(b"", Csv(), "no header row", id="strict-empty-file"),
             pytest.param(
-                b"name\ncaf\xe9\n", Csv(), "CSV", id="strict-invalid-encoding"
+                b"name\ncaf\xe9\n",
+                Csv(),
+                "column 'name' is not valid utf-8",
+                id="strict-invalid-encoding",
             ),
         ],
     )
@@ -184,8 +187,9 @@ class TestFormatsAcrossSources:
         message: str,
     ) -> None:
         for source in hosted_sources(tmp_path, ckan_portal, body, reader):
-            with pytest.raises(SourceError, match=message):
+            with pytest.raises(SourceError, match=message) as failure:
                 source.snapshot()
+            assert failure.value.error_type == ErrorType.INVALID_DATA
 
     @pytest.mark.parametrize("empty", [False, True], ids=["populated", "header-only"])
     def test_explicit_csv_interprets_datastore_dump_like_its_downloaded_copy(

@@ -1,6 +1,5 @@
 import hashlib
 import json
-import re
 import urllib.request
 from datetime import UTC, datetime
 from functools import partial
@@ -15,7 +14,7 @@ from support.archives import BUNDLE, Bundle, archive_bytes
 from support.ckan import LICENCES_CSV, FakeCkanPortal
 from support.web import LocalWebServer, Response
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import Format, ReadResult
 from quollara.formats import Csv, Parquet
 from quollara.sources import Ckan, CkanResource, File
@@ -43,8 +42,10 @@ class TestCkan:
     def test_creating_a_portal_or_a_resource_contacts_nothing(self) -> None:
         resource = Ckan("http://127.0.0.1:9/").resource("file-1")
 
-        with pytest.raises(SourceError, match="could not reach the server"):
+        with pytest.raises(SourceError, match="could not reach the server") as failure:
             resource.snapshot()
+
+        assert failure.value.error_type == ErrorType.UNAVAILABLE
 
     def test_a_portal_url_is_http_or_https(self) -> None:
         with pytest.raises(ValueError, match="starts with http:// or https://"):
@@ -73,24 +74,35 @@ class TestCkan:
         with pytest.raises(SourceError) as failure:
             portal.resources("nope")
 
-        assert str(failure.value) == (
+        error = failure.value
+        assert str(error) == (
             f"{ckan_portal.url}/api/3/action/package_show: HTTP 404 "
-            "while requesting dataset 'nope': Not found: Dataset was not found.; "
-            "check the requested ID and API endpoint"
+            "while requesting dataset 'nope': Not found: Dataset was not found."
+        )
+        assert error.__notes__ == ["Check the requested ID and API endpoint."]
+        assert (error.error_type, error.engine_code, error.details) == (
+            ErrorType.NOT_FOUND,
+            "Not Found Error",
+            {"http_status": 404},
         )
 
     @pytest.mark.parametrize("subject", ["dataset", "resource"])
     @pytest.mark.parametrize(
-        ("status", "reason"),
+        ("status", "reason", "error_type"),
         [
-            (401, "Unauthorized"),
-            (403, "Forbidden"),
-            (404, "Not Found"),
-            (500, "Internal Server Error"),
+            (401, "Unauthorized", ErrorType.PERMISSION_DENIED),
+            (403, "Forbidden", ErrorType.PERMISSION_DENIED),
+            (404, "Not Found", ErrorType.NOT_FOUND),
+            (500, "Internal Server Error", ErrorType.UNAVAILABLE),
         ],
     )
     def test_http_errors_without_ckan_json_name_the_status_subject_and_endpoint(
-        self, web_server: LocalWebServer, subject: str, status: int, reason: str
+        self,
+        web_server: LocalWebServer,
+        subject: str,
+        status: int,
+        reason: str,
+        error_type: ErrorType,
     ) -> None:
         action = "package_show" if subject == "dataset" else "resource_show"
         endpoint = web_server.serve(
@@ -107,12 +119,18 @@ class TestCkan:
         with pytest.raises(SourceError) as failure:
             read()
 
-        expected = (
+        error = failure.value
+        assert str(error) == (
             f"{endpoint}: HTTP {status} while requesting {subject} 'nope': {reason}"
         )
-        if status == 404:
-            expected += "; check the requested ID and API endpoint"
-        assert str(failure.value) == expected
+        assert (error.error_type, error.engine_code, error.details) == (
+            error_type,
+            None,
+            {"http_status": status},
+        )
+        assert error.helps == (
+            "Check the requested ID and API endpoint." if status == 404 else None
+        )
 
     @pytest.mark.parametrize("status", [200, 400, 403, 500])
     @pytest.mark.parametrize(
@@ -136,6 +154,8 @@ class TestCkan:
             f"{endpoint}: HTTP {status} while requesting dataset 'licences': "
             "Permission denied"
         )
+        code = error["__type"] if isinstance(error, dict) else None
+        assert failure.value.engine_code == code
 
     def test_http_failure_cannot_be_overridden_by_a_success_envelope(
         self,
@@ -154,8 +174,12 @@ class TestCkan:
     ) -> None:
         web_server.serve("/api/3/action/package_show", Response(b"<html>hello</html>"))
 
-        with pytest.raises(SourceError, match=r"not a CKAN API response; is .* a CKAN"):
+        with pytest.raises(
+            SourceError, match=r"not a CKAN API response; is .* a CKAN"
+        ) as failure:
             Ckan(web_server.url("")).resources("licences")
+
+        assert failure.value.error_type == ErrorType.NOT_FOUND
 
 
 class TestCkanResource:
@@ -261,8 +285,10 @@ class TestCkanResource:
             "orders-1", member=member, encoding=encoding
         )
 
-        with pytest.raises(SourceError, match=message):
+        with pytest.raises(SourceError, match=message) as failure:
             resource.snapshot()
+
+        assert failure.value.error_type == ErrorType.INVALID_DEFINITION
 
     def test_a_table_refuses_a_format_other_than_its_dumps(
         self, ckan_portal: FakeCkanPortal
@@ -364,15 +390,29 @@ class TestCkanResource:
         assert Ckan(ckan_portal.url).resource("file-3").snapshot().table.num_rows == 2
 
     @pytest.mark.parametrize(
-        ("file_format", "file_name", "message"),
+        ("file_format", "file_name", "message", "error_type", "helps"),
         [
             (
                 "XLSX",
                 "licences.xlsx",
                 "unknown format 'xlsx'; expected 'csv' or 'parquet'",
+                ErrorType.NOT_SUPPORTED,
+                None,
             ),
-            ("CSV", "licences.csv.gz", "unsupported compression"),
-            ("", "licences", "cannot tell the format of 'licences'"),
+            (
+                "CSV",
+                "licences.csv.gz",
+                "'licences.csv.gz' uses unsupported compression",
+                ErrorType.NOT_SUPPORTED,
+                "Decompress it first.",
+            ),
+            (
+                "",
+                "licences",
+                "cannot tell the format of 'licences' from its extension",
+                ErrorType.INVALID_DEFINITION,
+                "Pass format='csv' or format='parquet'.",
+            ),
         ],
         ids=["unsupported", "compressed", "unknown"],
     )
@@ -382,6 +422,8 @@ class TestCkanResource:
         file_format: str,
         file_name: str,
         message: str,
+        error_type: ErrorType,
+        helps: str | None,
     ) -> None:
         ckan_portal.add_file(
             "licences",
@@ -392,10 +434,12 @@ class TestCkanResource:
             file_name=file_name,
         )
 
-        with pytest.raises(
-            SourceError, match=f"resource 'file-9': .*{re.escape(message)}"
-        ):
+        with pytest.raises(SourceError) as failure:
             Ckan(ckan_portal.url).resource("file-9").snapshot()
+
+        error = failure.value
+        assert str(error) == f"resource 'file-9': {message}"
+        assert (error.error_type, error.helps) == (error_type, helps)
 
     @pytest.mark.parametrize("url", ["", "ftp://example.org/licences.csv"])
     def test_a_file_resource_without_a_web_address_fails(
@@ -406,8 +450,12 @@ class TestCkanResource:
         )
         ckan_portal.resources["file-9"]["url"] = url
 
-        with pytest.raises(SourceError, match="resource 'file-9' has no URL"):
+        with pytest.raises(
+            SourceError, match="resource 'file-9' has no URL"
+        ) as failure:
             Ckan(ckan_portal.url).resource("file-9").snapshot()
+
+        assert failure.value.error_type == ErrorType.NOT_FOUND
 
     def test_a_missing_resource_fails(
         self, portal: Ckan, ckan_portal: FakeCkanPortal
@@ -415,10 +463,15 @@ class TestCkanResource:
         with pytest.raises(SourceError) as failure:
             portal.resource("nope").snapshot()
 
-        assert str(failure.value) == (
+        error = failure.value
+        assert str(error) == (
             f"{ckan_portal.url}/api/3/action/resource_show: HTTP 404 "
-            "while requesting resource 'nope': Not found: Resource was not found.; "
-            "check the requested ID and API endpoint"
+            "while requesting resource 'nope': Not found: Resource was not found."
+        )
+        assert error.helps == "Check the requested ID and API endpoint."
+        assert (error.error_type, error.engine_code) == (
+            ErrorType.NOT_FOUND,
+            "Not Found Error",
         )
 
     def test_each_snapshot_asks_the_portal_what_the_resource_is(
@@ -472,22 +525,30 @@ class TestCkanResource:
         table = ckan_portal.tables["table-1"]
         ckan_portal.during_dump = lambda: table.rows.append(("B02-4810001", 6))
 
-        with pytest.raises(
-            SourceError,
-            match=re.escape(
-                "the table changed while it was read (2 rows before, 3 after, "
-                "2 received); the publisher may be updating it, so run again later"
-            ),
-        ):
+        with pytest.raises(SourceError) as failure:
             portal.resource("table-1").snapshot()
+
+        error = failure.value
+        assert str(error) == (
+            "the table changed while it was read (2 rows before, 3 after, "
+            "2 received); the publisher may be updating it"
+        )
+        assert (error.error_type, error.helps) == (
+            ErrorType.UNAVAILABLE,
+            "Run again later.",
+        )
 
     def test_an_estimated_row_count_cannot_verify_a_table(
         self, portal: Ckan, ckan_portal: FakeCkanPortal
     ) -> None:
         ckan_portal.estimated_totals = True
 
-        with pytest.raises(SourceError, match="only estimated how many rows"):
+        with pytest.raises(
+            SourceError, match="only estimated how many rows"
+        ) as failure:
             portal.resource("table-1").snapshot()
+
+        assert failure.value.error_type == ErrorType.NOT_SUPPORTED
 
     def test_datastore_default_and_explicit_csv_have_distinct_declared_interpretations(
         self,
@@ -603,8 +664,10 @@ class TestCkanResource:
         table_portal: Ckan,
         format: Format | Literal["parquet"],
     ) -> None:
-        with pytest.raises(SourceError, match="datastore dump is CSV"):
+        with pytest.raises(SourceError, match="datastore dump is CSV") as failure:
             table_portal.resource("orders-1", format=format).snapshot()
+
+        assert failure.value.error_type == ErrorType.INVALID_DEFINITION
 
     def test_datastore_rejects_archive_selection(self, table_portal: Ckan) -> None:
         with pytest.raises(SourceError, match="not a ZIP archive"):
@@ -617,10 +680,19 @@ class TestCkanResource:
         encoding: str | None,
         delimiter: str | None,
     ) -> None:
-        with pytest.raises(SourceError, match="choose an explicit Csv format"):
+        with pytest.raises(SourceError) as failure:
             table_portal.resource(
                 "orders-1", encoding=encoding, delimiter=delimiter
             ).snapshot()
+
+        error = failure.value
+        assert (
+            str(error) == "the default CKAN datastore reader requires UTF-8 and comma"
+        )
+        assert (error.error_type, error.helps) == (
+            ErrorType.INVALID_DEFINITION,
+            "Choose an explicit Csv format to read the dump differently.",
+        )
 
     def test_explicit_csv_options_are_used_for_the_datastore_dump(
         self,

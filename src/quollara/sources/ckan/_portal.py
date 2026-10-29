@@ -10,13 +10,13 @@ from urllib.parse import quote
 import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import Format
 from quollara.core.result import SnapshotInfo
 from quollara.formats import Parquet
-from quollara.sources._fetch import described, fetched, file_name, get
+from quollara.sources._fetch import described, fetched, file_name, get, http_error
 from quollara.sources._payload import read_file
-from quollara.sources._reading import FormatName, Reading
+from quollara.sources._reading import FormatName, Reading, ReadingError
 from quollara.sources.ckan._datastore import CkanDatastore
 
 type ResourceKind = Literal["table", "file"]
@@ -151,7 +151,8 @@ class Ckan:
         if result.get("total_was_estimated"):
             raise SourceError(
                 f"the portal only estimated how many rows table {resource_id!r} "
-                "has, so a snapshot of it cannot be verified"
+                "has, so a snapshot of it cannot be verified",
+                error_type=ErrorType.NOT_SUPPORTED,
             )
         fields = [(str(f["id"]), str(f.get("type", "text"))) for f in result["fields"]]
         return fields, int(result["total"])
@@ -172,19 +173,26 @@ class Ckan:
                 if isinstance(body, dict) and body.get("error")
                 else response.reason_phrase
             )
-            guidance = (
-                "; check the requested ID and API endpoint"
+            # CKAN's message is about the request, not the data, so it stays.
+            raise http_error(
+                f"{context}: {detail}",
+                response.status_code,
+                engine_code=_error_code(body),
+                helps="Check the requested ID and API endpoint."
                 if response.status_code == 404
-                else ""
+                else None,
             )
-            raise SourceError(f"{context}: {detail}{guidance}")
         if not isinstance(body, dict) or "success" not in body:
             raise SourceError(
                 f"{context}: not a CKAN API "
-                f"response; is {described(self._url)} a CKAN portal?"
+                f"response; is {described(self._url)} a CKAN portal?",
+                error_type=ErrorType.NOT_FOUND,
             )
         if not body["success"]:
-            raise SourceError(f"{context}: {_error_message(body.get('error'))}")
+            raise SourceError(
+                f"{context}: {_error_message(body.get('error'))}",
+                engine_code=_error_code(body),
+            )
         return body["result"]
 
 
@@ -292,7 +300,8 @@ class CkanResource:
         if self._reading.member is not None:
             raise SourceError(
                 "member applies to CKAN file resources only; the datastore "
-                "dump is a CSV file, not a ZIP archive"
+                "dump is a CSV file, not a ZIP archive",
+                error_type=ErrorType.INVALID_DEFINITION,
             )
         portal = self._portal
         fields, before = portal._table_shape(self._id)
@@ -301,15 +310,17 @@ class CkanResource:
             csv = self._reading.csv
             if csv.encoding != "utf-8" or csv.delimiter != ",":
                 raise SourceError(
-                    "the default CKAN datastore reader requires UTF-8 and comma; "
-                    "choose an explicit Csv format to interpret the dump differently"
+                    "the default CKAN datastore reader requires UTF-8 and comma",
+                    error_type=ErrorType.INVALID_DEFINITION,
+                    helps="Choose an explicit Csv format to read the dump differently.",
                 )
             parser = CkanDatastore(
                 fields, schema=csv.schema, null_values=csv.null_values
             )
         if isinstance(parser, Parquet):
             raise SourceError(
-                "a CKAN datastore dump is CSV, so a Parquet reader cannot read it"
+                "a CKAN datastore dump is CSV, so a Parquet reader cannot read it",
+                error_type=ErrorType.INVALID_DEFINITION,
             )
         dump = f"{portal.url}/datastore/dump/{quote(self._id, safe='')}"
         with fetched(dump) as copy:
@@ -319,8 +330,10 @@ class CkanResource:
         if not before == after == received:
             raise SourceError(
                 f"the table changed while it was read ({before} rows before, "
-                f"{after} after, {received} received); "
-                "the publisher may be updating it, so run again later"
+                f"{after} after, {received} received); the publisher may be "
+                "updating it",
+                error_type=ErrorType.UNAVAILABLE,
+                helps="Run again later.",
             )
         info = SnapshotInfo(
             source=described(dump),
@@ -334,7 +347,10 @@ class CkanResource:
     def _file_snapshot(self, metadata: Mapping[str, Any]) -> Snapshot:
         url = str(metadata.get("url") or "")
         if not url.lower().startswith(("http://", "https://")):
-            raise SourceError(f"resource {self._id!r} has no URL to download")
+            raise SourceError(
+                f"resource {self._id!r} has no URL to download",
+                error_type=ErrorType.NOT_FOUND,
+            )
         listed = str(metadata.get("format") or "")
         payload_name = file_name(url)
         if listed.lower() == "zip":
@@ -343,8 +359,8 @@ class CkanResource:
         try:
             reading = self._reading.with_listed_format(listed or None)
             reading.known_reader(payload_name)
-        except ValueError as exc:
-            raise SourceError(f"resource {self._id!r}: {exc}") from exc
+        except ReadingError as exc:
+            raise exc.source_error(f"resource {self._id!r}") from exc
         with fetched(url) as copy:
             parsed = read_file(copy.path, payload_name, reading)
         info = SnapshotInfo(
@@ -356,6 +372,13 @@ class CkanResource:
             unreadable_columns=parsed.unreadable_columns,
         )
         return Snapshot(parsed.table, info)
+
+
+def _error_code(body: object) -> str | None:
+    # CKAN names each error's kind, such as "Not Found Error".
+    error = body.get("error") if isinstance(body, dict) else None
+    kind = error.get("__type") if isinstance(error, dict) else None
+    return str(kind) if kind else None
 
 
 def _error_message(error: object) -> str:

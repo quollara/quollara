@@ -9,7 +9,7 @@ from typing import Any, Protocol
 import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
 from quollara.core.result import SnapshotInfo
 
 
@@ -95,8 +95,11 @@ class InMemory:
             try:
                 table = pa.RecordBatchReader.from_stream(data).read_all()
             except (pa.ArrowException, TypeError, ValueError) as exc:
+                # Arrow's message can quote the values; the run logs it.
                 raise SourceError(
-                    f"could not convert the {self._kind} to Arrow: {exc}"
+                    f"could not convert the {self._kind} to Arrow "
+                    f"({type(exc).__name__})",
+                    error_type=ErrorType.NOT_SUPPORTED,
                 ) from exc
         info = SnapshotInfo(source=f"in-memory {self._kind}", taken_at=_utc_now())
         return Snapshot(table, info)

@@ -10,7 +10,8 @@ import pytest
 from support.archives import BUNDLE, GZIPPED_CSV, Bundle, GzipCsv, archive_bytes
 from support.web import LocalWebServer, Response
 
-from quollara.core.errors import SourceError
+from quollara.core.errors import ErrorType, SourceError
+from quollara.core.format import ReadResult
 from quollara.formats import Csv
 from quollara.sources import File
 
@@ -48,26 +49,44 @@ class TestReadFile:
 
         assert File(path).snapshot().table.to_pylist() == [{"id": "1"}]
 
-    @pytest.mark.parametrize("members", [{}, {"a.csv": b"id\n1", "b.csv": b"id\n2"}])
-    def test_empty_or_ambiguous_archive_fails_without_selecting(
-        self, tmp_path: Path, members: dict[str, bytes]
-    ) -> None:
+    def test_an_archive_without_files_fails(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.zip"
-        path.write_bytes(archive_bytes(members))
+        path.write_bytes(archive_bytes({"nested/": b""}))
 
-        with pytest.raises(SourceError, match="select one with member="):
+        with pytest.raises(SourceError) as failure:
             File(path).snapshot()
+
+        assert str(failure.value) == "ZIP archive has no file members"
+        assert failure.value.error_type == ErrorType.NOT_FOUND
+
+    def test_an_ambiguous_archive_fails_without_selecting(self, tmp_path: Path) -> None:
+        path = tmp_path / "orders.zip"
+        path.write_bytes(archive_bytes({"a.csv": b"id\n1", "b.csv": b"id\n2"}))
+
+        with pytest.raises(SourceError) as failure:
+            File(path).snapshot()
+
+        error = failure.value
+        assert str(error) == "ZIP archive has 2 file members: 'a.csv', 'b.csv'"
+        assert (error.error_type, error.helps) == (
+            ErrorType.INVALID_DEFINITION,
+            "Select one with member=.",
+        )
 
     def test_member_must_exist_and_be_unique(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.zip"
         path.write_bytes(archive_bytes({"a.csv": b"id\n1"}))
-        with pytest.raises(SourceError, match="found 0 matches"):
+        with pytest.raises(SourceError, match="found 0 matches") as missing:
             File(path, member="missing.csv").snapshot()
         with zipfile.ZipFile(path, "a") as archive, warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             archive.writestr("a.csv", b"id\n2")
-        with pytest.raises(SourceError, match="found 2 matches"):
+        with pytest.raises(SourceError, match="found 2 matches") as duplicated:
             File(path, member="a.csv").snapshot()
+
+        # No member= can tell two members of one name apart.
+        assert missing.value.error_type == ErrorType.NOT_FOUND
+        assert duplicated.value.error_type == ErrorType.INVALID_DATA
 
     def test_member_names_are_labels_not_extraction_paths(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.zip"
@@ -100,8 +119,11 @@ class TestReadFile:
     ) -> None:
         path = tmp_path / "orders.zip"
         path.write_bytes(body)
-        with pytest.raises(SourceError, match="ZIP archive"):
+        with pytest.raises(SourceError) as failure:
             File(path, format="csv").snapshot()
+
+        assert str(failure.value) == "the file is not a valid ZIP archive (BadZipFile)"
+        assert failure.value.error_type == ErrorType.INVALID_DATA
 
     def test_zip_crc_failure_is_not_a_partial_snapshot(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.zip"
@@ -109,8 +131,12 @@ class TestReadFile:
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
             archive.writestr("orders.csv", b"id\n12345\n")
         path.write_bytes(path.read_bytes().replace(b"12345", b"99999"))
-        with pytest.raises(SourceError, match="CRC"):
+        with pytest.raises(SourceError) as failure:
             File(path).snapshot()
+
+        # zipfile's message names the member and its checksum.
+        assert str(failure.value) == "ZIP member 'orders.csv' is corrupt (BadZipFile)"
+        assert failure.value.error_type == ErrorType.INVALID_DATA
 
     def test_a_member_shorter_than_the_archive_lists_fails(
         self, tmp_path: Path
@@ -131,6 +157,44 @@ class TestReadFile:
         assert str(failure.value) == (
             "ZIP member 'orders.csv' is incomplete: 8 bytes expected, 5 received"
         )
+        assert failure.value.error_type == ErrorType.INVALID_DATA
+
+    @pytest.mark.parametrize(
+        ("field", "value", "cause"),
+        [(8, 0x1, "RuntimeError"), (10, 99, "NotImplementedError")],
+        ids=["encrypted", "unknown-compression"],
+    )
+    def test_a_member_that_cannot_be_unpacked_is_not_supported(
+        self, tmp_path: Path, field: int, value: int, cause: str
+    ) -> None:
+        path = tmp_path / "orders.zip"
+        path.write_bytes(archive_bytes({"orders.csv": b"id\n1\n"}))
+        # The central directory marks the member encrypted, or names a
+        # compression method zipfile does not have.
+        data = bytearray(path.read_bytes())
+        start = data.index(b"PK\x01\x02") + field
+        data[start : start + 2] = value.to_bytes(2, "little")
+        path.write_bytes(bytes(data))
+
+        with pytest.raises(SourceError) as failure:
+            File(path).snapshot()
+
+        assert str(failure.value) == (
+            "ZIP member 'orders.csv' is encrypted or compressed in a way that "
+            f"cannot be read ({cause})"
+        )
+        assert failure.value.error_type == ErrorType.NOT_SUPPORTED
+
+    def test_a_readers_own_error_is_not_an_archive_error(self, tmp_path: Path) -> None:
+        class Failing:
+            def read(self, path: Path) -> ReadResult:
+                raise RuntimeError("the reader's own failure")
+
+        path = tmp_path / "orders.zip"
+        path.write_bytes(archive_bytes({"orders.csv": b"id\n1\n"}))
+
+        with pytest.raises(RuntimeError, match="the reader's own failure"):
+            File(path, format=Failing()).snapshot()
 
     def test_a_member_whose_name_does_not_tell_its_format_fails(
         self, tmp_path: Path
@@ -138,16 +202,23 @@ class TestReadFile:
         path = tmp_path / "orders.zip"
         path.write_bytes(archive_bytes({"orders.dat": b"id\n1\n"}))
 
-        with pytest.raises(
-            SourceError, match=r"cannot tell the format of 'orders\.dat'"
-        ):
+        with pytest.raises(SourceError) as failure:
             File(path).snapshot()
+
+        error = failure.value
+        assert str(error) == "cannot tell the format of 'orders.dat' from its extension"
+        assert (error.error_type, error.helps) == (
+            ErrorType.INVALID_DEFINITION,
+            "Pass format='csv' or format='parquet'.",
+        )
 
     def test_a_member_option_for_plain_file_fails(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.csv"
         path.write_text("id\n1\n")
-        with pytest.raises(SourceError, match="not a ZIP archive"):
+        with pytest.raises(SourceError, match="not a ZIP archive") as failure:
             File(path, member="orders.csv").snapshot()
+
+        assert failure.value.error_type == ErrorType.INVALID_DEFINITION
 
     def test_a_custom_reader_gets_a_zip_container_as_is(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.bundle"
@@ -182,8 +253,15 @@ class TestReadFile:
 
         assert snapshot.table.to_pylist() == [{"id": 1}, {"id": 2}]
         assert snapshot.info.details["member"] == "orders.csv.gz"
-        with pytest.raises(SourceError, match="unsupported compression"):
+        with pytest.raises(SourceError) as failure:
             File(path, format="csv").snapshot()
+
+        error = failure.value
+        assert str(error) == "'orders.csv.gz' uses unsupported compression"
+        assert (error.error_type, error.helps) == (
+            ErrorType.NOT_SUPPORTED,
+            "Decompress it first.",
+        )
 
     @pytest.mark.parametrize("reader", ["csv", Csv()], ids=["named", "object"])
     def test_quollaras_readers_open_zip_bytes_under_another_name(
