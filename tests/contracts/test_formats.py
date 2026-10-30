@@ -6,6 +6,7 @@ import pyarrow.parquet as pq
 import pytest
 from support.archives import archive_bytes
 from support.ckan import FakeCkanPortal
+from support.datasets import typed
 from support.web import Response
 
 from quollara.core.dataset import Snapshot, SnapshotDataset
@@ -112,7 +113,7 @@ class TestFormatsAcrossSources:
             for source in hosted_sources(tmp_path, ckan_portal, body, reader)
         ]
 
-        assert snapshots[0].table.to_pylist() == expected
+        assert typed(snapshots[0]).to_pylist() == expected
         assert_same_interpretation(snapshots, body)
 
     @pytest.mark.parametrize("explicit_member", [False, True])

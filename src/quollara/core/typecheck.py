@@ -29,7 +29,7 @@ from typing import Any, assert_never, cast
 import pyarrow as pa
 
 from quollara.core import arrow, ir
-from quollara.core.errors import ErrorType, IRTypeError, QuollaraError, SourceError
+from quollara.core.errors import ErrorType, IRTypeError, QuollaraError
 from quollara.core.runtime import ComputeResult, Plan
 from quollara.core.words import written
 
@@ -271,8 +271,7 @@ class CheckedPlan:
 
     Attributes:
         plan: The metrics, failing-row conditions, and scopes that type-check.
-        errors: For each key left out, why: an ``IRTypeError``, or a
-            ``SourceError`` for a column the source could not read.
+        errors: For each key left out, why: an ``IRTypeError``.
     """
 
     plan: Plan
@@ -296,9 +295,7 @@ class CheckedPlan:
         )
 
 
-def check_plan(
-    plan: Plan, schema: pa.Schema, unreadable: Mapping[str, str] | None = None
-) -> CheckedPlan:
+def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
     """Type-checks every metric, condition, and scope in a plan, once.
 
     Each key is checked on its own, so one key's error never affects
@@ -308,22 +305,20 @@ def check_plan(
 
     Args:
         plan: Everything a run asks a runtime to compute.
-        schema: The Arrow schema of what the runtime read.
-        unreadable: Columns the source could not read as declared, with why.
-            A key that reads one is an error.
+        schema: The Arrow schema of what the runtime read, with each column
+            read as text of its declared type.
 
     Returns:
         The plan's well-typed keys, with their scopes, and an error for every
         key left out.
     """
-    unread = unreadable or {}
     errors: dict[str, QuollaraError] = {}
-    metrics = _well_typed(plan.metrics, schema, check, unread, errors)
-    conditions = _well_typed(plan.failing_rows, schema, check_predicate, unread, errors)
+    metrics = _well_typed(plan.metrics, schema, check, errors)
+    conditions = _well_typed(plan.failing_rows, schema, check_predicate, errors)
     broken: dict[ir.Expr, QuollaraError] = {}
     resolved_scopes: dict[ir.Expr, ir.Expr] = {}
     for scope in dict.fromkeys(plan.scopes.values()):
-        problem = _type_error(scope, schema, check_scope, unread)
+        problem = _type_error(scope, schema, check_scope)
         if problem is not None:
             broken[scope] = about_where_error(problem)
         else:
@@ -345,9 +340,7 @@ def check_plan(
     return CheckedPlan(checked, errors)
 
 
-def check_rows(
-    node: ir.Expr, schema: pa.Schema, unreadable: Mapping[str, str] | None = None
-) -> ir.Expr:
+def check_rows(node: ir.Expr, schema: pa.Schema) -> ir.Expr:
     """Checks a suite's ``where=`` condition, which selects the rows a run reads.
 
     It is checked as a check's ``where=`` is, so its messages read the same.
@@ -355,17 +348,16 @@ def check_rows(
     Args:
         node: The condition that selects the rows a run checks.
         schema: The Arrow schema of the dataset.
-        unreadable: Columns the source could not read as declared, with why.
 
     Returns:
         The condition, with its numbers read as :func:`resolve` reads them.
 
     Raises:
-        QuollaraError: If the condition reads a column that could not be
-            read, does not type-check, or is not boolean. The message starts
-            with ``where=``, and the type is the problem's.
+        QuollaraError: If the condition does not type-check, or is not
+            boolean. The message starts with ``where=``, and the type is the
+            problem's.
     """
-    problem = _type_error(node, schema, check_scope, unreadable or {})
+    problem = _type_error(node, schema, check_scope)
     if problem is not None:
         raise about_where_error(problem)
     return resolve(node, schema)
@@ -726,6 +718,12 @@ def _(node: ir.IsDuplicated, bindings: Bindings) -> TypeFamily:
 
 
 @_infer.register
+def _(node: ir.Parse, bindings: Bindings) -> TypeFamily:
+    _expect(node.operand, {TypeFamily.STRING}, "a string", "parse", bindings)
+    return family_of(node.data_type)
+
+
+@_infer.register
 def _(node: ir.Fails, bindings: Bindings) -> TypeFamily:
     for operand in node.operands:
         _infer(operand, bindings)
@@ -780,12 +778,11 @@ def _well_typed[N: ir.Node](
     nodes: Mapping[str, N],
     schema: pa.Schema,
     type_check: Callable[[N, pa.Schema], object],
-    unread: Mapping[str, str],
     errors: dict[str, QuollaraError],
 ) -> dict[str, N]:
     valid: dict[str, N] = {}
     for key, node in nodes.items():
-        problem = _type_error(node, schema, type_check, unread)
+        problem = _type_error(node, schema, type_check)
         if problem is None:
             valid[key] = resolve(node, schema)
         else:
@@ -797,16 +794,8 @@ def _type_error[N: ir.Node](
     node: N,
     schema: pa.Schema,
     type_check: Callable[[N, pa.Schema], object],
-    unread: Mapping[str, str],
 ) -> QuollaraError | None:
     try:
-        for name in ir.referenced_columns(node):
-            if name in unread:
-                # The source could not read it, so the error is the source's.
-                return SourceError(
-                    f"column {name!r} could not be read as declared: {unread[name]}",
-                    error_type=ErrorType.INVALID_DATA,
-                )
         type_check(node, schema)
     except IRTypeError as exc:
         return exc
@@ -839,6 +828,8 @@ def _addition_operand_type(node: ir.Expr, bindings: Bindings) -> pa.DataType:
             return decimal
     if isinstance(node, ir.Add):
         return addition_type(node, bindings)
+    if isinstance(node, ir.Parse):
+        return node.data_type
     if isinstance(node, (ir.StrLen, ir.CountTrue, ir.ListLen)):
         return pa.int64()
     raise IRTypeError(f"add cannot determine the exact numeric type of {node}")

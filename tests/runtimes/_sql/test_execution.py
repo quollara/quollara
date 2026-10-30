@@ -1,5 +1,4 @@
 import sqlite3
-from dataclasses import replace
 
 import pyarrow as pa
 import pytest
@@ -16,8 +15,8 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
     engine_code_of,
 )
-from quollara.core.runtime import ComputeResult, Plan
-from quollara.core.sql import SqlQueryError
+from quollara.core.runtime import ComputeResult, InvalidValues, Plan
+from quollara.core.sql import SqlInvalidValues, SqlQueryError
 from quollara.runtimes._sql.execution import bind
 
 OVERFLOW = (ErrorType.INVALID_DATA, "add result does not fit signed Int64")
@@ -100,21 +99,28 @@ class TestBind:
 
         assert str(excinfo.value) == problem
 
-    def test_a_condition_on_a_column_the_source_could_not_read_is_a_read_error(
-        self,
-    ) -> None:
+    def test_a_value_the_source_says_is_invalid_fails_on_its_row(self) -> None:
         dataset = SQLiteDataset(numbers())
-        dataset.relation.snapshot = replace(
-            dataset.relation.snapshot, unreadable_columns={"s": "invalid Unicode"}
+        dataset.relation.invalid_values = {
+            # Never null: a missing value is not invalid.
+            "s": SqlInvalidValues(
+                '("s" IS NOT NULL AND "s" = \'b\')', InvalidValues("valid text")
+            )
+        }
+        plan = Plan(
+            {
+                "invalid": ir.count_where(ir.fails(ir.col("s"))),
+                "rows": ir.row_count(),
+                "values": ir.count(ir.col("s")),
+            },
+            scopes={"values": ~ir.fails(ir.col("s"))},
         )
 
-        with (
-            pytest.raises(SourceError, match="'s' could not be read as declared"),
-            bind(SQLITE, dataset, ir.col("s").eq("a")),
-        ):
-            pass
+        with bind(SQLITE, dataset) as execution:
+            result = execution.compute(plan)
 
-        assert dataset.relation.held is False
+        assert execution.invalid_values == {"s": InvalidValues("valid text")}
+        assert result.values == {"invalid": 1, "rows": 4, "values": 2}
 
     def test_takes_one_query_whatever_the_scopes(self) -> None:
         dataset = SQLiteDataset(numbers())

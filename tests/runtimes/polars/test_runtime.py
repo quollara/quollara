@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -9,7 +9,7 @@ from support.datasets import CountingDataset, NameOnlyDataset
 from support.errors import messages, typed
 from support.runtime import compute
 
-from quollara.core import ir
+from quollara.core import ir, parse
 from quollara.core.dataset import Snapshot
 from quollara.core.errors import (
     ErrorType,
@@ -260,28 +260,28 @@ class TestPolarsRuntime:
         assert str(excinfo.value) == problem
         assert error_type_of(excinfo.value) is error_type
 
-    def test_a_condition_on_a_column_the_source_could_not_read_is_a_read_error(
+    def test_a_row_a_condition_fails_on_is_kept_to_be_counted_as_invalid(
         self,
     ) -> None:
-        class Unreadable:
+        class Declared:
             name = "orders"
 
             def snapshot(self) -> Snapshot:
                 info = SnapshotInfo(
-                    source="orders.csv",
-                    taken_at=datetime(2026, 10, 27, tzinfo=UTC),
-                    unreadable_columns={"day": "not a date"},
+                    source="orders.csv", taken_at=datetime(2026, 10, 27, tzinfo=UTC)
                 )
-                return Snapshot(pa.table({"day": ["2026-10-27"]}), info)
+                days = pa.table({"day": ["2026-10-27", "soon", "2026-10-28"]})
+                return Snapshot(days, info, {"day": parse.Declared(pa.date32())})
 
-        binding = PolarsRuntime().bind(Unreadable(), ir.col("day").eq("2026-10-27"))
+        on_the_day = ir.col("day").eq(date(2026, 10, 27))
 
-        with pytest.raises(SourceError) as excinfo, binding:
-            pass
+        with PolarsRuntime().bind(Declared(), on_the_day) as execution:
+            assert execution.schema == pa.schema({"day": pa.date32()})
+            result = execution.compute(Plan({"rows": ir.row_count()}))
 
-        assert str(excinfo.value) == (
-            "where=: column 'day' could not be read as declared: not a date"
-        )
+        # The day of the second row cannot be read, so it is neither in nor out.
+        assert result.row_count == 2
+        assert set(execution.invalid_values) == {"day"}
 
 
 class TestCompute:
@@ -409,7 +409,9 @@ class TestCompute:
     ) -> None:
         # A defect in translation stands in for one in the type rules or the
         # translation; no rule a user writes reaches it.
-        def mistranslated(node: ir.Node, schema: pa.Schema) -> pl.Expr:
+        def mistranslated(
+            node: ir.Node, schema: pa.Schema, invalid: object = None
+        ) -> pl.Expr:
             return pl.col("absent").sum()
 
         monkeypatch.setattr(_runtime, "translate", mistranslated)
@@ -435,7 +437,9 @@ class TestCompute:
     ) -> None:
         # A cast that fails on a value stands in for any computation Polars
         # fails with the data in its message.
-        def failing(node: ir.Node, schema: pa.Schema) -> pl.Expr:
+        def failing(
+            node: ir.Node, schema: pa.Schema, invalid: object = None
+        ) -> pl.Expr:
             return pl.col("n").cast(pl.UInt8, strict=True).sum()
 
         monkeypatch.setattr(_runtime, "translate", failing)
@@ -538,7 +542,7 @@ class TestCompute:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Stands in for a panic inside Polars, which no known input causes.
-        def panicking(table: pa.Table, plan: Plan) -> None:
+        def panicking(table: pa.Table, plan: Plan, declared: object) -> None:
             raise pl.exceptions.PanicException("index out of bounds")
 
         monkeypatch.setattr(_runtime, "_compute", panicking)

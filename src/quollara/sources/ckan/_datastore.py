@@ -2,28 +2,24 @@
 
 from __future__ import annotations
 
-import json
-import logging
 from collections.abc import Mapping, Sequence
-from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
 import pyarrow as pa
-import pyarrow.compute as pc
 
 from quollara.core.format import ReadResult
+from quollara.core.parse import Declared
 from quollara.formats import Csv
 
 
 class CkanDatastore:
     """Reads a CKAN datastore dump with the types the portal declares.
 
-    It reads the dump as CSV, applies CKAN's types, and drops CKAN's own
-    ``_id`` column. A ``numeric`` column is read as ``float64`` only if no
-    value changes; otherwise it is read as text, and recorded as unreadable
-    with why, never quoting the value, which is logged. It contacts nothing:
-    the source supplies the declared fields and the dump.
+    It reads the dump as CSV, every column as text, declares CKAN's types,
+    and drops CKAN's own ``_id`` column. A ``numeric`` value is read as
+    ``float64`` only if no digit changes; one that would change is invalid,
+    as any value its type cannot hold is. It contacts nothing: the source
+    supplies the declared fields and the dump.
     """
 
     def __init__(
@@ -48,15 +44,14 @@ class CkanDatastore:
         declared = {name: _arrow_type(kind) for name, kind in fields}
         explicit = dict(schema or {})
         self._types = {**declared, **explicit}
-        # Undeclared numeric columns are read as text, then checked into
-        # float64, so that no value is rounded on the way.
+        # Undeclared numeric columns are read into float64 only where no
+        # digit changes, so that no value is rounded on the way.
         self._numeric = tuple(
             name
             for name, kind in fields
             if kind.lower() == "numeric" and name not in explicit
         )
-        text = dict.fromkeys(self._numeric, pa.string())
-        self._csv = Csv(schema={**self._types, **text}, null_values=null_values)
+        self._csv = Csv(schema=self._types, null_values=null_values)
 
     def read(self, path: Path) -> ReadResult:
         """Reads a verified dump and removes CKAN's synthetic identifier.
@@ -65,11 +60,9 @@ class CkanDatastore:
             path: A stable local copy of the dump, supplied by the source.
 
         Returns:
-            Typed business columns and resolved CSV interpretation details
-            identifying the CKAN default reader. A column with a value that
-            does not fit its type, including a ``numeric`` value that
-            ``float64`` would round, is text, and is in
-            ``unreadable_columns`` with why.
+            The business columns as text, each with its declared type in
+            ``declared``, and resolved CSV interpretation details
+            identifying the CKAN default reader.
 
         Raises:
             SourceError: If the shared CSV reader cannot parse the complete
@@ -77,74 +70,26 @@ class CkanDatastore:
         """
         parsed = self._csv.read(path)
         table = parsed.table
-        unreadable = dict(parsed.unreadable_columns)
-        for name in self._numeric:
-            index = table.schema.get_field_index(name)
-            try:
-                table = table.set_column(index, name, _float64(table[name]))
-            except ValueError as exc:
-                # The error it was raised from names the value; only the log
-                # has it.
-                _logger.warning(
-                    "Column %r could not be read as declared", name, exc_info=exc
-                )
-                unreadable[name] = str(exc)
         if "_id" in table.column_names:
             table = table.drop_columns(["_id"])
-        details = {**parsed.details, "reader": "ckan_datastore"}
-        if self._numeric:
-            # Record the types the table has, not the text read on the way.
-            types = {**self._types, **dict.fromkeys(unreadable, pa.string())}
-            details["schema"] = json.dumps(
-                {name: str(kind) for name, kind in types.items()}, sort_keys=True
+        declared = {
+            name: (
+                Declared(pa.float64(), exact=True, helps=_NUMERIC)
+                if name in self._numeric
+                else how
             )
-        return ReadResult(table, details, unreadable)
+            for name, how in parsed.declared.items()
+            if name in table.column_names
+        }
+        details = {**parsed.details, "reader": "ckan_datastore"}
+        return ReadResult(table, details, declared)
 
 
-_logger = logging.getLogger(__name__)
-
-
-def _float64(text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
-    """Reads a numeric column as float64, refusing a value it would change.
-
-    Raises:
-        ValueError: If a value is not a number, or float64 would round it.
-            Its message never quotes the value; the error it is raised from
-            does.
-    """
-    try:
-        values = text.cast(pa.float64())
-    except pa.ArrowInvalid as exc:
-        raise ValueError(
-            "a value is not a number, so the column was read as text; if it "
-            "marks a missing value, list it in null_values="
-        ) from exc
-    # A value is unchanged when its float64's shortest text, which Arrow
-    # writes, is the same number. Most values are that text already, and a
-    # plain value of at most 15 characters, such as 12.50, always reads back;
-    # only the rest are checked one by one.
-    unchanged = pc.equal(text, values.cast(pa.string()))
-    plain = pc.and_(
-        pc.less_equal(pc.binary_length(text), pa.scalar(15)),
-        pc.invert(pc.match_substring(text, "e", ignore_case=True)),
-    )
-    others = pc.invert(pc.or_(unchanged, plain))
-    for written, value in zip(
-        pc.filter(text, others).to_pylist(),
-        pc.filter(values, others).to_pylist(),
-        strict=True,
-    ):
-        if written is None:  # a missing value cannot change
-            continue
-        exact = Decimal(written)
-        if not exact.is_nan() and exact != Decimal(repr(value)):
-            raise ValueError(
-                "a value would change if read as float64, the type for CKAN's "
-                "numeric, so the column was read as text; declare its type in "
-                "schema=: pa.float64() to accept the rounding, a pa.decimal128 "
-                "with enough digits, or pa.string() to keep the text"
-            ) from ValueError(f"{written!r} would change if read as float64")
-    return values
+_NUMERIC = (
+    "Float64, the type for CKAN's numeric, would round it. Declare its type "
+    "in schema=: pa.float64() to accept the rounding, a pa.decimal128 with "
+    "enough digits, or pa.string() to keep the text."
+)
 
 
 def _arrow_type(ckan_type: str) -> pa.DataType:

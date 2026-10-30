@@ -183,6 +183,8 @@ class SqlCompiler:
         schema: pa.Schema,
         source: SqlQuery,
         order: Sequence[str] = (),
+        *,
+        invalid: Mapping[str, str] | None = None,
     ) -> None:
         """Binds query construction to a dialect and declared relation schema.
 
@@ -191,6 +193,9 @@ class SqlCompiler:
             schema: Declared source types used by core type checking.
             source: The stable read as a ``FROM`` item, with its parameters.
             order: Columns that order rows for evidence, possibly none.
+            invalid: For each column whose values can be invalid, a SQL
+                condition, never null, true where its value is: reading it
+                fails there.
         """
         self.dialect = dialect
         self.schema = schema
@@ -198,6 +203,7 @@ class SqlCompiler:
         self.bindings = typecheck.Bindings(schema)
         self.source = source
         self.order = tuple(order)
+        self.invalid = dict(invalid or {})
         # A stage is fixed SQL, or the columns projected from the stage before.
         self._ctes: list[str | list[str]] = []
         self._stages: dict[str, int] = {}
@@ -496,7 +502,9 @@ class SqlCompiler:
         if isinstance(node, ir.Col):
             field = self.schema.field(node.name)
             value = SqlValue(
-                self.dialect.quote(node.name), arrow.value_type(field.type)
+                self.dialect.quote(node.name),
+                arrow.value_type(field.type),
+                self.invalid.get(node.name, "FALSE"),
             )
         elif isinstance(node, ir.Element):
             value = self._elements[node.depth]
@@ -563,7 +571,9 @@ class SqlCompiler:
     def _quantifier(self, node: ir.ListAll | ir.ListAny) -> SqlValue:
         array = self._lower(node.operand, container=True)
         field = typecheck.list_element(node.operand, self.bindings)
-        child = SqlCompiler(self.dialect, self.schema, self.source, self.order)
+        child = SqlCompiler(
+            self.dialect, self.schema, self.source, self.order, invalid=self.invalid
+        )
         child.bindings = self.bindings.inside(field)
         # Correlation is visible through derived tables, but SQL engines may
         # not expose outer bindings inside a WITH definition.

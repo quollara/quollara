@@ -18,6 +18,7 @@ from quollara.core.errors import (
 )
 from quollara.core.result import SnapshotInfo
 from quollara.core.sql import (
+    SqlInvalidValues,
     SqlParameter,
     SqlQuery,
     SqlQueryError,
@@ -190,6 +191,8 @@ class _Relation:
         self.snapshot = SnapshotInfo(
             source=f"bigquery://{dataset.table_id}", taken_at=datetime.now(UTC)
         )
+        # BigQuery holds every value as its column's type.
+        self.invalid_values: dict[str, SqlInvalidValues] = {}
         self.active = True
 
     def _job(self, query: SqlQuery) -> Any:

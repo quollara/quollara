@@ -340,9 +340,8 @@ class CkanResource:
             taken_at=_utc_now(),
             sha256=copy.sha256,
             details=parsed.details,
-            unreadable_columns=parsed.unreadable_columns,
         )
-        return Snapshot(parsed.table, info)
+        return Snapshot(parsed.table, info, parsed.declared)
 
     def _file_snapshot(self, metadata: Mapping[str, Any]) -> Snapshot:
         url = str(metadata.get("url") or "")
@@ -369,9 +368,8 @@ class CkanResource:
             modified_at=copy.modified_at,
             sha256=copy.sha256,
             details=parsed.details,
-            unreadable_columns=parsed.unreadable_columns,
         )
-        return Snapshot(parsed.table, info)
+        return Snapshot(parsed.table, info, parsed.declared)
 
 
 def _error_code(body: object) -> str | None:

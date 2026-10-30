@@ -11,13 +11,14 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from quollara.core import arrow, ir, typecheck
+from quollara.core import arrow, ir, parse, typecheck
 from quollara.core.capture import FailingRows, InMemoryRows
 from quollara.core.dataset import (
     Dataset,
     Snapshot,
     SnapshotDataset,
     take_snapshot,
+    typed_schema,
 )
 from quollara.core.errors import (
     ErrorType,
@@ -26,8 +27,9 @@ from quollara.core.errors import (
     SourceError,
     UnsupportedDatasetError,
 )
+from quollara.core.parse import Declared
 from quollara.core.result import SnapshotInfo
-from quollara.core.runtime import ComputeResult, Execution, Plan
+from quollara.core.runtime import ComputeResult, Execution, InvalidValues, Plan
 from quollara.core.words import written
 from quollara.runtimes.polars._translate import to_predicate, translate
 
@@ -94,19 +96,23 @@ def _selected(snapshot: Snapshot, where: ir.Expr) -> Snapshot:
     """
     table = snapshot.table
     try:
-        condition = typecheck.check_rows(
-            where, table.schema, snapshot.info.unreadable_columns
-        )
+        condition = typecheck.check_rows(where, snapshot.schema)
     except QuollaraError as exc:
         raise SourceError(str(exc)) from exc
-    _, errors = _supported({"where": condition}, table.schema)
+    _, errors = _supported({"where": condition}, snapshot.schema)
     if errors:
         problem = errors["where"]
         raise SourceError(typecheck.about_where(str(problem))) from problem
-    read = _loadable(table, list(ir.referenced_columns(condition)))
+    columns = list(ir.referenced_columns(condition))
+    read, masks = _loadable(table, columns, snapshot.declared)
     keep = arrow.unused_name("_selected", read.column_names)
     try:
-        predicate = to_predicate(condition, read.schema)
+        predicate = to_predicate(condition, read.schema, masks)
+        if ir.can_fail(condition, columns=masks):
+            # A row it fails on is kept: it is invalid for every check.
+            predicate = predicate.fill_null(False) | translate(
+                ir.fails(condition), read.schema, masks
+            )
         # Computed as a column, so a condition without columns still gives
         # one value per row, and x & ~x stays null where x is null.
         selected = (
@@ -120,7 +126,8 @@ def _selected(snapshot: Snapshot, where: ir.Expr) -> Snapshot:
     # Rows where the condition is null are left out. arrow.take keeps the
     # exact schema for every type, where filter has no view types.
     positions = selected.with_row_index("_position").filter(pl.col(keep))
-    return Snapshot(arrow.take(table, positions["_position"].to_arrow()), snapshot.info)
+    kept = arrow.take(table, positions["_position"].to_arrow())
+    return Snapshot(kept, snapshot.info, snapshot.declared)
 
 
 class _SnapshotExecution:
@@ -136,8 +143,16 @@ class _SnapshotExecution:
 
     @property
     def schema(self) -> pa.Schema:
-        """The snapshot table's schema."""
-        return self._snapshot.table.schema
+        """The snapshot's schema, each declared column of its declared type."""
+        return self._snapshot.schema
+
+    @property
+    def invalid_values(self) -> Mapping[str, InvalidValues]:
+        """The declared columns: a value their type cannot hold is invalid."""
+        return {
+            name: InvalidValues(declared.expected, declared.helps)
+            for name, declared in self._snapshot.declared.items()
+        }
 
     def compute(self, plan: Plan) -> ComputeResult:
         """Computes a plan on the snapshot, as :class:`Execution` specifies.
@@ -146,18 +161,21 @@ class _SnapshotExecution:
             ExecutionError: If Polars fails as a whole, such as by panicking.
         """
         try:
-            return _compute(self._snapshot.table, plan)
+            return _compute(self._snapshot.table, plan, self._snapshot.declared)
         except pl.exceptions.PanicException as exc:
             # A panic is a bug in Polars; it must not escape the run.
             raise ExecutionError(f"polars failed ({type(exc).__name__})") from exc
 
 
-def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
+def _compute(
+    table: pa.Table, plan: Plan, declared: Mapping[str, Declared]
+) -> ComputeResult:
     """Computes a plan on one snapshot's table.
 
     Args:
         table: The complete data of one snapshot.
         plan: The type-checked plan.
+        declared: The table's columns read as text, with their types.
 
     Returns:
         The row count, and a value, failing rows, or an error for every key.
@@ -172,17 +190,32 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
         scope: f"_s{i}" for i, scope in enumerate(dict.fromkeys(plan.scopes.values()))
     }
     named_scopes = {name: scope for scope, name in names.items()}
-    scopes, scope_errors = _supported(named_scopes, table.schema)
-    metrics, errors = _supported(plan.metrics, table.schema)
-    conditions, condition_errors = _supported(plan.failing_rows, table.schema)
+    typed = typed_schema(table.schema, declared)
+    scopes, scope_errors = _supported(named_scopes, typed)
+    metrics, errors = _supported(plan.metrics, typed)
+    conditions, condition_errors = _supported(plan.failing_rows, typed)
     errors.update(condition_errors)
     # Only the columns the plan reads are loaded, so no other column, of
     # whatever type, can stop the run.
-    read = _loadable(table, _columns_read(scopes, metrics, conditions))
+    columns = _columns_read(scopes, metrics, conditions)
+    read, masks = _loadable(table, columns, declared)
     frame = _load(read)
     schema = read.schema
 
-    filters = _translated(scopes, _scope_predicate, schema, frame, scope_errors)
+    def scope_predicate(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+        # True where a scope is true; a row the scope fails on is left out.
+        predicate = to_predicate(node, schema, masks)
+        if not ir.can_fail(node, columns=masks):
+            return predicate
+        return predicate & ~translate(ir.fails(node), schema, masks)
+
+    def expression(node: ir.Node, schema: pa.Schema) -> pl.Expr:
+        return translate(node, schema, masks)
+
+    def condition(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+        return to_predicate(node, schema, masks)
+
+    filters = _translated(scopes, scope_predicate, schema, frame, scope_errors)
     scope_of: dict[str, str] = {}
     for key, scope in plan.scopes.items():
         name = names[scope]
@@ -193,8 +226,8 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
             conditions.pop(key, None)
         else:
             scope_of[key] = name
-    exprs = _translated(metrics, translate, schema, frame, errors)
-    predicates = _translated(conditions, to_predicate, schema, frame, errors)
+    exprs = _translated(metrics, expression, schema, frame, errors)
+    predicates = _translated(conditions, condition, schema, frame, errors)
     # A key whose expression fails on one of its rows is an error, as the IR
     # says: a run's own keys never read such a row.
     failable = {
@@ -203,10 +236,10 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
             **{key: _operands(metrics[key]) for key in exprs},
             **{key: (conditions[key],) for key in predicates},
         }.items()
-        if operands and ir.can_fail(*operands)
+        if operands and ir.can_fail(*operands, columns=masks)
     }
     untranslated: dict[str, QuollaraError] = {}
-    failures = _translated(failable, translate, schema, frame, untranslated)
+    failures = _translated(failable, expression, schema, frame, untranslated)
     for key, problem in untranslated.items():
         exprs.pop(key, None)
         predicates.pop(key, None)
@@ -250,8 +283,13 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
         found = computed.pop(_FAILS + key, None)
         if found is not None and found.item() and key in computed:
             del computed[key]
+            # An overflow is the only failure of an expression that reads
+            # no column whose values can be invalid.
+            reads = [n for n in ir.referenced_columns(failable[key]) if n in masks]
             errors[key] = ExecutionError(
-                "add result does not fit signed Int64",
+                f"column {reads[0]!r} has an invalid value"
+                if reads
+                else "add result does not fit signed Int64",
                 error_type=ErrorType.INVALID_DATA,
             )
     positions = {
@@ -272,14 +310,6 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
 # Queries that find whether a key's expression fails on its rows; no plan
 # key starts with a NUL.
 _FAILS = "\x00fails:"
-
-
-def _scope_predicate(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
-    """True where a scope is true; a row the scope fails on is left out."""
-    predicate = to_predicate(node, schema)
-    if not ir.can_fail(node):
-        return predicate
-    return predicate & ~translate(ir.fails(node), schema)
 
 
 def _operands(node: ir.Agg) -> tuple[ir.Expr, ...]:
@@ -542,22 +572,40 @@ def _columns_read(*keyed: Mapping[str, ir.Node]) -> list[str]:
     return list(dict.fromkeys(columns))
 
 
-def _loadable(table: pa.Table, columns: list[str]) -> pa.Table:
+def _loadable(
+    table: pa.Table, columns: list[str], declared: Mapping[str, Declared]
+) -> tuple[pa.Table, dict[str, str]]:
     """Returns the columns as Polars can load them, converted exactly.
 
-    A zoned timestamp is relabeled UTC, keeping its instants: Polars refuses
-    to compare timestamps in different zones, and cannot parse some, such as
+    A declared column is read as its type, by Quollara's own rules, with a
+    column beside it that is true where a value is invalid. A zoned
+    timestamp is relabeled UTC, keeping its instants: Polars refuses to
+    compare timestamps in different zones, and cannot parse some, such as
     ``+05:30``; zoned literals are converted to UTC likewise. A run-end
     encoded column is decoded, and a ``decimal256`` of up to 38 digits
     becomes the ``decimal128`` of the same precision and scale.
+
+    Returns:
+        The table, and for each declared column, the name of its column of
+        invalid values.
     """
     # Selecting keeps the row count, even of no columns.
     loadable = table.select(columns)
+    masks: dict[str, str] = {}
     for index, name in enumerate(columns):
-        column = arrow.decoded(loadable.column(index))
+        column: pa.Array[Any] | pa.ChunkedArray[Any] = arrow.decoded(
+            loadable.column(index)
+        )
+        if name in declared:
+            how = declared[name]
+            column, invalid = parse.parse_values(column, how.type, exact=how.exact)
+            masks[name] = arrow.unused_name(
+                f"_invalid_{name}", [*table.column_names, *masks.values()]
+            )
+            loadable = loadable.append_column(masks[name], invalid)
         target = arrow.as_decimal128(arrow.in_utc(column.type))
         loadable = loadable.set_column(index, name, column.cast(target))
-    return loadable
+    return loadable, masks
 
 
 def _load(table: pa.Table) -> pl.LazyFrame:

@@ -13,6 +13,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from support.archives import GZIPPED_CSV, GzipCsv
+from support.datasets import typed
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import ErrorType, SourceError
@@ -191,9 +192,14 @@ class TestFile:
             "paid": pa.bool_(),
         }
 
-        table = File(path, schema=schema).snapshot().table
+        snapshot = File(path, schema=schema).snapshot()
+        table = typed(snapshot)
 
-        assert table.schema == pa.schema([("code", pa.string()), *schema.items()])
+        # The file is read as text; a run reads the declared types.
+        assert snapshot.table.schema == pa.schema(
+            [(name, pa.string()) for name in ("code", *schema)]
+        )
+        assert snapshot.schema == pa.schema([("code", pa.string()), *schema.items()])
         assert table.to_pylist() == [
             {
                 "code": "01234",
@@ -204,18 +210,16 @@ class TestFile:
             {"code": "00501", "quantity": None, "shipped": None, "paid": False},
         ]
 
-    def test_a_column_a_value_does_not_fit_is_read_as_text_and_recorded(
+    def test_a_value_its_type_cannot_hold_is_kept_as_written(
         self, tmp_path: Path
     ) -> None:
         path = write(tmp_path / "orders.csv", "code,quantity\nA,5\nB,12A\n")
 
         snapshot = File(path, schema={"quantity": pa.int64()}).snapshot()
 
-        assert snapshot.info.unreadable_columns == {
-            "quantity": "a value is not a valid int64, so the column was read as "
-            "text; if it marks a missing value, list it in null_values="
-        }
+        assert snapshot.declared["quantity"].type == pa.int64()
         assert snapshot.table.column("quantity").to_pylist() == ["5", "12A"]
+        assert typed(snapshot).column("quantity").to_pylist() == [5, None]
 
     def test_a_declared_column_the_file_lacks_fails(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.csv", "code,quantity\nA,5\n")
@@ -382,7 +386,7 @@ class TestFile:
 
         dataset = File(url, schema={"quantity": pa.int64()})
 
-        assert dataset.snapshot().table.to_pylist() == [
+        assert typed(dataset.snapshot()).to_pylist() == [
             {"code": "01234", "quantity": 5}
         ]
 
@@ -596,7 +600,7 @@ class TestFile:
             path, encoding=encoding, delimiter=";", schema={"qty": pa.int64()}
         ).snapshot()
 
-        assert snapshot.table.to_pylist() == [
+        assert typed(snapshot).to_pylist() == [
             {"numéro": "001", "name": "café", "qty": 2}
         ]
         assert snapshot.info.details["encoding"] == encoding

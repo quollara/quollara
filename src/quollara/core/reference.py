@@ -16,7 +16,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 from typing import Any, assert_never
 
-from quollara.core import _patterns, ir
+from quollara.core import _patterns, ir, parse
 
 type Row = dict[str, Any]
 """One row: column names to plain Python values, with None for missing."""
@@ -180,6 +180,16 @@ def _value(
             if isinstance(value, int) and not -(2**63) <= value < 2**63:
                 raise RowFailure("add result does not fit signed Int64")
             return value
+        case ir.Parse(operand, data_type, exact):
+            text = _value(operand, rows, index, elements)
+            if text is None:
+                return None
+            try:
+                return parse.parse_value(text, data_type, exact=exact)
+            except ValueError:
+                subject = operand.name if isinstance(operand, ir.Col) else str(operand)
+                expected = parse.valid_value(data_type, exact=exact)
+                raise RowFailure(f"{subject} is not {expected}") from None
         case ir.CountTrue(predicates):
             # Every predicate is evaluated, so a failure in any passes through.
             results = [_value(p, rows, index, elements) for p in predicates]

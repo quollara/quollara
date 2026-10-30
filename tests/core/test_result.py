@@ -516,23 +516,6 @@ class TestSnapshotInfo:
             "sha256": SHA256,
         }
 
-    def test_leaves_columns_read_as_text_to_the_runs_warnings(self) -> None:
-        reason = "a value is not a valid int64, so the column was read as text"
-        snapshot = SnapshotInfo(
-            source="licences.csv",
-            taken_at=STARTED,
-            unreadable_columns={"ward": reason},
-        )
-
-        assert snapshot.unreadable_columns == {"ward": reason}
-        assert "unreadable_columns" not in snapshot.to_dict()
-        with pytest.raises(TypeError, match="names to reasons"):
-            SnapshotInfo(
-                source="licences.csv",
-                taken_at=STARTED,
-                unreadable_columns={"ward": 1},  # type: ignore[dict-item]
-            )
-
     def test_needs_only_a_source_and_when_it_was_taken(self) -> None:
         snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
 
@@ -672,7 +655,7 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 6,
+            "schema_version": 7,
             "run_id": "run-1",
             "suite": "business_licences",
             "dataset": "licences",

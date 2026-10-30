@@ -18,7 +18,9 @@ that:
   mean the start and end of the whole string, and uses only constructs
   every regex engine reads the same way.
 - An expression can fail on a row: an :func:`~Expr.add` whose sum does not
-  fit Int64. A failure passes through every operator that reads it,
+  fit Int64, or text that is not a valid value of the type
+  :func:`~Expr.parse` reads it as, such as a file's column read as text
+  with a declared type. A failure passes through every operator that reads it,
   including ``&`` and ``|``: it is never decided from the other side.
   :func:`fails` says where an expression fails. A check leaves the rows on
   which one of its expressions fails out of its other aggregations, and
@@ -34,7 +36,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import typing
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import date, datetime, time, timedelta
@@ -42,7 +44,9 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, NoReturn
 
-from quollara.core import _patterns
+import pyarrow as pa
+
+from quollara.core import _patterns, parse
 
 type LiteralValue = (
     bool | int | float | Decimal | str | date | datetime | time | timedelta
@@ -278,6 +282,30 @@ class Expr(Node):
             ValueError: If the format is unsupported.
         """
         return IsValidDate(self, format)
+
+    def parse(self, data_type: pa.DataType, *, exact: bool = False) -> Parse:
+        """Reads text as a type, by the rules :mod:`quollara.core.parse` states.
+
+        A source that reads a file's column as text and declares its type
+        reads it through this, so every runtime reads it the same way.
+
+        Example::
+
+            ir.col("quantity").parse(pa.int64()).between(1, 100)
+
+        Args:
+            data_type: The type to read the text as, such as ``pa.int64()``.
+            exact: For a float type, whether a value the float would change
+                fails, instead of being rounded.
+
+        Returns:
+            The value of that type; missing where the text is missing. It
+            fails on a row where the text is not a valid value.
+
+        Raises:
+            TypeError: If text cannot be read as the type.
+        """
+        return Parse(self, data_type, exact)
 
     def add(self, other: Expr | LiteralValue) -> Add:
         """Adds numeric row values with the portable semantics of :class:`Add`.
@@ -872,12 +900,69 @@ class Add(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class Parse(Expr):
+    """Text read as a type; missing where the text is missing.
+
+    It fails on a row where the text is not a valid value of the type, by
+    the rules :mod:`quollara.core.parse` states, which every runtime
+    follows.
+
+    Attributes:
+        operand: A string expression.
+        data_type: The type the text is read as.
+        exact: For a float type, whether a value the float would change
+            fails.
+    """
+
+    operand: Expr
+    data_type: pa.DataType
+    exact: bool = False
+
+    def __post_init__(self) -> None:
+        """Validates the type.
+
+        Raises:
+            TypeError: If text cannot be read as the type.
+        """
+        if not isinstance(self.data_type, pa.DataType) or not parse.can_parse(
+            self.data_type
+        ):
+            raise TypeError(f"parse cannot read text as {self.data_type!r}")
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        exact = ", exact=True" if self.exact else ""
+        return (
+            f"{_receiver(self.operand)}.parse(pa.{_arrow_code(self.data_type)}{exact})"
+        )
+
+
+def _arrow_code(data_type: pa.DataType) -> str:
+    # The builder code of the common types; others by their Arrow name.
+    if pa.types.is_timestamp(data_type):
+        zone = f", tz={data_type.tz!r}" if data_type.tz else ""
+        return f"timestamp({data_type.unit!r}{zone})"
+    if pa.types.is_time32(data_type) or pa.types.is_time64(data_type):
+        return f"{data_type}".replace("[", "('").replace("]", "')")
+    if pa.types.is_decimal(data_type):
+        return f"decimal128({data_type.precision}, {data_type.scale})"
+    names = {
+        "bool": "bool_()",
+        "double": "float64()",
+        "float": "float32()",
+        "date32[day]": "date32()",
+    }
+    return names.get(str(data_type), f"{data_type}()")
+
+
+@dataclass(frozen=True, slots=True)
 class Fails(Expr):
     """True where evaluating any operand fails on the row; false otherwise.
 
     An expression fails on a row where an ``add`` in it, wherever it is
-    nested, does not fit Int64 on that row. ``fails`` is never null, and
-    never fails itself. With no operand that can fail, it is false.
+    nested, does not fit Int64 on that row, or where it reads text that is
+    not a valid value (:class:`Parse`). ``fails`` is never null, and never
+    fails itself. With no operand that can fail, it is false.
 
     Attributes:
         operands: The expressions to evaluate; at least one.
@@ -1196,22 +1281,26 @@ def fails(*operands: Expr) -> Fails:
     return Fails(tuple(_expression(o, "fails") for o in operands))
 
 
-def can_fail(*nodes: Node) -> bool:
+def can_fail(*nodes: Node, columns: Collection[str] = ()) -> bool:
     """Reports whether an expression can fail on a row, from its nodes alone.
 
     Args:
         *nodes: The trees to inspect.
+        columns: The columns whose values can be invalid, so that reading
+            one can fail, such as a file's columns read as text.
 
     Returns:
-        True if a tree holds an ``add`` outside :func:`fails`, whatever its
-        operands' types; a float or decimal sum never fails, so this can be
-        true for an expression that does not.
+        True if a tree holds an ``add`` or a ``parse``, or reads one of
+        ``columns``, outside :func:`fails`; a float or decimal sum never
+        fails, so this can be true for an expression that does not.
     """
 
     def failing(node: Node) -> bool:
         if isinstance(node, Fails):
             return False
-        if isinstance(node, Add):
+        if isinstance(node, (Add, Parse)):
+            return True
+        if isinstance(node, Col) and node.name in columns:
             return True
         for field in dataclasses.fields(node):
             value = getattr(node, field.name)

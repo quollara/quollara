@@ -8,7 +8,7 @@ plans the same way, so both type-check and read numbers the same way.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,6 +61,14 @@ class CheckKeys:
         """The key of the metric that counts the rows a check's ``where=`` fails on."""
         return f"{self.index}:invalid_where"
 
+    def invalid_column(self, name: str) -> str:
+        """The key that counts a column's invalid values among ``where=``'s rows."""
+        return f"{self.index}:invalid_column:{name}"
+
+    def invalid_where_column(self, name: str) -> str:
+        """The key that counts a column's invalid values where ``where=`` fails."""
+        return f"{self.index}:invalid_where_column:{name}"
+
     @property
     def invalid_rows(self) -> str:
         """The key of the condition that finds the rows :attr:`invalid` counts."""
@@ -70,6 +78,18 @@ class CheckKeys:
     def invalid_where_rows(self) -> str:
         """The key of the condition that finds the rows :attr:`invalid_where` counts."""
         return f"{self.index}:invalid_where_rows"
+
+
+def invalid_values_key(column: str) -> str:
+    """Returns the key of the metric that counts a column's invalid values.
+
+    Args:
+        column: A column whose values can be invalid.
+
+    Returns:
+        A key no check's key can be: they start with the check's position.
+    """
+    return f"values:{column}:invalid"
 
 
 def row_expressions(check: Rule) -> tuple[ir.Expr, ...]:
@@ -101,7 +121,12 @@ def _operands(node: ir.Node) -> list[ir.Expr]:
 
 
 def plan_checks(
-    checks: Sequence[Rule], *, failing_rows: bool, limit: int | None = None
+    checks: Sequence[Rule],
+    *,
+    failing_rows: bool,
+    limit: int | None = None,
+    failable: Collection[str] = (),
+    where: ir.Expr | None = None,
 ) -> Plan:
     """Returns the plan that computes a suite's checks.
 
@@ -112,17 +137,31 @@ def plan_checks(
     with failing rows, it finds those rows too. A metric that is
     ``ir.count_invalid()`` is not planned: a run gives it these counts.
 
+    A column whose values can be invalid fails where one is, so it is
+    counted the same way, per column, for each check that reads it, and for
+    the run. A row the suite's ``where=`` fails on is read, and invalid for
+    every check.
+
     Args:
         checks: The suite's checks, in order.
         failing_rows: Whether to capture each check's failing rows.
         limit: The most failing rows to capture per check; None for all.
+        failable: The columns whose values can be invalid.
+        where: The suite's ``where=`` condition, or None.
 
     Returns:
         The plan, keyed by :class:`CheckKeys`.
     """
-    metrics: dict[str, ir.Agg] = {}
+    metrics: dict[str, ir.Agg] = {
+        invalid_values_key(name): ir.count_where(ir.fails(ir.col(name)))
+        for name in failable
+    }
     conditions: dict[str, ir.Expr] = {}
     scopes: dict[str, ir.Expr] = {}
+    # A row the run's where= fails on is invalid for every check.
+    run_where = (
+        (where,) if where is not None and ir.can_fail(where, columns=failable) else ()
+    )
     for index, check in enumerate(checks):
         keys = CheckKeys(index)
         owned = []
@@ -141,14 +180,27 @@ def plan_checks(
             scopes[keys.applies_to] = where
             # A row its where= fails on is left out of every key it scopes,
             # and counted here.
-            if ir.can_fail(where):
+            if ir.can_fail(where, columns=failable):
                 metrics[keys.invalid_where] = ir.count_where(ir.fails(where))
                 if failing_rows:
                     conditions[keys.invalid_where_rows] = ir.fails(where)
-        expressions = row_expressions(check)
+                read = set(ir.referenced_columns(*row_expressions(check), *run_where))
+                for name in ir.referenced_columns(where):
+                    if name in failable and name not in read:
+                        either = ir.fails(ir.col(name)) & ir.fails(where)
+                        metrics[keys.invalid_where_column(name)] = ir.count_where(
+                            either
+                        )
+        expressions = (*row_expressions(check), *run_where)
         scope = where
-        if ir.can_fail(*expressions):
+        if ir.can_fail(*expressions, columns=failable):
             failure = ir.fails(*expressions)
+            for name in ir.referenced_columns(*expressions):
+                if name in failable:
+                    column = keys.invalid_column(name)
+                    metrics[column] = ir.count_where(ir.fails(ir.col(name)))
+                    if where is not None:
+                        scopes[column] = where
             metrics[keys.invalid] = ir.count_where(failure)
             if failing_rows:
                 conditions[keys.invalid_rows] = failure

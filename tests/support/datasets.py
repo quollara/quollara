@@ -5,8 +5,24 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import pyarrow as pa
+
 from quollara.core.dataset import Snapshot
+from quollara.core.parse import parse_values
 from quollara.sources import InMemory
+
+
+def typed(snapshot: Snapshot) -> pa.Table:
+    """The snapshot as checks see it: each declared column read as its type.
+
+    An invalid value is missing here; a run counts it instead.
+    """
+    table = snapshot.table
+    for name, declared in snapshot.declared.items():
+        values, _ = parse_values(table[name], declared.type, exact=declared.exact)
+        index = table.schema.get_field_index(name)
+        table = table.set_column(index, name, values)
+    return table
 
 
 class CountingDataset:

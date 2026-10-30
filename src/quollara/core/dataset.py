@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any, Protocol, runtime_checkable
 
 import pyarrow as pa
 
 from quollara.core.errors import QuollaraError, SourceError
+from quollara.core.format import check_declared
+from quollara.core.parse import Declared
 from quollara.core.result import SnapshotInfo
 
 
@@ -22,10 +26,47 @@ class Snapshot:
     Attributes:
         table: All of the data, as it was read.
         info: Where the data came from and when, recorded in the run result.
+        declared: The columns the table holds as text, each with the type
+            its values are read as. A run checks them as that type, as
+            :class:`~quollara.core.ir.Parse` reads them. Copied into an
+            immutable mapping.
     """
 
     table: pa.Table
     info: SnapshotInfo
+    declared: Mapping[str, Declared] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Copies ``declared``.
+
+        Raises:
+            TypeError: If a declared column is not a text column of the table.
+        """
+        declared = check_declared(self.table.schema, self.declared)
+        object.__setattr__(self, "declared", MappingProxyType(declared))
+
+    @property
+    def schema(self) -> pa.Schema:
+        """The table's schema, with each declared column of its declared type."""
+        return typed_schema(self.table.schema, self.declared)
+
+
+def typed_schema(schema: pa.Schema, declared: Mapping[str, Declared]) -> pa.Schema:
+    """Returns a schema with each declared column of its declared type.
+
+    Args:
+        schema: The schema of the table as read.
+        declared: The columns read as text, with how each is read.
+
+    Returns:
+        The schema checks are typed against.
+    """
+    fields = [
+        field.with_type(declared[field.name].type) if field.name in declared else field
+        for field in schema
+    ]
+    metadata: Any = schema.metadata
+    return pa.schema(fields, metadata=metadata)
 
 
 class Dataset(Protocol):

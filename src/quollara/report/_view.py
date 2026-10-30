@@ -90,7 +90,7 @@ def view(result: RunResult) -> ReportView:
     checks_note = _checks_note(result)
     row_errors = checks_note is None or checks_note.kind != "error"
     rows = (
-        _row(check, row_errors=row_errors, read=result.row_count)
+        _row(check, row_errors=row_errors, read=result.row_count, valid=_valid(result))
         for check in result.checks
     )
     return ReportView(
@@ -220,12 +220,24 @@ def _problems(result: RunResult, *, data: bool) -> list[Field]:
     return fields
 
 
-def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:
+def _valid(result: RunResult) -> dict[str, str]:
+    # What a valid value of each column with invalid values is, as the
+    # warnings that count them say.
+    return {
+        str(warning.details["column"]): str(warning.details["expected"])
+        for warning in result.warnings
+        if "column" in warning.details and "expected" in warning.details
+    }
+
+
+def _row(
+    check: CheckResult, *, row_errors: bool, read: int | None, valid: dict[str, str]
+) -> Row:
     observed, required = shown_measure(check.observed, check.unit, check.required)
     details = (
         _detail(check, row_errors=row_errors),
         _skipped_note(check),
-        _invalid_note(check),
+        _invalid_note(check, valid),
         _applies_note(check, read),
         _rounding_note(check),
     )
@@ -264,17 +276,19 @@ def _skipped_note(check: CheckResult) -> Detail | None:
     )
 
 
-def _invalid_note(check: CheckResult) -> Detail | None:
+def _invalid_note(check: CheckResult, valid: dict[str, str]) -> Detail | None:
     # Rows a check could not judge as declared did not pass; said for every
     # status, as skipped rows are.
     if not check.invalid:
         return None
     rows = _counted(check.invalid, "row")
-    if check.invalid_columns:
-        return Detail(
-            f"{rows} invalid: {_either(check.invalid_columns)} is invalid", "note"
-        )
-    return Detail(f"{rows} invalid: add result does not fit signed Int64", "note")
+    if not check.invalid_columns:
+        return Detail(f"{rows} invalid: add result does not fit signed Int64", "note")
+    reasons = [
+        f"{name} is not {valid[name]}" if name in valid else f"{name} is invalid"
+        for name in check.invalid_columns
+    ]
+    return Detail(f"{rows} invalid: {_either(tuple(reasons))}", "note")
 
 
 def _applies_note(check: CheckResult, read: int | None) -> Detail | None:

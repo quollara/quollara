@@ -65,23 +65,29 @@ class TestSQLServer:
             assert evidence.indices["all"].to_pylist() == [0, 1, 2]
             assert evidence.indices["duplicates"].to_pylist() == [0, 1]
 
-    def test_invalid_unicode_is_reported_without_replacement(
-        self, sqlserver_connection_string: str
+    @pytest.mark.parametrize("rows", [1, 2])
+    def test_text_that_is_not_unicode_is_an_invalid_value(
+        self, sqlserver_connection_string: str, rows: int
     ) -> None:
         with native_table(
-            sqlserver_connection_string, "id int, s nvarchar(max)", [(0, None)]
+            sqlserver_connection_string,
+            "id int, s nvarchar(max)",
+            [(0, None), (1, "ok")],
         ) as dataset:
             writer = mssql_python.connect(sqlserver_connection_string)
             writer.autocommit = True
             cursor = writer.cursor()
             try:
+                # A lone surrogate, as N'Bo' + NCHAR(55296) writes.
                 cursor.execute(
                     f"UPDATE dbo.[{dataset.table_name}] "
-                    "SET s=CONVERT(nvarchar(max), 0x00D8)"
+                    "SET s=N'Bo' + NCHAR(55296) "
+                    f"WHERE id < {rows}"
                 )
             finally:
                 cursor.close()
                 writer.close()
+            failures = qa.FailingRows()
             result = qa.run(
                 qa.Suite(
                     "unicode",
@@ -89,24 +95,23 @@ class TestSQLServer:
                     checks=[qa.rules.NotNull("s"), qa.rules.Between("id", low=1)],
                 ),
                 runtime=SQLServerRuntime(),
-                failing_rows=qa.FailingRows(),
+                failing_rows=failures,
             )
-            assert [c.status for c in result.checks] == [
-                qa.Status.ERROR,
-                qa.Status.FAILED,
-            ]
-            assert result.error is not None
-            assert result.error.step is qa.Step.LOAD_FAILING_ROWS
+            assert result.error is None
+            not_null, between = result.checks
+            # The column stays usable: only the rows with such text are invalid.
+            assert (not_null.passing, not_null.invalid) == (2 - rows, rows)
+            assert not_null.invalid_columns == ("s",)
+            assert between.status is qa.Status.FAILED
             [warning] = result.warnings
-            assert (warning.step, warning.type, warning.details) == (
-                qa.Step.READ,
-                qa.ErrorType.INVALID_DATA,
-                {"column": "s"},
-            )
-            assert warning.message == (
-                "Could not read column 's' as declared: its text in 1 row is not "
-                "valid Unicode. Fix the data and run again."
-            )
+            assert warning.details == {
+                "column": "s",
+                "invalid": rows,
+                "values": 2,
+                "expected": "valid Unicode",
+            }
+            # Such text cannot be held as text, so it is transferred missing.
+            assert failures.invalid(not_null).column("s").to_pylist() == [None] * rows
 
     def test_invalid_unicode_outside_a_suite_where_leaves_the_column_readable(
         self, sqlserver_connection_string: str
@@ -138,8 +143,7 @@ class TestSQLServer:
                 runtime=SQLServerRuntime(),
                 failing_rows=failures,
             )
-            assert result.snapshot is not None
-            assert result.snapshot.unreadable_columns == {}
+            assert result.warnings == ()
             assert (result.row_count, result.checks[0].failing) == (2, 1)
             assert failures.all().column("id").to_pylist() == [2]
 

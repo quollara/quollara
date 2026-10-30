@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime
 from types import FrameType
@@ -32,7 +32,13 @@ from quollara.core.errors import (
     error_type_of,
     helps_of,
 )
-from quollara.core.planning import CheckKeys, by_check_id, plan_checks
+from quollara.core.planning import (
+    CheckKeys,
+    by_check_id,
+    invalid_values_key,
+    plan_checks,
+    row_expressions,
+)
 from quollara.core.result import (
     CheckResult,
     ErrorInfo,
@@ -44,7 +50,7 @@ from quollara.core.result import (
     Step,
 )
 from quollara.core.rule import Outcome, Rule, validate_ir
-from quollara.core.runtime import ComputeResult, Runtime
+from quollara.core.runtime import ComputeResult, InvalidValues, Runtime
 from quollara.core.words import in_words, statement
 
 
@@ -299,11 +305,6 @@ def run(
         runtime = PolarsRuntime()
     run_id = str(uuid.uuid4())
     started_at = _utc_now()
-    plan = plan_checks(
-        suite.checks,
-        failing_rows=failing_rows is not None,
-        limit=failing_rows.limit if failing_rows is not None else None,
-    )
 
     def result_of(
         checks: tuple[CheckResult, ...],
@@ -332,7 +333,7 @@ def run(
         return _error_info(step, exc, suite.dataset, runtime)
 
     snapshot: SnapshotInfo | None = None
-    # Problems the read found, which every result keeps, whatever follows.
+    # Columns with invalid values, which every result keeps, whatever follows.
     read_warnings: tuple[ErrorInfo, ...] = ()
     # Where the run is, so a failure says where it stopped, whatever its class.
     step = Step.READ
@@ -341,15 +342,26 @@ def run(
         # bind() reads nothing; entering its context reads the data.
         with runtime.bind(suite.dataset, where=suite.where) as execution:
             snapshot = execution.snapshot
-            read_warnings = _read_warnings(snapshot, execution.schema, suite.dataset)
             step = Step.COMPUTE
+            invalid_values = execution.invalid_values
+            # Planned once the read says which columns can hold invalid
+            # values, since those make rows invalid.
+            plan = plan_checks(
+                suite.checks,
+                failing_rows=failing_rows is not None,
+                limit=failing_rows.limit if failing_rows is not None else None,
+                failable=tuple(invalid_values),
+                where=suite.where,
+            )
             # Type errors are found once, here, so they read the same on
             # every runtime; the runtime is handed only well-typed keys.
-            unreadable = execution.snapshot.unreadable_columns
-            checked = typecheck.check_plan(plan, execution.schema, unreadable)
+            checked = typecheck.check_plan(plan, execution.schema)
             computed = checked.completed(execution.compute(checked.plan))
+            read_warnings = _invalid_values(
+                computed, execution.schema, invalid_values, suite.dataset
+            )
             checks = tuple(
-                _check_result(index, check, computed, suite.dataset, runtime)
+                _check_result(index, check, computed, suite, runtime)
                 for index, check in enumerate(suite.checks)
             )
             result = result_of(checks, snapshot, computed.row_count)
@@ -454,29 +466,45 @@ def _recorded(
     )
 
 
-def _read_warnings(
-    snapshot: SnapshotInfo, schema: pa.Schema, dataset: Dataset
+def _invalid_values(
+    computed: ComputeResult,
+    schema: pa.Schema,
+    invalid_values: Mapping[str, InvalidValues],
+    dataset: Dataset,
 ) -> tuple[ErrorInfo, ...]:
-    """Records each column the source could not read as declared, in data order.
+    """Records each column with invalid values, with how many, in data order.
 
-    The source found these itself and says why in its own words, which never
-    quote a value, so they are not logged again.
+    The counts say it all, and never quote a value, so nothing is logged.
     """
-    unreadable = snapshot.unreadable_columns
-    names = [name for name in schema.names if name in unreadable]
-    names += [name for name in unreadable if name not in names]
-    return tuple(
-        ErrorInfo(
-            Step.READ,
-            ErrorType.INVALID_DATA,
-            type(dataset).__name__,
-            f"Could not read column {name!r} as declared: "
-            f"{unreadable[name].strip().rstrip('.')}. "
-            f"{_HELPS[ErrorType.INVALID_DATA]}",
-            details={"column": name},
+    warnings = []
+    for name in sorted(invalid_values, key=_position_in(schema)):
+        invalid = computed.values.get(invalid_values_key(name))
+        if not invalid:
+            continue
+        rows, values = computed.row_count, invalid_values[name]
+        verb = "is" if invalid == 1 else "are"
+        helps = values.helps or _HELPS[ErrorType.INVALID_DATA]
+        warnings.append(
+            ErrorInfo(
+                Step.READ,
+                ErrorType.INVALID_DATA,
+                type(dataset).__name__,
+                f"{invalid} of {rows} values in {name} {verb} not "
+                f"{values.expected}. {helps}",
+                details={
+                    "column": name,
+                    "invalid": invalid,
+                    "values": rows,
+                    "expected": values.expected,
+                },
+            )
         )
-        for name in names
-    )
+    return tuple(warnings)
+
+
+def _position_in(schema: pa.Schema) -> Callable[[str], int]:
+    names = schema.names
+    return lambda name: names.index(name) if name in names else len(names)
 
 
 def _raised_by(
@@ -590,7 +618,7 @@ def _check_result(
     index: int,
     check: Rule,
     computed: ComputeResult,
-    dataset: Dataset,
+    suite: Suite,
     runtime: Runtime,
 ) -> CheckResult:
     keys = CheckKeys(index)
@@ -614,7 +642,7 @@ def _check_result(
             if key == keys.failing_rows
             else "Could not compute the check"
         )
-        raised_by = _raised_by(Step.COMPUTE, problem, dataset, runtime)
+        raised_by = _raised_by(Step.COMPUTE, problem, suite.dataset, runtime)
         info = _check_error(check, Step.COMPUTE, stopped, problem, raised_by)
         return _errored(check, info)
 
@@ -622,6 +650,14 @@ def _check_result(
     # as are those its expressions fail on.
     invalid_where = computed.values.get(keys.invalid_where, 0)
     invalid = computed.values.get(keys.invalid, 0) + invalid_where
+    invalid_columns = tuple(
+        name
+        for name in ir.referenced_columns(
+            *row_expressions(check), *_where_of(check), *_where_of(suite.where)
+        )
+        if computed.values.get(keys.invalid_column(name))
+        or computed.values.get(keys.invalid_where_column(name))
+    )
     values = {
         name: computed.values[metric_keys[name]] if name in metric_keys else invalid
         for name in declared
@@ -678,8 +714,14 @@ def _check_result(
         skipped=outcome.skipped,
         invalid=invalid,
         missing_columns=outcome.missing_columns,
+        invalid_columns=invalid_columns,
         message=outcome.message,
     )
+
+
+def _where_of(owner: Rule | ir.Expr | None) -> tuple[ir.Expr, ...]:
+    where = owner.where if isinstance(owner, Rule) else owner
+    return () if where is None else (where,)
 
 
 def _violation(severity: Severity) -> Status:

@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- A file's declared types never set a column aside. CSV files and CKAN
+  datastore dumps are read as text, and a run reads each declared column
+  as its type by Quollara's own rules (`quollara.core.parse`), which accept
+  what Arrow's CSV reader accepts for valid data; a decimal beyond its
+  precision is invalid here, where Arrow kept it. A value that does not
+  fit makes only its row invalid for the checks that read it, which name
+  the column in `invalid_columns`; the other rows are judged. Each column
+  with invalid values is one warning with the counts in `details`
+  (`column`, `invalid`, `values`, `expected`). A row the suite's `where=`
+  cannot be decided on is kept, and invalid for every check. A CKAN
+  `numeric` value Float64 would change is invalid. SQL Server text that is
+  not valid Unicode is an invalid value of its column, which stays usable,
+  and its failing rows are transferred with that text missing.
+  `ReadResult.unreadable_columns` and `SnapshotInfo.unreadable_columns` are
+  gone: `ReadResult.declared` and `Snapshot.declared` say which columns are
+  read as text, and as what. Failing rows are the rows as read. A CSV
+  `schema=` type no text can be read as, such as a list, is refused. The
+  JSON document's `schema_version` is 7, since a warning at step `read`
+  now counts invalid values.
+- New `ir.Expr.parse(type)`, which reads text as a type and fails on a row
+  where a value does not fit.
+- For runtime and source authors: `Execution.invalid_values` and
+  `SqlRelation.invalid_values` name the columns whose values can be
+  invalid; reading one fails, as `ir.fails` says.
+
 - A row on which a check's expression fails, such as a sum that overflows
   Int64, is `invalid` for that check, instead of making the whole check an
   `ERROR`. Checks count `invalid` beside `passing`, `failing` and

@@ -17,6 +17,7 @@ from quollara.core.errors import ExecutionError
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import Execution
 from quollara.core.sql import (
+    SqlInvalidValues,
     SqlParameter,
     SqlQuery,
     SqlQueryError,
@@ -138,6 +139,7 @@ class SQLiteRelation:
         self.snapshot = SnapshotInfo(
             source="sqlite", taken_at=datetime(2026, 1, 1, tzinfo=UTC)
         )
+        self.invalid_values: dict[str, SqlInvalidValues] = {}
         self.connection = sqlite3.connect(":memory:")
         self.queries: list[SqlQuery] = []
         self.held = False

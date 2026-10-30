@@ -17,6 +17,24 @@ from quollara.core.result import SnapshotInfo
 
 
 @dataclass(frozen=True, slots=True)
+class InvalidValues:
+    """What a valid value of a column is, for a column whose values can be invalid.
+
+    Reading an invalid value fails on its row, as ``ir.fails`` says: the
+    row is invalid for every check that reads it.
+
+    Attributes:
+        expected: What a valid value is, as messages say it, such as
+            ``"a valid int64"``.
+        helps: What helps when a value is not, as a sentence; None for the
+            general advice to fix the data.
+    """
+
+    expected: str
+    helps: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Plan:
     """What to compute against one dataset.
 
@@ -128,6 +146,17 @@ class Execution(Protocol):
         The runner type-checks the plan against this schema with
         :func:`quollara.core.typecheck.check_plan` before calling
         :meth:`compute`, so type errors are identical on every runtime.
+        """
+        ...
+
+    @property
+    def invalid_values(self) -> Mapping[str, InvalidValues]:
+        """The columns whose values can be invalid, with what a valid value is.
+
+        Such as a file's columns read as text with a declared type. Reading
+        an invalid value fails on its row, so a runtime computes ``ir.fails``
+        true there, and the run counts the row as invalid for the checks that
+        read it. Empty when every value is valid.
         """
         ...
 

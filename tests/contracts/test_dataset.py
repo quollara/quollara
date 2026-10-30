@@ -10,6 +10,7 @@ import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 import pytest
 from support.ckan import FakeCkanPortal
+from support.datasets import typed
 from support.web import LocalWebServer, Response
 
 from quollara.core.dataset import Snapshot, SnapshotDataset
@@ -144,7 +145,7 @@ class TestSnapshotDataset:
 
         assert isinstance(snapshot, Snapshot)
         assert isinstance(snapshot.table, pa.Table)
-        assert snapshot.table.to_pylist() == case.expected_rows
+        assert typed(snapshot).to_pylist() == case.expected_rows
 
     def test_snapshots_of_unchanged_data_are_equal(self, case: DatasetCase) -> None:
         first = case.dataset.snapshot()

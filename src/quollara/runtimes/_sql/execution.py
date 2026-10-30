@@ -26,7 +26,7 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
 )
 from quollara.core.result import SnapshotInfo
-from quollara.core.runtime import ComputeResult, Execution, Plan
+from quollara.core.runtime import ComputeResult, Execution, InvalidValues, Plan
 from quollara.core.sql import (
     SqlDataset,
     SqlQuery,
@@ -99,10 +99,6 @@ def _bound(
 ) -> Generator[Execution]:
     selection = None if where is None else _selection(engine, where)
     with open_read(dataset, selection) as relation:
-        if where is not None:
-            # Only now is it known which columns the source could not read.
-            unreadable = relation.snapshot.unreadable_columns
-            _checked(where, relation.schema, unreadable)
         execution = _Execution(engine, relation)
         try:
             yield execution
@@ -121,11 +117,9 @@ def _selection(engine: SqlEngine, where: ir.Expr) -> SqlWhere:
     return condition
 
 
-def _checked(
-    where: ir.Expr, schema: pa.Schema, unreadable: Mapping[str, str] | None = None
-) -> ir.Expr:
+def _checked(where: ir.Expr, schema: pa.Schema) -> ir.Expr:
     try:
-        return typecheck.check_rows(where, schema, unreadable)
+        return typecheck.check_rows(where, schema)
     except QuollaraError as exc:
         raise SourceError(str(exc)) from exc
 
@@ -144,10 +138,24 @@ class _Execution:
     def snapshot(self) -> SnapshotInfo:
         return self.relation.snapshot
 
+    @property
+    def invalid_values(self) -> Mapping[str, InvalidValues]:
+        return {
+            name: invalid.values
+            for name, invalid in self.relation.invalid_values.items()
+        }
+
     def compiler(self) -> SqlCompiler:
         relation = self.relation
+        conditions = {
+            name: invalid.condition for name, invalid in relation.invalid_values.items()
+        }
         return SqlCompiler(
-            self.engine.dialect, self.schema, relation.source, relation.order
+            self.engine.dialect,
+            self.schema,
+            relation.source,
+            relation.order,
+            invalid=conditions,
         )
 
     def compute(self, plan: Plan) -> ComputeResult:

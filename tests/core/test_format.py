@@ -5,6 +5,7 @@ import pyarrow as pa
 import pytest
 
 from quollara.core.format import Format, ReadResult
+from quollara.core.parse import Declared
 from quollara.formats import Csv, Parquet
 
 
@@ -30,14 +31,16 @@ class TestReadResult:
         with pytest.raises(TypeError, match="strings to strings"):
             ReadResult(pa.table({}), {2: "value"})  # type: ignore[dict-item]
 
-    def test_unreadable_columns_are_copied_and_map_names_to_reasons(self) -> None:
-        unreadable = {"ward": "'N/A' is not a valid int64"}
-        result = ReadResult(pa.table({}), unreadable_columns=unreadable)
-        unreadable["ward"] = "changed"
+    def test_declared_columns_are_copied_and_must_be_text(self) -> None:
+        declared = {"ward": Declared(pa.int64())}
+        result = ReadResult(pa.table({"ward": ["5"]}), declared=declared)
+        declared["ward"] = Declared(pa.int8())
 
-        assert result.unreadable_columns == {"ward": "'N/A' is not a valid int64"}
-        with pytest.raises(TypeError, match="names to reasons"):
-            ReadResult(pa.table({}), unreadable_columns={"ward": 1})  # type: ignore[dict-item]
+        assert result.declared == {"ward": Declared(pa.int64())}
+        with pytest.raises(TypeError, match="is not a text column"):
+            ReadResult(pa.table({"ward": [5]}), declared={"ward": Declared(pa.int64())})
+        with pytest.raises(TypeError, match="is not a text column"):
+            ReadResult(pa.table({}), declared={"ward": Declared(pa.int64())})
 
 
 class TestFormat:

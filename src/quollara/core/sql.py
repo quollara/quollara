@@ -6,7 +6,7 @@ Runtimes build those queries; sources only execute them and report errors.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
@@ -17,6 +17,7 @@ from quollara.core import ir
 from quollara.core.dataset import Dataset, read_error
 from quollara.core.errors import ExecutionError, QuollaraError
 from quollara.core.result import SnapshotInfo
+from quollara.core.runtime import InvalidValues
 
 
 class SqlQueryError(ExecutionError):
@@ -62,6 +63,20 @@ class SqlQuery:
     parameters: tuple[SqlParameter, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class SqlInvalidValues:
+    """A column whose values can be invalid, and how SQL finds them.
+
+    Attributes:
+        condition: A SQL condition over the read's columns, never null,
+            true on a row where the column's value is invalid.
+        values: What a valid value is, as messages say it.
+    """
+
+    condition: str
+    values: InvalidValues
+
+
 class SqlRelation(Protocol):
     """One stable remote read, valid only inside its source context."""
 
@@ -90,6 +105,15 @@ class SqlRelation(Protocol):
         """Columns that order the rows for evidence, possibly none.
 
         Without any, the order is arbitrary but fixed within one query.
+        """
+        ...
+
+    @property
+    def invalid_values(self) -> Mapping[str, SqlInvalidValues]:
+        """The columns whose values can be invalid, by name; usually none.
+
+        A query reading such a value fails on its row, as ``ir.fails``
+        says, so the row is invalid for the checks that read it.
         """
         ...
 

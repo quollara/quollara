@@ -349,25 +349,47 @@ class TestOpenTable:
                 [("n", pa.int64())]
             )
 
-    @pytest.mark.parametrize("invalid", [False, True])
-    def test_lossy_columns_cannot_be_exported(
-        self, mock_connection: Any, invalid: bool
+    def test_columns_of_unsupported_types_cannot_be_exported(
+        self, mock_connection: Any
     ) -> None:
         mock_connection.catalog = [
-            dict(
-                name="x",
-                type="nvarchar" if invalid else "xml",
-                precision=0,
-                scale=0,
-                nullable=True,
-            )
+            dict(name="x", type="xml", precision=0, scale=0, nullable=True)
         ]
-        mock_connection.invalid_unicode = 1
         with (
             SQLServer(connection_string="x").table("x").open_sql() as relation,
             pytest.raises(ExecutionError, match="cannot export"),
         ):
             relation.fetch(SqlQuery("SELECT test"))
+
+    def test_text_that_is_not_unicode_is_invalid_and_read_as_missing(
+        self, mock_connection: Any
+    ) -> None:
+        mock_connection.catalog = [
+            dict(name="x", type="nvarchar", precision=0, scale=0, nullable=True)
+        ]
+        mock_connection.invalid_unicode = 1
+
+        with SQLServer(connection_string="x").table("x").open_sql() as relation:
+            [(name, invalid)] = relation.invalid_values.items()
+            source = relation.source.text
+
+        # The driver cannot decode such text, so no query returns it: the
+        # read has it missing, and a flag beside it says where it was.
+        assert (name, invalid.values.expected) == ("x", "valid Unicode")
+        assert invalid.condition == "([_invalid_x] = 1)"
+        assert "THEN NULL ELSE [x] END AS [x]" in source
+        assert "AS [_invalid_x]" in source
+
+    def test_text_that_is_valid_unicode_is_read_as_it_is(
+        self, mock_connection: Any
+    ) -> None:
+        mock_connection.catalog = [
+            dict(name="x", type="nvarchar", precision=0, scale=0, nullable=True)
+        ]
+
+        with SQLServer(connection_string="x").table("x").open_sql() as relation:
+            assert relation.invalid_values == {}
+            assert "_invalid_x" not in relation.source.text
 
     def test_release_failure_does_not_mask_an_existing_failure(
         self, mock_connection: Any

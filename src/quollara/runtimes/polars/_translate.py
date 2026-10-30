@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import functools
 import operator
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import singledispatch
 from typing import cast
@@ -17,7 +17,7 @@ from typing import cast
 import polars as pl
 import pyarrow as pa
 
-from quollara.core import arrow, ir, typecheck
+from quollara.core import arrow, ir, parse, typecheck
 from quollara.core.errors import QuollaraError
 from quollara.core.sql import unused_identifier
 
@@ -34,22 +34,32 @@ class _Bindings:
         types: The source schema, and each enclosing element's declared type.
         elements: Each enclosing list predicate's element, as the Polars
             expression that reads it, nearest first.
+        invalid: For each column whose values can be invalid, the boolean
+            column that is true where its value is.
     """
 
     types: typecheck.Bindings
     elements: tuple[pl.Expr, ...] = ()
+    invalid: Mapping[str, str] = field(default_factory=dict)
 
     def inside(self, field: pa.Field[pa.DataType], element: pl.Expr) -> _Bindings:
         """The bindings within a list predicate over these elements."""
-        return _Bindings(self.types.inside(field), (element, *self.elements))
+        return _Bindings(
+            self.types.inside(field), (element, *self.elements), self.invalid
+        )
 
 
-def translate(node: ir.Node, schema: pa.Schema) -> pl.Expr:
+def translate(
+    node: ir.Node, schema: pa.Schema, invalid: Mapping[str, str] | None = None
+) -> pl.Expr:
     """Translates an IR node into an equivalent Polars expression.
 
     Args:
         node: The node to translate, with all of its descendants.
         schema: The source schema, for exact arithmetic type resolution.
+        invalid: For each column whose values can be invalid, the boolean
+            column that is true where its value is, which ``ir.fails``
+            reads.
 
     Returns:
         The Polars expression.
@@ -57,7 +67,8 @@ def translate(node: ir.Node, schema: pa.Schema) -> pl.Expr:
     Raises:
         UnsupportedNodeError: If a node in the tree has no translation.
     """
-    return to_polars(node, _Bindings(typecheck.Bindings(schema)))
+    bindings = _Bindings(typecheck.Bindings(schema), invalid=dict(invalid or {}))
+    return to_polars(node, bindings)
 
 
 @singledispatch
@@ -274,17 +285,20 @@ def _(node: ir.IsNull, bindings: _Bindings) -> pl.Expr:
     return to_polars(node.operand, bindings).is_null()
 
 
-def to_predicate(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+def to_predicate(
+    node: ir.Expr, schema: pa.Schema, invalid: Mapping[str, str] | None = None
+) -> pl.Expr:
     """Translates a type-checked condition into a Polars boolean expression.
 
     Args:
         node: A condition that passed ``typecheck.check_predicate``.
         schema: The source schema.
+        invalid: As for :func:`translate`.
 
     Returns:
         A Boolean expression, true where the condition holds.
     """
-    bindings = _Bindings(typecheck.Bindings(schema))
+    bindings = _Bindings(typecheck.Bindings(schema), invalid=dict(invalid or {}))
     return _row_expression(node, bindings).cast(pl.Boolean)
 
 
@@ -470,15 +484,34 @@ def _(node: ir.Fails, bindings: _Bindings) -> pl.Expr:
 
 def _failure(node: ir.Expr, bindings: _Bindings) -> pl.Expr | None:
     """True where ``node`` fails on the row, never null; None if it cannot fail."""
-    if not ir.can_fail(node):
+    if not ir.can_fail(node, columns=bindings.invalid):
         return None
     parts: list[pl.Expr | None] = []
+    if isinstance(node, ir.Col):
+        # Its value is invalid there.
+        return pl.col(bindings.invalid[node.name])
     if isinstance(node, (ir.ListAll, ir.ListAny)):
         parts.append(_failure(node.operand, bindings))
         if ir.can_fail(node.predicate):
             # A body that fails on any actual element fails the row.
             failing = ir.ListAny(node.operand, ir.Fails((node.predicate,)))
             parts.append(to_polars(failing, bindings).fill_null(False))
+        outer = [
+            name
+            for name in ir.referenced_columns(node.predicate)
+            if name in bindings.invalid
+        ]
+        if outer:
+            # The body reads them for each actual element, so they fail a
+            # row whose list has one.
+            invalid = functools.reduce(
+                operator.or_, (pl.col(bindings.invalid[name]) for name in outer)
+            )
+            length = to_polars(ir.ListLen(node.operand), bindings)
+            parts.append((invalid & (length > 0)).fill_null(False))
+    elif isinstance(node, ir.Parse):
+        parts.append(_failure(node.operand, bindings))
+        parts.append(_parsed(node, bindings, invalid=True))
     else:
         for name in node.__dataclass_fields__:
             value = getattr(node, name)
@@ -501,6 +534,31 @@ def _failure(node: ir.Expr, bindings: _Bindings) -> pl.Expr | None:
 
 
 _INT64_MIN, _INT64_MAX = -(2**63), 2**63 - 1
+
+
+@to_polars.register
+def _(node: ir.Parse, bindings: _Bindings) -> pl.Expr:
+    return _parsed(node, bindings, invalid=False)
+
+
+def _parsed(node: ir.Parse, bindings: _Bindings, *, invalid: bool) -> pl.Expr:
+    """The parsed values, or where they are invalid, by Quollara's own rules."""
+    kind = node.data_type
+
+    def apply(series: pl.Series) -> pl.Series:
+        values, failed = parse.parse_values(series.to_arrow(), kind, exact=node.exact)
+        chosen = failed if invalid else values.cast(arrow.in_utc(values.type))
+        return cast(pl.Series, pl.from_arrow(chosen))
+
+    dtype = pl.Boolean if invalid else _polars_type(kind)
+    operand = _row_expression(node.operand, bindings)
+    return operand.map_batches(apply, return_dtype=dtype, is_elementwise=True)
+
+
+def _polars_type(kind: pa.DataType) -> pl.DataType:
+    """The Polars type parsed values of an Arrow type load as."""
+    empty = cast(pl.Series, pl.from_arrow(pa.array([], arrow.in_utc(kind))))
+    return empty.dtype
 
 
 @to_polars.register

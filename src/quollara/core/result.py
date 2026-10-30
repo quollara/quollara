@@ -337,10 +337,6 @@ class SnapshotInfo:
             as in-memory data.
         details: Source-specific interpretation details, such as an archive
             member or text encoding. Copied into an immutable mapping.
-        unreadable_columns: Columns that could not be read as declared, with
-            why; they were read as text. The reasons never quote a value. A
-            run records each column as one of its warnings, so this map is
-            not part of :meth:`to_dict`. Copied into an immutable mapping.
     """
 
     source: str
@@ -348,7 +344,6 @@ class SnapshotInfo:
     modified_at: datetime | None = None
     sha256: str | None = None
     details: Mapping[str, str] = field(default_factory=dict)
-    unreadable_columns: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validates the fields.
@@ -372,18 +367,9 @@ class SnapshotInfo:
             if not key:
                 raise ValueError("snapshot detail keys must not be empty")
         object.__setattr__(self, "details", MappingProxyType(dict(self.details)))
-        for key, value in self.unreadable_columns.items():
-            if not isinstance(key, str) or not isinstance(value, str):
-                raise TypeError("unreadable columns must map names to reasons")
-        unreadable = MappingProxyType(dict(self.unreadable_columns))
-        object.__setattr__(self, "unreadable_columns", unreadable)
 
     def to_dict(self) -> dict[str, Any]:
-        """Returns the snapshot record as a JSON-compatible dictionary.
-
-        ``unreadable_columns`` is left out: a run records each such column as
-        one of its warnings.
-        """
+        """Returns the snapshot record as a JSON-compatible dictionary."""
         modified_at = self.modified_at
         record: dict[str, Any] = {
             "source": self.source,
@@ -501,9 +487,9 @@ class RunResult:
             reading or computing, no check ran; after that, every check
             keeps its result.
         warnings: Problems that did not change how the run ended, in the
-            order they happened: first each column the source could not read
-            as declared, in the data's order, with the column in
-            ``details["column"]``; then any failure after the run's error.
+            order they happened: first each column with invalid values, in
+            the data's order, with the column and the counts in
+            ``details``; then any failure after the run's error.
         where: The suite's ``where=`` condition in words, such as
             ``"day is 2026-10-27"``, or None if the run checked every row.
     """
@@ -635,7 +621,7 @@ class RunResult:
         their string values.
         """
         return {
-            "schema_version": 6,
+            "schema_version": 7,
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,

@@ -16,7 +16,13 @@ from quollara.core.capture import CapturedRows, FailingRows
 from quollara.core.dataset import Dataset, SnapshotDataset
 from quollara.core.errors import QuollaraError
 from quollara.core.result import SnapshotInfo
-from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
+from quollara.core.runtime import (
+    ComputeResult,
+    Execution,
+    InvalidValues,
+    Plan,
+    Runtime,
+)
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
 
@@ -168,6 +174,10 @@ class _NativeExecution:
     def snapshot(self) -> SnapshotInfo:
         return self._execution.snapshot
 
+    @property
+    def invalid_values(self) -> Mapping[str, InvalidValues]:
+        return self._execution.invalid_values
+
     def compute(self, plan: Plan) -> ComputeResult:
         nodes = [*plan.metrics.values(), *plan.failing_rows.values()]
         for node in (
@@ -275,6 +285,10 @@ class _Recording:
     @property
     def schema(self) -> pa.Schema:
         return self._execution.schema
+
+    @property
+    def invalid_values(self) -> Mapping[str, InvalidValues]:
+        return self._execution.invalid_values
 
     def compute(self, plan: Plan) -> ComputeResult:
         self._plans.append(plan)

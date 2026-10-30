@@ -12,6 +12,7 @@ import pyarrow.parquet as pq
 import pytest
 from support.archives import BUNDLE, Bundle, archive_bytes
 from support.ckan import LICENCES_CSV, FakeCkanPortal
+from support.datasets import typed
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import ErrorType, SourceError
@@ -336,7 +337,7 @@ class TestCkanResource:
     def test_a_file_resource_is_read_like_a_file(self, portal: Ckan) -> None:
         resource = portal.resource("file-1", schema={"Ward": pa.int64()})
 
-        table = resource.snapshot().table
+        table = typed(resource.snapshot())
 
         expected: dict[str, pa.DataType] = {
             "Licence No.": pa.string(),
@@ -487,7 +488,7 @@ class TestCkanResource:
     def test_a_table_is_read_from_its_dump_with_the_declared_types(
         self, portal: Ckan
     ) -> None:
-        table = portal.resource("table-1").snapshot().table
+        table = typed(portal.resource("table-1").snapshot())
 
         expected: dict[str, pa.DataType] = {
             "Licence No.": pa.string(),
@@ -557,7 +558,7 @@ class TestCkanResource:
         default = table_portal.resource("orders-1").snapshot()
         explicit = table_portal.resource("orders-1", format=Csv()).snapshot()
 
-        assert default.table.to_pylist() == [
+        assert typed(default).to_pylist() == [
             {"code": "007", "quantity": 2},
             {"code": "008", "quantity": None},
         ]
@@ -583,7 +584,7 @@ class TestCkanResource:
             "code": pa.string(),
             "quantity": pa.string(),
         }
-        assert snapshot.table.schema == pa.schema(expected)
+        assert snapshot.schema == pa.schema(expected)
         assert snapshot.table["quantity"].to_pylist() == ["2", None]
 
     def test_same_reader_means_same_dump_interpretation_for_file_and_ckan(
@@ -650,10 +651,11 @@ class TestCkanResource:
     ) -> None:
         ckan_portal.tables["orders-1"].rows[0] = ("007", "invalid")
 
-        typed = table_portal.resource("orders-1").snapshot()
+        default = table_portal.resource("orders-1").snapshot()
         table = table_portal.resource("orders-1", format=Csv()).snapshot().table
 
-        assert typed.info.unreadable_columns.keys() == {"quantity"}
+        assert default.declared["quantity"].type == pa.int64()
+        assert typed(default)["quantity"].to_pylist() == [None, None]
         assert table["quantity"].to_pylist() == ["invalid", None]
 
     @pytest.mark.parametrize("format", [Parquet(), "parquet"])
@@ -703,7 +705,7 @@ class TestCkanResource:
 
         snapshot = table_portal.resource("orders-1", format=csv).snapshot()
 
-        assert snapshot.table.to_pylist() == [
+        assert typed(snapshot).to_pylist() == [
             {"_id": "1", "code": "café", "quantity": 2},
             {"_id": "2", "code": "008", "quantity": None},
         ]

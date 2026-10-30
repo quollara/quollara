@@ -51,7 +51,7 @@ def read_file(path: Path, name: str, reading: Reading) -> ReadResult:
         return ReadResult(
             result.table,
             {**result.details, **payload.details},
-            result.unreadable_columns,
+            result.declared,
         )
 
 

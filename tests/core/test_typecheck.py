@@ -12,7 +12,6 @@ from quollara.core.errors import (
     ErrorType,
     IRTypeError,
     QuollaraError,
-    SourceError,
     error_type_of,
 )
 from quollara.core.runtime import ComputeResult, Plan
@@ -686,34 +685,24 @@ class TestCheckRows:
         assert resolved == ir.col("price").gt(ir.lit(decimal.Decimal("1.5")))
 
     @pytest.mark.parametrize(
-        ("where", "unreadable", "message", "error_type"),
+        ("where", "message", "error_type"),
         [
             (
                 ir.col("day").is_null(),
-                {},
                 "where=: column 'day' not found",
                 ErrorType.NOT_FOUND,
             ),
             (
                 ir.col("quantity"),
-                {},
                 "where= expects a boolean, but col('quantity') is int64",
                 ErrorType.INVALID_DEFINITION,
             ),
-            (
-                ir.col("status").eq("paid"),
-                {"status": "invalid Unicode"},
-                "where=: column 'status' could not be read as declared: "
-                "invalid Unicode",
-                ErrorType.INVALID_DATA,
-            ),
         ],
-        ids=["missing-column", "not-boolean", "unreadable-column"],
+        ids=["missing-column", "not-boolean"],
     )
     def test_names_where_in_every_message_with_the_problems_type(
         self,
         where: ir.Expr,
-        unreadable: dict[str, str],
         message: str,
         error_type: ErrorType,
     ) -> None:
@@ -723,46 +712,23 @@ class TestCheckRows:
         ]
 
         with pytest.raises(QuollaraError) as excinfo:
-            typecheck.check_rows(where, pa.schema(fields), unreadable)
+            typecheck.check_rows(where, pa.schema(fields))
 
         assert str(excinfo.value) == message
         assert error_type_of(excinfo.value) is error_type
 
 
 class TestCheckPlan:
-    def test_a_key_that_reads_a_column_not_read_as_declared_is_an_error(
-        self,
-    ) -> None:
-        fields: list[tuple[str, pa.DataType]] = [
-            ("ward", pa.string()),
-            ("active", pa.bool_()),
-        ]
+    def test_parse_reads_text_as_its_type(self) -> None:
+        fields: dict[str, pa.DataType] = {"quantity": pa.string(), "n": pa.int64()}
         schema = pa.schema(fields)
-        active = ir.col("active")
-        plan = Plan(
-            metrics={
-                "wards": ir.count_where(ir.col("ward").is_null()),
-                "active": ir.count_where(active),
-                "scoped": ir.row_count(),
-            },
-            failing_rows={"inactive": ~active},
-            scopes={"scoped": ir.col("ward").eq("5")},
-        )
-        unreadable = {"ward": "'N/A' is not a valid int64"}
+        parsed = ir.col("quantity").parse(pa.int64())
 
-        checked = typecheck.check_plan(plan, schema, unreadable)
-
-        reason = (
-            "column 'ward' could not be read as declared: 'N/A' is not a valid int64"
-        )
-        assert typed(checked.errors) == {
-            "wards": (ErrorType.INVALID_DATA, reason),
-            "scoped": (ErrorType.INVALID_DATA, f"where=: {reason}"),
-        }
-        # The source could not read it, so the error is the source's.
-        assert isinstance(checked.errors["wards"], SourceError)
-        assert set(checked.plan.metrics) == {"active"}
-        assert set(checked.plan.failing_rows) == {"inactive"}
+        assert typecheck.check(parsed, schema) is typecheck.TypeFamily.INTEGER
+        # It adds as the type it reads.
+        assert typecheck.addition_type(parsed.add(ir.col("n")), schema) == pa.int64()
+        with pytest.raises(IRTypeError, match="parse expects a string"):
+            typecheck.check(ir.col("n").parse(pa.int64()), schema)
 
     def test_resolves_metrics_conditions_and_scopes_and_keeps_errors(
         self,

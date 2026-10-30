@@ -21,6 +21,7 @@ from quollara.core.errors import (
 )
 from quollara.core.result import SnapshotInfo
 from quollara.core.sql import (
+    SqlInvalidValues,
     SqlParameter,
     SqlQuery,
     SqlQueryError,
@@ -172,6 +173,8 @@ class _Relation:
         self.order = order
         self.schema = schema
         self.snapshot = snapshot
+        # Trino holds every value as its column's type.
+        self.invalid_values: dict[str, SqlInvalidValues] = {}
         self.active = True
 
     def _execute(self, query: SqlQuery) -> tuple[list[Any], list[list[Any]]]:

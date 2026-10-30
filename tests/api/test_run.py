@@ -30,9 +30,17 @@ from quollara.core.errors import (
     SourceError,
     UnsupportedDatasetError,
 )
+from quollara.core.parse import Declared
 from quollara.core.result import CheckResult, ErrorInfo, SnapshotInfo, Step
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
-from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
+from quollara.core.runtime import (
+    ComputeResult,
+    Execution,
+    InvalidValues,
+    Plan,
+    Runtime,
+)
+from quollara.core.sql import SqlInvalidValues
 from quollara.rules import Between, NotNull, Satisfies
 from quollara.sources import InMemory
 
@@ -242,22 +250,34 @@ class FailingDataset:
         raise self.error
 
 
-class UnreadableColumns:
-    """Dataset whose source read some columns as text, with why."""
+class DeclaredColumns:
+    """Dataset read as text, with types declared for some columns."""
 
     name = "orders"
 
-    def __init__(self, **reasons: str) -> None:
-        self.reasons = reasons
+    def __init__(self, *names: str) -> None:
+        self.names = names
 
     def snapshot(self) -> Snapshot:
         table = pa.table(
-            {"order_id": [1, 2], "quantity": ["1", "?"], "shipped": ["?", None]}
+            {
+                "order_id": ["1", "2", "3"],
+                "quantity": ["1", "?", None],
+                "shipped": ["?", "?", "2026-10-29"],
+            }
         )
-        info = SnapshotInfo(
-            source="orders.csv", taken_at=STARTED, unreadable_columns=self.reasons
+        types: dict[str, pa.DataType] = {
+            "order_id": pa.int64(),
+            "quantity": pa.int64(),
+            "shipped": pa.date32(),
+        }
+        declared = {
+            name: Declared(types[name], helps="List it in null_values=.")
+            for name in self.names
+        }
+        return Snapshot(
+            table, SnapshotInfo(source="orders.csv", taken_at=STARTED), declared
         )
-        return Snapshot(table, info)
 
 
 class SnapshotRefusing:
@@ -299,6 +319,9 @@ class FailingExecution:
     snapshot: SnapshotInfo
     schema: pa.Schema
     error: Exception
+    invalid_values: Mapping[str, InvalidValues] = dataclasses.field(
+        default_factory=dict
+    )
 
     def compute(self, plan: Plan) -> ComputeResult:
         raise self.error
@@ -941,33 +964,27 @@ class TestRun:
         [record] = caplog.records
         assert record.getMessage() == f"Check 'matches:s': {rejected.error.message}"
 
-    def test_a_column_the_source_could_not_read_is_the_sources_error(self) -> None:
-        class Unreadable:
-            name = "orders"
-
-            def snapshot(self) -> Snapshot:
-                info = SnapshotInfo(
-                    source="orders.csv",
-                    taken_at=STARTED,
-                    unreadable_columns={"quantity": "not an integer"},
-                )
-                return Snapshot(pa.table({"quantity": ["1", "?"]}), info)
-
-        result = run_checks(Between("quantity", 1, 5), dataset=Unreadable())
-
-        assert result.checks[0].error == ErrorInfo(
-            Step.COMPUTE,
-            ErrorType.INVALID_DATA,
-            "Unreadable",
-            "Could not compute the check: column 'quantity' could not be read as "
-            "declared: not an integer. Fix the data and run again.",
+    def test_a_value_its_type_cannot_hold_makes_only_its_row_invalid(self) -> None:
+        result = run_checks(
+            Between("quantity", 1, 5), dataset=DeclaredColumns("quantity")
         )
 
-    def test_each_column_the_source_could_not_read_is_a_warning_in_data_order(
+        [check] = result.checks
+        assert (
+            check.applies_to,
+            check.passing,
+            check.failing,
+            check.skipped,
+            check.invalid,
+            check.invalid_columns,
+        ) == (3, 1, 0, 1, 1, ("quantity",))
+        assert check.status is Status.FAILED
+
+    def test_each_column_with_invalid_values_is_a_warning_in_data_order(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        # The source lists them in another order than the data's.
-        dataset = UnreadableColumns(shipped="not a date", quantity="not a number.")
+        # Declared in another order than the data's.
+        dataset = DeclaredColumns("shipped", "quantity", "order_id")
 
         with caplog.at_level(logging.WARNING, logger="quollara"):
             result = run_checks(NotNull("order_id"), dataset=dataset)
@@ -976,44 +993,55 @@ class TestRun:
             ErrorInfo(
                 Step.READ,
                 ErrorType.INVALID_DATA,
-                "UnreadableColumns",
-                "Could not read column 'quantity' as declared: not a number. "
-                "Fix the data and run again.",
-                details={"column": "quantity"},
+                "DeclaredColumns",
+                "1 of 3 values in quantity is not a valid int64. List it in "
+                "null_values=.",
+                details={
+                    "column": "quantity",
+                    "invalid": 1,
+                    "values": 3,
+                    "expected": "a valid int64",
+                },
             ),
             ErrorInfo(
                 Step.READ,
                 ErrorType.INVALID_DATA,
-                "UnreadableColumns",
-                "Could not read column 'shipped' as declared: not a date. "
-                "Fix the data and run again.",
-                details={"column": "shipped"},
+                "DeclaredColumns",
+                "2 of 3 values in shipped are not a valid date32[day]. List it in "
+                "null_values=.",
+                details={
+                    "column": "shipped",
+                    "invalid": 2,
+                    "values": 3,
+                    "expected": "a valid date32[day]",
+                },
             ),
         )
-        # A check that reads neither is unaffected, and so is the run.
+        # order_id has no invalid value; a check that reads no invalid value
+        # is unaffected, and so is the run.
         assert result.status is Status.PASSED
         assert result.error is None
-        # The source said why in its own words, so the runner logs nothing.
+        # The counts never quote a value, so nothing is logged.
         assert caplog.records == []
 
-    def test_columns_read_as_text_are_kept_when_the_checks_cannot_be_computed(
+    def test_invalid_values_are_not_counted_when_the_checks_cannot_be_computed(
         self,
     ) -> None:
-        dataset = UnreadableColumns(quantity="not a number")
-
         result = run_checks(
-            NotNull("order_id"), dataset=dataset, runtime=FailingRuntime()
+            NotNull("order_id"),
+            dataset=DeclaredColumns("quantity"),
+            runtime=FailingRuntime(),
         )
 
         assert result.error is not None
         assert result.error.step is Step.COMPUTE
-        assert [w.details for w in result.warnings] == [{"column": "quantity"}]
+        assert result.warnings == ()
 
-    def test_columns_read_as_text_come_before_a_later_failure(self) -> None:
+    def test_invalid_values_come_before_a_later_failure(self) -> None:
         dataset = SQLiteDataset(pa.table({"n": [None, 2], "s": ["a", "b"]}))
-        dataset.relation.snapshot = SnapshotInfo(
-            source="sqlite", taken_at=STARTED, unreadable_columns={"s": "not text"}
-        )
+        dataset.relation.invalid_values = {
+            "s": SqlInvalidValues("(\"s\" = 'b')", InvalidValues("valid text"))
+        }
         dataset.release_error = RuntimeError("socket closed")
         suite = qa.Suite("numbers", dataset=dataset, checks=[qa.rules.NotNull("n")])
 
@@ -1029,9 +1057,9 @@ class TestRun:
 
         assert result.error is not None
         assert result.error.step is Step.LOAD_FAILING_ROWS
-        assert [(w.step, w.details) for w in result.warnings] == [
-            (Step.READ, {"column": "s"}),
-            (Step.CLEAN_UP, {}),
+        assert [(w.step, w.details.get("column")) for w in result.warnings] == [
+            (Step.READ, "s"),
+            (Step.CLEAN_UP, None),
         ]
 
     def test_a_check_has_the_first_of_its_errors(self) -> None:

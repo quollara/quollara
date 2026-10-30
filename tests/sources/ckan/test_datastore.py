@@ -1,11 +1,11 @@
 import json
-import logging
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
 import pyarrow as pa
 import pytest
 from support.ckan import FakeCkanPortal
+from support.datasets import typed
 
 from quollara.formats import Csv
 from quollara.sources import Ckan
@@ -53,9 +53,10 @@ class TestCkanDatastore:
             rows=[tuple(value for _, _, value, _ in columns)],
         )
 
-        table = Ckan(ckan_portal.url).resource("table-2").snapshot().table
+        snapshot = Ckan(ckan_portal.url).resource("table-2").snapshot()
+        table = typed(snapshot)
 
-        assert [(f.name, f.type) for f in table.schema] == [
+        assert [(f.name, f.type) for f in snapshot.schema] == [
             (name, arrow_type) for name, _, _, arrow_type in columns
         ]
         assert table.to_pylist() == [{name: value for name, _, value, _ in columns}]
@@ -63,7 +64,9 @@ class TestCkanDatastore:
     def test_declared_types_can_be_replaced(self, portal: Ckan) -> None:
         resource = portal.resource("table-1", schema={"Ward": pa.string()})
 
-        assert resource.snapshot().table.column("Ward").to_pylist() == ["5", None]
+        snapshot = resource.snapshot()
+        assert "Ward" not in snapshot.declared
+        assert snapshot.table.column("Ward").to_pylist() == ["5", None]
 
     def test_numeric_values_that_float64_holds_exactly_are_read_as_float64(
         self,
@@ -76,7 +79,8 @@ class TestCkanDatastore:
 
         snapshot = portal.resource("table-2").snapshot()
 
-        column = snapshot.table.column("amount")
+        assert snapshot.declared["amount"].exact
+        column = typed(snapshot).column("amount")
         assert column.type == pa.float64()
         assert column.to_pylist()[:5] == [float(value) for value in written]
         assert str(column.to_pylist()[5]) == "nan"
@@ -90,32 +94,25 @@ class TestCkanDatastore:
         "value",
         ["9007199254740993", "0.12345678901234567", "0.30000000000000001", "1e400"],
     )
-    def test_a_numeric_column_float64_would_round_is_read_as_text(
-        self,
-        ckan_portal: FakeCkanPortal,
-        value: str,
-        caplog: pytest.LogCaptureFixture,
+    def test_a_numeric_value_float64_would_round_is_invalid(
+        self, ckan_portal: FakeCkanPortal, value: str
     ) -> None:
         portal = numeric_table(ckan_portal, "9007199254740992", value)
 
-        with caplog.at_level(logging.WARNING, logger="quollara"):
-            snapshot = portal.resource("table-2").snapshot()
+        snapshot = portal.resource("table-2").snapshot()
 
-        assert snapshot.info.unreadable_columns == {
-            "amount": "a value would change if read as float64, the type for "
-            "CKAN's numeric, so the column was read as text; declare its type "
-            "in schema=: pa.float64() to accept the rounding, a pa.decimal128 "
-            "with enough digits, or pa.string() to keep the text"
-        }
-        [record] = caplog.records
-        assert record.name == "quollara.sources.ckan._datastore"
-        assert record.exc_info is not None
-        assert value in str(getattr(record.exc_info[1], "__cause__", None))
+        declared = snapshot.declared["amount"]
+        assert (declared.type, declared.exact) == (pa.float64(), True)
+        assert declared.helps is not None
+        assert "pa.decimal128 with enough digits" in declared.helps
         assert snapshot.table.column("amount").to_pylist() == [
             "9007199254740992",
             value,
         ]
-        assert json.loads(snapshot.info.details["schema"])["amount"] == "string"
+        assert typed(snapshot).column("amount").to_pylist() == [
+            9007199254740992.0,
+            None,
+        ]
 
     @pytest.mark.parametrize(
         ("declared", "expected"),
@@ -134,7 +131,8 @@ class TestCkanDatastore:
     ) -> None:
         portal = numeric_table(ckan_portal, "9007199254740992", "9007199254740993")
 
-        table = portal.resource("table-2", schema={"amount": declared}).snapshot().table
+        snapshot = portal.resource("table-2", schema={"amount": declared}).snapshot()
+        table = typed(snapshot)
 
         assert table.column("amount").type == declared
         assert table.column("amount").to_pylist() == expected
@@ -149,21 +147,13 @@ class TestCkanDatastore:
 
         assert table.column("amount").to_pylist() == ["9007199254740993"]
 
-    def test_a_numeric_column_with_a_value_that_is_not_a_number_is_read_as_text(
+    def test_a_numeric_value_that_is_not_a_number_is_invalid(
         self,
         ckan_portal: FakeCkanPortal,
-        caplog: pytest.LogCaptureFixture,
     ) -> None:
         portal = numeric_table(ckan_portal, "12", "twelve")
 
-        with caplog.at_level(logging.WARNING, logger="quollara"):
-            snapshot = portal.resource("table-2").snapshot()
+        snapshot = portal.resource("table-2").snapshot()
 
-        assert snapshot.info.unreadable_columns == {
-            "amount": "a value is not a number, so the column was read as text; "
-            "if it marks a missing value, list it in null_values="
-        }
-        [record] = caplog.records
-        assert record.exc_info is not None
-        assert "twelve" in str(getattr(record.exc_info[1], "__cause__", None))
         assert snapshot.table.column("amount").to_pylist() == ["12", "twelve"]
+        assert typed(snapshot).column("amount").to_pylist() == [12.0, None]

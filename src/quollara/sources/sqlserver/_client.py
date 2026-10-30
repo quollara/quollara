@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
 from functools import cache
@@ -18,12 +18,15 @@ from quollara.core.errors import (
     SourceError,
 )
 from quollara.core.result import SnapshotInfo
+from quollara.core.runtime import InvalidValues
 from quollara.core.sql import (
+    SqlInvalidValues,
     SqlParameter,
     SqlQuery,
     SqlQueryError,
     SqlRelation,
     SqlWhere,
+    unused_identifier,
 )
 from quollara.sources._engine import UNMAPPED, Meaning, engine_error
 from quollara.sources.sqlserver._schema import declared_schema
@@ -34,10 +37,7 @@ def _quote(name: str) -> str:
     return "[" + name.replace("]", "]]") + "]"
 
 
-def _invalid_unicode(rows: int) -> str:
-    """Says why a text column could not be read, by how many rows."""
-    counted = "1 row" if rows == 1 else f"{rows} rows"
-    return f"its text in {counted} is not valid Unicode"
+_UNICODE = InvalidValues("valid Unicode")
 
 
 def _parameter(value: Any) -> str:
@@ -140,12 +140,14 @@ class _Relation:
         order: tuple[str, ...],
         schema: pa.Schema,
         snapshot: SnapshotInfo,
+        invalid_values: Mapping[str, SqlInvalidValues],
     ) -> None:
         self.connection = connection
         self.source = source
         self.order = order
         self.schema = schema
         self.snapshot = snapshot
+        self.invalid_values = dict(invalid_values)
         self.active = True
 
     def query(self, query: SqlQuery) -> list[dict[str, Any]]:
@@ -195,10 +197,6 @@ class _Relation:
             raise ExecutionError(
                 f"cannot export unsupported SQL Server types: {unsupported}"
             )
-        if self.snapshot.unreadable_columns:
-            raise ExecutionError(
-                "cannot export SQL Server columns with invalid Unicode"
-            )
         rows = self.query(query)
         # Source fields use declared types, even when every returned value is
         # null. Internal identity/membership columns are always explicitly typed.
@@ -208,6 +206,42 @@ class _Relation:
                 pa.field(n, pa.int64()) for n in rows[0] if n not in self.schema.names
             ]
         return pa.Table.from_pylist(rows, schema=pa.schema([*self.schema, *extras]))
+
+
+def _without_invalid_text(
+    rows: SqlQuery, schema: pa.Schema, found: list[tuple[str, str]]
+) -> tuple[SqlQuery, dict[str, SqlInvalidValues]]:
+    """Reads text that is not valid Unicode as missing, with a flag beside it.
+
+    The driver cannot decode such text, so no query may return it; the flag
+    says where it was, and checks read the flag as the value's failure.
+
+    Returns:
+        The rows to read instead, and each column's invalid values.
+    """
+    names = list(schema.names)
+    flags = {}
+    for name, _ in found:
+        flags[name] = unused_identifier(f"_invalid_{name}", names)
+        names.append(flags[name])
+    conditions = dict(found)
+    columns = [
+        f"CASE WHEN {conditions[f.name]} = 1 THEN NULL ELSE {_quote(f.name)} END "
+        f"AS {_quote(f.name)}"
+        if f.name in conditions
+        else _quote(f.name)
+        for f in schema
+    ]
+    columns += [f"{conditions[name]} AS {_quote(flag)}" for name, flag in flags.items()]
+    source = SqlQuery(
+        f"(SELECT {', '.join(columns)} FROM {rows.text}) AS _quollara_unicode",
+        rows.parameters,
+    )
+    invalid = {
+        name: SqlInvalidValues(f"({_quote(flag)} = 1)", _UNICODE)
+        for name, flag in flags.items()
+    }
+    return source, invalid
 
 
 @contextmanager
@@ -323,6 +357,7 @@ def open_table(
                     error_type=ErrorType.UNAVAILABLE,
                 )
             checks: list[str] = []
+            conditions: list[str] = []
             texts: list[str] = []
             for field in schema:
                 if not pa.types.is_string(field.type) or field.metadata:
@@ -332,30 +367,37 @@ def open_table(
                     f"CONVERT(nvarchar(max), CONVERT(varchar(max), "
                     f"{value} COLLATE Latin1_General_100_BIN2_UTF8))"
                 )
+                # Text that does not survive UTF-8 and back is not Unicode.
+                differs = (
+                    f"CONVERT(varbinary(max), {value}) "
+                    f"<> CONVERT(varbinary(max), {restored})"
+                )
                 checks.append(
-                    f"COUNT_BIG(CASE WHEN CONVERT(varbinary(max), {value}) "
-                    f"<> CONVERT(varbinary(max), {restored}) THEN 1 END) "
+                    f"COUNT_BIG(CASE WHEN {differs} THEN 1 END) "
                     f"AS {_quote(f'c{len(texts)}')}"
                 )
+                conditions.append(f"CASE WHEN {differs} THEN 1 ELSE 0 END")
                 texts.append(field.name)
-            unreadable = {}
+            invalid: dict[str, SqlInvalidValues] = {}
             if checks:
-                # One scan of the rows read, for every text column.
+                # One scan of the rows read, for every text column; only a
+                # column with such a value has its rows checked for it.
                 counts = _execute(
                     connection,
                     SqlQuery(
                         f"SELECT {', '.join(checks)} FROM {rows.text}", rows.parameters
                     ),
                 )[0]
-                unreadable = {
-                    name: _invalid_unicode(counts[f"c{number}"])
+                found = [
+                    (name, conditions[number])
                     for number, name in enumerate(texts)
                     if counts[f"c{number}"]
-                }
+                ]
+                if found:
+                    rows, invalid = _without_invalid_text(rows, schema, found)
             snapshot = SnapshotInfo(
                 source=f"sqlserver://{info['db']}/{dataset.schema_name}/{dataset.table_name}",
                 taken_at=datetime.now(UTC),
-                unreadable_columns=unreadable,
                 details={
                     "consistency": "SNAPSHOT transaction held for the run",
                     "ordering": ", ".join(dataset.order_by)
@@ -365,7 +407,7 @@ def open_table(
                 },
             )
             relation = _Relation(
-                connection, rows, tuple(dataset.order_by), schema, snapshot
+                connection, rows, tuple(dataset.order_by), schema, snapshot, invalid
             )
         except SourceError:
             raise

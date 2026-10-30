@@ -124,9 +124,8 @@ class File:
             modified_at=copy.modified_at,
             sha256=copy.sha256,
             details=parsed.details,
-            unreadable_columns=parsed.unreadable_columns,
         )
-        return Snapshot(parsed.table, info)
+        return Snapshot(parsed.table, info, parsed.declared)
 
     def __repr__(self) -> str:
         """Returns the file's location and format."""

@@ -1,6 +1,5 @@
 import gzip
 import json
-import logging
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import Any
@@ -9,6 +8,7 @@ import pyarrow as pa
 import pytest
 
 from quollara.core.errors import ErrorType, SourceError
+from quollara.core.parse import Declared
 from quollara.formats import Csv
 
 
@@ -46,11 +46,18 @@ class TestCsv:
             encoding="windows-1252",
         ).read(path)
 
+        # Every column is text; quantity is declared, and NA is missing.
         assert result.table.to_pylist() == [
-            {"name": "café", "quantity": 5},
+            {"name": "café", "quantity": "5"},
             {"name": "missing", "quantity": None},
         ]
-        assert result.table.num_rows == 2
+        assert result.declared == {
+            "quantity": Declared(
+                pa.int64(),
+                helps="If one marks a missing value, list it in null_values=; "
+                "otherwise fix the data.",
+            )
+        }
         assert result.details["encoding"] == "cp1252"
         assert result.details["delimiter"] == ";"
         assert json.loads(result.details["schema"]) == {"quantity": "int64"}
@@ -68,7 +75,9 @@ class TestCsv:
         path = tmp_path / "payload"
         path.write_text("quantity\n5\nNA\n")
 
-        assert reader.read(path).table["quantity"].to_pylist() == [5, None]
+        read = reader.read(path)
+        assert read.table["quantity"].to_pylist() == ["5", None]
+        assert read.declared["quantity"].type == pa.int64()
         assert reader.null_values == ("NA",)
         with pytest.raises(TypeError):
             reader.schema["quantity"] = pa.string()  # type: ignore[index]
@@ -235,74 +244,46 @@ class TestCsv:
 
         assert raised.value.error_type == ErrorType.NOT_SUPPORTED
 
-    def test_a_column_a_value_does_not_fit_is_read_as_text(
-        self, tmp_path: Path
-    ) -> None:
+    def test_every_column_is_read_as_written(self, tmp_path: Path) -> None:
         path = tmp_path / "payload"
         path.write_text("id,quantity,price\n001,unknown,1.50\n002,7,\n")
 
         result = Csv(schema={"quantity": pa.int64(), "price": pa.float64()}).read(path)
 
-        assert result.unreadable_columns == {
-            "quantity": "a value is not a valid int64, so the column was read as "
-            "text; if it marks a missing value, list it in null_values="
-        }
-        types: dict[str, pa.DataType] = {
-            "id": pa.string(),
-            "quantity": pa.string(),
+        assert result.table.schema == pa.schema(
+            {"id": pa.string(), "quantity": pa.string(), "price": pa.string()}
+        )
+        assert result.table.to_pylist() == [
+            {"id": "001", "quantity": "unknown", "price": "1.50"},
+            {"id": "002", "quantity": "7", "price": None},
+        ]
+        assert {name: d.type for name, d in result.declared.items()} == {
+            "quantity": pa.int64(),
             "price": pa.float64(),
         }
-        assert result.table.schema == pa.schema(types)
-        assert result.table.column("quantity").to_pylist() == ["unknown", "7"]
-        assert result.table.column("price").to_pylist() == [1.5, None]
 
-    def test_every_column_a_value_does_not_fit_is_read_as_text(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(
+        "kind", [pa.string(), pa.large_string()], ids=["string", "large_string"]
+    )
+    def test_a_text_type_is_read_as_declared_and_not_parsed(
+        self, tmp_path: Path, kind: pa.DataType
     ) -> None:
         path = tmp_path / "payload"
-        path.write_text("a,b,c\nx,1,y\n")
-        schema: dict[str, pa.DataType] = {
-            "a": pa.int64(),
-            "b": pa.int64(),
-            "c": pa.date32(),
-        }
+        path.write_text("code\n007\n")
 
-        result = Csv(schema=schema).read(path)
+        result = Csv(schema={"code": kind}).read(path)
 
-        assert result.unreadable_columns.keys() == {"a", "c"}
-        assert "not a valid date32[day]" in result.unreadable_columns["c"]
-        assert result.table.column("b").type == pa.int64()
+        assert result.table.schema == pa.schema({"code": kind})
+        assert result.declared == {}
 
-    def test_the_reason_never_quotes_the_value_and_the_log_does(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        path = tmp_path / "payload"
-        path.write_text("account,amount\nACC-7731,1\n")
-
-        with caplog.at_level(logging.WARNING, logger="quollara"):
-            result = Csv(schema={"account": pa.int64()}).read(path)
-
-        assert "ACC-7731" not in result.unreadable_columns["account"]
-        [record] = caplog.records
-        assert record.name == "quollara.formats.csv"
-        assert "'account'" in record.getMessage()
-        assert record.exc_info is not None
-        assert "ACC-7731" in str(record.exc_info[1])
-
-    @pytest.mark.parametrize("blank", [" ", "  ", "\t"])
-    def test_a_field_of_only_spaces_is_not_called_empty(
-        self, tmp_path: Path, blank: str
-    ) -> None:
-        path = tmp_path / "payload"
-        path.write_text(f"label,number\na,{blank}\n")
-
-        result = Csv(schema={"number": pa.float64()}).read(path)
-
-        assert result.unreadable_columns == {
-            "number": "a field of only spaces or tabs is not a valid double, so "
-            "the column was read as text; only an empty field is a missing "
-            "value, unless null_values= lists it"
-        }
+    @pytest.mark.parametrize(
+        "kind",
+        [pa.list_(pa.int64()), pa.struct([("a", pa.int64())]), pa.binary()],
+        ids=["list", "struct", "binary"],
+    )
+    def test_a_type_no_text_can_be_read_as_is_refused(self, kind: pa.DataType) -> None:
+        with pytest.raises(TypeError, match="which a CSV value cannot be read as"):
+            Csv(schema={"x": kind})
 
     def test_missing_declared_column_is_not_silently_ignored(
         self, tmp_path: Path

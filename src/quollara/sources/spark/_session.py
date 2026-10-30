@@ -20,6 +20,7 @@ from quollara.core.errors import (
 )
 from quollara.core.result import SnapshotInfo
 from quollara.core.sql import (
+    SqlInvalidValues,
     SqlQuery,
     SqlQueryError,
     SqlRelation,
@@ -119,6 +120,8 @@ class _Relation:
         self.order = order
         self.schema = schema
         self.snapshot = snapshot
+        # Spark holds every value as its column's type.
+        self.invalid_values: dict[str, SqlInvalidValues] = {}
         self.active = True
 
     def _execute(self, query: SqlQuery) -> pa.Table:

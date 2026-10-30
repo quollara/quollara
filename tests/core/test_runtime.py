@@ -16,7 +16,13 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
 )
 from quollara.core.result import SnapshotInfo
-from quollara.core.runtime import ComputeResult, Execution, Plan, Runtime
+from quollara.core.runtime import (
+    ComputeResult,
+    Execution,
+    InvalidValues,
+    Plan,
+    Runtime,
+)
 
 
 class RemoteRows:
@@ -73,6 +79,7 @@ class RowListExecution:
         self._rows = rows
         self.snapshot = snapshot
         self.schema = pa.Table.from_pylist(rows).schema
+        self.invalid_values: dict[str, InvalidValues] = {}
 
     def compute(self, plan: Plan) -> ComputeResult:
         rows = len(self._rows)
