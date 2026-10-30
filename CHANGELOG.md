@@ -2,22 +2,26 @@
 
 ## Unreleased
 
-- Check definitions now have stable full SHA-256 versions. Thresholds,
-  severity, a check's filter, computation, and decision revisions affect
-  its version; names and descriptions do not. Reports show the suite
-  version. Every accepted check and suite has a version, including after errors.
-- Run record schema 10 adds non-null `run.suite_version` and `check_version`,
-  and a deduplicated `definitions` collection. Public
-  `qa.CheckDefinition` stores immutable declaration metadata. Saved-record
-  validation verifies hashes and joins; `qa.records.to_tables()` adds the
-  fixed `check_definitions` table. Schema 9 remains published; the reader
-  accepts current records only and does not invent versions for old ones.
-- Custom rule classes must declare a positive Int64 `revision`. There is no
-  versioning opt-out. Unsupported declaration values (including NumPy
-  scalar subclasses) and extra state fail suite construction. Mutating a
-  declaration after suite creation produces an `invalid_definition` run
-  error before reading data and retains the original check definitions.
-  Manually constructed check results must also supply a `CheckDefinition`.
+- Every check has a version: the SHA-256 of its definition, which the
+  record keeps under `definitions`, written as the check reads:
+  `"fields": {"column": "quantity", "low": 1, "high": 100}`, with IR nodes
+  such as `{"node": "col", "name": "quantity"}`, and a one-key tag only
+  where JSON would not keep a value exactly, such as `{"float": "0.95"}`.
+  A check's fields, its own `where=`, what it computes and its revision
+  set the version; its name and description do not. A suite's version is
+  the SHA-256 of its check IDs and versions; reports show its first 12
+  characters. `qa.records.to_tables()` adds a `check_definitions` table,
+  and `qa.CheckDefinition` holds a definition.
+- Each rule class declares its own `revision`, a whole number from 1. A
+  suite refuses, when it is created, a field it cannot record, naming the
+  check and the field's type (`checks[0] (not_null:quantity): mostly is of
+  type numpy.float64, …`); a check changed after its suite was created
+  stops the run before reading, naming the check.
+- The record's format is version 1, with one JSON Schema in the package
+  (`qa.records.schema()`); earlier numbers belonged to drafts before the
+  first release. Reports render a run's result directly, and check only a
+  saved document. The Data section shows times to the second, like every
+  other time in a report.
 
 - A file's declared types never set a column aside. CSV files and CKAN
   datastore dumps are read as text, and a run reads each declared column
