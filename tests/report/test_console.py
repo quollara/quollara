@@ -47,7 +47,12 @@ SNAPSHOT = SnapshotInfo(
     source="https://example.org/orders.csv",
     taken_at=STARTED,
     modified_at=datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC),
-    sha256="3f9a1c2b4d5e" + "7" * 52,
+    source_kind=qa.SourceKind.FILE,
+    data_as_of=STARTED,
+    fingerprint_kind=qa.FingerprintKind.SHA256,
+    fingerprint="3f9a1c2b4d5e" + "7" * 52,
+    fingerprint_covers=qa.FingerprintCovers.FILE,
+    consistency=qa.Consistency.COPY,
 )
 
 
@@ -248,16 +253,26 @@ class TestToText:
             "Dataset": "orders",
             "Source": "https://example.org/orders.csv",
             "Modified at": "2026-10-17T06:11:21+00:00",
-            "Read at": "2026-10-19T14:03:07+00:00",
-            "SHA-256": "3f9a1c2b4d5e" + "7" * 52,
+            "Source kind": "file",
+            "Data as of": "2026-10-19T14:03:07.120004+00:00",
+            "Fingerprint": "sha256 3f9a1c2b4d5e" + "7" * 52 + " (file)",
+            "Consistency": "copy",
         }
 
-    def test_the_data_section_leaves_out_what_the_source_does_not_say(self) -> None:
+    def test_the_data_section_identifies_unknown_provenance(self) -> None:
         snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
 
         text = qa.report.to_text(run_result(check(), snapshot=snapshot))
 
-        assert list(section(text, "Data")) == ["Dataset", "Source", "Read at"]
+        assert section(text, "Data") == {
+            "Dataset": "orders",
+            "Source": "in-memory DataFrame",
+            "Source kind": "unknown",
+            "Data as of": "unknown",
+            "Read completed": "2026-10-19T14:03:07.120004+00:00",
+            "Fingerprint": "unavailable",
+            "Consistency": "unknown",
+        }
 
     def test_without_a_snapshot_the_data_section_names_the_dataset(self) -> None:
         text = qa.report.to_text(run_result(errored(), row_count=None))
@@ -291,7 +306,7 @@ class TestToText:
         starts = {
             len(line) - len(value) for line, value in zip(labeled, values, strict=True)
         }
-        assert len(labeled) == 12
+        assert len(labeled) == 14
         assert len(starts) == 1
 
     def test_a_run_without_checks_has_no_table(self) -> None:

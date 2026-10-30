@@ -136,6 +136,19 @@ class TestBigQuery:
         failures = qa.FailingRows(limit=limit)
         result = qa.run(suite, runtime=BigQueryRuntime(), failing_rows=failures)
         assert result.error is None, result.error
+        assert result.snapshot is not None
+        assert result.snapshot.source_kind is qa.SourceKind.TABLE
+        assert result.snapshot.data_as_of is not None
+        assert result.snapshot.data_as_of.utcoffset() is not None
+        assert result.snapshot.fingerprint_kind is qa.FingerprintKind.ETAG
+        assert result.snapshot.fingerprint
+        assert result.snapshot.fingerprint_covers is qa.FingerprintCovers.TABLE_METADATA
+        assert result.snapshot.consistency is qa.Consistency.TIME_TRAVEL
+        assert result.snapshot.engine_version is None
+        assert (
+            not {"consistency", "read_at", "table_etag"}
+            & result.snapshot.details.keys()
+        )
         assert failures.run_id == result.run_id
         assert [check.status for check in result.checks] == [
             qa.Status.PASSED,

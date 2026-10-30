@@ -322,6 +322,53 @@ class CheckResult:
         }
 
 
+class SourceKind(StrEnum):
+    """The kind of source a run read, independently of its connector."""
+
+    FILE = "file"
+    TABLE = "table"
+    DATAFRAME = "dataframe"
+    IN_MEMORY = "in_memory"
+    UNKNOWN = "unknown"
+
+
+class FingerprintKind(StrEnum):
+    """How a source identifies the bytes, metadata or table version read."""
+
+    SHA256 = "sha256"
+    ETAG = "etag"
+    ICEBERG_SNAPSHOT = "iceberg_snapshot"
+    DELTA_VERSION = "delta_version"
+
+
+class FingerprintCovers(StrEnum):
+    """What a fingerprint identifies; different scopes are not comparable."""
+
+    FILE = "file"
+    TABLE = "table"
+    TABLE_METADATA = "table_metadata"
+    ROWS_READ = "rows_read"
+
+
+class Consistency(StrEnum):
+    """How a read is held, not a ranking of its source's guarantees.
+
+    Copies and checkpoints retain the upstream source's acquisition limits.
+    A row-count check cannot detect a same-count replacement. Shared memory
+    requires the caller not to mutate its data during a run.
+    """
+
+    COPY = "copy"
+    ROW_COUNT_CHECKED = "row_count_checked"
+    TIME_TRAVEL = "time_travel"
+    TRANSACTION = "transaction"
+    TABLE_VERSION = "table_version"
+    WORKING_COPY = "working_copy"
+    CHECKPOINT = "checkpoint"
+    SHARED_MEMORY = "shared_memory"
+    UNKNOWN = "unknown"
+
+
 @dataclass(frozen=True, slots=True)
 class SnapshotInfo:
     """What a run checked: where the data came from, and when.
@@ -329,37 +376,86 @@ class SnapshotInfo:
     Attributes:
         source: Where the data was read from, such as a path, a URL, or
             ``"in-memory DataFrame"``.
-        taken_at: When the snapshot was complete. Must be timezone-aware.
+        taken_at: When acquisition completed. Must be timezone-aware.
         modified_at: When the source says the data last changed, or None if
             it does not say. Must be timezone-aware.
-        sha256: The SHA-256 digest of the bytes read, as 64 lowercase
-            hexadecimal characters, or None for data not read as bytes, such
-            as in-memory data.
         details: Source-specific interpretation details, such as an archive
             member or text encoding. Copied into an immutable mapping.
+        source_kind: The kind of source, or unknown for an unspecified source.
+        data_as_of: The effective data time, or the observed completion of
+            copying, pinning, checkpointing or conversion. None if the source
+            cannot establish it, as with SQL Server's snapshot boundary.
+            Must be timezone-aware; does not date when values originated.
+        fingerprint_kind: The kind of fingerprint, or None if unavailable.
+        fingerprint: The full digest or opaque version token. A SHA-256 is
+            64 lowercase hexadecimal characters. Other tokens retain case.
+        fingerprint_covers: What the fingerprint covers. All three
+            fingerprint fields are supplied together, or all are None.
+            Compare them alongside source identity and interpretation details.
+        consistency: The mechanism holding the read, or unknown. Does not
+            promise stronger acquisition guarantees than the source provides.
+        engine_version: The engine's reported version, or None if unavailable.
+            A client-library version is not an engine version.
     """
 
     source: str
     taken_at: datetime
     modified_at: datetime | None = None
-    sha256: str | None = None
     details: Mapping[str, str] = field(default_factory=dict)
+    source_kind: SourceKind = SourceKind.UNKNOWN
+    data_as_of: datetime | None = None
+    fingerprint_kind: FingerprintKind | None = None
+    fingerprint: str | None = None
+    fingerprint_covers: FingerprintCovers | None = None
+    consistency: Consistency = Consistency.UNKNOWN
+    engine_version: str | None = None
 
     def __post_init__(self) -> None:
         """Validates the fields.
 
         Raises:
-            ValueError: If ``source`` is empty, a timestamp is naive, or
-                ``sha256`` is not 64 lowercase hexadecimal characters, or a
-                detail key is empty.
-            TypeError: If a detail key or value is not a string.
+            ValueError: If the source or a detail key is empty, a timestamp
+                is naive, an enum value is unknown, a fingerprint is incomplete
+                or malformed, or the engine version is empty.
+            TypeError: If a fingerprint, engine version, or detail key or
+                value is not a string.
         """
         if not self.source:
             raise ValueError("source must be a non-empty string")
         _require_aware("taken_at", self.taken_at)
         if self.modified_at is not None:
             _require_aware("modified_at", self.modified_at)
-        if self.sha256 is not None and not re.fullmatch("[0-9a-f]{64}", self.sha256):
+        if self.data_as_of is not None:
+            _require_aware("data_as_of", self.data_as_of)
+        object.__setattr__(self, "source_kind", SourceKind(self.source_kind))
+        object.__setattr__(self, "consistency", Consistency(self.consistency))
+        if self.fingerprint_kind is not None:
+            object.__setattr__(
+                self, "fingerprint_kind", FingerprintKind(self.fingerprint_kind)
+            )
+        if self.fingerprint_covers is not None:
+            object.__setattr__(
+                self, "fingerprint_covers", FingerprintCovers(self.fingerprint_covers)
+            )
+        supplied = [
+            self.fingerprint_kind is not None,
+            self.fingerprint is not None,
+            self.fingerprint_covers is not None,
+        ]
+        if any(supplied) and not all(supplied):
+            raise ValueError(
+                "fingerprint kind, value and coverage must be given together"
+            )
+        for name in ("fingerprint", "engine_version"):
+            value = getattr(self, name)
+            if value is not None:
+                if not isinstance(value, str):
+                    raise TypeError(f"{name} must be a string")
+                if not value:
+                    raise ValueError(f"{name} must not be empty")
+        if self.fingerprint_kind is FingerprintKind.SHA256 and not re.fullmatch(
+            "[0-9a-f]{64}", self.fingerprint or ""
+        ):
             raise ValueError("sha256 must be 64 lowercase hexadecimal characters")
         for key, value in self.details.items():
             if not isinstance(key, str) or not isinstance(value, str):
@@ -373,9 +469,19 @@ class SnapshotInfo:
         modified_at = self.modified_at
         record: dict[str, Any] = {
             "source": self.source,
+            "source_kind": self.source_kind.value,
             "taken_at": self.taken_at.isoformat(),
+            "data_as_of": self.data_as_of.isoformat() if self.data_as_of else None,
             "modified_at": modified_at.isoformat() if modified_at is not None else None,
-            "sha256": self.sha256,
+            "fingerprint_kind": (
+                self.fingerprint_kind.value if self.fingerprint_kind else None
+            ),
+            "fingerprint": self.fingerprint,
+            "fingerprint_covers": (
+                self.fingerprint_covers.value if self.fingerprint_covers else None
+            ),
+            "consistency": self.consistency.value,
+            "engine_version": self.engine_version,
         }
         if self.details:
             record["details"] = dict(self.details)
@@ -621,7 +727,7 @@ class RunResult:
         their string values.
         """
         return {
-            "schema_version": 7,
+            "schema_version": 8,
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,

@@ -19,7 +19,13 @@ from quollara.core.errors import (
     QuollaraError,
     SourceError,
 )
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import (
+    Consistency,
+    FingerprintCovers,
+    FingerprintKind,
+    SnapshotInfo,
+    SourceKind,
+)
 from quollara.core.sql import (
     SqlInvalidValues,
     SqlParameter,
@@ -322,15 +328,26 @@ def open_table(
                 )
             condition = None if where is None else where(schema)
             version = _version(connection, dataset.path)
+            fingerprint_kind = None
+            fingerprint = None
+            fingerprint_covers = None
             if version is not None:
+                data_as_of = datetime.now(UTC)
                 connector, number = version
+                fingerprint_kind = (
+                    FingerprintKind.ICEBERG_SNAPSHOT
+                    if connector == "iceberg"
+                    else FingerprintKind.DELTA_VERSION
+                )
+                fingerprint = str(number)
+                fingerprint_covers = FingerprintCovers.TABLE
                 pinned = f"{_table(dataset.path)} FOR VERSION AS OF {number}"
                 read = SqlQuery(pinned)
                 if condition is not None:
                     # Read through it, the connector skips the files it rules out.
                     rows = _rows(pinned, condition)
                     read = SqlQuery(f"({rows.text})", rows.parameters)
-                consistency = f"{connector} table version {number}"
+                consistency = Consistency.TABLE_VERSION
             else:
                 if source.working_catalog is None or source.working_schema is None:
                     raise SourceError(
@@ -352,6 +369,7 @@ def open_table(
                         f"CREATE TABLE {_table(held)} AS {rows.text}", rows.parameters
                     ),
                 )
+                data_as_of = datetime.now(UTC)
                 copied = declared_schema(_describe(connection, held))
                 if not schema.equals(copied, check_metadata=True):
                     raise SourceError(
@@ -359,10 +377,7 @@ def open_table(
                         error_type=ErrorType.NOT_SUPPORTED,
                     )
                 read = SqlQuery(_table(held))
-                consistency = (
-                    "materialized working copy; input connector consistency "
-                    "applies during acquisition"
-                )
+                consistency = Consistency.WORKING_COPY
             after = declared_schema(_describe(connection, dataset.path))
             if not schema.equals(after, check_metadata=True):
                 raise SourceError(
@@ -370,15 +385,20 @@ def open_table(
                     error_type=ErrorType.UNAVAILABLE,
                 )
             details = {
-                "consistency": consistency,
                 "ordering": ", ".join(dataset.order_by) or "run-local arbitrary order",
-                "trino_version": str(version_rows[0][0]),
             }
             if held is not None:
                 details["working_table"] = ".".join(held)
             snapshot = SnapshotInfo(
                 source="trino://" + "/".join(dataset.path),
+                source_kind=SourceKind.TABLE,
                 taken_at=datetime.now(UTC),
+                data_as_of=data_as_of,
+                fingerprint_kind=fingerprint_kind,
+                fingerprint=fingerprint,
+                fingerprint_covers=fingerprint_covers,
+                consistency=consistency,
+                engine_version=str(version_rows[0][0]),
                 details=details,
             )
             relation = _Relation(

@@ -17,6 +17,12 @@ from support.web import LocalWebServer, Response
 
 from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import Format, ReadResult
+from quollara.core.result import (
+    Consistency,
+    FingerprintCovers,
+    FingerprintKind,
+    SourceKind,
+)
 from quollara.formats import Csv, Parquet
 from quollara.sources import Ckan, CkanResource, File
 
@@ -224,7 +230,7 @@ class TestCkanResource:
 
         assert snapshot.table.to_pylist() == [{"name": "café"}]
         assert snapshot.info.source == url
-        assert snapshot.info.sha256 == hashlib.sha256(body).hexdigest()
+        assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
         assert (
             snapshot.info.details["member_sha256"]
             == hashlib.sha256(payload).hexdigest()
@@ -356,7 +362,13 @@ class TestCkanResource:
 
         assert info.source == ckan_portal.resources["file-1"]["url"]
         assert info.modified_at == datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
-        assert info.sha256 == hashlib.sha256(LICENCES_CSV).hexdigest()
+        assert info.fingerprint == hashlib.sha256(LICENCES_CSV).hexdigest()
+        assert info.source_kind is SourceKind.FILE
+        assert info.fingerprint_kind is FingerprintKind.SHA256
+        assert info.fingerprint_covers is FingerprintCovers.FILE
+        assert info.consistency is Consistency.COPY
+        assert info.data_as_of is not None
+        assert info.data_as_of <= info.taken_at
 
     def test_the_resource_format_wins_over_the_url(
         self, ckan_portal: FakeCkanPortal
@@ -510,15 +522,21 @@ class TestCkanResource:
         assert "/datastore/dump/table-1" in ckan_portal.web.requests
         assert stale not in ckan_portal.web.requests
 
-    def test_a_table_snapshot_records_its_dump_and_fingerprint_but_no_time(
+    def test_a_table_snapshot_records_dump_coverage_and_row_count_consistency(
         self, portal: Ckan, ckan_portal: FakeCkanPortal
     ) -> None:
         info = portal.resource("table-1").snapshot().info
 
         assert info.source == f"{ckan_portal.url}/datastore/dump/table-1"
         assert info.modified_at is None
+        assert info.source_kind is SourceKind.TABLE
+        assert info.fingerprint_kind is FingerprintKind.SHA256
+        assert info.fingerprint_covers is FingerprintCovers.FILE
+        assert info.consistency is Consistency.ROW_COUNT_CHECKED
+        assert info.data_as_of is not None
+        assert info.data_as_of <= info.taken_at
         with urllib.request.urlopen(info.source) as response:
-            assert info.sha256 == hashlib.sha256(response.read()).hexdigest()
+            assert info.fingerprint == hashlib.sha256(response.read()).hexdigest()
 
     def test_a_table_that_changes_while_it_is_read_fails(
         self, portal: Ckan, ckan_portal: FakeCkanPortal
@@ -569,7 +587,7 @@ class TestCkanResource:
         assert default.info.details["reader"] == "ckan_datastore"
         assert "reader" not in explicit.info.details
         assert default.info.source == explicit.info.source
-        assert default.info.sha256 == explicit.info.sha256
+        assert default.info.fingerprint == explicit.info.fingerprint
 
     def test_explicit_csv_shorthand_does_not_inherit_datastore_types(
         self,
@@ -597,7 +615,7 @@ class TestCkanResource:
 
         assert through_ckan.table.equals(through_file.table)
         assert through_ckan.info.details == through_file.info.details
-        assert through_ckan.info.sha256 == through_file.info.sha256
+        assert through_ckan.info.fingerprint == through_file.info.fingerprint
 
     def test_malformed_datastore_dump_fails_for_default_and_explicit_csv(
         self,

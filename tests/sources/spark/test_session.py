@@ -11,6 +11,7 @@ from pyspark.sql.types import StringType
 from support.spark import spark_session as spark_session
 
 from quollara.core.errors import ErrorType, ExecutionError, SourceError
+from quollara.core.result import Consistency, SourceKind
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources import SparkDataFrame
 
@@ -37,7 +38,16 @@ class TestOpenFrame:
                 {"id": 2},
             ]
             assert relation.order[0] == "id"
-            assert relation.snapshot.details["spark_version"] == owner.version
+            snapshot = relation.snapshot
+            assert snapshot.engine_version == owner.version
+            assert snapshot.source_kind is SourceKind.DATAFRAME
+            assert snapshot.consistency is Consistency.CHECKPOINT
+            assert snapshot.data_as_of is not None
+            assert snapshot.data_as_of <= snapshot.taken_at
+            assert snapshot.fingerprint_kind is None
+            assert snapshot.fingerprint is None
+            assert snapshot.fingerprint_covers is None
+            assert set(snapshot.details) == {"ordering", "application_id", "spark_ui"}
             assert relation.schema == pa.schema([pa.field("id", pa.int64())])
             assert owner.conf.get("spark.sql.session.timeZone") == "America/Toronto"
             assert owner.conf.get("spark.sql.caseSensitive") == "false"

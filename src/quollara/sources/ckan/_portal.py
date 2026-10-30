@@ -12,7 +12,13 @@ import pyarrow as pa
 from quollara.core.dataset import Snapshot
 from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import Format
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import (
+    Consistency,
+    FingerprintCovers,
+    FingerprintKind,
+    SnapshotInfo,
+    SourceKind,
+)
 from quollara.formats import Parquet
 from quollara.sources._fetch import described, fetched, file_name, get, http_error
 from quollara.sources._payload import read_file
@@ -337,8 +343,13 @@ class CkanResource:
             )
         info = SnapshotInfo(
             source=described(dump),
+            source_kind=SourceKind.TABLE,
             taken_at=_utc_now(),
-            sha256=copy.sha256,
+            data_as_of=copy.copied_at,
+            fingerprint_kind=FingerprintKind.SHA256,
+            fingerprint=copy.sha256,
+            fingerprint_covers=FingerprintCovers.FILE,
+            consistency=Consistency.ROW_COUNT_CHECKED,
             details=parsed.details,
         )
         return Snapshot(parsed.table, info, parsed.declared)
@@ -364,9 +375,14 @@ class CkanResource:
             parsed = read_file(copy.path, payload_name, reading)
         info = SnapshotInfo(
             source=described(url),
+            source_kind=SourceKind.FILE,
             taken_at=_utc_now(),
+            data_as_of=copy.copied_at,
             modified_at=copy.modified_at,
-            sha256=copy.sha256,
+            fingerprint_kind=FingerprintKind.SHA256,
+            fingerprint=copy.sha256,
+            fingerprint_covers=FingerprintCovers.FILE,
+            consistency=Consistency.COPY,
             details=parsed.details,
         )
         return Snapshot(parsed.table, info, parsed.declared)

@@ -16,7 +16,13 @@ from quollara.core.errors import (
     QuollaraError,
     SourceError,
 )
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import (
+    Consistency,
+    FingerprintCovers,
+    FingerprintKind,
+    SnapshotInfo,
+    SourceKind,
+)
 from quollara.core.sql import (
     SqlInvalidValues,
     SqlParameter,
@@ -336,12 +342,17 @@ def open_table(
             )
         relation.snapshot = SnapshotInfo(
             source=f"bigquery://{dataset.table_id}",
+            source_kind=SourceKind.TABLE,
             taken_at=datetime.now(UTC),
+            data_as_of=read_at,
             modified_at=before.modified,
+            fingerprint_kind=FingerprintKind.ETAG if before.etag is not None else None,
+            fingerprint=before.etag,
+            fingerprint_covers=(
+                FingerprintCovers.TABLE_METADATA if before.etag is not None else None
+            ),
+            consistency=Consistency.TIME_TRAVEL,
             details={
-                "consistency": "native table as of a server timestamp",
-                "read_at": read_at.isoformat(),
-                "table_etag": before.etag,
                 "location": relation.location or "inferred",
                 "ordering": ", ".join(dataset.order_by) or "run-local arbitrary order",
             },

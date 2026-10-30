@@ -134,11 +134,35 @@ def _data(result: RunResult) -> Section:
         fields.append(Field("Rows", f"where {result.where}"))
     if (snapshot := result.snapshot) is not None:
         fields.append(Field("Source", snapshot.source, "location"))
+        fields.append(
+            Field("Source kind", snapshot.source_kind.value.replace("_", " "))
+        )
+        fields.append(
+            Field(
+                "Data as of",
+                snapshot.data_as_of.isoformat() if snapshot.data_as_of else "unknown",
+            )
+        )
+        if snapshot.taken_at != snapshot.data_as_of:
+            fields.append(Field("Read completed", snapshot.taken_at.isoformat()))
         if snapshot.modified_at is not None:
             fields.append(Field("Modified at", _moment(snapshot.modified_at)))
-        fields.append(Field("Read at", _moment(snapshot.taken_at)))
-        if snapshot.sha256 is not None:
-            fields.append(Field("SHA-256", snapshot.sha256))
+        fingerprint = "unavailable"
+        if (
+            snapshot.fingerprint_kind is not None
+            and snapshot.fingerprint_covers is not None
+        ):
+            fingerprint = (
+                f"{snapshot.fingerprint_kind.value.replace('_', ' ')} "
+                f"{snapshot.fingerprint} "
+                f"({snapshot.fingerprint_covers.value.replace('_', ' ')})"
+            )
+        fields.append(Field("Fingerprint", fingerprint))
+        fields.append(
+            Field("Consistency", snapshot.consistency.value.replace("_", " "))
+        )
+        if snapshot.engine_version is not None:
+            fields.append(Field("Engine version", snapshot.engine_version))
         fields.extend(
             Field(f"Source {key}", value) for key, value in snapshot.details.items()
         )

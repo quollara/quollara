@@ -36,4 +36,4 @@ class TestCkanSource:
         assert result.snapshot.source == f"{ckan_portal.url}/datastore/dump/table-1"
         data = section(qa.report.to_text(result, width=300), "Data")
         assert data["Source"] == f"{ckan_portal.url}/datastore/dump/table-1"
-        assert "Read at" in data
+        assert "Data as of" in data

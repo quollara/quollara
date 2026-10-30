@@ -154,7 +154,7 @@ class TestSnapshotDataset:
         assert first.table.schema == second.table.schema
         assert first.table.equals(second.table)
         assert first.info.source == second.info.source
-        assert first.info.sha256 == second.info.sha256
+        assert first.info.fingerprint == second.info.fingerprint
 
     def test_a_snapshot_says_where_its_data_came_from_and_when(
         self, case: DatasetCase

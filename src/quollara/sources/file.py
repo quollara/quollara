@@ -10,7 +10,13 @@ import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
 from quollara.core.format import Format
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import (
+    Consistency,
+    FingerprintCovers,
+    FingerprintKind,
+    SnapshotInfo,
+    SourceKind,
+)
 from quollara.sources._fetch import described, fetched, file_name, location_of
 from quollara.sources._payload import read_file
 from quollara.sources._reading import FormatName, Reading
@@ -107,7 +113,7 @@ class File:
         Returns:
             The file's data, recorded with its path or URL, its modification
             time (a URL's ``Last-Modified`` header), and the SHA-256 of the
-            source bytes. For ZIP files, ``sha256`` identifies the archive;
+            source bytes. For ZIP files, the fingerprint identifies the archive;
             ``details`` records the selected member, its uncompressed digest,
             and the parsing options.
 
@@ -120,9 +126,14 @@ class File:
             parsed = read_file(copy.path, file_name(self._location), self._reading)
         info = SnapshotInfo(
             source=described(self._location),
+            source_kind=SourceKind.FILE,
             taken_at=_utc_now(),
+            data_as_of=copy.copied_at,
             modified_at=copy.modified_at,
-            sha256=copy.sha256,
+            fingerprint_kind=FingerprintKind.SHA256,
+            fingerprint=copy.sha256,
+            fingerprint_covers=FingerprintCovers.FILE,
+            consistency=Consistency.COPY,
             details=parsed.details,
         )
         return Snapshot(parsed.table, info, parsed.declared)

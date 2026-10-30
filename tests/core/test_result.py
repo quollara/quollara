@@ -10,11 +10,15 @@ import pytest
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 from quollara.core.result import (
     CheckResult,
+    Consistency,
     ErrorInfo,
+    FingerprintCovers,
+    FingerprintKind,
     Requirement,
     RunResult,
     Severity,
     SnapshotInfo,
+    SourceKind,
     Status,
     Step,
     Unit,
@@ -490,9 +494,14 @@ class TestSnapshotInfo:
     def test_is_recorded_as_json(self) -> None:
         snapshot = SnapshotInfo(
             source="https://example.org/licences.csv",
+            source_kind=SourceKind.FILE,
             taken_at=STARTED,
+            data_as_of=STARTED - timedelta(seconds=2),
             modified_at=STARTED.astimezone(timezone(timedelta(hours=-4))),
-            sha256=SHA256,
+            fingerprint_kind=FingerprintKind.SHA256,
+            fingerprint=SHA256,
+            fingerprint_covers=FingerprintCovers.FILE,
+            consistency=Consistency.COPY,
         )
         result = RunResult(
             run_id="run-1",
@@ -511,9 +520,15 @@ class TestSnapshotInfo:
 
         assert data["snapshot"] == {
             "source": "https://example.org/licences.csv",
+            "source_kind": "file",
             "taken_at": "2026-10-19T14:00:00+00:00",
+            "data_as_of": "2026-10-19T13:59:58+00:00",
             "modified_at": "2026-10-19T10:00:00-04:00",
-            "sha256": SHA256,
+            "fingerprint_kind": "sha256",
+            "fingerprint": SHA256,
+            "fingerprint_covers": "file",
+            "consistency": "copy",
+            "engine_version": None,
         }
 
     def test_needs_only_a_source_and_when_it_was_taken(self) -> None:
@@ -521,10 +536,117 @@ class TestSnapshotInfo:
 
         assert snapshot.to_dict() == {
             "source": "in-memory DataFrame",
+            "source_kind": "unknown",
             "taken_at": "2026-10-19T14:00:00+00:00",
+            "data_as_of": None,
             "modified_at": None,
-            "sha256": None,
+            "fingerprint_kind": None,
+            "fingerprint": None,
+            "fingerprint_covers": None,
+            "consistency": "unknown",
+            "engine_version": None,
         }
+
+    def test_server_time_need_not_precede_the_client_clock(self) -> None:
+        snapshot = SnapshotInfo(
+            source="bigquery://p.d.t", taken_at=STARTED, data_as_of=FINISHED
+        )
+
+        assert snapshot.to_dict()["data_as_of"] == "2026-10-19T14:00:01.500000+00:00"
+
+    @pytest.mark.parametrize("kind", ["etag", "iceberg_snapshot", "delta_version"])
+    def test_opaque_tokens_and_engine_versions_keep_their_text(self, kind: str) -> None:
+        snapshot = SnapshotInfo(
+            source="table",
+            taken_at=STARTED,
+            fingerprint_kind=FingerprintKind(kind),
+            fingerprint="AbC==",
+            fingerprint_covers=FingerprintCovers.TABLE,
+            engine_version="16.0.4305.5",
+        )
+
+        record = snapshot.to_dict()
+        assert record["fingerprint"] == "AbC=="
+        assert record["fingerprint_kind"] == kind
+        assert record["engine_version"] == "16.0.4305.5"
+
+    def test_known_strings_are_normalized_to_enums(self) -> None:
+        fields: dict[str, Any] = {
+            "source_kind": "table",
+            "consistency": "time_travel",
+            "fingerprint_kind": "etag",
+            "fingerprint": "token",
+            "fingerprint_covers": "table_metadata",
+        }
+        snapshot = SnapshotInfo(source="table", taken_at=STARTED, **fields)
+
+        assert snapshot.source_kind is SourceKind.TABLE
+        assert snapshot.consistency is Consistency.TIME_TRAVEL
+        assert snapshot.fingerprint_kind is FingerprintKind.ETAG
+        assert snapshot.fingerprint_covers is FingerprintCovers.TABLE_METADATA
+
+    @pytest.mark.parametrize(
+        "field",
+        ["source_kind", "consistency", "fingerprint_kind", "fingerprint_covers"],
+    )
+    def test_unknown_enum_values_are_rejected(self, field: str) -> None:
+        fields: dict[str, Any] = {field: "invented"}
+        with pytest.raises(ValueError, match="not a valid"):
+            SnapshotInfo(source="table", taken_at=STARTED, **fields)
+
+    @pytest.mark.parametrize(
+        "omitted",
+        [
+            ("fingerprint_kind",),
+            ("fingerprint",),
+            ("fingerprint_covers",),
+            ("fingerprint_kind", "fingerprint"),
+            ("fingerprint_kind", "fingerprint_covers"),
+            ("fingerprint", "fingerprint_covers"),
+        ],
+    )
+    def test_partial_fingerprints_are_rejected(self, omitted: tuple[str, ...]) -> None:
+        fields: dict[str, Any] = {
+            "fingerprint_kind": FingerprintKind.ETAG,
+            "fingerprint": "token",
+            "fingerprint_covers": FingerprintCovers.TABLE_METADATA,
+        }
+        for name in omitted:
+            fields[name] = None
+
+        with pytest.raises(ValueError, match="given together"):
+            SnapshotInfo(source="table", taken_at=STARTED, **fields)
+
+    @pytest.mark.parametrize("token", ["3f9a1c", SHA256.upper(), "g" * 64])
+    def test_malformed_sha256_is_rejected(self, token: str) -> None:
+        with pytest.raises(ValueError, match="sha256 must be 64 lowercase hexadecimal"):
+            SnapshotInfo(
+                source="file",
+                taken_at=STARTED,
+                fingerprint_kind=FingerprintKind.SHA256,
+                fingerprint=token,
+                fingerprint_covers=FingerprintCovers.FILE,
+            )
+
+    @pytest.mark.parametrize("field", ["fingerprint", "engine_version"])
+    @pytest.mark.parametrize(
+        ("value", "exception", "message"),
+        [
+            ("", ValueError, "must not be empty"),
+            (12, TypeError, "must be a string"),
+        ],
+    )
+    def test_tokens_require_nonempty_text(
+        self, field: str, value: Any, exception: type[Exception], message: str
+    ) -> None:
+        fields: dict[str, Any] = {field: value}
+        if field == "fingerprint":
+            fields.update(
+                fingerprint_kind=FingerprintKind.ETAG,
+                fingerprint_covers=FingerprintCovers.TABLE_METADATA,
+            )
+        with pytest.raises(exception, match=message):
+            SnapshotInfo(source="table", taken_at=STARTED, **fields)
 
     def test_details_are_immutable_and_json_serializable(self) -> None:
         details = {"member": "requests.csv", "encoding": "cp1252"}
@@ -564,15 +686,16 @@ class TestSnapshotInfo:
                 {"modified_at": STARTED.replace(tzinfo=None)},
                 "modified_at must be timezone-aware",
             ),
-            ({"sha256": "3f9a1c"}, "sha256 must be 64 lowercase hexadecimal"),
-            ({"sha256": SHA256.upper()}, "sha256 must be 64 lowercase hexadecimal"),
+            (
+                {"data_as_of": STARTED.replace(tzinfo=None)},
+                "data_as_of must be timezone-aware",
+            ),
         ],
         ids=[
             "empty source",
             "naive taken_at",
             "naive modified_at",
-            "short",
-            "uppercase",
+            "naive data_as_of",
         ],
     )
     def test_invalid_snapshot_records_are_rejected(
@@ -655,7 +778,7 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 7,
+            "schema_version": 8,
             "run_id": "run-1",
             "suite": "business_licences",
             "dataset": "licences",

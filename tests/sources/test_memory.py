@@ -5,6 +5,7 @@ import pyarrow as pa
 import pytest
 
 from quollara.core.errors import ErrorType, SourceError
+from quollara.core.result import Consistency, SourceKind
 from quollara.sources import InMemory
 
 
@@ -88,8 +89,14 @@ class TestInMemory:
         info = InMemory(data).snapshot().info
 
         assert info.source == source
+        assert info.source_kind is SourceKind.IN_MEMORY
+        assert info.consistency is Consistency.SHARED_MEMORY
+        assert info.data_as_of == info.taken_at
         assert info.modified_at is None
-        assert info.sha256 is None
+        assert info.fingerprint is None
+        assert info.fingerprint_kind is None
+        assert info.fingerprint_covers is None
+        assert info.engine_version is None
 
     def test_name_defaults_to_in_memory(self) -> None:
         assert InMemory({"a": [1]}).name == "in_memory"

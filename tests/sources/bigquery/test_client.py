@@ -25,6 +25,12 @@ from quollara.core.errors import (
     details_of,
     error_type_of,
 )
+from quollara.core.result import (
+    Consistency,
+    FingerprintCovers,
+    FingerprintKind,
+    SourceKind,
+)
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources.bigquery import BigQuery
 from quollara.sources.bigquery._client import _parameter
@@ -61,7 +67,18 @@ class TestOpenTable:
         with source.table("project.dataset.table").open_sql() as relation:
             assert relation.schema.field("amount").type == pa.decimal128(10, 2)
             assert relation.snapshot.source == "bigquery://project.dataset.table"
-            assert relation.snapshot.details["read_at"] == "2026-01-01T00:00:00+00:00"
+            snapshot = relation.snapshot
+            assert snapshot.source_kind is SourceKind.TABLE
+            assert snapshot.data_as_of == datetime(2026, 1, 1, tzinfo=UTC)
+            assert snapshot.fingerprint_kind is FingerprintKind.ETAG
+            assert snapshot.fingerprint == "stable"
+            assert snapshot.fingerprint_covers is FingerprintCovers.TABLE_METADATA
+            assert snapshot.consistency is Consistency.TIME_TRAVEL
+            assert snapshot.engine_version is None
+            assert snapshot.details == {
+                "location": "US",
+                "ordering": "run-local arbitrary order",
+            }
             assert relation.source.text == (
                 "`project.dataset.table` FOR SYSTEM_TIME AS OF @read_at"
             )
@@ -81,6 +98,21 @@ class TestOpenTable:
         assert mock_client.query.call_count == 1
         with pytest.raises(ExecutionError, match="released"):
             relation.query(SqlQuery("SELECT 1"))
+
+    def test_an_unavailable_etag_leaves_all_fingerprint_fields_unknown(
+        self, mock_client: Any
+    ) -> None:
+        mock_client.get_table.return_value._properties.pop("etag")
+        with (
+            BigQuery(client=mock_client)
+            .table("project.dataset.table")
+            .open_sql() as relation
+        ):
+            snapshot = relation.snapshot
+            assert snapshot.fingerprint_kind is None
+            assert snapshot.fingerprint is None
+            assert snapshot.fingerprint_covers is None
+            assert snapshot.consistency is Consistency.TIME_TRAVEL
 
     def test_metadata_changes_abort_instead_of_guessing_types(
         self, mock_client: Any

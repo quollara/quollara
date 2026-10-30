@@ -30,10 +30,14 @@ from quollara.core.errors import (
 )
 from quollara.core.result import (
     CheckResult,
+    Consistency,
     ErrorInfo,
+    FingerprintCovers,
+    FingerprintKind,
     RunResult,
     Severity,
     SnapshotInfo,
+    SourceKind,
     Status,
     Step,
 )
@@ -41,14 +45,18 @@ from quollara.core.result import (
 __all__ = [
     "CheckResult",
     "ChecksFailedError",
+    "Consistency",
     "ErrorInfo",
     "ErrorType",
     "FailingRows",
+    "FingerprintCovers",
+    "FingerprintKind",
     "MissingDependencyError",
     "QuollaraError",
     "RunResult",
     "Severity",
     "SnapshotInfo",
+    "SourceKind",
     "Status",
     "Step",
     "Suite",

@@ -53,7 +53,7 @@ class TestReading:
             {"text": "every byte is part of one value\n"}
         ]
         assert snapshot.info.details == {"format": "whole_text"}
-        assert snapshot.info.sha256 is not None
+        assert snapshot.info.fingerprint is not None
 
     def test_formats_are_not_additional_source_types(self) -> None:
         assert not hasattr(qa.formats.Csv(), "snapshot")

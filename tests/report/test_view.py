@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import replace
+from datetime import timedelta
 from html import escape
 
 import pytest
@@ -220,6 +221,107 @@ class TestView:
             "member": "<requests>.csv",
             "encoding": "cp1252",
         }
+
+    def test_data_time_coverage_and_engine_are_named_once_in_every_format(self) -> None:
+        snapshot = SnapshotInfo(
+            source="bigquery://p.d.t",
+            source_kind=qa.SourceKind.TABLE,
+            taken_at=STARTED,
+            data_as_of=STARTED - timedelta(seconds=3),
+            fingerprint_kind=qa.FingerprintKind.ETAG,
+            fingerprint="Ab<token>&",
+            fingerprint_covers=qa.FingerprintCovers.TABLE_METADATA,
+            consistency=qa.Consistency.TIME_TRAVEL,
+            engine_version="<16.0>",
+        )
+        result = run_result(check(), snapshot=snapshot)
+
+        text = qa.report.to_text(result, width=200)
+        assert section(text, "Data") == {
+            "Dataset": "orders",
+            "Source": "bigquery://p.d.t",
+            "Source kind": "table",
+            "Data as of": "2026-10-19T14:03:04.120004+00:00",
+            "Read completed": "2026-10-19T14:03:07.120004+00:00",
+            "Fingerprint": "etag Ab<token>& (table metadata)",
+            "Consistency": "time travel",
+            "Engine version": "<16.0>",
+        }
+        html = qa.report.to_html(result)
+        for label in (
+            "Data as of",
+            "Read completed",
+            "Fingerprint",
+            "Consistency",
+            "Engine version",
+        ):
+            assert html.count(f"<dt>{label}</dt>") == 1
+        assert "etag Ab&lt;token&gt;&amp; (table metadata)" in html
+        assert "&lt;16.0&gt;" in html
+        assert "Ab<token>" not in html
+
+    @pytest.mark.parametrize(
+        ("kind", "shown"),
+        [
+            (qa.FingerprintKind.ICEBERG_SNAPSHOT, "iceberg snapshot"),
+            (qa.FingerprintKind.DELTA_VERSION, "delta version"),
+        ],
+    )
+    def test_version_tokens_keep_their_kind_in_plain_words(
+        self, kind: qa.FingerprintKind, shown: str
+    ) -> None:
+        result = run_result(
+            check(),
+            snapshot=SnapshotInfo(
+                source="trino://catalog/schema/table",
+                taken_at=STARTED,
+                fingerprint_kind=kind,
+                fingerprint="00123",
+                fingerprint_covers=qa.FingerprintCovers.TABLE,
+            ),
+        )
+
+        data = section(qa.report.to_text(result), "Data")
+        assert data["Fingerprint"] == f"{shown} 00123 (table)"
+        assert f"{shown} 00123 (table)" in qa.report.to_html(result)
+        assert (
+            json.loads(qa.report.to_json(result))["snapshot"]["fingerprint"] == "00123"
+        )
+
+    def test_distinct_data_times_within_one_second_remain_distinguishable(self) -> None:
+        result = run_result(
+            check(),
+            snapshot=SnapshotInfo(
+                source="orders.csv",
+                taken_at=STARTED.replace(microsecond=500000),
+                data_as_of=STARTED.replace(microsecond=100000),
+            ),
+        )
+
+        data = section(qa.report.to_text(result), "Data")
+        assert data["Data as of"] == "2026-10-19T14:03:07.100000+00:00"
+        assert data["Read completed"] == "2026-10-19T14:03:07.500000+00:00"
+        html = qa.report.to_html(result)
+        assert "2026-10-19T14:03:07.100000+00:00" in html
+        assert "2026-10-19T14:03:07.500000+00:00" in html
+
+    def test_the_same_data_and_completion_time_is_shown_once(self) -> None:
+        result = run_result(
+            check(),
+            snapshot=SnapshotInfo(
+                source="in-memory Table",
+                source_kind=qa.SourceKind.IN_MEMORY,
+                taken_at=STARTED,
+                data_as_of=STARTED,
+                consistency=qa.Consistency.SHARED_MEMORY,
+            ),
+        )
+
+        data = section(qa.report.to_text(result), "Data")
+        assert data["Data as of"] == "2026-10-19T14:03:07.120004+00:00"
+        assert "Read completed" not in data
+        assert data["Consistency"] == "shared memory"
+        assert "<dt>Read completed</dt>" not in qa.report.to_html(result)
 
     def test_the_rows_a_suite_checked_follow_the_dataset_in_every_format(
         self,

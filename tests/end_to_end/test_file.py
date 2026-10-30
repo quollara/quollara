@@ -19,6 +19,37 @@ ORDERS = (
 
 
 class TestFileSource:
+    def test_a_filtered_run_keeps_the_fingerprint_of_the_whole_file(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "orders.csv"
+        original = b"id,status\n1,paid\n2,pending\n"
+        changed = original + b"3,pending\n"
+        suite = qa.Suite(
+            "paid orders",
+            dataset=qa.sources.File(path),
+            where=ir.col("status").eq("paid"),
+            checks=[qa.rules.NotNull("id")],
+        )
+
+        path.write_bytes(original)
+        before = qa.run(suite)
+        path.write_bytes(changed)
+        after = qa.run(suite)
+
+        # An out-of-scope row changes the file version, not these check counts.
+        for result in (before, after):
+            assert result.row_count == 1
+            assert result.check("not_null:id").passing == 1
+            assert result.snapshot is not None
+            assert result.snapshot.fingerprint_kind is qa.FingerprintKind.SHA256
+            assert result.snapshot.fingerprint_covers is qa.FingerprintCovers.FILE
+        assert before.snapshot is not None
+        assert after.snapshot is not None
+        assert before.snapshot.fingerprint == hashlib.sha256(original).hexdigest()
+        assert after.snapshot.fingerprint == hashlib.sha256(changed).hexdigest()
+        assert before.snapshot.fingerprint != after.snapshot.fingerprint
+
     def test_a_value_its_type_cannot_hold_makes_only_its_row_invalid(
         self, tmp_path: Path
     ) -> None:
@@ -142,7 +173,9 @@ class TestFileSource:
         assert "col('order_id') (string)" in undeclared.error.message
         assert result.snapshot is not None
         assert result.snapshot.source == str(path)
-        assert result.snapshot.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+        assert (
+            result.snapshot.fingerprint == hashlib.sha256(path.read_bytes()).hexdigest()
+        )
         data = section(qa.report.to_text(result, width=300), "Data")
         assert data["Source"] == str(path)
         assert "Modified at" in data

@@ -10,7 +10,7 @@ import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
 from quollara.core.errors import ErrorType, SourceError
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import Consistency, SnapshotInfo, SourceKind
 
 
 class ArrowStreamExportable(Protocol):
@@ -101,7 +101,14 @@ class InMemory:
                     f"({type(exc).__name__})",
                     error_type=ErrorType.NOT_SUPPORTED,
                 ) from exc
-        info = SnapshotInfo(source=f"in-memory {self._kind}", taken_at=_utc_now())
+        converted_at = _utc_now()
+        info = SnapshotInfo(
+            source=f"in-memory {self._kind}",
+            source_kind=SourceKind.IN_MEMORY,
+            taken_at=converted_at,
+            data_as_of=converted_at,
+            consistency=Consistency.SHARED_MEMORY,
+        )
         return Snapshot(table, info)
 
     def __repr__(self) -> str:

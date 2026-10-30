@@ -17,6 +17,14 @@ from support.datasets import typed
 from support.web import LocalWebServer, Response
 
 from quollara.core.errors import ErrorType, SourceError
+from quollara.core.format import ReadResult
+from quollara.core.result import (
+    Consistency,
+    FingerprintCovers,
+    FingerprintKind,
+    SourceKind,
+)
+from quollara.formats import Csv
 from quollara.sources import File
 
 MODIFIED = datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
@@ -139,7 +147,7 @@ class TestFile:
         snapshot = File(path, format=GzipCsv()).snapshot()
 
         assert snapshot.table.to_pylist() == [{"id": 1}, {"id": 2}]
-        assert snapshot.info.sha256 == hashlib.sha256(GZIPPED_CSV).hexdigest()
+        assert snapshot.info.fingerprint == hashlib.sha256(GZIPPED_CSV).hexdigest()
 
     @pytest.mark.parametrize("name", ["orders.csv", "orders.parquet"])
     def test_gzip_content_is_rejected_whatever_the_name(
@@ -310,7 +318,33 @@ class TestFile:
 
         assert info.source == str(path)
         assert info.modified_at == MODIFIED
-        assert info.sha256 == hashlib.sha256(content).hexdigest()
+        assert info.fingerprint == hashlib.sha256(content).hexdigest()
+        assert info.source_kind is SourceKind.FILE
+        assert info.fingerprint_kind is FingerprintKind.SHA256
+        assert info.fingerprint_covers is FingerprintCovers.FILE
+        assert info.consistency is Consistency.COPY
+        assert info.data_as_of is not None
+        assert info.data_as_of <= info.taken_at
+
+    @pytest.mark.parametrize("remote", [False, True], ids=["local", "http"])
+    def test_the_copy_time_precedes_parsing(
+        self, tmp_path: Path, web_server: LocalWebServer, remote: bool
+    ) -> None:
+        parsing: list[datetime] = []
+
+        class ObservingCsv:
+            def read(self, path: Path) -> ReadResult:
+                parsing.append(datetime.now(UTC))
+                return Csv().read(path)
+
+        path = write(tmp_path / "orders.csv", CSV)
+        location = web_server.serve("/orders.csv", Response(CSV)) if remote else path
+        before = datetime.now(UTC)
+        info = File(location, format=ObservingCsv()).snapshot().info
+
+        assert info.data_as_of is not None
+        assert before <= info.data_as_of <= parsing[0] <= info.taken_at
+        assert info.fingerprint == hashlib.sha256(CSV).hexdigest()
 
     def test_a_relative_path_is_recorded_as_absolute(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -409,7 +443,11 @@ class TestFile:
 
         assert info.source == url
         assert info.modified_at == datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
-        assert info.sha256 == hashlib.sha256(CSV).hexdigest()
+        assert info.fingerprint == hashlib.sha256(CSV).hexdigest()
+        assert info.source_kind is SourceKind.FILE
+        assert info.fingerprint_kind is FingerprintKind.SHA256
+        assert info.fingerprint_covers is FingerprintCovers.FILE
+        assert info.consistency is Consistency.COPY
 
     @pytest.mark.parametrize(
         "headers", [{}, {"Last-Modified": "yesterday"}], ids=["absent", "unreadable"]

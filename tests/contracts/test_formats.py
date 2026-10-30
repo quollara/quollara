@@ -12,6 +12,7 @@ from support.web import Response
 from quollara.core.dataset import Snapshot, SnapshotDataset
 from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import Format
+from quollara.core.result import FingerprintCovers, FingerprintKind
 from quollara.formats import Csv, Parquet
 from quollara.sources import Ckan, File
 
@@ -51,7 +52,9 @@ def assert_same_interpretation(snapshots: list[Snapshot], body: bytes) -> None:
     """Checks both interpreted data and the options recorded as provenance."""
     first, *others = snapshots
     for snapshot in snapshots:
-        assert snapshot.info.sha256 == hashlib.sha256(body).hexdigest()
+        assert snapshot.info.fingerprint_kind is FingerprintKind.SHA256
+        assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
+        assert snapshot.info.fingerprint_covers is FingerprintCovers.FILE
     for snapshot in others:
         assert snapshot.table.schema == first.table.schema
         assert snapshot.table.equals(first.table)

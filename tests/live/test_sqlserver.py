@@ -16,6 +16,31 @@ pytestmark = pytest.mark.sqlserver
 
 
 class TestSQLServer:
+    def test_provenance_reports_the_engine_and_preserves_unknown_data_time(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        with native_table(
+            sqlserver_connection_string, "id int", [(1,), (2,)]
+        ) as dataset:
+            result = qa.run(
+                qa.Suite(
+                    "provenance", dataset=dataset, checks=[qa.rules.NotNull("id")]
+                ),
+                runtime=SQLServerRuntime(),
+            )
+
+        assert result.status is qa.Status.PASSED
+        assert result.snapshot is not None
+        snapshot = result.snapshot
+        assert snapshot.source_kind is qa.SourceKind.TABLE
+        assert snapshot.consistency is qa.Consistency.TRANSACTION
+        assert snapshot.data_as_of is None
+        assert snapshot.engine_version is not None
+        assert snapshot.engine_version.split(".")[0] in {"15", "16"}
+        assert snapshot.fingerprint is None
+        assert "consistency" not in snapshot.details
+        assert "server_major_version" not in snapshot.details
+
     def test_server_numeric_errors_leave_unrelated_metrics_available(
         self, sqlserver_connection_string: str
     ) -> None:

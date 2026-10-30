@@ -16,6 +16,7 @@ from quollara.core.errors import (
     error_type_of,
     helps_of,
 )
+from quollara.core.result import Consistency, SourceKind
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources.sqlserver import SQLServer
 
@@ -28,7 +29,13 @@ def mock_connection(monkeypatch: pytest.MonkeyPatch) -> Any:
     connection.catalog = [
         dict(name="n", type="bigint", precision=19, scale=0, nullable=True)
     ]
-    connection.info = dict(db="test", version=16, isolation=1, compatibility=160)
+    connection.info = dict(
+        db="test",
+        version=16,
+        engine_version="16.0.4305.5",
+        isolation=1,
+        compatibility=160,
+    )
     connection.metadata_changed = False
     connection.query_error = None
     connection.invalid_unicode = 0
@@ -79,6 +86,22 @@ class TestOpenTable:
         with source.table("a]b").open_sql() as relation:
             assert relation.schema == pa.schema([("n", pa.int64())])
             assert relation.snapshot.source == "sqlserver://test/dbo/a]b"
+            snapshot = relation.snapshot
+            assert snapshot.source_kind is SourceKind.TABLE
+            assert snapshot.data_as_of is None
+            assert snapshot.consistency is Consistency.TRANSACTION
+            assert snapshot.engine_version == "16.0.4305.5"
+            assert snapshot.fingerprint_kind is None
+            assert snapshot.fingerprint is None
+            assert snapshot.fingerprint_covers is None
+            assert snapshot.details == {
+                "ordering": "run-local arbitrary order",
+                "compatibility_level": "160",
+            }
+            assert any(
+                "SERVERPROPERTY('ProductVersion')" in sql
+                for sql, _ in mock_connection.calls
+            )
             assert relation.query(SqlQuery("SELECT test")) == [{"n": None}]
             values: list[ir.LiteralValue] = [
                 True,

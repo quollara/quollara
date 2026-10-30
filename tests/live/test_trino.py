@@ -49,6 +49,11 @@ class TestTrinoRuntime:
                     2,
                 ]
                 held = execution.snapshot.details["working_table"]
+                assert execution.snapshot.source_kind is qa.SourceKind.TABLE
+                assert execution.snapshot.consistency is qa.Consistency.WORKING_COPY
+                assert execution.snapshot.data_as_of is not None
+                assert execution.snapshot.engine_version is not None
+                assert execution.snapshot.fingerprint is None
             with pytest.raises(ExecutionError, match="released"):
                 result.failing_rows.materialize()
             with trino_connect() as reader:
@@ -85,7 +90,7 @@ class TestTrinoRuntime:
                 order_by=["id"],
             )
             with TrinoRuntime().bind(dataset) as execution:
-                assert "table version" in execution.snapshot.details["consistency"]
+                assert execution.snapshot.consistency is qa.Consistency.TABLE_VERSION
                 with trino_connect() as writer:
                     writer.cursor().execute(
                         f"INSERT INTO {table} VALUES (3, 1)"

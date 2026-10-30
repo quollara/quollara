@@ -18,7 +18,7 @@ from quollara.core.errors import (
     QuollaraError,
     SourceError,
 )
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import Consistency, SnapshotInfo, SourceKind
 from quollara.core.sql import (
     SqlInvalidValues,
     SqlQuery,
@@ -282,20 +282,20 @@ def open_frame(
             # bridge is deliberately isolated and tested against Spark 4.0.x.
             blocks = held._jdf.logicalPlan().rdd()
             held.count()
+            data_as_of = datetime.now(UTC)
             held.createOrReplaceTempView(name)
             owner.catalog.dropGlobalTempView(shared)
             shared_created = False
             snapshot = SnapshotInfo(
                 source=f"spark://{owner.sparkContext.applicationId}/{dataset.name}",
+                source_kind=SourceKind.DATAFRAME,
                 taken_at=datetime.now(UTC),
+                data_as_of=data_as_of,
+                consistency=Consistency.CHECKPOINT,
+                engine_version=owner.version,
                 details={
-                    "consistency": (
-                        "materialized Spark local checkpoint; "
-                        "input source consistency applies during acquisition"
-                    ),
                     "ordering": ", ".join(dataset.order_by)
                     or "run-local arbitrary order",
-                    "spark_version": owner.version,
                     "application_id": owner.sparkContext.applicationId,
                     "spark_ui": owner.sparkContext.uiWebUrl or "disabled",
                 },

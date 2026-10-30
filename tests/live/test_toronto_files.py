@@ -21,4 +21,4 @@ class TestFile:
         assert snapshot.table.schema.field("Licence No.").type == pa.string()
         assert snapshot.info.source == BUSINESS_LICENCES_CSV
         assert snapshot.info.modified_at is not None
-        assert snapshot.info.sha256 is not None
+        assert snapshot.info.fingerprint is not None

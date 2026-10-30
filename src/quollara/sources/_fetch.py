@@ -2,8 +2,10 @@
 
 Every file a source reads, local or remote, is first copied into a temporary
 directory. The bytes are hashed while they are copied, and the copy is
-verified: complete, and unchanged during the read. Formats then parse the
-copy, which nothing else can change, and the copy is deleted afterwards.
+checked for completeness; local files are also checked for a change in size
+or modification time. Formats then parse the copy, which nothing else can
+change, and the copy is deleted afterwards. A complete HTTP download does
+not establish the publisher's transaction boundary.
 """
 
 from __future__ import annotations
@@ -58,11 +60,13 @@ class Fetched:
         path: The temporary copy, deleted when the fetch ends.
         sha256: The SHA-256 digest of the copied bytes.
         modified_at: When the source says the file last changed, if it says.
+        copied_at: When the complete copy was ready, before parsing, in UTC.
     """
 
     path: Path
     sha256: str
     modified_at: datetime | None
+    copied_at: datetime
 
 
 @contextmanager
@@ -158,7 +162,7 @@ def _copy_local(source: Path, target: Path) -> Fetched:
             helps="Run again once it is complete.",
         )
     modified_at = datetime.fromtimestamp(before.st_mtime_ns / 1e9, UTC)
-    return Fetched(target, digest, modified_at)
+    return Fetched(target, digest, modified_at, datetime.now(UTC))
 
 
 def _download(url: str, target: Path) -> Fetched:
@@ -180,7 +184,7 @@ def _download(url: str, target: Path) -> Fetched:
                 _require_complete(shown, response)
                 raise
             _require_complete(shown, response)
-            return Fetched(target, digest, _last_modified(response))
+            return Fetched(target, digest, _last_modified(response), datetime.now(UTC))
     except httpx.HTTPError as exc:
         raise _unreachable(f"{shown}: could not download", exc) from exc
 

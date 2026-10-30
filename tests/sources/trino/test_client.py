@@ -25,6 +25,12 @@ from quollara.core.errors import (
     engine_code_of,
     error_type_of,
 )
+from quollara.core.result import (
+    Consistency,
+    FingerprintCovers,
+    FingerprintKind,
+    SourceKind,
+)
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources.trino import Trino
 
@@ -97,7 +103,16 @@ class TestOpenTable:
         with dataset.open_sql() as relation:
             assert relation.schema.field("n").type == pa.int64()
             assert relation.snapshot.source == 'trino://c/s/a"b'
-            assert relation.snapshot.details["trino_version"] == "484"
+            snapshot = relation.snapshot
+            assert snapshot.engine_version == "484"
+            assert snapshot.source_kind is SourceKind.TABLE
+            assert snapshot.consistency is Consistency.WORKING_COPY
+            assert snapshot.data_as_of is not None
+            assert snapshot.data_as_of <= snapshot.taken_at
+            assert snapshot.fingerprint_kind is None
+            assert snapshot.fingerprint is None
+            assert snapshot.fingerprint_covers is None
+            assert set(snapshot.details) == {"ordering", "working_table"}
             assert relation.query(SqlQuery("SELECT test")) == [{"n": None}]
             held = relation.snapshot.details["working_table"]
             assert relation.source.text.endswith(held.split(".")[-1] + '"')
@@ -121,9 +136,18 @@ class TestOpenTable:
         source = Trino(connect=lambda: mock_connection)
         with source.table("t", catalog="c", schema="s").open_sql() as relation:
             assert relation.source.text == '"c"."s"."t" FOR VERSION AS OF 42'
-            assert relation.snapshot.details["consistency"] == (
-                f"{connector} table version 42"
+            snapshot = relation.snapshot
+            assert snapshot.consistency is Consistency.TABLE_VERSION
+            assert snapshot.fingerprint == "42"
+            assert snapshot.fingerprint_kind is (
+                FingerprintKind.ICEBERG_SNAPSHOT
+                if connector == "iceberg"
+                else FingerprintKind.DELTA_VERSION
             )
+            assert snapshot.fingerprint_covers is FingerprintCovers.TABLE
+            assert snapshot.data_as_of is not None
+            assert snapshot.data_as_of <= snapshot.taken_at
+            assert snapshot.details == {"ordering": "run-local arbitrary order"}
         statements = [q for q, _ in mock_connection.calls]
         assert sum(history in q for q in statements) == 1
         assert not any(q.startswith(("CREATE", "DROP")) for q in statements)

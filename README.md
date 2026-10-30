@@ -8,8 +8,9 @@ reports an `ERROR` that says why.
 
 - **A library, not a service.** It runs in notebooks, scripts, pipelines,
   and scheduled jobs.
-- **Every run checks a snapshot.** The data is read once, verified complete,
-  and recorded: where it came from, when, and a byte fingerprint when available.
+- **Every run records its read.** The record says where the data came from,
+  when it is as of, how it was held, and what its fingerprint covers where
+  one is available. Each source states the limits of its consistency.
 - **Nothing is guessed.** CSV columns are text unless you declare their
   types, and only empty fields are missing values.
 - **Reports for people and machines:** the terminal, HTML, notebooks, and
@@ -80,7 +81,10 @@ Summary
 Data
   Dataset           orders
   Source            in-memory dict
-  Read at           2026-10-20T01:44:32+00:00
+  Source kind       in memory
+  Data as of        2026-10-20T01:44:32+00:00
+  Fingerprint       unavailable
+  Consistency       shared memory
 
 Checks
 Status   Check                                             Observed   Required   Failing
@@ -178,9 +182,10 @@ object, put all parsing settings on that object; mixing it with source-level
   multiple files require an explicit member. Quollara's own readers read no
   other compression; a custom reader given as `format=` gets compressed bytes
   as they are.
-- **Each run copies the file,** checks that it is complete and did not change
-  while it was read, and records its location, modification time, and
-  SHA-256.
+- **Each run copies the file** and checks completeness; local files are also
+  checked for changes in size and modification time while copied. The record
+  includes its location, modification time, copy time, and SHA-256. A complete
+  HTTP download does not establish the publisher's transaction boundary.
 
 ```python
 archived = qa.sources.File(
@@ -814,6 +819,50 @@ check.message         # '1 of 4 values are outside [1, 100]; values range from 1
 result.snapshot       # where the data came from, when, and its fingerprint
 result.passed         # False
 ```
+
+The snapshot uses common fields across sources:
+
+```python
+snapshot = result.snapshot             # None if acquisition could not complete
+snapshot.source_kind                  # file, table, dataframe, in_memory, or unknown
+snapshot.data_as_of                    # effective data time or acquisition boundary; None if unknown
+snapshot.taken_at                      # when acquisition completed
+snapshot.fingerprint_kind              # sha256, etag, iceberg_snapshot, delta_version, or None
+snapshot.fingerprint                   # full digest or version token, or None
+snapshot.fingerprint_covers            # file, table, table_metadata, rows_read, or None
+snapshot.consistency                   # how the read was held
+snapshot.engine_version                # server/session version, when reported
+```
+
+Reports call these **Data as of**, **Read completed**, **Fingerprint**,
+**Consistency**, and **Engine version**. Completion is shown separately when
+the times differ or the data time is unknown. The JSON record is schema
+version **8**; `fingerprint_kind`, `fingerprint`, and `fingerprint_covers`
+replace the former `snapshot.sha256` field. The fingerprint fields are
+either all present or all null.
+
+| Source | Data time | Consistency | Fingerprint coverage |
+| --- | --- | --- | --- |
+| File or CKAN file resource | Copy complete, before parsing | `copy` | SHA-256 of the whole file or archive |
+| CKAN datastore | Dump copy complete | `row_count_checked` | SHA-256 of the dump file |
+| BigQuery | Server time used by every query | `time_travel` | `etag` of table metadata |
+| SQL Server | Unknown; completion is recorded | `transaction` | Unavailable |
+| Trino Iceberg or Delta Lake | When the table version was pinned | `table_version` | Pinned table snapshot ID or version |
+| Other Trino relations | Working copy complete | `working_copy` | Unavailable |
+| Spark | Checkpoint materialized | `checkpoint` | Unavailable |
+| In memory | Object presented or converted to Arrow | `shared_memory` | Unavailable |
+
+Compare a fingerprint together with its source, kind, coverage and reading
+options. A file fingerprint still covers the whole file when `where=` selects
+only some rows. An etag identifies metadata, not a checksum of those rows.
+The data time does not say when upstream values were originally produced.
+Consistency names describe mechanisms: row-count checks miss same-count
+replacements; working copies and checkpoints retain the upstream source's
+acquisition limits; shared memory requires the caller not to mutate input
+during a run. An unknown time or fingerprint stays unknown. Custom source
+authors use the enums `qa.SourceKind`, `qa.FingerprintKind`,
+`qa.FingerprintCovers`, and `qa.Consistency`; unspecified provenance defaults
+to `unknown` or null.
 
 - **Counts:** `applies_to` is the rows a check applies to: those its
   `where=` selects, or every row read. `invalid` is those on which one of

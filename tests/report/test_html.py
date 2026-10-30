@@ -13,7 +13,12 @@ SNAPSHOT = SnapshotInfo(
     source="https://example.org/orders.csv",
     taken_at=STARTED,
     modified_at=datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC),
-    sha256="3f9a1c2b4d5e" + "7" * 52,
+    source_kind=qa.SourceKind.FILE,
+    data_as_of=STARTED,
+    fingerprint_kind=qa.FingerprintKind.SHA256,
+    fingerprint="3f9a1c2b4d5e" + "7" * 52,
+    fingerprint_covers=qa.FingerprintCovers.FILE,
+    consistency=qa.Consistency.COPY,
 )
 
 
@@ -102,8 +107,10 @@ class TestToHtml:
             "Dataset": "orders",
             "Source": "https://example.org/orders.csv",
             "Modified at": "2026-10-17T06:11:21+00:00",
-            "Read at": "2026-10-19T14:03:07+00:00",
-            "SHA-256": "3f9a1c2b4d5e" + "7" * 52,
+            "Source kind": "file",
+            "Data as of": "2026-10-19T14:03:07.120004+00:00",
+            "Fingerprint": "sha256 3f9a1c2b4d5e" + "7" * 52 + " (file)",
+            "Consistency": "copy",
         }
         assert texts(root, "Run") == {
             "Run ID": RUN_ID,

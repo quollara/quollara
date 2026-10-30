@@ -17,7 +17,7 @@ from quollara.core.errors import (
     QuollaraError,
     SourceError,
 )
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import Consistency, SnapshotInfo, SourceKind
 from quollara.core.runtime import InvalidValues
 from quollara.core.sql import (
     SqlInvalidValues,
@@ -292,6 +292,8 @@ def open_table(
                 SqlQuery(
                     "SELECT DB_NAME() AS db, "
                     "CAST(SERVERPROPERTY('ProductMajorVersion') AS int) AS version, "
+                    "CONVERT(varchar(128), SERVERPROPERTY('ProductVersion')) "
+                    "AS engine_version, "
                     "snapshot_isolation_state AS isolation, "
                     "compatibility_level AS compatibility "
                     "FROM sys.databases WHERE database_id=DB_ID()"
@@ -397,12 +399,15 @@ def open_table(
                     rows, invalid = _without_invalid_text(rows, schema, found)
             snapshot = SnapshotInfo(
                 source=f"sqlserver://{info['db']}/{dataset.schema_name}/{dataset.table_name}",
+                source_kind=SourceKind.TABLE,
                 taken_at=datetime.now(UTC),
+                # The adapter has no timestamp of the database snapshot boundary.
+                data_as_of=None,
+                consistency=Consistency.TRANSACTION,
+                engine_version=info["engine_version"],
                 details={
-                    "consistency": "SNAPSHOT transaction held for the run",
                     "ordering": ", ".join(dataset.order_by)
                     or "run-local arbitrary order",
-                    "server_major_version": str(info["version"]),
                     "compatibility_level": str(info["compatibility"]),
                 },
             )
