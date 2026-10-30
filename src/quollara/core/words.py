@@ -27,6 +27,15 @@ _COMPARED_WITH_A_COLUMN = {
     ir.CompareOp.EQ: "=",
     ir.CompareOp.NE: "≠",
 }
+# A value compared with a column reads as the column compared with the value.
+_TURNED_ROUND = {
+    ir.CompareOp.EQ: ir.CompareOp.EQ,
+    ir.CompareOp.NE: ir.CompareOp.NE,
+    ir.CompareOp.LT: ir.CompareOp.GT,
+    ir.CompareOp.LE: ir.CompareOp.GE,
+    ir.CompareOp.GT: ir.CompareOp.LT,
+    ir.CompareOp.GE: ir.CompareOp.LE,
+}
 
 
 def written(value: object) -> str:
@@ -52,15 +61,17 @@ def written(value: object) -> str:
 def in_words(condition: ir.Expr) -> str:
     """Returns a condition in words, or as builder code if it is not simple.
 
-    Simple conditions are a column compared with a value or another column,
-    one of a set of values, between two values, within a tolerance of a value
-    or another column, matching a pattern, missing or present, and these
-    joined with ``&`` and ``|``. Where a number is compared, columns added
-    together read as a column does: ``subtotal + tax``.
+    Simple conditions are a column compared with a value, either way round,
+    or with another column, one of a set of values, between two values,
+    within a tolerance of a value or another column, matching a pattern,
+    missing or present, and these joined with ``&`` and ``|``. Where a number
+    is compared, columns added together read as a column does:
+    ``subtotal + tax``.
 
     Example::
 
         in_words(col("status").eq("paid"))          # "status is 'paid'"
+        in_words(lit(5).lt(col("quantity")))        # "quantity > 5"
         in_words(col("amount").gt(0) & col("ts").is_not_null())
         # "amount > 0 and ts is present"
         in_words((col("subtotal") + col("tax")).near(col("total"), within=0.005))
@@ -78,6 +89,9 @@ def in_words(condition: ir.Expr) -> str:
             other = _sum(right)
             if term is not None and other is not None:
                 return f"{term} {_COMPARED_WITH_A_COLUMN[op]} {other}"
+            if other is not None and isinstance(left, ir.Lit):
+                turned = _COMPARED_WITH_A_VALUE[_TURNED_ROUND[op]]
+                return f"{other} {turned} {written(left.value)}"
         case ir.IsIn(operand, values) if (term := _sum(operand)) is not None:
             listed = ", ".join(written(value.value) for value in values)
             return f"{term} is one of {listed}"

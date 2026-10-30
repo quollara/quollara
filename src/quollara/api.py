@@ -360,6 +360,7 @@ def run(
             snapshot=snapshot,
             error=error,
             where=None if suite.where is None else in_words(suite.where),
+            slice=ir.slice_of(suite.where),
         )
 
     def stopped(step: Step, exc: Exception) -> ErrorInfo:

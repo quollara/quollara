@@ -135,7 +135,7 @@ class TestToTables:
     ) -> None:
         tables = to_tables([] if empty else [document()])
         assert {name: table.num_columns for name, table in tables.items()} == {
-            "runs": 23,
+            "runs": 25,
             "check_results": 26,
             "warnings": 9,
             "check_definitions": 4,
@@ -150,6 +150,33 @@ class TestToTables:
                 version = "suite_version" if name == "runs" else "check_version"
                 assert not restored.schema.field(version).nullable
                 assert restored[version].null_count == 0
+
+    def test_a_slice_is_json_text_with_sorted_keys(self) -> None:
+        sliced = document()
+        for row in (sliced["run"], *sliced["checks"], *sliced["warnings"]):
+            row["run_id"] = "run-3"
+        sliced["run"].update(
+            where="region is 'east' and day is 2025-05-08",
+            slice={"region": "east", "day": "2025-05-08"},
+            slice_types={"region": "string", "day": "date"},
+        )
+        other = document()
+        for row in (other["run"], *other["checks"], *other["warnings"]):
+            row["run_id"] = "run-2"
+        other["run"].update(where="day ≥ 2025-05-08", slice=None, slice_types=None)
+
+        runs = to_tables([document(), sliced, other])["runs"]
+
+        assert runs["slice"].to_pylist() == [
+            "{}",
+            '{"day":"2025-05-08","region":"east"}',
+            None,
+        ]
+        assert runs["slice_types"].to_pylist() == [
+            "{}",
+            '{"day":"date","region":"string"}',
+            None,
+        ]
 
     @pytest.mark.parametrize("target", ["run", "check"])
     def test_errors_remain_queryable_structs(self, target: str) -> None:

@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from html import escape
 from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
@@ -1844,6 +1844,63 @@ class TestRun:
         assert [c.to_dict() for c in selected.checks] == [
             c.to_dict() for c in on_subset.checks
         ]
+
+    def test_the_part_checked_is_the_same_values_on_every_runtime(self) -> None:
+        where = ir.col("sku").eq("A") & ir.lit("paid").eq(ir.col("status"))
+        rule = qa.rules.NotNull("amount")
+        on_polars = qa.run(
+            qa.Suite(
+                "orders",
+                dataset=qa.sources.InMemory(ORDER_TABLE, name="orders"),
+                where=where,
+                checks=[rule],
+            )
+        )
+        on_sql = qa.run(
+            qa.Suite(
+                "orders", dataset=SQLiteDataset(ORDER_TABLE), where=where, checks=[rule]
+            ),
+            runtime=SQLiteRuntime(),
+        )
+
+        assert on_polars.row_count == on_sql.row_count == 2
+        for result in (on_polars, on_sql):
+            assert result.slice == {"sku": "A", "status": "paid"}
+            assert result.where == "sku is 'A' and status is 'paid'"
+            run = result.to_dict()["run"]
+            assert run["slice"] == {"sku": "A", "status": "paid"}
+            assert run["slice_types"] == {"sku": "string", "status": "string"}
+
+    def test_a_run_that_reads_nothing_keeps_the_part_it_was_to_check(self) -> None:
+        suite = qa.Suite(
+            "orders",
+            dataset=FailingDataset(OSError()),
+            where=ir.col("day").eq(date(2025, 5, 8)),
+            checks=[qa.rules.NotNull("amount")],
+        )
+
+        result = qa.run(suite)
+
+        assert result.status is qa.Status.ERROR
+        assert result.row_count is None
+        assert result.slice == {"day": date(2025, 5, 8)}
+
+    @pytest.mark.parametrize(
+        ("where", "selected"),
+        [(None, {}), (ir.col("amount").gt(0), None)],
+        ids=["every row", "a bound"],
+    )
+    def test_a_run_of_every_row_or_of_a_bound_has_no_values(
+        self, where: ir.Expr | None, selected: dict[str, Any] | None
+    ) -> None:
+        suite = qa.Suite(
+            "orders",
+            dataset=qa.sources.InMemory(ORDER_TABLE, name="orders"),
+            where=where,
+            checks=[qa.rules.NotNull("amount")],
+        )
+
+        assert qa.run(suite).slice == selected
 
     def test_failing_rows_come_from_the_rows_a_suite_where_selects(self) -> None:
         failures = qa.FailingRows()

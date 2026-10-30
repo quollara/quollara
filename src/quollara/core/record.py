@@ -162,7 +162,8 @@ def read(value: RecordInput) -> RunResult:
     for position, row in enumerate(document["warnings"]):
         _identity(row, run, position, f"warnings/{position}")
         warnings.append(_problem(row))
-    with _fields("run", "inconsistent timestamps, lifecycle, or error"):
+    selected = _slice(run)
+    with _fields("run", "inconsistent timestamps, lifecycle, error, or slice"):
         restored = RunResult(
             run_id=run["run_id"],
             suite=run["suite"],
@@ -177,6 +178,7 @@ def read(value: RecordInput) -> RunResult:
             error=_problem(run["error"]) if run["error"] is not None else None,
             warnings=tuple(warnings),
             where=run["where"],
+            slice=selected,
         )
     if restored.status.value != run["status"]:
         _invalid("run/status", "disagrees with the checks and run error")
@@ -257,6 +259,24 @@ def _check(
     if check.statement != row["statement"]:
         _invalid(f"{path}/statement", "cannot substitute the description")
     return check
+
+
+def _slice(run: Mapping[str, Any]) -> dict[str, Scalar] | None:
+    values, kinds = run["slice"], run["slice_types"]
+    if values is None or kinds is None:
+        if values is not None or kinds is not None:
+            _invalid("run/slice", "slice and slice_types must be present together")
+        return None
+    if values.keys() != kinds.keys():
+        _invalid("run/slice_types", "must name the columns of slice")
+    selected = {}
+    for column, text in values.items():
+        with _fields("run/slice", "invalid scalar encoding"):
+            value = _decode(text, kinds[column])
+            if _text(value) != text:
+                raise ValueError
+        selected[column] = value
+    return selected
 
 
 def _snapshot(run: Mapping[str, Any]) -> SnapshotInfo | None:

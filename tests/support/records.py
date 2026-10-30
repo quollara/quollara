@@ -15,6 +15,8 @@ def document() -> dict[str, Any]:
             "suite_version": SUITE_VERSION,
             "dataset": "orders.csv",
             "where": None,
+            "slice": {},
+            "slice_types": {},
             "status": "failed",
             "started_at": "2026-10-30T09:00:00.123456-04:00",
             "finished_at": "2026-10-30T09:00:01.123456-04:00",

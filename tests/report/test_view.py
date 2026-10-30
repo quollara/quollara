@@ -355,7 +355,9 @@ class TestView:
     def test_the_rows_a_suite_checked_follow_the_dataset_in_every_format(
         self,
     ) -> None:
-        result = replace(run_result(check()), where="status is '<paid>'")
+        result = replace(
+            run_result(check()), where="status is '<paid>'", slice={"status": "<paid>"}
+        )
 
         data = section(qa.report.to_text(result), "Data")
         assert list(data.items())[:2] == [

@@ -820,6 +820,59 @@ class TestRunResult:
             Status.ERROR: 0,
         }
 
+    def test_a_run_of_every_row_has_the_empty_slice(self) -> None:
+        result = run_result()
+
+        assert result.slice == {}
+        run = result.to_dict()["run"]
+        assert (run["slice"], run["slice_types"]) == ({}, {})
+
+    def test_a_slice_is_written_as_exact_text_with_its_types(self) -> None:
+        result = replace(
+            run_result(),
+            where="day is 2025-05-08 and batch is 3",
+            slice={"batch": 3, "day": date(2025, 5, 8), "rate": 0.1},
+        )
+
+        run = result.to_dict()["run"]
+        assert run["slice"] == {"batch": "3", "day": "2025-05-08", "rate": "0.1"}
+        assert run["slice_types"] == {
+            "batch": "integer",
+            "day": "date",
+            "rate": "float",
+        }
+
+    def test_a_selection_that_is_not_values_has_no_slice(self) -> None:
+        result = replace(run_result(), where="day ≥ 2025-05-08", slice=None)
+
+        assert result.slice is None
+        run = result.to_dict()["run"]
+        assert (run["slice"], run["slice_types"]) == (None, None)
+
+    @pytest.mark.parametrize(
+        ("where", "selected", "words"),
+        [
+            (None, {"day": date(2025, 5, 8)}, "a run of every row has the slice {}"),
+            ("day ≥ 2025-05-08", {}, "a run of some rows has a slice of values"),
+        ],
+    )
+    def test_the_slice_must_fit_where(
+        self, where: str | None, selected: dict[str, Any], words: str
+    ) -> None:
+        with pytest.raises(ValueError, match=words):
+            replace(run_result(), where=where, slice=selected)
+
+    @pytest.mark.parametrize("selected", [{"day": None}, {"": 1}, {"day": [1]}])
+    def test_a_slice_holds_columns_and_scalars(self, selected: dict[Any, Any]) -> None:
+        with pytest.raises(TypeError, match="slice"):
+            replace(run_result(), where="day is 1", slice=selected)
+
+    def test_a_slice_cannot_be_changed(self) -> None:
+        result = replace(run_result(), where="day is 1", slice={"day": 1})
+
+        with pytest.raises(TypeError):
+            result.slice["day"] = 2  # type: ignore[index]
+
     def test_duration_is_time_between_start_and_finish(self) -> None:
         assert run_result().duration == timedelta(seconds=1.5)
 
@@ -858,6 +911,8 @@ class TestRunResult:
                 "suite_version": NOT_NULL_SUITE_VERSION,
                 "dataset": "licences",
                 "where": None,
+                "slice": {},
+                "slice_types": {},
                 "runtime": "polars",
                 "quollara_version": "0.1.0",
                 "started_at": "2026-10-19T10:00:00-04:00",

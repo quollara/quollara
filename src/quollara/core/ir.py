@@ -1550,6 +1550,46 @@ def referenced_columns(*nodes: Node) -> tuple[str, ...]:
     return tuple(names)
 
 
+def slice_of(where: Expr | None) -> dict[str, LiteralValue] | None:
+    """Returns the part of the data a condition selects, as column values.
+
+    Read from the declaration alone, never from data, so it is the same on
+    every runtime. The values are what was asked for: a row whose value is
+    invalid for its type is still read, and invalid for every check.
+
+    Example::
+
+        slice_of(col("day").eq(day) & col("region").eq("east"))
+        # {"day": day, "region": "east"}
+        slice_of(col("day").ge(day))   # None
+
+    Args:
+        where: A condition that selects rows, or None for every row.
+
+    Returns:
+        ``{}`` for every row. For ``col(...) == value``, either way round,
+        or such equalities joined with ``&``, each column once, the values,
+        sorted by column name. Otherwise None: the condition is not values,
+        and never partly read as values.
+    """
+    if where is None:
+        return {}
+    found: dict[str, LiteralValue] = {}
+    pending = [where]
+    while pending:
+        node = pending.pop()
+        match node:
+            case And(left, right):
+                pending += [right, left]
+            case Compare(CompareOp.EQ, Col(name), Lit(value)) | Compare(
+                CompareOp.EQ, Lit(value), Col(name)
+            ) if name not in found:
+                found[name] = value
+            case _:
+                return None
+    return dict(sorted(found.items()))
+
+
 def referenced_values(*nodes: Node) -> tuple[Expr, ...]:
     """Returns selected value paths, without their intermediate containers.
 

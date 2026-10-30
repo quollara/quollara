@@ -431,6 +431,85 @@ class TestReferencedColumns:
         assert ir.referenced_columns(ir.row_count()) == ()
 
 
+class TestSliceOf:
+    DAY = datetime.date(2025, 5, 8)
+
+    def test_every_row_is_the_empty_slice(self) -> None:
+        assert ir.slice_of(None) == {}
+
+    @pytest.mark.parametrize(
+        "where",
+        [ir.col("day").eq(DAY), ir.lit(DAY).eq(ir.col("day"))],
+        ids=["column first", "value first"],
+    )
+    def test_an_equality_is_its_value_either_way_round(self, where: ir.Expr) -> None:
+        assert ir.slice_of(where) == {"day": self.DAY}
+
+    def test_equalities_joined_with_and_are_their_values_by_column_name(
+        self,
+    ) -> None:
+        where = (
+            ir.col("region").eq("east")
+            & ir.col("day").eq(self.DAY)
+            & ir.lit(3).eq(ir.col("batch"))
+        )
+        found = ir.slice_of(where)
+        assert found == {"batch": 3, "day": self.DAY, "region": "east"}
+        assert found is not None
+        assert list(found) == ["batch", "day", "region"]
+
+    @pytest.mark.parametrize(
+        ("value", "kind"),
+        [
+            (True, bool),
+            (3, int),
+            (0.5, float),
+            (decimal.Decimal("1.10"), decimal.Decimal),
+            ("east", str),
+            (datetime.datetime(2025, 5, 8, 9, tzinfo=datetime.UTC), datetime.datetime),
+            (datetime.time(9), datetime.time),
+            (datetime.timedelta(hours=1), datetime.timedelta),
+        ],
+    )
+    def test_values_keep_their_type(self, value: ir.LiteralValue, kind: type) -> None:
+        found = ir.slice_of(ir.col("c").eq(value))
+        assert found is not None
+        assert type(found["c"]) is kind
+        assert found["c"] == value
+
+    @pytest.mark.parametrize(
+        "where",
+        [
+            ir.col("day").ge(DAY),
+            ir.col("day").ne(DAY),
+            ir.col("day").between(DAY, DAY),
+            ir.col("day").is_in([DAY]),
+            ir.col("day").eq(DAY) | ir.col("region").eq("east"),
+            ~ir.col("day").eq(DAY),
+            ir.col("day").eq(DAY) & ir.col("day").eq(DAY),
+            ir.col("day").eq(DAY) & ir.col("region").is_null(),
+            ir.col("day").eq(ir.col("shipped")),
+            ir.col("place").field("region").eq("east"),
+            ir.col("flag"),
+        ],
+        ids=[
+            "a bound",
+            "not equal",
+            "a range",
+            "a set",
+            "or",
+            "not",
+            "a column twice",
+            "an equality and something else",
+            "two columns",
+            "a nested field",
+            "a boolean column",
+        ],
+    )
+    def test_anything_else_is_not_values(self, where: ir.Expr) -> None:
+        assert ir.slice_of(where) is None
+
+
 class TestValidate:
     def test_accepts_trees_made_by_the_builders(self) -> None:
         status = ir.col("status")

@@ -26,6 +26,36 @@
             "null"
           ]
         },
+        "slice": {
+          "description": "The part of the data checked, as each column's exact text: {} for every row, null for a where= that is not equalities.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "slice_types": {
+          "description": "The type of each value in slice, by column: null exactly when slice is.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "enum": [
+              "boolean",
+              "integer",
+              "float",
+              "decimal",
+              "string",
+              "date",
+              "datetime",
+              "time",
+              "duration"
+            ]
+          }
+        },
         "status": {
           "enum": [
             "passed",
@@ -113,7 +143,6 @@
             "file",
             "table",
             "table_metadata",
-            "rows_read",
             null
           ]
         },
@@ -163,6 +192,8 @@
         "suite",
         "dataset",
         "where",
+        "slice",
+        "slice_types",
         "status",
         "started_at",
         "finished_at",

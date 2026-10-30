@@ -29,7 +29,7 @@ class TestSchema:
         # same change. After the first release, it also raises the version.
         assert published["properties"]["schema_version"]["const"] == 1
         assert digest == (
-            "cd7563b1601ef9bc2e01dea198b0a7be39c475e800a6e9cbe8e75e3bbb94335e"
+            "e821053080cf66d9aa881f125fbcd98777dcc19fea06f586d53d94745df01c0c"
         )
 
     def test_callers_cannot_change_the_packaged_contract(self) -> None:
@@ -97,6 +97,55 @@ class TestRead:
         with pytest.raises(ValueError, match="definitions") as caught:
             read(saved)
         assert "PRIVATE" not in str(caught.value)
+
+    def test_restores_a_slice_with_its_types(self) -> None:
+        saved = document()
+        saved["run"].update(
+            where="day is 2025-05-08 and batch is 3",
+            slice={"batch": "3", "day": "2025-05-08"},
+            slice_types={"batch": "integer", "day": "date"},
+        )
+
+        restored = read(saved)
+
+        assert restored.slice == {"batch": 3, "day": date(2025, 5, 8)}
+        assert restored.to_dict() == saved
+
+    def test_restores_a_selection_that_is_not_values(self) -> None:
+        saved = document()
+        saved["run"].update(where="day ≥ 2025-05-08", slice=None, slice_types=None)
+
+        assert read(saved).slice is None
+
+    @pytest.mark.parametrize(
+        ("where", "selected", "types"),
+        [
+            ("day is 3", {"day": "3"}, None),
+            ("day is 3", None, {"day": "integer"}),
+            ("day is 3", {"day": "3"}, {"batch": "integer"}),
+            ("day is 3", {"day": "03"}, {"day": "integer"}),
+            ("day is 3", {"day": "three"}, {"day": "integer"}),
+            (None, {"day": "3"}, {"day": "integer"}),
+            ("day is 3", {}, {}),
+        ],
+        ids=[
+            "no types",
+            "no values",
+            "types of other columns",
+            "not the exact text",
+            "not of its type",
+            "values for every row",
+            "empty for some rows",
+        ],
+    )
+    def test_rejects_a_slice_that_does_not_fit(
+        self, where: str | None, selected: Any, types: Any
+    ) -> None:
+        saved = document()
+        saved["run"].update(where=where, slice=selected, slice_types=types)
+
+        with pytest.raises(ValueError, match="Invalid run record at run"):
+            read(saved)
 
     def test_aggregate_measurements_keep_unknown_row_counts(self) -> None:
         saved = document()

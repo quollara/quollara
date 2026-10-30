@@ -17,7 +17,7 @@ from typing import Any
 import pyarrow as pa
 
 from quollara.core import record
-from quollara.core.definition import compact_json
+from quollara.core.definition import canonical_json, compact_json
 from quollara.core.result import SCHEMA_VERSION
 
 __all__ = ["schema", "to_tables", "validate"]
@@ -45,7 +45,9 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
     """Returns four declared Arrow tables for results and check definitions.
 
     Counts stay integers; observed and required measurements are exact text
-    with types. Instants become UTC timestamps with microsecond precision.
+    with types. A run's ``slice`` and ``slice_types`` are JSON text with
+    sorted keys, so one part of the data is one value to group by.
+    Instants become UTC timestamps with microsecond precision.
     Errors are structs; only their arbitrary ``details`` maps become JSON
     text. Source details remain string-to-string maps. Every table carries
     ``quollara.schema_version`` metadata and retains its schema when empty.
@@ -165,6 +167,10 @@ def _physical(row: Mapping[str, Any]) -> dict[str, Any]:
         output["details"] = json.dumps(
             output["details"], ensure_ascii=False, allow_nan=False
         )
+    for key in ("slice", "slice_types"):
+        # Sorted keys: the same part of the data is the same text, to group by.
+        if output.get(key) is not None:
+            output[key] = canonical_json(output[key])
     if "source_details" in output:
         output["source_details"] = list(output["source_details"].items())
     for key in ("columns", "missing_columns", "invalid_columns"):

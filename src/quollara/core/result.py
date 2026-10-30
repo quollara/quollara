@@ -376,7 +376,6 @@ class FingerprintCovers(StrEnum):
     FILE = "file"
     TABLE = "table"
     TABLE_METADATA = "table_metadata"
-    ROWS_READ = "rows_read"
 
 
 class Consistency(StrEnum):
@@ -627,6 +626,11 @@ class RunResult:
             ``details``; then any failure after the run's error.
         where: The suite's ``where=`` condition in words, such as
             ``"day is 2026-10-27"``, or None if the run checked every row.
+        slice: The part of the data the run checked, as column values, such
+            as ``{"day": date(2026, 10, 27)}``: read from the suite's
+            ``where=`` when it is equalities of columns to values, joined
+            with ``&``. ``{}`` for a run of every row; None for a ``where=``
+            that is not values, such as a range. Kept when the read fails.
         suite_version: The full hash of check IDs and versions, including for
             empty suites. Check order and suite where do not affect it.
         check_definitions: Unique immutable definitions, sorted by full version.
@@ -645,6 +649,7 @@ class RunResult:
     error: ErrorInfo | None = None
     warnings: tuple[ErrorInfo, ...] = ()
     where: str | None = None
+    slice: Mapping[str, Scalar] | None = None
 
     @property
     def suite_version(self) -> str:
@@ -667,8 +672,11 @@ class RunResult:
         Raises:
             ValueError: If a timestamp is naive, or the run finished before it
                 started; its error or a warning stopped at ``decide``, where
-                only a check stops; or a check did not run although the run
-                did not stop before the checks, or one ran although it did.
+                only a check stops; a check did not run although the run
+                did not stop before the checks, or one ran although it did;
+                or the slice does not fit ``where``: values without it, or
+                ``{}`` with it.
+            TypeError: If a slice's column is not text or a value not a scalar.
         """
         _require_aware("started_at", self.started_at)
         _require_aware("finished_at", self.finished_at)
@@ -683,6 +691,17 @@ class RunResult:
                 raise ValueError("a check did not run, but the run did not stop")
         elif not all(not_run):
             raise ValueError("the run stopped before its checks, but a check ran")
+        if self.where is None and self.slice:
+            raise ValueError("a run of every row has the slice {}")
+        if self.where is not None and self.slice == {}:
+            raise ValueError("a run of some rows has a slice of values, or None")
+        if self.where is None or self.slice is not None:
+            for column, value in (self.slice or {}).items():
+                if type(column) is not str or not column:
+                    raise TypeError("a slice's columns must be non-empty text")
+                if not isinstance(value, _SCALARS):
+                    raise TypeError("a slice's values must be scalars")
+            object.__setattr__(self, "slice", MappingProxyType(dict(self.slice or {})))
 
     @property
     def passed(self) -> bool:
@@ -782,6 +801,12 @@ class RunResult:
             "suite_version": self.suite_version,
             "dataset": self.dataset,
             "where": self.where,
+            "slice": None
+            if self.slice is None
+            else {column: _text(value) for column, value in self.slice.items()},
+            "slice_types": None
+            if self.slice is None
+            else {column: _type_of(value) for column, value in self.slice.items()},
             "runtime": self.runtime,
             "quollara_version": self.quollara_version,
             "started_at": self.started_at.isoformat(),
@@ -824,6 +849,9 @@ class RunResult:
                 definition.to_dict() for definition in self.check_definitions
             ],
         }
+
+
+_SCALARS = (bool, int, float, Decimal, str, date, time, timedelta)
 
 
 def _is_nan(value: Scalar) -> bool:
