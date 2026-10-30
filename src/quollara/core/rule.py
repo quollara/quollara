@@ -304,18 +304,28 @@ class Rule(ABC):
         @dataclass(frozen=True)
         class NotNull(Rule):
             rule_type: ClassVar[str] = "not_null"
+            revision: ClassVar[int] = 1
             column: str
 
         NotNull("order_id", severity=Severity.WARN)
 
     ``metrics()`` must be pure and cheap. It is also called when a suite is
     defined, to derive ``referenced_columns`` and ``check_id``.
+    Every rule must have a recordable definition. Decisions must not depend
+    on names, descriptions, or undeclared mutable state.
 
     Attributes:
         rule_type: Stable identifier of the type of rule, such as
             ``"not_null"``, used in check IDs and results. It is declared
             explicitly, so renaming a rule class never changes check IDs.
             Intermediate base classes may leave it to their subclasses.
+        revision: Positive Int64 declared by each concrete rule class.
+            Maintainers of built-in rules and authors of custom rules must
+            increase it for behavior changes not captured by recorded fields
+            or expressions, including changes to ``evaluate()`` or existing
+            defaults. Parameter and expression changes are versioned
+            automatically. Wording changes, refactors that preserve behavior,
+            and SDK releases alone need no increase.
         name: An explicit check ID. Required when two checks in a suite would
             otherwise get the same derived ID.
         severity: How a violation affects the outcome of a run.
@@ -330,6 +340,7 @@ class Rule(ABC):
     """
 
     rule_type: ClassVar[str]
+    revision: ClassVar[int]
     name: str | None = None
     severity: Severity = Severity.ERROR
     description: str | None = None

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from pathlib import Path
 
 import pyarrow as pa
@@ -10,6 +11,84 @@ import quollara as qa
 
 
 class TestReports:
+    def test_saved_history_distinguishes_rule_changes_wording_and_data_repairs(
+        self, tmp_path: Path
+    ) -> None:
+        from support.definitions import BETWEEN_VERSION
+
+        source = tmp_path / "orders.csv"
+        saved = []
+        expected_versions = [
+            BETWEEN_VERSION,
+            "94d0bae0e01990a283e88d6a860e59faa58ff487e3ee0dd2eb80532a8cbdc0b3",
+            BETWEEN_VERSION,
+            BETWEEN_VERSION,
+        ]
+        for label, quantity, high, description in [
+            ("original", 150, 100, None),
+            ("rule_relaxed", 150, 200, None),
+            ("reworded", 150, 100, "Quantity is reasonable"),
+            ("data_repaired", 90, 100, None),
+        ]:
+            source.write_text(f"quantity\n{quantity}\n")
+            suite = qa.Suite(
+                "orders",
+                dataset=qa.sources.File(source, schema={"quantity": pa.int64()}),
+                checks=[qa.rules.Between("quantity", 1, high, description=description)],
+            )
+            path = tmp_path / f"{label}.json"
+            path.write_text(qa.report.to_json(qa.run(suite)))
+            saved.append(json.loads(path.read_text()))
+        source.unlink()
+        assert [row["checks"][0]["check_version"] for row in saved] == expected_versions
+        assert [row["run"]["status"] for row in saved] == [
+            "failed",
+            "passed",
+            "failed",
+            "passed",
+        ]
+        fingerprints = [row["run"]["fingerprint"] for row in saved]
+        assert fingerprints[0] == fingerprints[1] == fingerprints[2]
+        assert fingerprints[0] != fingerprints[3]
+        restored = {}
+        for name, table in qa.records.to_tables(saved).items():
+            path = tmp_path / f"{name}.parquet"
+            pq.write_table(table, path)
+            restored[name] = pq.read_table(path)
+        with sqlite3.connect(":memory:") as database:
+            database.execute(
+                "CREATE TABLE checks (check_id TEXT, check_version TEXT, status TEXT)"
+            )
+            database.execute(
+                "CREATE TABLE definitions (check_version TEXT PRIMARY KEY, "
+                "rule_type TEXT, revision INTEGER)"
+            )
+            database.executemany(
+                "INSERT INTO checks VALUES (?, ?, ?)",
+                [
+                    (row["check_id"], row["check_version"], row["status"])
+                    for row in restored["check_results"].to_pylist()
+                ],
+            )
+            database.executemany(
+                "INSERT INTO definitions VALUES (?, ?, ?)",
+                [
+                    (row["check_version"], row["rule_type"], row["revision"])
+                    for row in restored["check_definitions"].to_pylist()
+                ],
+            )
+            rows = database.execute(
+                "SELECT check_id, check_version, count(*), "
+                "sum(status = 'passed'), revision FROM checks "
+                "JOIN definitions USING (check_version) "
+                "GROUP BY check_id, check_version, revision ORDER BY count(*) DESC"
+            ).fetchall()
+        assert rows == [
+            ("between:quantity", BETWEEN_VERSION, 3, 1, 1),
+            ("between:quantity", expected_versions[1], 1, 1, 1),
+        ]
+        assert "Quantity is reasonable" in qa.report.to_text(saved[2])
+
     def test_saved_records_reopen_and_become_tables_after_the_source_is_gone(
         self, tmp_path: Path
     ) -> None:
@@ -90,12 +169,13 @@ class TestReports:
         assert section(text, "Summary") == {
             "Checks": "0 passed, 0 warned, 2 failed, 0 errors (2 checks)",
             "Rows read": "3",
+            "Suite version": document["run"]["suite_version"][:12],
         }
         assert "Failing rows" not in lines
         assert "         1 of 3 rows are missing order_id" in lines
         assert "         1 of 2 values do not match" in lines
         assert "         1 row skipped: sku is missing" in lines
-        assert document["schema_version"] == 9
+        assert document["schema_version"] == 10
         assert [
             (check["check_id"], check["skipped"], check["missing_columns"])
             for check in document["checks"]

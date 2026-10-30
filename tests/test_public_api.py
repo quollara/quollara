@@ -7,6 +7,7 @@ class TestPublicApi:
     def test_public_names(self) -> None:
         assert set(qa.__all__) == {
             "CheckResult",
+            "CheckDefinition",
             "ChecksFailedError",
             "Consistency",
             "ErrorInfo",

@@ -19,6 +19,7 @@ class PositiveTotals(Rule):
     """Counts the rows whose total is positive, and the invalid ones."""
 
     rule_type: ClassVar[str] = "positive_totals"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {

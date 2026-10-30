@@ -15,6 +15,7 @@ class MeanAtLeast(Rule):
     column: str
     minimum: float = 0.0
     rule_type: ClassVar[str] = "mean_at_least"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"mean": ir.mean(ir.col(self.column))}

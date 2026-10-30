@@ -119,6 +119,7 @@ class TestToHtml:
         assert titles(root) == ["Summary", "Data", "Checks", "Run"]
         assert texts(root, "Summary") == {
             "Checks": "1 passed, 0 warned, 1 failed, 0 errors (2 checks)",
+            "Suite version": "c88ccfee6cdb",
             "Rows read": "10000",
         }
         assert texts(root, "Data") == {
@@ -165,8 +166,13 @@ class TestToHtml:
         assert (
             row.one("div", "qa-description").text == "sku matches '^[A-Z]{3}-[0-9]{4}$'"
         )
-        assert row.one("div", "qa-detail").text == "12 of 9988 values do not match"
-        assert row.one("div", "qa-detail").classes == {"qa-detail", "qa-detail-message"}
+        assert (
+            row.one("div", "qa-detail-message").text == "12 of 9988 values do not match"
+        )
+        assert row.one("div", "qa-detail-message").classes == {
+            "qa-detail",
+            "qa-detail-message",
+        }
         assert [cell.text for cell in row.all("td", "qa-num")] == [
             "99.88%",
             "100%",
@@ -189,7 +195,7 @@ class TestToHtml:
 
         row = rows(page(run_result(skipping)))[0]
 
-        assert row.one("div", "qa-detail-note").text == (
+        assert row.all("div", "qa-detail-note")[0].text == (
             "177 rows skipped: status is missing"
         )
 
@@ -198,7 +204,7 @@ class TestToHtml:
 
         row = rows(page(run_result(scoped, row_count=8)))[0]
 
-        assert row.one("div", "qa-detail-note").text == "applies to 4 of 8 rows"
+        assert row.all("div", "qa-detail-note")[0].text == "applies to 4 of 8 rows"
 
     def test_an_error_every_check_has_is_a_banner_shown_once(self) -> None:
         error = "column 'x' not found"
@@ -207,7 +213,8 @@ class TestToHtml:
         root = page(result)
 
         assert root.one("p", "qa-banner").text == error
-        assert root.all("div", "qa-detail") == []
+        assert root.all("div", "qa-detail-error") == []
+        assert error not in " ".join(d.text for d in root.all("div", "qa-detail"))
 
     def test_checks_that_did_not_run_have_a_badge_and_one_note(self) -> None:
         result = run_result(
@@ -236,7 +243,11 @@ class TestToHtml:
 
         assert root.all("table") == []
         assert "Checks" not in titles(root)
-        assert texts(root, "Summary") == {"Checks": "none", "Rows read": "10000"}
+        assert texts(root, "Summary") == {
+            "Checks": "none",
+            "Rows read": "10000",
+            "Suite version": "4f53cda18c2b",
+        }
 
     @pytest.mark.parametrize(
         "result",
@@ -308,7 +319,7 @@ class TestToHtml:
         row = rows(root)[0]
         assert row.one("div", "qa-id").text == HOSTILE
         assert row.one("div", "qa-description").text == HOSTILE
-        assert row.one("div", "qa-detail").text == HOSTILE
+        assert row.one("div", "qa-detail-message").text == HOSTILE
         assert [cell.text for cell in row.all("td", "qa-num")][:2] == [HOSTILE, HOSTILE]
         assert root.one("h1").text.startswith(HOSTILE)
         assert HOSTILE in root.one("title").text

@@ -1,10 +1,13 @@
 import json
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from html import escape
+from typing import Any
 
 import pytest
+from support.records import document
 from support.text_report import section
 
 import quollara as qa
@@ -31,6 +34,32 @@ ROUNDING_NOTE = (
 
 
 class TestView:
+    def test_known_suite_version_is_short_in_human_reports_and_full_in_json(
+        self,
+    ) -> None:
+        from support.definitions import SUITE_VERSION
+
+        saved = document()
+        assert (
+            section(qa.report.to_text(saved), "Summary")["Suite version"]
+            == "92e4b5031d81"
+        )
+        assert "92e4b5031d81" in qa.report.to_html(saved)
+        assert SUITE_VERSION not in qa.report.to_html(saved)
+        assert (
+            json.loads(qa.report.to_json(saved))["run"]["suite_version"]
+            == SUITE_VERSION
+        )
+
+    @pytest.mark.parametrize("renderer", [qa.report.to_html, qa.report.to_text])
+    def test_missing_versions_are_refused_before_rendering(
+        self, renderer: Callable[[dict[str, Any]], str]
+    ) -> None:
+        saved = document()
+        saved["checks"][0]["check_version"] = None
+        with pytest.raises(ValueError, match="check_version"):
+            renderer(saved)
+
     @pytest.mark.parametrize(
         ("maximum", "required_text"),
         [

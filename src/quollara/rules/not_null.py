@@ -30,6 +30,7 @@ class NotNull(Rule):
     """
 
     rule_type: ClassVar[str] = "not_null"
+    revision: ClassVar[int] = 1
     column: str
     mostly: float = 1.0
 

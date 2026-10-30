@@ -51,6 +51,7 @@ class AmountsAboveZero(Rule):
     """A custom rule that does not report the rows it skips."""
 
     rule_type: ClassVar[str] = "amounts_above_zero"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"bad": ir.count_where(self.failing_rows())}
@@ -78,6 +79,7 @@ class ComparedWithEquals(Rule):
     """A custom rule written with Python's == by mistake."""
 
     rule_type: ClassVar[str] = "compared_with_equals"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"rows": ir.row_count()}
@@ -97,6 +99,7 @@ class PerRowAverage(Rule):
     """A custom rule whose decision breaks on a single row."""
 
     rule_type: ClassVar[str] = "per_row_average"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"rows": ir.row_count(), "bad": ir.count_where(c("amount").le(0))}
@@ -117,6 +120,7 @@ class DecidesWithABool(Rule):
     """A custom rule whose evaluate returns a bool, not an Outcome."""
 
     rule_type: ClassVar[str] = "decides_with_a_bool"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"rows": ir.row_count()}

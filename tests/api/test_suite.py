@@ -1,7 +1,9 @@
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
+import polars as pl
 import pytest
 
 from quollara import Suite, SuiteDefinitionError
@@ -18,6 +20,7 @@ class Broken(Rule):
     """A rule whose metrics cannot be built."""
 
     rule_type: ClassVar[str] = "broken"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         raise RuntimeError("boom")
@@ -34,6 +37,7 @@ class Undescribable(Rule):
     """A rule that cannot describe itself."""
 
     rule_type: ClassVar[str] = "undescribable"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"rows": ir.row_count()}
@@ -50,6 +54,7 @@ class Handmade(Rule):
     """A custom rule whose metrics and condition the test chooses."""
 
     rule_type: ClassVar[str] = "handmade"
+    revision: ClassVar[int] = 1
     built: Any = None
     condition: Any = None
 
@@ -67,6 +72,39 @@ class Handmade(Rule):
 
 
 class TestSuite:
+    def test_missing_revision_requires_a_concrete_declaration(self) -> None:
+        class NoRevision(Handmade):
+            pass
+
+        with pytest.raises(SuiteDefinitionError, match="revision"):
+            Suite("orders", dataset=LICENCES, checks=[NoRevision()])
+
+    @pytest.mark.parametrize(
+        "unsupported",
+        [lambda: None, re.compile("PRIVATE_PATTERN"), pl.DataFrame({"PRIVATE": [1]})],
+        ids=["function", "compiled-pattern", "dataframe"],
+    )
+    def test_unsupported_declared_values_fail_at_suite_construction(
+        self, unsupported: Any
+    ) -> None:
+        @dataclass(frozen=True)
+        class Opaque(Handmade):
+            revision: ClassVar[int] = 1
+            parameter: Any = None
+
+        with pytest.raises(SuiteDefinitionError, match=r"fields\.parameter") as caught:
+            Suite("orders", dataset=LICENCES, checks=[Opaque(parameter=unsupported)])
+        assert "PRIVATE" not in str(caught.value)
+        assert "versioned = False" not in str(caught.value)
+
+    def test_removed_opt_out_cannot_bypass_definition_validation(self) -> None:
+        class Legacy(Handmade):
+            revision: ClassVar[int] = 1
+            versioned: ClassVar[bool] = False
+
+        with pytest.raises(SuiteDefinitionError, match="every rule needs a recorded"):
+            Suite("orders", dataset=LICENCES, checks=[Legacy()])
+
     def test_checks_are_stored_as_a_tuple(self) -> None:
         checks = [NotNull("Licence No.")]
 

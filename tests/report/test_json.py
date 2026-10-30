@@ -61,10 +61,12 @@ class TestToJson:
         assert "durée de livraison ≤ 5 jours" in qa.report.to_json(result)
 
     def test_document_is_indented_by_default(self) -> None:
-        assert qa.report.to_json(run_result()).startswith('{\n  "schema_version": 9,\n')
+        assert qa.report.to_json(run_result()).startswith(
+            '{\n  "schema_version": 10,\n'
+        )
 
     def test_no_indent_gives_a_single_line(self) -> None:
         text = qa.report.to_json(run_result(check(), errored()), indent=None)
 
         assert "\n" not in text
-        assert text.startswith('{"schema_version": 9, ')
+        assert text.startswith('{"schema_version": 10, ')

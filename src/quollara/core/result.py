@@ -12,9 +12,10 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, assert_never
 
+from quollara.core.definition import CheckDefinition, suite_version
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 """The exact published run-record contract, including additive changes."""
 
 type Scalar = (
@@ -213,6 +214,8 @@ class CheckResult:
         message: Additional detail about the outcome.
         error: Why the check could not decide, stopped at ``compute`` or
             ``decide``. Set if and only if ``status`` is ``ERROR``.
+        definition: Required immutable declaration metadata, even if the check
+            did not run. Manually constructed results must also supply it.
     """
 
     check_id: str
@@ -234,12 +237,15 @@ class CheckResult:
     invalid_columns: tuple[str, ...] = ()
     message: str | None = None
     error: ErrorInfo | None = None
+    definition: CheckDefinition = field(kw_only=True)
 
     def __post_init__(self) -> None:
         """Fills in the statement and ``invalid``, and validates the rest.
 
         Raises:
-            ValueError: If ``error`` is set without an ``ERROR`` status, or
+            ValueError: If ``definition`` is not a ``CheckDefinition`` or its
+                rule type differs;
+                if ``error`` is set without an ``ERROR`` status, or
                 missing with one, or stopped at a step a check has not;
                 ``applies_to`` is missing for a check that decided, or it or
                 ``invalid`` is set for one that did not; ``invalid`` is
@@ -248,6 +254,10 @@ class CheckResult:
                 ``skipped`` are not given together, are negative, or do not
                 add up, with ``invalid``, to ``applies_to``.
         """
+        if not isinstance(self.definition, CheckDefinition):
+            raise ValueError("every check needs a recorded definition")
+        if self.definition.rule_type != self.rule_type:
+            raise ValueError("definition rule type does not match the check")
         if not self.statement:
             object.__setattr__(self, "statement", self.description)
         if (self.status is Status.ERROR) != (self.error is not None):
@@ -279,6 +289,11 @@ class CheckResult:
             raise ValueError(
                 "passing, failing, skipped and invalid must add up to applies_to"
             )
+
+    @property
+    def check_version(self) -> str:
+        """The full hash of the required recorded definition."""
+        return self.definition.check_version
 
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
@@ -313,6 +328,7 @@ class CheckResult:
         )
         return {
             "check_id": self.check_id,
+            "check_version": self.check_version,
             "rule_type": self.rule_type,
             "description": self.description,
             "statement": self.statement,
@@ -611,6 +627,9 @@ class RunResult:
             ``details``; then any failure after the run's error.
         where: The suite's ``where=`` condition in words, such as
             ``"day is 2026-10-27"``, or None if the run checked every row.
+        suite_version: The full hash of check IDs and versions, including for
+            empty suites. Check order and suite where do not affect it.
+        check_definitions: Unique immutable definitions, sorted by full version.
     """
 
     run_id: str
@@ -626,6 +645,21 @@ class RunResult:
     error: ErrorInfo | None = None
     warnings: tuple[ErrorInfo, ...] = ()
     where: str | None = None
+
+    @property
+    def suite_version(self) -> str:
+        """Identifies the collection of checks, independently of data selection."""
+        return suite_version(
+            (check.check_id, check.check_version) for check in self.checks
+        )
+
+    @property
+    def check_definitions(self) -> tuple[CheckDefinition, ...]:
+        """Returns each known definition once, sorted by its full version."""
+        known = {
+            check.definition.check_version: check.definition for check in self.checks
+        }
+        return tuple(known[key] for key in sorted(known))
 
     def __post_init__(self) -> None:
         """Validates the timestamps, and that nothing went undone unexplained.
@@ -743,6 +777,7 @@ class RunResult:
         run = {
             "run_id": self.run_id,
             "suite": self.suite,
+            "suite_version": self.suite_version,
             "dataset": self.dataset,
             "where": self.where,
             "runtime": self.runtime,
@@ -774,6 +809,9 @@ class RunResult:
         run["source_details"] = snapshot.get("details", {})
         return {
             "schema_version": SCHEMA_VERSION,
+            "definitions": [
+                definition.to_dict() for definition in self.check_definitions
+            ],
             "run": run,
             "checks": [
                 {"run_id": self.run_id, "position": position, **check.to_dict()}

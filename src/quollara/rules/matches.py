@@ -38,6 +38,7 @@ class Matches(Rule):
     """
 
     rule_type: ClassVar[str] = "matches"
+    revision: ClassVar[int] = 1
     column: str
     pattern: str
     mostly: float = 1.0

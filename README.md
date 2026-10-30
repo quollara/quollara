@@ -812,6 +812,8 @@ checks separately when an unknown predicate must not be ignored.
 ```python
 check = result.check("between:quantity")
 check.status          # Status.FAILED
+check.check_version   # full definition hash, retained even if the check did not run
+check.definition      # immutable CheckDefinition metadata
 check.observed        # 0.75: the share of values that passed
 check.applies_to      # 4: the rows the check applies to
 check.passing         # 3
@@ -822,6 +824,8 @@ check.message         # '1 of 4 values are outside [1, 100]; values range from 1
 
 result.snapshot       # where the data came from, when, and its fingerprint
 result.passed         # False
+result.suite_version  # full hash of the check IDs and versions
+result.check_definitions  # unique definitions, sorted by full version
 ```
 
 The snapshot uses common fields across sources:
@@ -841,8 +845,8 @@ snapshot.engine_version                # server/session version, when reported
 Reports call these **Data as of**, **Read completed**, **Fingerprint**,
 **Consistency**, and **Engine version**. Completion is shown separately when
 the times differ or the data time is unknown. The JSON record is schema
-version **8**; `fingerprint_kind`, `fingerprint`, and `fingerprint_covers`
-replace the former `snapshot.sha256` field. The fingerprint fields are
+version **10**. Its `fingerprint_kind`, `fingerprint`, and `fingerprint_covers`
+identify the data version. The fingerprint fields are
 either all present or all null.
 
 | Source | Data time | Consistency | Fingerprint coverage |
@@ -995,8 +999,8 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 ### Save a run, reopen its report, and analyze it
 
 The SDK produces **one JSON document per run**, including a failed attempt.
-Version 9 has four top-level fields: `schema_version`, `run`, `checks`, and
-`warnings`. `run` holds the identity, status, `rows_read`, times, source
+Version 10 has five top-level fields: `schema_version`, `run`, `checks`,
+`warnings`, and `definitions`. `run` holds the identity, status, `rows_read`, times, source
 provenance, and any run error. Each check and warning carries `run_id` and
 a zero-based `position`, so its parent and original order survive conversion
 to tables. Unavailable values are explicitly null; an empty warning list
@@ -1015,17 +1019,18 @@ qa.records.validate(saved)
 qa.report.show(saved)
 Path("report.html").write_text(qa.report.to_html(saved), encoding="utf-8")
 
-# Multiple saved documents become three Arrow tables with fixed schemas.
+# Multiple saved documents become four Arrow tables with fixed schemas.
 tables = qa.records.to_tables([saved])
 runs = tables["runs"]
 checks = tables["check_results"]
 warnings = tables["warnings"]
+definitions = tables["check_definitions"]
 ```
 
 Every reporter accepts a live result or a decoded document. Reopening a
 record validates it and restores the same report without reading the
 source or executing checks. A failed read retains its error, `not_run`
-checks, and unknown counts; those counts never become zero.
+checks, their definitions, and unknown counts; those counts never become zero.
 
 In the check table, `passing`, `failing`, `skipped`, and `invalid` keep the
 four row outcomes separate. `observed`, `required_minimum`, and
@@ -1038,17 +1043,61 @@ text in tables. `source_details` is a string-to-string map.
 Empty tables keep their columns and types, including through Parquet.
 Each table carries `quollara.schema_version` metadata. Within one call,
 identical copies of the same run are counted once; conflicting documents
-with the same run ID raise `ValueError`. The SDK returns tables; your
+with the same run ID raise `ValueError`. Definitions deduplicate by full
+`check_version` within the batch. The SDK returns tables; your
 application chooses where to store them and how to query run history.
 
 `qa.records.schema()` returns the packaged JSON Schema (Draft 2020-12).
 `qa.records.validate()` checks both its shape and relationships such as
-counts, parent IDs, and status. Malformed or unsupported records raise
+counts, parent IDs, status, definition hashes and references, and the suite
+version. Malformed or unsupported records raise
 `ValueError` without quoting rejected values. Every published contract
-change, including an added field, gets a new schema version. Version 8
+change, including an added field, gets a new schema version. Version 9 and earlier
 documents need conversion by their producer; this SDK has no migration
 reader. Python result attributes such as `result.row_count` and
 `result.snapshot` remain available as before.
+
+### Compare runs under the same rule
+
+A check ID identifies the question across runs. `check_version` identifies
+its precise declaration: typed fields, thresholds, severity, the check's own
+`where=`, computation and failing-row expressions, and rule/IR revisions.
+Changing a bound from 100 to 200 creates a new version; rewording a description
+does not. Allowed-set order does not change the version. The record contains
+declaration values, never samples of the checked rows.
+
+`run.suite_version` hashes the sorted check-ID/version pairs. Reordering
+checks, renaming the suite, or changing its dataset or suite `where=` keeps
+it; adding, removing, or renaming a check changes it. A check rename keeps
+that check's definition version. Compare data provenance and selected rows
+separately: equal versions alone do not establish comparable datasets.
+
+Reports show the first 12 characters of the suite version in Summary. JSON
+and tables retain all 64; use the full value for joins and grouping:
+
+```sql
+SELECT c.check_id, c.check_version, d.rule_type, d.revision,
+       COUNT(*) AS attempts,
+       SUM(CASE WHEN c.status = 'passed' THEN 1 ELSE 0 END) AS passed_runs
+FROM check_results AS c
+JOIN check_definitions AS d ON c.check_version = d.check_version
+GROUP BY c.check_id, c.check_version, d.rule_type, d.revision;
+```
+
+This keeps a pass caused by relaxing a rule separate from a pass after
+repairing data under the original rule. Join `check_results.run_id` to
+`runs.run_id` to inspect dates, data fingerprints, and source context.
+`check_definitions.definition` is canonical JSON text in Arrow, containing
+fields and expressions; it is an object in the run document. Definitions
+are metadata, not executable rule objects or cryptographic signatures.
+
+Every accepted check has a recorded definition and a full `check_version`;
+every suite has a full `suite_version`, including the stable hash of an empty
+list for an empty suite. Unsupported rule declarations are rejected when the
+suite is constructed, before reading data. There is no versioning opt-out.
+Manually built `CheckResult` objects must supply a `CheckDefinition`, and
+saved records must contain matching definitions and non-null versions.
+These versions remain available when a check errors or its source cannot be read.
 
 ## Failing rows
 
@@ -1116,6 +1165,7 @@ class Positive(Rule):
     """Every value of a column is greater than zero; nulls are not judged."""
 
     rule_type: ClassVar[str] = "positive"
+    revision: ClassVar[int] = 1
     column: str
 
     def metrics(self) -> Mapping[str, ir.Agg]:
@@ -1162,6 +1212,39 @@ Neither `Outcome.within()` nor an equality comparison adds a tolerance.
   expressions fails; the run counts those rows itself. To judge them, as
   the built-in rules do, add `"invalid": ir.count_invalid()` to the
   metrics, and count them in the share's denominator.
+
+### Version custom rules
+
+Every concrete rule class, including a subclass, declares its own positive
+Int64 `revision: ClassVar[int]`. Keep `rule_type` stable and unique to its
+family. Maintainers of built-in rules and authors of custom rules increase
+the revision when behavior changes outside the recorded fields and expressions,
+including changes to `evaluate()` or existing defaults. Parameter and
+expression changes are versioned automatically. Wording changes, refactors
+that preserve behavior, and SDK releases alone need no increase. The hash
+does not inspect Python `evaluate()` code; pin revisions, defaults, and
+expected behavior in tests.
+
+Versioned declarations accept supported plain Python scalars, containers,
+enums, IR expressions, and primitive/temporal/decimal Arrow types. Scalar
+and container types matter: `100`, `100.0`, and `Decimal("100")` differ.
+Convert NumPy values explicitly when that conversion preserves your intent;
+even `np.float64` is refused in versioned declarations. There is no general
+object serializer. A new optional field at its neutral default can retain
+the version when the rule's meaning and expressions are unchanged.
+
+`Suite` rejects unsupported fields, cycles, missing revisions, and extra
+instance state with `SuiteDefinitionError` before reading data. Keep parameters
+in supported plain Python values and use IR expressions, such as a `Satisfies`
+condition, for predicates. Every rule must provide a recordable definition;
+there is no opt-out.
+
+Keep rule methods pure and declarations unchanged. Decisions must not depend
+on names, descriptions, or undeclared environmental state. A suite captures
+its definitions at construction. If a nested declaration changes afterwards,
+`run()` stops before reading data, records `invalid_definition` at `compute`,
+and retains the original definitions on its `NOT_RUN` checks. Create a new
+suite to run the changed declaration. Concurrent mutation is unsupported.
 
 ## Testing your checks
 

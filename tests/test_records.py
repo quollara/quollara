@@ -7,6 +7,7 @@ from types import MappingProxyType
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from support.definitions import BETWEEN_VERSION, between_definition
 from support.records import document
 
 from quollara.records import schema, to_tables, validate
@@ -14,8 +15,14 @@ from quollara.records import schema, to_tables, validate
 
 class TestSchema:
     def test_exposes_the_current_published_contract(self) -> None:
-        assert schema()["properties"]["schema_version"]["const"] == 9
-        assert schema()["required"] == ["schema_version", "run", "checks", "warnings"]
+        assert schema()["properties"]["schema_version"]["const"] == 10
+        assert schema()["required"] == [
+            "schema_version",
+            "run",
+            "checks",
+            "warnings",
+            "definitions",
+        ]
 
 
 class TestValidate:
@@ -33,6 +40,27 @@ class TestValidate:
 
 
 class TestToTables:
+    def test_deduplicates_definitions_across_runs_with_full_version_join_keys(
+        self,
+    ) -> None:
+        first, second = document(), document()
+        for row in (second["run"], *second["checks"], *second["warnings"]):
+            row["run_id"] = "run-2"
+        tables = to_tables([first, second])
+        assert tables["check_results"]["check_version"].to_pylist() == [
+            BETWEEN_VERSION,
+            BETWEEN_VERSION,
+        ]
+        definitions = tables["check_definitions"]
+        assert definitions.num_rows == 1
+        row = definitions.to_pylist()[0]
+        assert row["check_version"] == BETWEEN_VERSION
+        assert row["rule_type"] == "between"
+        assert row["revision"] == 1
+        assert json.loads(row["definition"]) == between_definition()["definition"]
+        assert all(not field.nullable for field in definitions.schema)
+        assert definitions.schema.field("revision").type == pa.int64()
+
     def test_accepts_a_read_only_document_mapping(self) -> None:
         tables = to_tables([MappingProxyType(document())])
         assert tables["runs"]["run_id"].to_pylist() == ["run-1"]
@@ -41,6 +69,9 @@ class TestToTables:
         saved = document()
         saved["checks"].append(
             {**saved["checks"][0], "check_id": "second", "position": 1}
+        )
+        saved["run"]["suite_version"] = (
+            "4847db18656a3b1a71b93e579d89e8d0a1ed952ff638f7cbf9e553633c5cd263"
         )
         saved["warnings"].append(
             {**saved["warnings"][0], "position": 1, "raised_by": "Second"}
@@ -61,7 +92,7 @@ class TestToTables:
             row["run_id"] = "run-2"
         tables = to_tables(iter([first, second]))
 
-        assert set(tables) == {"runs", "check_results", "warnings"}
+        assert set(tables) == {"runs", "check_results", "warnings", "check_definitions"}
         assert tables["runs"]["run_id"].to_pylist() == ["run-1", "run-2"]
         assert tables["check_results"]["run_id"].to_pylist() == ["run-1", "run-2"]
         assert tables["check_results"].select(
@@ -104,16 +135,21 @@ class TestToTables:
     ) -> None:
         tables = to_tables([] if empty else [document()])
         assert {name: table.num_columns for name, table in tables.items()} == {
-            "runs": 22,
-            "check_results": 25,
+            "runs": 23,
+            "check_results": 26,
             "warnings": 9,
+            "check_definitions": 4,
         }
         for name, table in tables.items():
             path = tmp_path / f"{name}.parquet"
             pq.write_table(table, path)
             restored = pq.read_table(path)
             assert restored.equals(table)
-            assert restored.schema.metadata == {b"quollara.schema_version": b"9"}
+            assert restored.schema.metadata == {b"quollara.schema_version": b"10"}
+            if name in ("runs", "check_results"):
+                version = "suite_version" if name == "runs" else "check_version"
+                assert not restored.schema.field(version).nullable
+                assert restored[version].null_count == 0
 
     @pytest.mark.parametrize("target", ["run", "check"])
     def test_errors_remain_queryable_structs(self, target: str) -> None:
@@ -150,6 +186,7 @@ class TestToTables:
             "runs": 1,
             "check_results": 1,
             "warnings": 1,
+            "check_definitions": 1,
         }
 
     def test_conflicting_deliveries_are_rejected_including_boolean_numeric_details(

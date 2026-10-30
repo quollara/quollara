@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
+from support.definitions import result_definition
+
 from quollara.core.errors import ErrorType
 from quollara.core.result import (
     CheckResult,
@@ -51,6 +53,7 @@ def check(
         failing, skipped = failing or 0, skipped or 0
         passing = applies_to - failing - skipped - invalid
     return CheckResult(
+        definition=result_definition(check_id.split(":")[0]),
         check_id=check_id,
         rule_type=check_id.split(":")[0],
         description=description,
@@ -80,6 +83,7 @@ def errored(
     """A check that could not compute, with ``message`` as its error's."""
     error = ErrorInfo(Step.COMPUTE, ErrorType.NOT_FOUND, "PolarsRuntime", message)
     return CheckResult(
+        definition=result_definition(check_id.split(":")[0]),
         check_id=check_id,
         rule_type=check_id.split(":")[0],
         description=description,
@@ -96,6 +100,7 @@ def not_run(
     description: str = "order_id has no missing values",
 ) -> CheckResult:
     return CheckResult(
+        definition=result_definition(check_id.split(":")[0]),
         check_id=check_id,
         rule_type=check_id.split(":")[0],
         description=description,

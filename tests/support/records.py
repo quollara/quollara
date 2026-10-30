@@ -2,14 +2,18 @@
 
 from typing import Any
 
+from support.definitions import BETWEEN_VERSION, SUITE_VERSION, between_definition
+
 
 def document() -> dict[str, Any]:
-    """Returns a fresh, explicitly authored version-9 record for five orders."""
+    """Returns a fresh, explicitly authored version-10 record for five orders."""
     return {
-        "schema_version": 9,
+        "schema_version": 10,
+        "definitions": [between_definition()],
         "run": {
             "run_id": "run-1",
             "suite": "orders",
+            "suite_version": SUITE_VERSION,
             "dataset": "orders.csv",
             "where": None,
             "status": "failed",
@@ -37,6 +41,7 @@ def document() -> dict[str, Any]:
                 "position": 0,
                 "check_id": "between:quantity",
                 "rule_type": "between",
+                "check_version": BETWEEN_VERSION,
                 "description": "Order quantities are in range",
                 "statement": "quantity is between 1 and 100",
                 "columns": ["quantity"],

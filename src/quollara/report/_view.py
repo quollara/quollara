@@ -15,7 +15,13 @@ from typing import Literal, assert_never
 
 from quollara.core.record import RecordInput, read
 from quollara.core.result import CheckResult, ErrorInfo, RunResult, Status, Step
-from quollara.report._values import duration, rounding_only, shown, shown_measure
+from quollara.report._values import (
+    duration,
+    rounding_only,
+    shown,
+    shown_measure,
+    shown_version,
+)
 
 type DetailKind = Literal["error", "message", "note"]
 """Why a detail line is shown: an error, a problem found, or a note."""
@@ -126,7 +132,11 @@ def link_target(location: str) -> str | None:
 
 def _summary(result: RunResult) -> Section:
     rows = "unknown" if result.row_count is None else str(result.row_count)
-    fields = (Field("Checks", _checks_summary(result)), Field("Rows read", rows))
+    fields = (
+        Field("Checks", _checks_summary(result)),
+        Field("Rows read", rows),
+        Field("Suite version", shown_version(result.suite_version)),
+    )
     return Section("Summary", fields)
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from quollara.core import ir
@@ -35,8 +35,9 @@ class InSet(Rule):
     """
 
     rule_type: ClassVar[str] = "in_set"
+    revision: ClassVar[int] = 1
     column: str
-    values: Sequence[ir.LiteralValue]
+    values: Sequence[ir.LiteralValue] = field(metadata={"unordered": True})
     mostly: float = 1.0
 
     def __post_init__(self) -> None:

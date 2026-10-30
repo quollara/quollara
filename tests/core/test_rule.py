@@ -25,6 +25,7 @@ class NoNulls(Rule):
     """A column has no null values."""
 
     rule_type: ClassVar[str] = "no_nulls"
+    revision: ClassVar[int] = 1
     column: str
 
     def metrics(self) -> Mapping[str, ir.Agg]:
@@ -45,6 +46,7 @@ class BothPresent(Rule):
     """Two columns are never null together."""
 
     rule_type: ClassVar[str] = "both_present"
+    revision: ClassVar[int] = 1
     first: str
     second: str
 
@@ -64,6 +66,7 @@ class AlwaysPass(Rule):
     """A rule without metrics, for column-free identity and default behavior."""
 
     rule_type: ClassVar[str] = "always_pass"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {}
@@ -479,6 +482,7 @@ class TestRule:
         @dataclass(frozen=True)
         class Present(ColumnRule):
             rule_type: ClassVar[str] = "present"
+            revision: ClassVar[int] = 1
 
         assert Present("a").check_id == "present:a"
 

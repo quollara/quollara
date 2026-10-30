@@ -15,6 +15,7 @@ from typing import Any, NoReturn
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from quollara.core.definition import CheckDefinition
 from quollara.core.errors import ErrorType
 from quollara.core.result import (
     SCHEMA_VERSION,
@@ -125,16 +126,26 @@ def read(value: RecordInput) -> RunResult:
         parts = []
         for part in failure.absolute_path:
             parts.append(str(part))
-            if part in ("details", "source_details"):
+            if part in ("details", "source_details", "definitions"):
                 break
         path = "/".join(parts) or "document"
         _invalid(path, f"does not satisfy {failure.validator}")
 
     run = document["run"]
     _integers(run, ("rows_read",), "run")
+    definitions = {}
+    for row in document["definitions"]:
+        with _fields("definitions", "invalid definition or version"):
+            definition = CheckDefinition.from_dict(row)
+        if definition.check_version in definitions:
+            _invalid("definitions", "duplicate check version")
+        definitions[definition.check_version] = definition
     checks = tuple(
-        _check(row, run, position) for position, row in enumerate(document["checks"])
+        _check(row, run, position, definitions)
+        for position, row in enumerate(document["checks"])
     )
+    if set(definitions) != {c.check_version for c in checks}:
+        _invalid("definitions", "unreferenced definition")
     if len({check.check_id for check in checks}) != len(checks):
         _invalid("checks", "duplicate check IDs")
     warnings = []
@@ -159,6 +170,8 @@ def read(value: RecordInput) -> RunResult:
         )
     if restored.status.value != run["status"]:
         _invalid("run/status", "disagrees with the checks and run error")
+    if restored.suite_version != run["suite_version"]:
+        _invalid("run/suite_version", "disagrees with the check IDs and versions")
     return restored
 
 
@@ -181,11 +194,17 @@ def _integers(row: Mapping[str, Any], keys: tuple[str, ...], path: str) -> None:
 
 
 def _check(
-    row: Mapping[str, Any], run: Mapping[str, Any], position: int
+    row: Mapping[str, Any],
+    run: Mapping[str, Any],
+    position: int,
+    definitions: Mapping[str, CheckDefinition],
 ) -> CheckResult:
     path = f"checks/{position}"
     _identity(row, run, position, path)
     _integers(row, _COUNTS, path)
+    version = row["check_version"]
+    if version not in definitions:
+        _invalid(f"{path}/check_version", "missing definition")
     decided = row["status"] not in ("error", "not_run")
     if decided and (row["applies_to"] is None or row["invalid"] is None):
         _invalid(path, "a decided check needs applicable and invalid counts")
@@ -204,6 +223,7 @@ def _check(
         check = CheckResult(
             check_id=row["check_id"],
             rule_type=row["rule_type"],
+            definition=definitions[version],
             description=row["description"],
             statement=row["statement"],
             columns=tuple(row["columns"]),

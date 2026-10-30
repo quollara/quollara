@@ -37,6 +37,7 @@ class Satisfies(Rule):
     """
 
     rule_type: ClassVar[str] = "satisfies"
+    revision: ClassVar[int] = 1
     condition: ir.Expr
     _: KW_ONLY
     mostly: float = 1.0

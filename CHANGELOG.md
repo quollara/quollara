@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Check definitions now have stable full SHA-256 versions. Thresholds,
+  severity, a check's filter, computation, and decision revisions affect
+  its version; names and descriptions do not. Reports show the suite
+  version. Every accepted check and suite has a version, including after errors.
+- Run record schema 10 adds non-null `run.suite_version` and `check_version`,
+  and a deduplicated `definitions` collection. Public
+  `qa.CheckDefinition` stores immutable declaration metadata. Saved-record
+  validation verifies hashes and joins; `qa.records.to_tables()` adds the
+  fixed `check_definitions` table. Schema 9 remains published; the reader
+  accepts current records only and does not invent versions for old ones.
+- Custom rule classes must declare a positive Int64 `revision`. There is no
+  versioning opt-out. Unsupported declaration values (including NumPy
+  scalar subclasses) and extra state fail suite construction. Mutating a
+  declaration after suite creation produces an `invalid_definition` run
+  error before reading data and retains the original check definitions.
+  Manually constructed check results must also supply a `CheckDefinition`.
+
 - A file's declared types never set a column aside. CSV files and CKAN
   datastore dumps are read as text, and a run reads each declared column
   as its type by Quollara's own rules (`quollara.core.parse`), which accept

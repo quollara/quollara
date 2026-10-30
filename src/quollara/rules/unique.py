@@ -33,6 +33,7 @@ class Unique(Rule):
     """
 
     rule_type: ClassVar[str] = "unique"
+    revision: ClassVar[int] = 1
     columns: str | Sequence[str]
     mostly: float = 1.0
 

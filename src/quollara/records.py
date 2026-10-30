@@ -1,7 +1,8 @@
 """Validate run documents and turn them into tables, without storing them.
 
 ``to_tables([result.to_dict()])`` returns ``runs``, ``check_results``, and
-``warnings`` as Arrow tables. Their schemas are fixed, including when empty.
+``warnings``, plus deduplicated ``check_definitions``, as Arrow tables.
+Their schemas are fixed, including when empty.
 The SDK does not write these tables or access the checked data again.
 """
 
@@ -16,6 +17,7 @@ from typing import Any
 import pyarrow as pa
 
 from quollara.core import record
+from quollara.core.definition import _dumps
 from quollara.core.result import SCHEMA_VERSION
 
 __all__ = ["schema", "to_tables", "validate"]
@@ -40,7 +42,7 @@ def validate(document: Mapping[str, Any]) -> None:
 
 
 def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
-    """Returns declared runs, check_results, and warnings Arrow tables.
+    """Returns four declared Arrow tables for results and check definitions.
 
     Counts stay integers; observed and required measurements are exact text
     with types. Instants become UTC timestamps with microsecond precision.
@@ -55,7 +57,9 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
         documents: An iterable of decoded current-version run documents.
 
     Returns:
-        Three Arrow tables keyed by ``runs``, ``check_results``, and ``warnings``.
+        Four Arrow tables keyed by ``runs``, ``check_results``, ``warnings``,
+        and ``check_definitions``. Definitions are deduplicated by full version
+        within this batch, and their bodies are canonical JSON text.
 
     Raises:
         ValueError: If a document is invalid or two documents for one run ID
@@ -64,6 +68,7 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
     schemas = _schemas()
     rows: dict[str, list[dict[str, Any]]] = {name: [] for name in schemas}
     seen: dict[str, str] = {}
+    definitions: dict[str, dict[str, Any]] = {}
     for document in documents:
         # Validation precedes serialization and table construction, so bad
         # input receives a record error, never a driver error quoting it.
@@ -80,6 +85,14 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
         rows["runs"].append(_physical(document["run"]))
         rows["check_results"].extend(_physical(row) for row in document["checks"])
         rows["warnings"].extend(_physical(row) for row in document["warnings"])
+        for definition in document["definitions"]:
+            version = definition["check_version"]
+            if version in definitions and definitions[version] != definition:
+                raise ValueError("Conflicting definitions for the same check_version.")
+            definitions[version] = definition
+    rows["check_definitions"] = [
+        _physical(definitions[version]) for version in sorted(definitions)
+    ]
     return {
         name: pa.Table.from_pylist(rows[name], schema=declared)
         for name, declared in schemas.items()
@@ -110,6 +123,7 @@ def _schemas() -> dict[str, pa.Schema]:
             ("runs", properties["run"]),
             ("check_results", properties["checks"]["items"]),
             ("warnings", properties["warnings"]["items"]),
+            ("check_definitions", properties["definitions"]["items"]),
         )
     }
 
@@ -139,6 +153,8 @@ def _field(name: str, definition: Mapping[str, Any]) -> pa.Field[pa.DataType]:
 
 def _physical(row: Mapping[str, Any]) -> dict[str, Any]:
     output = dict(row)
+    if "definition" in output:
+        output["definition"] = _dumps(output["definition"])
     for key in ("started_at", "finished_at", "taken_at", "data_as_of", "modified_at"):
         if output.get(key) is not None:
             output[key] = datetime.fromisoformat(output[key]).astimezone(UTC)

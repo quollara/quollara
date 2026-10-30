@@ -48,6 +48,9 @@ import pyarrow as pa
 
 from quollara.core import _patterns, parse
 
+REVISION = 1
+"""Semantic revision of the IR; change only when declarations change meaning."""
+
 type LiteralValue = (
     bool | int | float | Decimal | str | date | datetime | time | timedelta
 )

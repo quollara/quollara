@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, replace
+from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import UTC, datetime
 from types import FrameType
 from typing import assert_never
@@ -17,8 +17,10 @@ import pyarrow as pa
 
 from quollara._version import __version__
 from quollara.core import ir, typecheck
+from quollara.core._declaration import record as record_definition
 from quollara.core.capture import FailingRows as CapturedFailingRows
 from quollara.core.dataset import Dataset
+from quollara.core.definition import CheckDefinition
 from quollara.core.errors import (
     ErrorType,
     QuollaraError,
@@ -96,6 +98,7 @@ class Suite:
     dataset: Dataset
     checks: Sequence[Rule]
     where: ir.Expr | None = None
+    _declared_checks: tuple[CheckResult, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Validates the suite and stores its checks as a tuple.
@@ -106,8 +109,8 @@ class Suite:
             SuiteDefinitionError: If a check cannot build its metrics or its
                 description, its metrics or failing-row condition are not
                 IR, its ``description=`` is not non-empty text, or two
-                checks have the same ID; or if ``where`` is not an IR
-                condition, or uses ``is_duplicated`` or ``add``.
+                checks have the same ID; if ``where`` is not a valid condition;
+                or if a revision or declaration cannot be recorded.
         """
         if not self.name:
             raise ValueError("suite name must be a non-empty string")
@@ -117,6 +120,7 @@ class Suite:
         object.__setattr__(self, "checks", checks)
 
         first_index: dict[str, int] = {}
+        declared_checks = []
         for index, check in enumerate(checks):
             if not isinstance(check, Rule):
                 raise TypeError(
@@ -132,6 +136,23 @@ class Suite:
                     "give one of them a name="
                 )
             first_index[check_id] = index
+            declared_checks.append(_not_run(check, record_definition(check)))
+        object.__setattr__(self, "_declared_checks", tuple(declared_checks))
+
+    def _validate_unchanged(self) -> None:
+        try:
+            for check, declared in zip(self.checks, self._declared_checks, strict=True):
+                if (
+                    check.check_id != declared.check_id
+                    or record_definition(check) != declared.definition
+                ):
+                    raise ValueError
+        except Exception as exc:
+            raise SuiteDefinitionError(
+                "A check declaration changed after the suite was created.",
+                error_type=ErrorType.INVALID_DEFINITION,
+                helps="Create a new suite after changing its checks.",
+            ) from exc
 
 
 class FailingRows:
@@ -272,11 +293,13 @@ def run(
     missing column, stops the run while reading. Once the checks are decided
     they keep their results, even if loading the failing rows or cleaning
     up fails. A failure after the run's error is one of its ``warnings``,
-    as is each column the source could not read as declared; the checks
-    that read such a column are ``ERROR``. Each error and failure is also
-    logged, in full, by the ``quollara`` logger, as is a check's error that
-    came from another library or the rule's own code; a column's value is
-    logged by the reader that could not read it.
+    as is each column with invalid values; affected rows are ``invalid``.
+    Each error and failure is also logged in full by the ``quollara`` logger,
+    as is a check's error that
+    came from another library or the rule's own code. Invalid values are
+    counted in warnings without their contents. Every declared definition
+    is kept even when the run cannot read the data. Changing a check's
+    declaration after creating its suite stops before the source is read.
 
     Example::
 
@@ -336,9 +359,11 @@ def run(
     # Columns with invalid values, which every result keeps, whatever follows.
     read_warnings: tuple[ErrorInfo, ...] = ()
     # Where the run is, so a failure says where it stopped, whatever its class.
-    step = Step.READ
+    step = Step.COMPUTE
     completed: RunResult | None = None
     try:
+        suite._validate_unchanged()
+        step = Step.READ
         # bind() reads nothing; entering its context reads the data.
         with runtime.bind(suite.dataset, where=suite.where) as execution:
             snapshot = execution.snapshot
@@ -393,7 +418,7 @@ def run(
             warnings = (*completed.warnings, error)
             return replace(completed, warnings=warnings, finished_at=_utc_now())
     # No check ran; the view retains any rows from its earlier run.
-    checks = tuple(_not_run(check) for check in suite.checks)
+    checks = suite._declared_checks
     return result_of(checks, snapshot, error=error)
 
 
@@ -517,6 +542,8 @@ def _raised_by(
     readers or runtimes. Otherwise a column the source could not read is the
     dataset's, and anything else the part the run was using.
     """
+    if isinstance(error, SuiteDefinitionError):
+        return "Suite"
     for frame in _frames(error):
         owner = frame.f_locals.get("self")
         module = str(frame.f_globals.get("__name__", ""))
@@ -621,6 +648,7 @@ def _check_result(
     suite: Suite,
     runtime: Runtime,
 ) -> CheckResult:
+    initial = suite._declared_checks[index]
     keys = CheckKeys(index)
     declared = check.metrics()
     metric_keys = {
@@ -644,7 +672,7 @@ def _check_result(
         )
         raised_by = _raised_by(Step.COMPUTE, problem, suite.dataset, runtime)
         info = _check_error(check, Step.COMPUTE, stopped, problem, raised_by)
-        return _errored(check, info)
+        return _errored(initial, info)
 
     # Rows its where= fails on are among those it applies to, and invalid,
     # as are those its expressions fail on.
@@ -672,15 +700,14 @@ def _check_result(
         if not isinstance(failure, QuollaraError):
             failure = QuollaraError(f"{rule}.evaluate raised {type(exc).__name__}")
             failure.__cause__ = exc
-        return _errored(check, _undecided(check, failure))
+        return _errored(initial, _undecided(check, failure))
     if not isinstance(outcome, Outcome):
         failure = QuollaraError(
             f"{rule}.evaluate returned {type(outcome).__name__}, not an Outcome",
             error_type=ErrorType.INVALID_DEFINITION,
         )
-        return _errored(check, _undecided(check, failure))
+        return _errored(initial, _undecided(check, failure))
 
-    stated = statement(check)
     # Every row the check applies to is in exactly one count.
     applies_to = invalid_where + (
         computed.row_count if check.where is None else computed.values[keys.applies_to]
@@ -696,15 +723,10 @@ def _check_result(
                 "check applies to",
                 error_type=ErrorType.INVALID_DEFINITION,
             )
-            return _errored(check, _undecided(check, failure))
-    return CheckResult(
-        check_id=check.check_id,
-        rule_type=check.rule_type,
-        description=check.description or stated,
-        columns=check.referenced_columns,
-        severity=check.severity,
+            return _errored(initial, _undecided(check, failure))
+    return replace(
+        initial,
         status=Status.PASSED if outcome.passed else _violation(check.severity),
-        statement=stated,
         observed=outcome.observed,
         unit=outcome.unit,
         required=outcome.required,
@@ -734,9 +756,10 @@ def _violation(severity: Severity) -> Status:
             assert_never(severity)
 
 
-def _not_run(check: Rule) -> CheckResult:
+def _not_run(check: Rule, definition: CheckDefinition) -> CheckResult:
     stated = statement(check)
     return CheckResult(
+        definition=definition,
         check_id=check.check_id,
         rule_type=check.rule_type,
         description=check.description or stated,
@@ -765,15 +788,5 @@ def _check_error(
     return info
 
 
-def _errored(check: Rule, error: ErrorInfo) -> CheckResult:
-    stated = statement(check)
-    return CheckResult(
-        check_id=check.check_id,
-        rule_type=check.rule_type,
-        description=check.description or stated,
-        columns=check.referenced_columns,
-        severity=check.severity,
-        status=Status.ERROR,
-        statement=stated,
-        error=error,
-    )
+def _errored(initial: CheckResult, error: ErrorInfo) -> CheckResult:
+    return replace(initial, status=Status.ERROR, error=error)

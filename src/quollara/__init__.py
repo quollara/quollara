@@ -21,6 +21,7 @@ Example::
 from quollara import formats, records, report, rules, sources, testing
 from quollara._version import __version__
 from quollara.api import FailingRows, Suite, run
+from quollara.core.definition import CheckDefinition
 from quollara.core.errors import (
     ChecksFailedError,
     ErrorType,
@@ -43,6 +44,7 @@ from quollara.core.result import (
 )
 
 __all__ = [
+    "CheckDefinition",
     "CheckResult",
     "ChecksFailedError",
     "Consistency",

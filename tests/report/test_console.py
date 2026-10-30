@@ -248,6 +248,7 @@ class TestToText:
 
         assert summary == {
             "Checks": "1 passed, 1 warned, 1 failed, 1 error (4 checks)",
+            "Suite version": "fa3bbf0e3066",
             "Rows read": "10000",
         }
 
@@ -331,7 +332,7 @@ class TestToText:
         starts = {
             len(line) - len(value) for line, value in zip(labeled, values, strict=True)
         }
-        assert len(labeled) == 14
+        assert len(labeled) == 15
         assert len(starts) == 1
 
     def test_a_run_without_checks_has_no_table(self) -> None:

@@ -7,6 +7,11 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
+from support.definitions import (
+    BETWEEN_VERSION,
+    SUITE_VERSION,
+    between_definition,
+)
 from support.records import document
 
 from quollara.core.record import read, schema
@@ -24,9 +29,10 @@ class TestSchema:
         # edit to an already-published version's digest.
         assert (
             digest
-            == {9: "314b5e6d7ad3cc62ee8899aaf7473e7ef258e2350dd7ea618828c8f3ed4f46bd"}[
-                published["properties"]["schema_version"]["const"]
-            ]
+            == {
+                9: "314b5e6d7ad3cc62ee8899aaf7473e7ef258e2350dd7ea618828c8f3ed4f46bd",
+                10: "a69c23110b5c4250558a8d9510463f070c8d2502a871c568f4a86d60c12ddd23",
+            }[published["properties"]["schema_version"]["const"]]
         )
 
     def test_callers_cannot_change_the_packaged_contract(self) -> None:
@@ -36,6 +42,65 @@ class TestSchema:
 
 
 class TestRead:
+    def test_replays_known_definitions_and_full_versions(self) -> None:
+        restored = read(document())
+        assert restored.checks[0].check_version == BETWEEN_VERSION
+        assert restored.suite_version == SUITE_VERSION
+        assert restored.check_definitions[0].to_dict() == between_definition()
+        assert restored.to_dict() == document()
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            "missing",
+            "duplicate",
+            "unreferenced",
+            "hash",
+            "suite",
+            "id",
+            "rule_type",
+            "null_check_version",
+            "null_suite_version",
+            "obsolete_reason",
+        ],
+    )
+    def test_rejects_inconsistent_definition_joins_and_versions(
+        self, change: str
+    ) -> None:
+        saved = document()
+        match change:
+            case "missing":
+                saved["definitions"] = []
+            case "duplicate":
+                saved["definitions"] *= 2
+            case "unreferenced":
+                saved["checks"] = []
+            case "hash":
+                saved["definitions"][0]["definition"]["fields"]["high"]["value"] = "200"
+            case "suite":
+                saved["run"]["suite_version"] = "0" * 64
+            case "id":
+                saved["checks"][0]["check_id"] = "renamed"
+            case "rule_type":
+                saved["checks"][0]["rule_type"] = "other"
+            case "obsolete_reason":
+                saved["checks"][0]["version_unknown"] = "unknown"
+            case "null_check_version":
+                saved["checks"][0]["check_version"] = None
+            case "null_suite_version":
+                saved["run"]["suite_version"] = None
+        with pytest.raises(ValueError, match="Invalid run record"):
+            read(saved)
+
+    def test_definition_errors_never_quote_user_field_keys_or_values(self) -> None:
+        saved = document()
+        saved["definitions"][0]["definition"]["fields"]["PRIVATE_KEY"] = {
+            "type": "PRIVATE_VALUE"
+        }
+        with pytest.raises(ValueError, match="definitions") as caught:
+            read(saved)
+        assert "PRIVATE" not in str(caught.value)
+
     def test_aggregate_measurements_keep_unknown_row_counts(self) -> None:
         saved = document()
         saved["run"]["status"] = "passed"

@@ -35,6 +35,7 @@ class Between(Rule):
     """
 
     rule_type: ClassVar[str] = "between"
+    revision: ClassVar[int] = 1
     column: str
     low: ir.LiteralValue | None = None
     high: ir.LiteralValue | None = None

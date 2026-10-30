@@ -59,6 +59,7 @@ class IllTypedCondition(Rule):
     """A custom rule whose failing-row condition is not boolean."""
 
     rule_type: ClassVar[str] = "ill_typed_condition"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"rows": ir.row_count()}
@@ -111,6 +112,7 @@ class Exploding(Rule):
     """A rule whose evaluate() fails on the data."""
 
     rule_type: ClassVar[str] = "exploding"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"rows": ir.row_count()}
@@ -127,6 +129,7 @@ class NotAnOutcome(Exploding):
     """A rule whose evaluate() returns the wrong type."""
 
     rule_type: ClassVar[str] = "not_an_outcome"
+    revision: ClassVar[int] = 1
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         return True  # type: ignore[return-value]
@@ -137,6 +140,7 @@ class Contradicting(Exploding):
     """A rule whose evaluate() claims a pass that its own range refutes."""
 
     rule_type: ClassVar[str] = "contradicting"
+    revision: ClassVar[int] = 1
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         return Outcome(passed=True, observed=0.5, required=Requirement(minimum=0.85))
@@ -147,6 +151,7 @@ class Leaking(Exploding):
     """A rule whose evaluate() fails with a value from the data in its message."""
 
     rule_type: ClassVar[str] = "leaking"
+    revision: ClassVar[int] = 1
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         raise ValueError(f"licence {values['rows']} of A12-3456 has no ward")
@@ -157,6 +162,7 @@ class Refusing(Exploding):
     """A rule whose evaluate() raises a Quollara error in its own words."""
 
     rule_type: ClassVar[str] = "refusing"
+    revision: ClassVar[int] = 1
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         raise QuollaraError(
@@ -171,6 +177,7 @@ class TwoMissing(Rule):
     """A custom rule whose two metrics read two different missing columns."""
 
     rule_type: ClassVar[str] = "two_missing"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"a": ir.count(ir.col("Phone")), "b": ir.count(ir.col("Fax"))}
@@ -200,6 +207,7 @@ class MissingWardLimit(Rule):
     """A custom rule that permits at most two missing ward values."""
 
     rule_type: ClassVar[str] = "missing_ward_limit"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"missing": ir.count_where(self.failing_rows())}
@@ -222,6 +230,7 @@ class SkipsMissingWards(Exploding):
     """A custom rule that skips the rows whose ward is missing, and says so."""
 
     rule_type: ClassVar[str] = "skips_missing_wards"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"missing": ir.count_where(ir.col("Ward").is_null())}
@@ -371,6 +380,7 @@ class AmountsAboveZero(Rule):
     """A custom rule: where= needs nothing of it."""
 
     rule_type: ClassVar[str] = "amounts_above_zero"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {
@@ -400,6 +410,7 @@ class AtMostRows(Rule):
     """A custom rule that decides from an aggregate, judging no row."""
 
     rule_type: ClassVar[str] = "at_most_rows"
+    revision: ClassVar[int] = 1
     limit: int = 500
 
     def metrics(self) -> Mapping[str, ir.Agg]:
@@ -417,6 +428,7 @@ class OverCounting(Rule):
     """A custom rule whose counts are more than the rows it applies to."""
 
     rule_type: ClassVar[str] = "over_counting"
+    revision: ClassVar[int] = 1
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         return {"rows": ir.row_count()}
@@ -433,6 +445,121 @@ def counts(check: CheckResult) -> tuple[int | None, ...]:
 
 
 class TestRun:
+    def test_mutated_nested_declarations_stop_before_binding_and_keep_original_metadata(
+        self,
+    ) -> None:
+        @dataclass(frozen=True)
+        class MutableRule(AtMostRows):
+            revision: ClassVar[int] = 1
+            thresholds: list[int] = dataclasses.field(default_factory=lambda: [1])
+
+            def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+                return Outcome.within(values["rows"], maximum=self.thresholds[0])
+
+        dataset = CountingDataset({"quantity": [1, 2]})
+        rule = MutableRule()
+        suite = Suite("orders", dataset=dataset, checks=[rule])
+        before = run(suite)
+        assert before.status is Status.FAILED
+        assert dataset.snapshots == 1
+        rule.thresholds[0] = 10
+        runtime = RecordingRuntime()
+        after = run(suite, runtime=runtime)
+        assert dataset.snapshots == 1
+        assert runtime.plans == []
+        assert after.status is Status.ERROR
+        assert after.error is not None
+        assert (after.error.type, after.error.step, after.error.raised_by) == (
+            ErrorType.INVALID_DEFINITION,
+            Step.COMPUTE,
+            "Suite",
+        )
+        assert after.checks[0].status is Status.NOT_RUN
+        assert after.row_count is None
+        assert after.checks[0].definition == before.checks[0].definition
+        assert after.suite_version == before.suite_version
+        assert "Create a new suite" in after.error.message
+        # An explicitly new suite captures the changed declaration and can run.
+        revised = run(Suite("orders", dataset=dataset, checks=[rule]))
+        assert revised.status is Status.PASSED
+        assert revised.suite_version != before.suite_version
+
+    @pytest.mark.parametrize(
+        "stage", ["read", "compute", "decide", "capture", "cleanup"]
+    )
+    def test_definition_metadata_survives_every_failure_stage(self, stage: str) -> None:
+        from support.definitions import not_null_definition
+
+        dataset = SQLiteDataset(pa.table({"quantity": [None, 150]}))
+        check = NotNull("quantity")
+        if stage == "cleanup":
+            dataset.release_error = ExecutionError("cleanup failed")
+        suite = Suite("orders", dataset=dataset, checks=[check])
+        if stage == "read":
+            suite = Suite("orders", dataset=FailingDataset(OSError()), checks=[check])
+            result = run(suite)
+        elif stage == "compute":
+            suite = dataclasses.replace(suite, dataset=InMemory({"quantity": [150]}))
+            result = run(suite, runtime=FailingRuntime())
+        elif stage == "decide":
+            with patch.object(
+                NotNull, "evaluate", autospec=True, side_effect=ValueError("private")
+            ):
+                result = run(suite, runtime=SQLiteRuntime())
+        elif stage == "capture":
+            with patch.object(
+                dataset.relation,
+                "fetch",
+                autospec=True,
+                side_effect=ConnectionError("private"),
+            ):
+                result = run(
+                    suite, runtime=SQLiteRuntime(), failing_rows=qa.FailingRows()
+                )
+        else:
+            result = run(suite, runtime=SQLiteRuntime())
+        assert result.status is Status.ERROR
+        stopped = result.checks[0].error if stage == "decide" else result.error
+        assert stopped is not None
+        assert (
+            stopped.step
+            is {
+                "read": Step.READ,
+                "compute": Step.COMPUTE,
+                "decide": Step.DECIDE,
+                "capture": Step.LOAD_FAILING_ROWS,
+                "cleanup": Step.CLEAN_UP,
+            }[stage]
+        )
+        assert (
+            result.checks[0].check_version
+            == "1883a5fd38a27bc57a4cc7d950d6eaff2bd72eaec1b0a674b711e8dcef3594a8"
+        )
+        assert result.to_dict()["definitions"] == [not_null_definition()]
+        assert (
+            result.suite_version
+            == "41b2d64e3f22a493e112c6fad4746fd5fae77bbeafd89ddc8b195e05e8bfe035"
+        )
+        qa.records.validate(result.to_dict())
+
+    def test_suite_identity_ignores_order_name_data_and_selection_but_keeps_ids(
+        self,
+    ) -> None:
+        first = run_checks(NotNull("Ward"), Between("Ward", 1, 25))
+        suite = Suite(
+            "renamed",
+            dataset=InMemory({"Ward": [1, 3]}),
+            checks=[Between("Ward", 1, 25), NotNull("Ward")],
+            where=ir.col("Ward").gt(1),
+        )
+        second = run(suite)
+        assert first.suite_version == second.suite_version
+        third = run(
+            dataclasses.replace(suite, checks=[NotNull("Ward", name="renamed")])
+        )
+        assert first.checks[0].check_version == third.checks[0].check_version
+        assert first.suite_version != third.suite_version
+
     @pytest.mark.parametrize("release_fails", [False, True])
     def test_failed_transfer_keeps_completed_checks_and_previous_rows(
         self, release_fails: bool
@@ -783,6 +910,7 @@ class TestRun:
         @dataclasses.dataclass(frozen=True)
         class NoNegativeSums(Rule):
             rule_type: ClassVar[str] = "no_negative_sums"
+            revision: ClassVar[int] = 1
 
             def metrics(self) -> Mapping[str, ir.Agg]:
                 total = ir.col("a") + 1

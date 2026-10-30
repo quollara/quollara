@@ -18,11 +18,26 @@ from quollara.core.result import Requirement, Scalar, Unit
 
 MISSING = "—"
 
+# Human reports use a compact prefix; records and joins retain the full hash.
+_VERSION_DISPLAY_LENGTH = 12
+
 _MIN_DIGITS = 4
 # At 17 significant digits, a float's text reads back as exactly that float.
 _MAX_DIGITS = 17
 
 type _Number = int | float | Decimal
+
+
+def shown_version(version: str) -> str:
+    """Returns a version's compact prefix for human reports.
+
+    Args:
+        version: A full check or suite version hash.
+
+    Returns:
+        The prefix at the shared display length, for display only.
+    """
+    return version[:_VERSION_DISPLAY_LENGTH]
 
 
 def shown(value: Scalar) -> str:

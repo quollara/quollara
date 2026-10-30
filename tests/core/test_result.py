@@ -6,7 +6,9 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from support.definitions import RESULT_BODY, between_definition, result_definition
 
+from quollara.core.definition import CheckDefinition
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 from quollara.core.result import (
     CheckResult,
@@ -28,6 +30,10 @@ STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
 
 
 FINISHED = STARTED + timedelta(seconds=1.5)
+NOT_NULL_VERSION = "93659bad75c8df39f97cb30ae76885a0ed93df118b1090e4f2defeaa990c29ab"
+NOT_NULL_SUITE_VERSION = (
+    "e945c20a420b5b65377fbde6765fc116220d7bf1018558b7f4f2f67068fc5a21"
+)
 RUN_STEPS = [step for step in Step if step is not Step.DECIDE]
 
 MISSING = ErrorInfo(
@@ -42,6 +48,7 @@ def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
     return CheckResult(
         check_id=check_id,
         rule_type="not_null",
+        definition=result_definition("not_null"),
         description="a has no null values",
         columns=("a",),
         severity=Severity.WARN if status is Status.WARNED else Severity.ERROR,
@@ -182,6 +189,29 @@ class TestRequirement:
 
 
 class TestCheckResult:
+    def test_definition_cannot_be_omitted(self) -> None:
+        fields: dict[str, Any] = {
+            "check_id": "manual",
+            "rule_type": "manual",
+            "description": "manual result",
+            "columns": (),
+            "severity": Severity.ERROR,
+            "status": Status.NOT_RUN,
+        }
+        with pytest.raises(TypeError, match="definition"):
+            CheckResult(**fields)
+
+    @pytest.mark.parametrize("definition", [None, {}, "PRIVATE_VALUE"])
+    def test_every_result_requires_definition_metadata(self, definition: Any) -> None:
+        with pytest.raises(ValueError, match="needs a recorded definition") as caught:
+            replace(check(Status.PASSED), definition=definition)
+        assert "PRIVATE" not in str(caught.value)
+
+    def test_definition_must_match_the_rule_type(self) -> None:
+        definition = CheckDefinition.from_dict(between_definition())
+        with pytest.raises(ValueError, match="rule type"):
+            replace(check(Status.PASSED), definition=definition)
+
     @pytest.mark.parametrize(
         ("statement", "kept"),
         [("", "a has no null values"), ("a matches '^x$'", "a matches '^x$'")],
@@ -191,6 +221,7 @@ class TestCheckResult:
         result = CheckResult(
             check_id="not_null:a",
             rule_type="not_null",
+            definition=result_definition("not_null"),
             description="a has no null values",
             columns=("a",),
             severity=Severity.ERROR,
@@ -206,6 +237,7 @@ class TestCheckResult:
         result = CheckResult(
             check_id="in_set:Ward",
             rule_type="in_set",
+            definition=result_definition("in_set"),
             description="Ward is one of the 25 wards",
             columns=("Ward",),
             severity=Severity.ERROR,
@@ -255,6 +287,7 @@ class TestCheckResult:
             CheckResult(
                 check_id="in_set:Ward",
                 rule_type="in_set",
+                definition=result_definition("in_set"),
                 description="d",
                 columns=(),
                 severity=Severity.ERROR,
@@ -276,6 +309,7 @@ class TestCheckResult:
             CheckResult(
                 check_id="c",
                 rule_type="k",
+                definition=result_definition("k"),
                 description="d",
                 columns=(),
                 severity=Severity.ERROR,
@@ -290,6 +324,7 @@ class TestCheckResult:
         result = CheckResult(
             check_id="at_most_rows",
             rule_type="at_most_rows",
+            definition=result_definition("at_most_rows"),
             description="at most 500 rows",
             columns=(),
             severity=Severity.ERROR,
@@ -309,6 +344,7 @@ class TestCheckResult:
             CheckResult(
                 check_id="c",
                 rule_type="k",
+                definition=result_definition("k"),
                 description="d",
                 columns=(),
                 severity=Severity.ERROR,
@@ -323,6 +359,7 @@ class TestCheckResult:
         result = CheckResult(
             check_id="c",
             rule_type="k",
+            definition=result_definition("k"),
             description="d",
             columns=(),
             severity=Severity.ERROR,
@@ -348,6 +385,7 @@ class TestCheckResult:
             CheckResult(
                 check_id="c",
                 rule_type="k",
+                definition=result_definition("k"),
                 description="d",
                 columns=(),
                 severity=Severity.ERROR,
@@ -388,6 +426,7 @@ class TestCheckResult:
             CheckResult(
                 check_id="c",
                 rule_type="custom",
+                definition=result_definition("custom"),
                 description="d",
                 columns=(),
                 severity=Severity.ERROR,
@@ -423,6 +462,7 @@ class TestCheckResult:
             CheckResult(
                 check_id="updated_since:a",
                 rule_type="updated_since",
+                definition=result_definition("updated_since"),
                 description="a has a value on or after 2026-10-13",
                 columns=("a",),
                 severity=Severity.ERROR,
@@ -435,6 +475,7 @@ class TestCheckResult:
             CheckResult(
                 check_id="updated_since:b",
                 rule_type="updated_since",
+                definition=result_definition("updated_since"),
                 description="b has a value on or after 2026-10-13",
                 columns=("b",),
                 severity=Severity.ERROR,
@@ -483,6 +524,7 @@ class TestCheckResult:
             CheckResult(
                 check_id="unique:order_id,sku",
                 rule_type="unique",
+                definition=result_definition("unique"),
                 description="the combination of order_id and sku is unique",
                 columns=("order_id", "sku"),
                 severity=Severity.ERROR,
@@ -790,10 +832,19 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 9,
+            "schema_version": 10,
+            "definitions": [
+                {
+                    "check_version": NOT_NULL_VERSION,
+                    "rule_type": "not_null",
+                    "revision": 1,
+                    "definition": json.loads(RESULT_BODY),
+                }
+            ],
             "run": {
                 "run_id": "run-1",
                 "suite": "business_licences",
+                "suite_version": NOT_NULL_SUITE_VERSION,
                 "dataset": "licences",
                 "where": None,
                 "runtime": "polars",
@@ -822,6 +873,7 @@ class TestRunResult:
                     "position": 0,
                     "check_id": "not_null:a",
                     "rule_type": "not_null",
+                    "check_version": NOT_NULL_VERSION,
                     "description": "a has no null values",
                     "statement": "a has no null values",
                     "columns": ["a"],
