@@ -142,10 +142,6 @@ def _data(result: RunResult) -> Section:
         fields.extend(
             Field(f"Source {key}", value) for key, value in snapshot.details.items()
         )
-        fields.extend(
-            Field("Warning", f"{name} was read as text: {reason}")
-            for name, reason in snapshot.unreadable_columns.items()
-        )
     fields.extend(_problems(result, data=True))
     return Section("Data", tuple(fields))
 

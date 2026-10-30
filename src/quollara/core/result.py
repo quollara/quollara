@@ -312,7 +312,9 @@ class SnapshotInfo:
         details: Source-specific interpretation details, such as an archive
             member or text encoding. Copied into an immutable mapping.
         unreadable_columns: Columns that could not be read as declared, with
-            why; they were read as text. Copied into an immutable mapping.
+            why; they were read as text. The reasons never quote a value. A
+            run records each column as one of its warnings, so this map is
+            not part of :meth:`to_dict`. Copied into an immutable mapping.
     """
 
     source: str
@@ -351,7 +353,11 @@ class SnapshotInfo:
         object.__setattr__(self, "unreadable_columns", unreadable)
 
     def to_dict(self) -> dict[str, Any]:
-        """Returns the snapshot record as a JSON-compatible dictionary."""
+        """Returns the snapshot record as a JSON-compatible dictionary.
+
+        ``unreadable_columns`` is left out: a run records each such column as
+        one of its warnings.
+        """
         modified_at = self.modified_at
         record: dict[str, Any] = {
             "source": self.source,
@@ -361,8 +367,6 @@ class SnapshotInfo:
         }
         if self.details:
             record["details"] = dict(self.details)
-        if self.unreadable_columns:
-            record["unreadable_columns"] = dict(self.unreadable_columns)
         return record
 
 
@@ -470,8 +474,10 @@ class RunResult:
         error: Why the run could not complete, or None. If it stopped while
             reading or computing, no check ran; after that, every check
             keeps its result.
-        warnings: Problems that did not change how the run ended, such as a
-            failure after its error, in the order they happened.
+        warnings: Problems that did not change how the run ended, in the
+            order they happened: first each column the source could not read
+            as declared, in the data's order, with the column in
+            ``details["column"]``; then any failure after the run's error.
         where: The suite's ``where=`` condition in words, such as
             ``"day is 2026-10-27"``, or None if the run checked every row.
     """
@@ -603,7 +609,7 @@ class RunResult:
         their string values.
         """
         return {
-            "schema_version": 4,
+            "schema_version": 5,
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,

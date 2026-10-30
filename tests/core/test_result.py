@@ -496,20 +496,16 @@ class TestSnapshotInfo:
             "sha256": SHA256,
         }
 
-    def test_records_columns_read_as_text_in_the_json(self) -> None:
+    def test_leaves_columns_read_as_text_to_the_runs_warnings(self) -> None:
+        reason = "a value is not a valid int64, so the column was read as text"
         snapshot = SnapshotInfo(
             source="licences.csv",
             taken_at=STARTED,
-            unreadable_columns={"ward": "'N/A' is not a valid int64"},
+            unreadable_columns={"ward": reason},
         )
 
-        assert snapshot.to_dict()["unreadable_columns"] == {
-            "ward": "'N/A' is not a valid int64"
-        }
-        assert (
-            "unreadable_columns"
-            not in replace(snapshot, unreadable_columns={}).to_dict()
-        )
+        assert snapshot.unreadable_columns == {"ward": reason}
+        assert "unreadable_columns" not in snapshot.to_dict()
         with pytest.raises(TypeError, match="names to reasons"):
             SnapshotInfo(
                 source="licences.csv",
@@ -656,7 +652,7 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 4,
+            "schema_version": 5,
             "run_id": "run-1",
             "suite": "business_licences",
             "dataset": "licences",

@@ -653,9 +653,7 @@ class TestCkanResource:
         typed = table_portal.resource("orders-1").snapshot()
         table = table_portal.resource("orders-1", format=Csv()).snapshot().table
 
-        assert typed.info.unreadable_columns == {
-            "quantity": "'invalid' is not a valid int64"
-        }
+        assert typed.info.unreadable_columns.keys() == {"quantity"}
         assert table["quantity"].to_pylist() == ["invalid", None]
 
     @pytest.mark.parametrize("format", [Parquet(), "parquet"])

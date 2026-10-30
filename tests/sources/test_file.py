@@ -212,7 +212,8 @@ class TestFile:
         snapshot = File(path, schema={"quantity": pa.int64()}).snapshot()
 
         assert snapshot.info.unreadable_columns == {
-            "quantity": "'12A' is not a valid int64"
+            "quantity": "a value is not a valid int64, so the column was read as "
+            "text; if it marks a missing value, list it in null_values="
         }
         assert snapshot.table.column("quantity").to_pylist() == ["5", "12A"]
 

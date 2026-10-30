@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import io
 import json
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -27,7 +28,8 @@ class Csv:
     The header maps to named columns. Values remain text unless their types
     are declared; only empty fields become null unless additional markers
     are supplied. A column with a value its declared type cannot hold is
-    read as text, and reported as unreadable. Records with the wrong number
+    read as text, and reported as unreadable, with a reason that never
+    quotes the value; the value is logged. Records with the wrong number
     of fields fail the read, which counts and numbers them without quoting
     their values. Decoding is strict; read failures do not produce a partial
     table.
@@ -157,9 +159,16 @@ class Csv:
                     raise _unreadable(exc, names, self.encoding) from exc
                 # A value its declared type cannot hold sets that column
                 # aside, read as text; the other columns keep their types.
+                # Arrow's message names the value, so only the log has it.
                 column, reason = problem
+                _logger.warning(
+                    "Column %r could not be read as declared", column, exc_info=exc
+                )
                 unreadable[column] = reason
                 types[column] = pa.string()
+
+
+_logger = logging.getLogger(__name__)
 
 
 def _raw(path: Path) -> BinaryIO:
@@ -305,7 +314,10 @@ _CONVERSION_ERROR = re.compile(
 
 
 def _conversion_problem(exc: Exception, names: list[str]) -> tuple[str, str] | None:
-    """The column a value could not be converted in, and why; None otherwise."""
+    """The column a value could not be converted in, and why; None otherwise.
+
+    The reason never quotes the value, which can be anything in the file.
+    """
     match = _CONVERSION_ERROR.search(str(exc))
     if match is None:
         return None
@@ -315,7 +327,11 @@ def _conversion_problem(exc: Exception, names: list[str]) -> tuple[str, str] | N
         # Arrow trims spaces around a number, and reports a field of only
         # spaces as empty, though an empty field is a missing value.
         return column, (
-            f"a field of only spaces or tabs is not a valid {type_name}; only "
-            "an empty field is a missing value, unless null_values lists it"
+            f"a field of only spaces or tabs is not a valid {type_name}, so the "
+            "column was read as text; only an empty field is a missing value, "
+            "unless null_values= lists it"
         )
-    return column, f"{value!r} is not a valid {type_name}"
+    return column, (
+        f"a value is not a valid {type_name}, so the column was read as text; "
+        "if it marks a missing value, list it in null_values="
+    )

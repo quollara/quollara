@@ -34,6 +34,12 @@ def _quote(name: str) -> str:
     return "[" + name.replace("]", "]]") + "]"
 
 
+def _invalid_unicode(rows: int) -> str:
+    """Says why a text column could not be read, by how many rows."""
+    counted = "1 row" if rows == 1 else f"{rows} rows"
+    return f"its text in {counted} is not valid Unicode"
+
+
 def _parameter(value: Any) -> str:
     if isinstance(value, bool):
         return "1" if value else "0"
@@ -342,7 +348,7 @@ def open_table(
                     ),
                 )[0]
                 unreadable = {
-                    name: "SQL Server text contains invalid Unicode"
+                    name: _invalid_unicode(counts[f"c{number}"])
                     for number, name in enumerate(texts)
                     if counts[f"c{number}"]
                 }

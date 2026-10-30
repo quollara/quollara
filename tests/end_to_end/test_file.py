@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 
 import pyarrow as pa
@@ -28,7 +29,10 @@ class TestFileSource:
 
         result = qa.run(suite, failing_rows=failures)
 
-        reason = "'N/A' is not a valid int64"
+        reason = (
+            "a value is not a valid int64, so the column was read as text; if "
+            "it marks a missing value, list it in null_values="
+        )
         error = f"column 'ward' could not be read as declared: {reason}"
         assert result.check("not_null:licence").status is qa.Status.FAILED
         # The file could not be read as declared, so the error is the data's.
@@ -42,11 +46,28 @@ class TestFileSource:
             assert checked.message == (
                 f"Could not compute the check: {said}. Fix the data and run again."
             )
-        assert result.snapshot is not None
-        assert result.snapshot.unreadable_columns == {"ward": reason}
-        text = qa.report.to_text(result, width=200)
-        assert section(text, "Data")["Warning"] == f"ward was read as text: {reason}"
-        # The failing rows keep the column, as read.
+        [warning] = result.warnings
+        assert warning == qa.ErrorInfo(
+            qa.Step.READ,
+            qa.ErrorType.INVALID_DATA,
+            "File",
+            f"Could not read column 'ward' as declared: {reason}. "
+            "Fix the data and run again.",
+            details={"column": "ward"},
+        )
+        assert result.status is qa.Status.ERROR
+        assert result.error is None
+        # A wide report, so that the message is on one line.
+        text = qa.report.to_text(result, width=2000)
+        assert section(text, "Data")["Warning"] == warning.message
+        # No record or report quotes the value; the failing rows keep it.
+        for shared in (
+            json.dumps(result.to_dict()),
+            text,
+            qa.report.to_html(result),
+            qa.report.to_json(result),
+        ):
+            assert "N/A" not in shared
         rows = failures.for_check("not_null:licence")
         assert rows.column("ward").to_pylist() == ["N/A"]
 

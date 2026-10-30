@@ -243,10 +243,12 @@ def run(
     A ``where=`` condition that does not fit the data, such as one naming a
     missing column, stops the run while reading. Once the checks are decided
     they keep their results, even if loading the failing rows or cleaning
-    up fails. A failure after the run's error is one of its ``warnings``.
-    Each error and warning is also logged, in full, by the ``quollara``
-    logger, as is a check's error that came from another library or the
-    rule's own code.
+    up fails. A failure after the run's error is one of its ``warnings``,
+    as is each column the source could not read as declared; the checks
+    that read such a column are ``ERROR``. Each error and failure is also
+    logged, in full, by the ``quollara`` logger, as is a check's error that
+    came from another library or the rule's own code; a column's value is
+    logged by the reader that could not read it.
 
     Example::
 
@@ -289,6 +291,7 @@ def run(
         error: ErrorInfo | None = None,
     ) -> RunResult:
         return RunResult(
+            warnings=read_warnings,
             run_id=run_id,
             suite=suite.name,
             dataset=suite.dataset.name,
@@ -307,6 +310,8 @@ def run(
         return _error_info(step, exc, suite.dataset, runtime)
 
     snapshot: SnapshotInfo | None = None
+    # Problems the read found, which every result keeps, whatever follows.
+    read_warnings: tuple[ErrorInfo, ...] = ()
     # Where the run is, so a failure says where it stopped, whatever its class.
     step = Step.READ
     completed: RunResult | None = None
@@ -314,6 +319,7 @@ def run(
         # bind() reads nothing; entering its context reads the data.
         with runtime.bind(suite.dataset, where=suite.where) as execution:
             snapshot = execution.snapshot
+            read_warnings = _read_warnings(snapshot, execution.schema, suite.dataset)
             step = Step.COMPUTE
             # Type errors are found once, here, so they read the same on
             # every runtime; the runtime is handed only well-typed keys.
@@ -423,6 +429,31 @@ def _recorded(
         cause=cause,
         engine_code=engine_code_of(error),
         details=details_of(error),
+    )
+
+
+def _read_warnings(
+    snapshot: SnapshotInfo, schema: pa.Schema, dataset: Dataset
+) -> tuple[ErrorInfo, ...]:
+    """Records each column the source could not read as declared, in data order.
+
+    The source found these itself and says why in its own words, which never
+    quote a value, so they are not logged again.
+    """
+    unreadable = snapshot.unreadable_columns
+    names = [name for name in schema.names if name in unreadable]
+    names += [name for name in unreadable if name not in names]
+    return tuple(
+        ErrorInfo(
+            Step.READ,
+            ErrorType.INVALID_DATA,
+            type(dataset).__name__,
+            f"Could not read column {name!r} as declared: "
+            f"{unreadable[name].strip().rstrip('.')}. "
+            f"{_HELPS[ErrorType.INVALID_DATA]}",
+            details={"column": name},
+        )
+        for name in names
     )
 
 

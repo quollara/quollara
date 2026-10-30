@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
@@ -90,18 +91,26 @@ class TestCkanDatastore:
         ["9007199254740993", "0.12345678901234567", "0.30000000000000001", "1e400"],
     )
     def test_a_numeric_column_float64_would_round_is_read_as_text(
-        self, ckan_portal: FakeCkanPortal, value: str
+        self,
+        ckan_portal: FakeCkanPortal,
+        value: str,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         portal = numeric_table(ckan_portal, "9007199254740992", value)
 
-        snapshot = portal.resource("table-2").snapshot()
+        with caplog.at_level(logging.WARNING, logger="quollara"):
+            snapshot = portal.resource("table-2").snapshot()
 
         assert snapshot.info.unreadable_columns == {
-            "amount": f"{value!r} would change if read as float64, the type for "
-            "CKAN's numeric; declare the column's type in schema=: pa.float64() "
-            "to accept the rounding, a pa.decimal128 with enough digits, or "
-            "pa.string() to keep the text"
+            "amount": "a value would change if read as float64, the type for "
+            "CKAN's numeric, so the column was read as text; declare its type "
+            "in schema=: pa.float64() to accept the rounding, a pa.decimal128 "
+            "with enough digits, or pa.string() to keep the text"
         }
+        [record] = caplog.records
+        assert record.name == "quollara.sources.ckan._datastore"
+        assert record.exc_info is not None
+        assert value in str(getattr(record.exc_info[1], "__cause__", None))
         assert snapshot.table.column("amount").to_pylist() == [
             "9007199254740992",
             value,
@@ -143,10 +152,18 @@ class TestCkanDatastore:
     def test_a_numeric_column_with_a_value_that_is_not_a_number_is_read_as_text(
         self,
         ckan_portal: FakeCkanPortal,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         portal = numeric_table(ckan_portal, "12", "twelve")
 
-        snapshot = portal.resource("table-2").snapshot()
+        with caplog.at_level(logging.WARNING, logger="quollara"):
+            snapshot = portal.resource("table-2").snapshot()
 
-        assert "'twelve'" in snapshot.info.unreadable_columns["amount"]
+        assert snapshot.info.unreadable_columns == {
+            "amount": "a value is not a number, so the column was read as text; "
+            "if it marks a missing value, list it in null_values="
+        }
+        [record] = caplog.records
+        assert record.exc_info is not None
+        assert "twelve" in str(getattr(record.exc_info[1], "__cause__", None))
         assert snapshot.table.column("amount").to_pylist() == ["12", "twelve"]

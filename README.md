@@ -151,10 +151,13 @@ object, put all parsing settings on that object; mixing it with source-level
   `between cannot compare col('quantity') (string) with 1 (integer)`; declare
   the column's type in `schema=`.
 - **A value its declared type cannot hold** sets only that column aside: it
-  is read as text, the checks that read it are `ERROR`, and the report's
-  Data section warns, such as "quantity was read as text: 'N/A' is not a
-  valid int64". Every other check runs. A file whose structure is broken, such as
-  rows of different widths, is not read at all.
+  is read as text, the checks that read it are `ERROR`, and the run has a
+  warning, such as "Could not read column 'quantity' as declared: a value is
+  not a valid int64, so the column was read as text; if it marks a missing
+  value, list it in null_values=." The value itself is never in the result
+  or a report; the `quollara` log has it. Every other check runs. A file
+  whose structure is broken, such as rows of different widths, is not read
+  at all.
 - **Only empty fields are missing.** Add markers with `null_values=["NA"]`;
   what counts as missing is your call.
 - **Other options:** `delimiter=";"` for other separators and an explicit
@@ -215,7 +218,8 @@ downloaded = qa.sources.File("downloaded.csv", format=csv)
 
 CKAN's existing default maps `numeric` to Float64, which can round exact large
 values. A column with a value Float64 would change is read as text instead,
-and its checks are `ERROR`, as for any value its type cannot hold. Declare an
+with a warning, and its checks are `ERROR`, as for any value its type cannot
+hold. Declare an
 appropriate decimal type with `schema=` when exact numeric precision is
 required, or use an explicit `Csv()` reader to preserve the text.
 
@@ -821,7 +825,7 @@ result.error.cause       # 'FileNotFoundError': the original error's class
 result.error.engine_code # the service's own code, such as CKAN's 'Not Found Error'
 result.error.details     # facts, such as {'http_status': 404}
 result.error.message     # what failed, why, what helps, and what was kept
-result.warnings          # later problems, such as a failed clean-up after the error
+result.warnings          # columns read as text, then later problems, such as a failed clean-up
 ```
 
 - **Steps:** `read` and `compute` mean no check ran. `load_failing_rows`
@@ -853,6 +857,10 @@ result.warnings          # later problems, such as a failed clean-up after the e
   on stderr unless your logging configuration says otherwise.
 - **One error per run:** a later failure, such as cleaning up after the
   failing rows could not be loaded, is one of `result.warnings`.
+- **Columns read as text:** each column the source could not read as
+  declared is a warning at step `read`, of type `invalid_data`, with the
+  column in `details["column"]`, in the data's column order and before any
+  later failure. A warning never changes the run's status.
 
 A check that cannot decide is `ERROR`, and its own `error` has the same
 fields. The other checks are not affected:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from pathlib import Path
@@ -21,8 +22,8 @@ class CkanDatastore:
     It reads the dump as CSV, applies CKAN's types, and drops CKAN's own
     ``_id`` column. A ``numeric`` column is read as ``float64`` only if no
     value changes; otherwise it is read as text, and recorded as unreadable
-    with why. It contacts nothing: the source supplies the declared fields
-    and the dump.
+    with why, never quoting the value, which is logged. It contacts nothing:
+    the source supplies the declared fields and the dump.
     """
 
     def __init__(
@@ -82,6 +83,11 @@ class CkanDatastore:
             try:
                 table = table.set_column(index, name, _float64(table[name]))
             except ValueError as exc:
+                # The error it was raised from names the value; only the log
+                # has it.
+                _logger.warning(
+                    "Column %r could not be read as declared", name, exc_info=exc
+                )
                 unreadable[name] = str(exc)
         if "_id" in table.column_names:
             table = table.drop_columns(["_id"])
@@ -95,16 +101,24 @@ class CkanDatastore:
         return ReadResult(table, details, unreadable)
 
 
+_logger = logging.getLogger(__name__)
+
+
 def _float64(text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
     """Reads a numeric column as float64, refusing a value it would change.
 
     Raises:
         ValueError: If a value is not a number, or float64 would round it.
+            Its message never quotes the value; the error it is raised from
+            does.
     """
     try:
         values = text.cast(pa.float64())
     except pa.ArrowInvalid as exc:
-        raise ValueError(str(exc)) from exc
+        raise ValueError(
+            "a value is not a number, so the column was read as text; if it "
+            "marks a missing value, list it in null_values="
+        ) from exc
     # A value is unchanged when its float64's shortest text, which Arrow
     # writes, is the same number. Most values are that text already, and a
     # plain value of at most 15 characters, such as 12.50, always reads back;
@@ -125,11 +139,11 @@ def _float64(text: pa.ChunkedArray[Any]) -> pa.ChunkedArray[Any]:
         exact = Decimal(written)
         if not exact.is_nan() and exact != Decimal(repr(value)):
             raise ValueError(
-                f"{written!r} would change if read as float64, the type for "
-                "CKAN's numeric; declare the column's type in schema=: "
-                "pa.float64() to accept the rounding, a pa.decimal128 with "
-                "enough digits, or pa.string() to keep the text"
-            )
+                "a value would change if read as float64, the type for CKAN's "
+                "numeric, so the column was read as text; declare its type in "
+                "schema=: pa.float64() to accept the rounding, a pa.decimal128 "
+                "with enough digits, or pa.string() to keep the text"
+            ) from ValueError(f"{written!r} would change if read as float64")
     return values
 
 

@@ -242,6 +242,24 @@ class FailingDataset:
         raise self.error
 
 
+class UnreadableColumns:
+    """Dataset whose source read some columns as text, with why."""
+
+    name = "orders"
+
+    def __init__(self, **reasons: str) -> None:
+        self.reasons = reasons
+
+    def snapshot(self) -> Snapshot:
+        table = pa.table(
+            {"order_id": [1, 2], "quantity": ["1", "?"], "shipped": ["?", None]}
+        )
+        info = SnapshotInfo(
+            source="orders.csv", taken_at=STARTED, unreadable_columns=self.reasons
+        )
+        return Snapshot(table, info)
+
+
 class SnapshotRefusing:
     """Runtime that accepts no dataset, so it reads none."""
 
@@ -884,6 +902,77 @@ class TestRun:
             "Could not compute the check: column 'quantity' could not be read as "
             "declared: not an integer. Fix the data and run again.",
         )
+
+    def test_each_column_the_source_could_not_read_is_a_warning_in_data_order(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The source lists them in another order than the data's.
+        dataset = UnreadableColumns(shipped="not a date", quantity="not a number.")
+
+        with caplog.at_level(logging.WARNING, logger="quollara"):
+            result = run_checks(NotNull("order_id"), dataset=dataset)
+
+        assert result.warnings == (
+            ErrorInfo(
+                Step.READ,
+                ErrorType.INVALID_DATA,
+                "UnreadableColumns",
+                "Could not read column 'quantity' as declared: not a number. "
+                "Fix the data and run again.",
+                details={"column": "quantity"},
+            ),
+            ErrorInfo(
+                Step.READ,
+                ErrorType.INVALID_DATA,
+                "UnreadableColumns",
+                "Could not read column 'shipped' as declared: not a date. "
+                "Fix the data and run again.",
+                details={"column": "shipped"},
+            ),
+        )
+        # A check that reads neither is unaffected, and so is the run.
+        assert result.status is Status.PASSED
+        assert result.error is None
+        # The source said why in its own words, so the runner logs nothing.
+        assert caplog.records == []
+
+    def test_columns_read_as_text_are_kept_when_the_checks_cannot_be_computed(
+        self,
+    ) -> None:
+        dataset = UnreadableColumns(quantity="not a number")
+
+        result = run_checks(
+            NotNull("order_id"), dataset=dataset, runtime=FailingRuntime()
+        )
+
+        assert result.error is not None
+        assert result.error.step is Step.COMPUTE
+        assert [w.details for w in result.warnings] == [{"column": "quantity"}]
+
+    def test_columns_read_as_text_come_before_a_later_failure(self) -> None:
+        dataset = SQLiteDataset(pa.table({"n": [None, 2], "s": ["a", "b"]}))
+        dataset.relation.snapshot = SnapshotInfo(
+            source="sqlite", taken_at=STARTED, unreadable_columns={"s": "not text"}
+        )
+        dataset.release_error = RuntimeError("socket closed")
+        suite = qa.Suite("numbers", dataset=dataset, checks=[qa.rules.NotNull("n")])
+
+        with patch.object(
+            dataset.relation,
+            "fetch",
+            autospec=True,
+            side_effect=ExecutionError("lost connection"),
+        ):
+            result = qa.run(
+                suite, runtime=SQLiteRuntime(), failing_rows=qa.FailingRows()
+            )
+
+        assert result.error is not None
+        assert result.error.step is Step.LOAD_FAILING_ROWS
+        assert [(w.step, w.details) for w in result.warnings] == [
+            (Step.READ, {"column": "s"}),
+            (Step.CLEAN_UP, {}),
+        ]
 
     def test_a_check_has_the_first_of_its_errors(self) -> None:
         check = run_checks(TwoMissing()).checks[0]

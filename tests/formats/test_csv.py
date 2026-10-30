@@ -1,5 +1,6 @@
 import gzip
 import json
+import logging
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import Any
@@ -243,7 +244,8 @@ class TestCsv:
         result = Csv(schema={"quantity": pa.int64(), "price": pa.float64()}).read(path)
 
         assert result.unreadable_columns == {
-            "quantity": "'unknown' is not a valid int64"
+            "quantity": "a value is not a valid int64, so the column was read as "
+            "text; if it marks a missing value, list it in null_values="
         }
         types: dict[str, pa.DataType] = {
             "id": pa.string(),
@@ -267,11 +269,25 @@ class TestCsv:
 
         result = Csv(schema=schema).read(path)
 
-        assert result.unreadable_columns == {
-            "a": "'x' is not a valid int64",
-            "c": "'y' is not a valid date32[day]",
-        }
+        assert result.unreadable_columns.keys() == {"a", "c"}
+        assert "not a valid date32[day]" in result.unreadable_columns["c"]
         assert result.table.column("b").type == pa.int64()
+
+    def test_the_reason_never_quotes_the_value_and_the_log_does(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        path = tmp_path / "payload"
+        path.write_text("account,amount\nACC-7731,1\n")
+
+        with caplog.at_level(logging.WARNING, logger="quollara"):
+            result = Csv(schema={"account": pa.int64()}).read(path)
+
+        assert "ACC-7731" not in result.unreadable_columns["account"]
+        [record] = caplog.records
+        assert record.name == "quollara.formats.csv"
+        assert "'account'" in record.getMessage()
+        assert record.exc_info is not None
+        assert "ACC-7731" in str(record.exc_info[1])
 
     @pytest.mark.parametrize("blank", [" ", "  ", "\t"])
     def test_a_field_of_only_spaces_is_not_called_empty(
@@ -283,8 +299,9 @@ class TestCsv:
         result = Csv(schema={"number": pa.float64()}).read(path)
 
         assert result.unreadable_columns == {
-            "number": "a field of only spaces or tabs is not a valid double; "
-            "only an empty field is a missing value, unless null_values lists it"
+            "number": "a field of only spaces or tabs is not a valid double, so "
+            "the column was read as text; only an empty field is a missing "
+            "value, unless null_values= lists it"
         }
 
     def test_missing_declared_column_is_not_silently_ignored(

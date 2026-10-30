@@ -97,6 +97,16 @@ class TestSQLServer:
             ]
             assert result.error is not None
             assert result.error.step is qa.Step.LOAD_FAILING_ROWS
+            [warning] = result.warnings
+            assert (warning.step, warning.type, warning.details) == (
+                qa.Step.READ,
+                qa.ErrorType.INVALID_DATA,
+                {"column": "s"},
+            )
+            assert warning.message == (
+                "Could not read column 's' as declared: its text in 1 row is not "
+                "valid Unicode. Fix the data and run again."
+            )
 
     def test_invalid_unicode_outside_a_suite_where_leaves_the_column_readable(
         self, sqlserver_connection_string: str

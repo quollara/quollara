@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A column the source could not read as declared is one of
+  `result.warnings`, at step `read`, of type `invalid_data`, with the column
+  in `details["column"]`, in the data's column order. Its reason never
+  quotes a value: "a value is not a valid int64, so the column was read as
+  text; if it marks a missing value, list it in null_values=". The CSV and
+  CKAN readers log the value with the `quollara` logger. SQL Server counts
+  the rows whose text is not valid Unicode. The snapshot's
+  `unreadable_columns` is no longer in the JSON document, and the report's
+  "was read as text" line is now the warning. The JSON document's
+  `schema_version` is 5.
+
 - A check's `error` has the run error's fields: where it stopped (`step`,
   `compute` or the new `decide`), `type`, `raised_by`, `cause`,
   `engine_code`, `details` and `message`; it used to be text. A query an
