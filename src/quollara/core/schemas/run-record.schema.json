@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:quollara:run-record:9",
-  "title": "Quollara run record, version 9",
+  "$id": "urn:quollara:run-record:1",
+  "title": "Quollara run record, version 1",
   "type": "object",
   "properties": {
     "schema_version": {
-      "const": 9
+      "const": 1
     },
     "run": {
       "type": "object",
@@ -152,6 +152,10 @@
               "$ref": "#/$defs/error"
             }
           ]
+        },
+        "suite_version": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
       "required": [
@@ -176,7 +180,8 @@
         "consistency",
         "engine_version",
         "source_details",
-        "error"
+        "error",
+        "suite_version"
       ],
       "additionalProperties": false
     },
@@ -360,6 +365,10 @@
                 "$ref": "#/$defs/error"
               }
             ]
+          },
+          "check_version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         },
         "required": [
@@ -387,7 +396,8 @@
           "required_minimum_type",
           "required_maximum_type",
           "message",
-          "error"
+          "error",
+          "check_version"
         ],
         "additionalProperties": false,
         "allOf": [
@@ -541,13 +551,74 @@
         ],
         "additionalProperties": false
       }
+    },
+    "definitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "check_version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "rule_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "definition": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ir_revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fields": {
+                "type": "object"
+              },
+              "computes": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "failing_rows": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "ir_revision",
+              "fields",
+              "computes",
+              "failing_rows"
+            ],
+            "description": "The check's declaration as readable JSON. check_version is the SHA-256 of rule_type, revision and this object, as compact JSON with sorted keys."
+          }
+        },
+        "required": [
+          "check_version",
+          "rule_type",
+          "revision",
+          "definition"
+        ]
+      }
     }
   },
   "required": [
     "schema_version",
     "run",
     "checks",
-    "warnings"
+    "warnings",
+    "definitions"
   ],
   "additionalProperties": false,
   "$defs": {

@@ -14,16 +14,12 @@ class TestReports:
     def test_saved_history_distinguishes_rule_changes_wording_and_data_repairs(
         self, tmp_path: Path
     ) -> None:
-        from support.definitions import BETWEEN_VERSION
+        from support.definitions import BETWEEN_VERSION, between_definition
 
         source = tmp_path / "orders.csv"
         saved = []
-        expected_versions = [
-            BETWEEN_VERSION,
-            "94d0bae0e01990a283e88d6a860e59faa58ff487e3ee0dd2eb80532a8cbdc0b3",
-            BETWEEN_VERSION,
-            BETWEEN_VERSION,
-        ]
+        relaxed = between_definition(high=200)["check_version"]
+        expected_versions = [BETWEEN_VERSION, relaxed, BETWEEN_VERSION, BETWEEN_VERSION]
         for label, quantity, high, description in [
             ("original", 150, 100, None),
             ("rule_relaxed", 150, 200, None),
@@ -61,7 +57,7 @@ class TestReports:
             )
             database.execute(
                 "CREATE TABLE definitions (check_version TEXT PRIMARY KEY, "
-                "rule_type TEXT, revision INTEGER)"
+                "rule_type TEXT, revision INTEGER, definition TEXT)"
             )
             database.executemany(
                 "INSERT INTO checks VALUES (?, ?, ?)",
@@ -71,21 +67,28 @@ class TestReports:
                 ],
             )
             database.executemany(
-                "INSERT INTO definitions VALUES (?, ?, ?)",
+                "INSERT INTO definitions VALUES (?, ?, ?, ?)",
                 [
-                    (row["check_version"], row["rule_type"], row["revision"])
+                    (
+                        row["check_version"],
+                        row["rule_type"],
+                        row["revision"],
+                        row["definition"],
+                    )
                     for row in restored["check_definitions"].to_pylist()
                 ],
             )
+            # A definition is readable: the bound each version required is
+            # one plain field away.
             rows = database.execute(
-                "SELECT check_id, check_version, count(*), "
-                "sum(status = 'passed'), revision FROM checks "
+                "SELECT check_id, check_version, count(*), sum(status = 'passed'), "
+                "revision, json_extract(definition, '$.fields.high') FROM checks "
                 "JOIN definitions USING (check_version) "
                 "GROUP BY check_id, check_version, revision ORDER BY count(*) DESC"
             ).fetchall()
         assert rows == [
-            ("between:quantity", BETWEEN_VERSION, 3, 1, 1),
-            ("between:quantity", expected_versions[1], 1, 1, 1),
+            ("between:quantity", BETWEEN_VERSION, 3, 1, 1, 100),
+            ("between:quantity", relaxed, 1, 1, 1, 200),
         ]
         assert "Quantity is reasonable" in qa.report.to_text(saved[2])
 
@@ -175,7 +178,7 @@ class TestReports:
         assert "         1 of 3 rows are missing order_id" in lines
         assert "         1 of 2 values do not match" in lines
         assert "         1 row skipped: sku is missing" in lines
-        assert document["schema_version"] == 10
+        assert document["schema_version"] == 1
         assert [
             (check["check_id"], check["skipped"], check["missing_columns"])
             for check in document["checks"]

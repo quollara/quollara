@@ -46,7 +46,7 @@ def to_html(result: RecordInput) -> str:
         The HTML document.
 
     Raises:
-        ValueError: If the record is malformed or uses an unsupported version.
+        ValueError: If a saved document is malformed or of another version.
     """
     page = view(result)
     title = _e(f"{page.suite}: {status_label(page.status)} · Quollara report")

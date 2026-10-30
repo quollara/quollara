@@ -76,34 +76,38 @@ class TestSuite:
         class NoRevision(Handmade):
             pass
 
-        with pytest.raises(SuiteDefinitionError, match="revision"):
+        with pytest.raises(SuiteDefinitionError) as caught:
             Suite("orders", dataset=LICENCES, checks=[NoRevision()])
+        assert str(caught.value) == (
+            "checks[0] (handmade): NoRevision declares no revision of its own. Add "
+            "revision: ClassVar[int] = 1 to the class, and raise it when evaluate() "
+            "changes."
+        )
 
     @pytest.mark.parametrize(
-        "unsupported",
-        [lambda: None, re.compile("PRIVATE_PATTERN"), pl.DataFrame({"PRIVATE": [1]})],
+        ("unsupported", "kind"),
+        [
+            (lambda: None, "function"),
+            (re.compile("PRIVATE_PATTERN"), "re.Pattern"),
+            (pl.DataFrame({"PRIVATE": [1]}), "polars.dataframe.frame.DataFrame"),
+        ],
         ids=["function", "compiled-pattern", "dataframe"],
     )
     def test_unsupported_declared_values_fail_at_suite_construction(
-        self, unsupported: Any
+        self, unsupported: Any, kind: str
     ) -> None:
         @dataclass(frozen=True)
         class Opaque(Handmade):
             revision: ClassVar[int] = 1
             parameter: Any = None
 
-        with pytest.raises(SuiteDefinitionError, match=r"fields\.parameter") as caught:
+        with pytest.raises(SuiteDefinitionError) as caught:
             Suite("orders", dataset=LICENCES, checks=[Opaque(parameter=unsupported)])
+        assert str(caught.value).startswith(
+            f"checks[0] (handmade): parameter is of type {kind}, which a check's "
+            "definition cannot record."
+        )
         assert "PRIVATE" not in str(caught.value)
-        assert "versioned = False" not in str(caught.value)
-
-    def test_removed_opt_out_cannot_bypass_definition_validation(self) -> None:
-        class Legacy(Handmade):
-            revision: ClassVar[int] = 1
-            versioned: ClassVar[bool] = False
-
-        with pytest.raises(SuiteDefinitionError, match="every rule needs a recorded"):
-            Suite("orders", dataset=LICENCES, checks=[Legacy()])
 
     def test_checks_are_stored_as_a_tuple(self) -> None:
         checks = [NotNull("Licence No.")]

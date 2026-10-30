@@ -25,14 +25,11 @@ class TestSchema:
         digest = hashlib.sha256(
             json.dumps(published, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
-        # A contract change gets a new version and a new entry, never an
-        # edit to an already-published version's digest.
-        assert (
-            digest
-            == {
-                9: "314b5e6d7ad3cc62ee8899aaf7473e7ef258e2350dd7ea618828c8f3ed4f46bd",
-                10: "a69c23110b5c4250558a8d9510463f070c8d2502a871c568f4a86d60c12ddd23",
-            }[published["properties"]["schema_version"]["const"]]
+        # Any change to the schema re-pins this digest, deliberately, in the
+        # same change. After the first release, it also raises the version.
+        assert published["properties"]["schema_version"]["const"] == 1
+        assert digest == (
+            "cd7563b1601ef9bc2e01dea198b0a7be39c475e800a6e9cbe8e75e3bbb94335e"
         )
 
     def test_callers_cannot_change_the_packaged_contract(self) -> None:
@@ -61,7 +58,7 @@ class TestRead:
             "rule_type",
             "null_check_version",
             "null_suite_version",
-            "obsolete_reason",
+            "unknown_field",
         ],
     )
     def test_rejects_inconsistent_definition_joins_and_versions(
@@ -76,15 +73,15 @@ class TestRead:
             case "unreferenced":
                 saved["checks"] = []
             case "hash":
-                saved["definitions"][0]["definition"]["fields"]["high"]["value"] = "200"
+                saved["definitions"][0]["definition"]["fields"]["high"] = 200
             case "suite":
                 saved["run"]["suite_version"] = "0" * 64
             case "id":
                 saved["checks"][0]["check_id"] = "renamed"
             case "rule_type":
                 saved["checks"][0]["rule_type"] = "other"
-            case "obsolete_reason":
-                saved["checks"][0]["version_unknown"] = "unknown"
+            case "unknown_field":
+                saved["checks"][0]["unknown"] = "unknown"
             case "null_check_version":
                 saved["checks"][0]["check_version"] = None
             case "null_suite_version":
@@ -342,7 +339,7 @@ class TestRead:
             read(saved)
 
     @pytest.mark.parametrize(
-        "value", [None, "{}", [], {"schema_version": 8}, {"schema_version": 9.0}]
+        "value", [None, "{}", [], {"schema_version": 2}, {"schema_version": 1.0}]
     )
     def test_refuses_non_documents_and_unsupported_versions(self, value: Any) -> None:
         with pytest.raises(ValueError, match="Invalid run record"):

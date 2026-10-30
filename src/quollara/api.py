@@ -136,23 +136,33 @@ class Suite:
                     "give one of them a name="
                 )
             first_index[check_id] = index
-            declared_checks.append(_not_run(check, record_definition(check)))
+            definition = _definition(check, index, check_id)
+            declared_checks.append(_not_run(check, definition))
         object.__setattr__(self, "_declared_checks", tuple(declared_checks))
 
     def _validate_unchanged(self) -> None:
-        try:
-            for check, declared in zip(self.checks, self._declared_checks, strict=True):
-                if (
-                    check.check_id != declared.check_id
-                    or record_definition(check) != declared.definition
-                ):
-                    raise ValueError
-        except Exception as exc:
-            raise SuiteDefinitionError(
-                "A check declaration changed after the suite was created.",
-                error_type=ErrorType.INVALID_DEFINITION,
-                helps="Create a new suite after changing its checks.",
-            ) from exc
+        """Refuses to run checks whose declaration changed after the suite.
+
+        A rule is frozen, but a list it holds can still be changed. The
+        recorded definitions would then not be those that run.
+
+        Raises:
+            SuiteDefinitionError: Naming the first check that changed.
+        """
+        for check, declared in zip(self.checks, self._declared_checks, strict=True):
+            try:
+                unchanged = (
+                    check.check_id == declared.check_id
+                    and record_definition(check) == declared.definition
+                )
+            except Exception:
+                unchanged = False
+            if not unchanged:
+                raise SuiteDefinitionError(
+                    f"check {declared.check_id!r} changed after the suite was created",
+                    error_type=ErrorType.INVALID_DEFINITION,
+                    helps="Create the suite again after changing a check.",
+                )
 
 
 class FailingRows:
@@ -295,11 +305,11 @@ def run(
     up fails. A failure after the run's error is one of its ``warnings``,
     as is each column with invalid values; affected rows are ``invalid``.
     Each error and failure is also logged in full by the ``quollara`` logger,
-    as is a check's error that
-    came from another library or the rule's own code. Invalid values are
-    counted in warnings without their contents. Every declared definition
-    is kept even when the run cannot read the data. Changing a check's
-    declaration after creating its suite stops before the source is read.
+    as is a check's error that came from another library or the rule's own
+    code. Invalid values are counted in warnings without their contents.
+    Every check keeps its definition and version, even when the run cannot
+    read the data. A check whose declaration changed after its suite was
+    created, such as a list it holds, stops the run before anything is read.
 
     Example::
 
@@ -617,6 +627,16 @@ def _check_ir(check: Rule, index: int) -> None:
     except TypeError as exc:
         message = f"checks[{index}] ({check.rule_type}): {exc}"
         raise SuiteDefinitionError(message) from exc
+
+
+def _definition(check: Rule, index: int, check_id: str) -> CheckDefinition:
+    try:
+        return record_definition(check)
+    except SuiteDefinitionError as exc:
+        raise SuiteDefinitionError(
+            f"checks[{index}] ({check_id}): {exc}",
+            error_type=ErrorType.INVALID_DEFINITION,
+        ) from exc
 
 
 def _defined_id(check: Rule, index: int) -> str:

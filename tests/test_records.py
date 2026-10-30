@@ -7,7 +7,7 @@ from types import MappingProxyType
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from support.definitions import BETWEEN_VERSION, between_definition
+from support.definitions import BETWEEN_VERSION, between_definition, suite_version_of
 from support.records import document
 
 from quollara.records import schema, to_tables, validate
@@ -15,7 +15,7 @@ from quollara.records import schema, to_tables, validate
 
 class TestSchema:
     def test_exposes_the_current_published_contract(self) -> None:
-        assert schema()["properties"]["schema_version"]["const"] == 10
+        assert schema()["properties"]["schema_version"]["const"] == 1
         assert schema()["required"] == [
             "schema_version",
             "run",
@@ -70,8 +70,8 @@ class TestToTables:
         saved["checks"].append(
             {**saved["checks"][0], "check_id": "second", "position": 1}
         )
-        saved["run"]["suite_version"] = (
-            "4847db18656a3b1a71b93e579d89e8d0a1ed952ff638f7cbf9e553633c5cd263"
+        saved["run"]["suite_version"] = suite_version_of(
+            [("between:quantity", BETWEEN_VERSION), ("second", BETWEEN_VERSION)]
         )
         saved["warnings"].append(
             {**saved["warnings"][0], "position": 1, "raised_by": "Second"}
@@ -145,7 +145,7 @@ class TestToTables:
             pq.write_table(table, path)
             restored = pq.read_table(path)
             assert restored.equals(table)
-            assert restored.schema.metadata == {b"quollara.schema_version": b"10"}
+            assert restored.schema.metadata == {b"quollara.schema_version": b"1"}
             if name in ("runs", "check_results"):
                 version = "suite_version" if name == "runs" else "check_version"
                 assert not restored.schema.field(version).nullable

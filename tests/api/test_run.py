@@ -478,7 +478,12 @@ class TestRun:
         assert after.row_count is None
         assert after.checks[0].definition == before.checks[0].definition
         assert after.suite_version == before.suite_version
-        assert "Create a new suite" in after.error.message
+        assert after.error.cause is None
+        assert after.error.message == (
+            "Could not compute the checks: check 'at_most_rows' changed after the "
+            "suite was created. Create the suite again after changing a check. "
+            "No check ran."
+        )
         # An explicitly new suite captures the changed declaration and can run.
         revised = run(Suite("orders", dataset=dataset, checks=[rule]))
         assert revised.status is Status.PASSED
@@ -488,7 +493,7 @@ class TestRun:
         "stage", ["read", "compute", "decide", "capture", "cleanup"]
     )
     def test_definition_metadata_survives_every_failure_stage(self, stage: str) -> None:
-        from support.definitions import not_null_definition
+        from support.definitions import not_null_definition, suite_version_of
 
         dataset = SQLiteDataset(pa.table({"quantity": [None, 150]}))
         check = NotNull("quantity")
@@ -531,14 +536,10 @@ class TestRun:
                 "cleanup": Step.CLEAN_UP,
             }[stage]
         )
-        assert (
-            result.checks[0].check_version
-            == "1883a5fd38a27bc57a4cc7d950d6eaff2bd72eaec1b0a674b711e8dcef3594a8"
-        )
+        assert result.checks[0].check_version == not_null_definition()["check_version"]
         assert result.to_dict()["definitions"] == [not_null_definition()]
-        assert (
-            result.suite_version
-            == "41b2d64e3f22a493e112c6fad4746fd5fae77bbeafd89ddc8b195e05e8bfe035"
+        assert result.suite_version == suite_version_of(
+            [("not_null:quantity", not_null_definition()["check_version"])]
         )
         qa.records.validate(result.to_dict())
 

@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, assert_never
 
-from quollara.core.record import RecordInput, read
+from quollara.core.record import RecordInput, as_result
 from quollara.core.result import CheckResult, ErrorInfo, RunResult, Status, Step
 from quollara.report._values import (
     duration,
@@ -93,8 +93,12 @@ class ReportView:
 
 
 def view(result: RecordInput) -> ReportView:
-    """Returns what every report shows for a run."""
-    result = read(result)
+    """Returns what every report shows for a run, or for a saved document.
+
+    Raises:
+        ValueError: If a saved document is not a valid run record.
+    """
+    result = as_result(result)
     checks_note = _checks_note(result)
     row_errors = checks_note is None or checks_note.kind != "error"
     rows = (
@@ -149,14 +153,12 @@ def _data(result: RunResult) -> Section:
         fields.append(
             Field("Source kind", snapshot.source_kind.value.replace("_", " "))
         )
-        fields.append(
-            Field(
-                "Data as of",
-                snapshot.data_as_of.isoformat() if snapshot.data_as_of else "unknown",
-            )
-        )
-        if snapshot.taken_at != snapshot.data_as_of:
-            fields.append(Field("Read completed", snapshot.taken_at.isoformat()))
+        as_of = _moment(snapshot.data_as_of) if snapshot.data_as_of else "unknown"
+        fields.append(Field("Data as of", as_of))
+        # Shown to the second, like every time in a report; the record keeps
+        # microseconds. Completion is shown when it says something more.
+        if _moment(snapshot.taken_at) != as_of:
+            fields.append(Field("Read completed", _moment(snapshot.taken_at)))
         if snapshot.modified_at is not None:
             fields.append(Field("Modified at", _moment(snapshot.modified_at)))
         fingerprint = "unavailable"

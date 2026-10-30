@@ -6,10 +6,9 @@ from support.definitions import BETWEEN_VERSION, SUITE_VERSION, between_definiti
 
 
 def document() -> dict[str, Any]:
-    """Returns a fresh, explicitly authored version-10 record for five orders."""
+    """Returns a fresh, explicitly authored record for five orders."""
     return {
-        "schema_version": 10,
-        "definitions": [between_definition()],
+        "schema_version": 1,
         "run": {
             "run_id": "run-1",
             "suite": "orders",
@@ -83,4 +82,5 @@ def document() -> dict[str, Any]:
                 },
             }
         ],
+        "definitions": [between_definition()],
     }

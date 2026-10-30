@@ -40,11 +40,12 @@ class TestView:
         from support.definitions import SUITE_VERSION
 
         saved = document()
+        assert SUITE_VERSION.startswith("338f213020f5")
         assert (
             section(qa.report.to_text(saved), "Summary")["Suite version"]
-            == "92e4b5031d81"
+            == "338f213020f5"
         )
-        assert "92e4b5031d81" in qa.report.to_html(saved)
+        assert "338f213020f5" in qa.report.to_html(saved)
         assert SUITE_VERSION not in qa.report.to_html(saved)
         assert (
             json.loads(qa.report.to_json(saved))["run"]["suite_version"]
@@ -270,8 +271,8 @@ class TestView:
             "Dataset": "orders",
             "Source": "bigquery://p.d.t",
             "Source kind": "table",
-            "Data as of": "2026-10-19T14:03:04.120004+00:00",
-            "Read completed": "2026-10-19T14:03:07.120004+00:00",
+            "Data as of": "2026-10-19T14:03:04+00:00",
+            "Read completed": "2026-10-19T14:03:07+00:00",
             "Fingerprint": "etag Ab<token>& (table metadata)",
             "Consistency": "time travel",
             "Engine version": "<16.0>",
@@ -315,7 +316,7 @@ class TestView:
         assert f"{shown} 00123 (table)" in qa.report.to_html(result)
         assert json.loads(qa.report.to_json(result))["run"]["fingerprint"] == "00123"
 
-    def test_distinct_data_times_within_one_second_remain_distinguishable(self) -> None:
+    def test_times_within_one_second_are_shown_once_and_kept_exactly(self) -> None:
         result = run_result(
             check(),
             snapshot=SnapshotInfo(
@@ -326,11 +327,12 @@ class TestView:
         )
 
         data = section(qa.report.to_text(result), "Data")
-        assert data["Data as of"] == "2026-10-19T14:03:07.100000+00:00"
-        assert data["Read completed"] == "2026-10-19T14:03:07.500000+00:00"
-        html = qa.report.to_html(result)
-        assert "2026-10-19T14:03:07.100000+00:00" in html
-        assert "2026-10-19T14:03:07.500000+00:00" in html
+        assert data["Data as of"] == "2026-10-19T14:03:07+00:00"
+        assert "Read completed" not in data
+        assert "<dt>Read completed</dt>" not in qa.report.to_html(result)
+        run = json.loads(qa.report.to_json(result))["run"]
+        assert run["data_as_of"] == "2026-10-19T14:03:07.100000+00:00"
+        assert run["taken_at"] == "2026-10-19T14:03:07.500000+00:00"
 
     def test_the_same_data_and_completion_time_is_shown_once(self) -> None:
         result = run_result(
@@ -345,7 +347,7 @@ class TestView:
         )
 
         data = section(qa.report.to_text(result), "Data")
-        assert data["Data as of"] == "2026-10-19T14:03:07.120004+00:00"
+        assert data["Data as of"] == "2026-10-19T14:03:07+00:00"
         assert "Read completed" not in data
         assert data["Consistency"] == "shared memory"
         assert "<dt>Read completed</dt>" not in qa.report.to_html(result)

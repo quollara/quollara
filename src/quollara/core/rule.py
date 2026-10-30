@@ -297,9 +297,10 @@ def _near_ends(
 class Rule(ABC):
     """Base class of every data-quality rule.
 
-    Subclasses must be frozen dataclasses: rules are pure data. Each concrete
-    rule declares its ``rule_type``. Its own fields may be positional, because
-    the base fields are keyword-only::
+    Subclasses must be frozen dataclasses: rules are pure data. Each rule
+    class that is used in a suite declares its ``rule_type`` and its own
+    ``revision``. Its own fields may be positional, because the base fields
+    are keyword-only::
 
         @dataclass(frozen=True)
         class NotNull(Rule):
@@ -310,22 +311,24 @@ class Rule(ABC):
         NotNull("order_id", severity=Severity.WARN)
 
     ``metrics()`` must be pure and cheap. It is also called when a suite is
-    defined, to derive ``referenced_columns`` and ``check_id``.
-    Every rule must have a recordable definition. Decisions must not depend
-    on names, descriptions, or undeclared mutable state.
+    defined, to derive ``referenced_columns`` and ``check_id``, and to record
+    the check's definition, whose hash is its version. A field must hold
+    plain values (bool, int, float, Decimal, str, dates and times, enums,
+    Arrow types, and lists, tuples, sets and dicts of them) or IR. A
+    decision must not depend on the check's name or description, or on
+    anything outside its fields.
 
     Attributes:
         rule_type: Stable identifier of the type of rule, such as
             ``"not_null"``, used in check IDs and results. It is declared
             explicitly, so renaming a rule class never changes check IDs.
             Intermediate base classes may leave it to their subclasses.
-        revision: Positive Int64 declared by each concrete rule class.
-            Maintainers of built-in rules and authors of custom rules must
-            increase it for behavior changes not captured by recorded fields
-            or expressions, including changes to ``evaluate()`` or existing
-            defaults. Parameter and expression changes are versioned
-            automatically. Wording changes, refactors that preserve behavior,
-            and SDK releases alone need no increase.
+        revision: A whole number from 1, declared by the rule class itself,
+            not inherited. Raise it when what the rule decides changes in a
+            way its fields and expressions do not show: its ``evaluate()``,
+            or a field's default. A change of field values or expressions
+            changes the version by itself; rewording and refactoring that
+            keep the meaning need no new revision.
         name: An explicit check ID. Required when two checks in a suite would
             otherwise get the same derived ID.
         severity: How a violation affects the outcome of a run.

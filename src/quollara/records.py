@@ -17,7 +17,7 @@ from typing import Any
 import pyarrow as pa
 
 from quollara.core import record
-from quollara.core.definition import _dumps
+from quollara.core.definition import compact_json
 from quollara.core.result import SCHEMA_VERSION
 
 __all__ = ["schema", "to_tables", "validate"]
@@ -59,7 +59,8 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
     Returns:
         Four Arrow tables keyed by ``runs``, ``check_results``, ``warnings``,
         and ``check_definitions``. Definitions are deduplicated by full version
-        within this batch, and their bodies are canonical JSON text.
+        within this batch, and each ``definition`` is the record's
+        ``definition`` object as JSON text.
 
     Raises:
         ValueError: If a document is invalid or two documents for one run ID
@@ -154,7 +155,7 @@ def _field(name: str, definition: Mapping[str, Any]) -> pa.Field[pa.DataType]:
 def _physical(row: Mapping[str, Any]) -> dict[str, Any]:
     output = dict(row)
     if "definition" in output:
-        output["definition"] = _dumps(output["definition"])
+        output["definition"] = compact_json(output["definition"])
     for key in ("started_at", "finished_at", "taken_at", "data_as_of", "modified_at"):
         if output.get(key) is not None:
             output[key] = datetime.fromisoformat(output[key]).astimezone(UTC)

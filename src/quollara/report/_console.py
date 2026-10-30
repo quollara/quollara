@@ -54,7 +54,7 @@ def show(
             100 when the output is not a terminal.
 
     Raises:
-        ValueError: If the record is malformed or uses an unsupported version.
+        ValueError: If a saved document is malformed or of another version.
     """
     if file is None and _notebook.in_notebook():
         # A notebook shows the same report as a result displayed alone.
@@ -91,7 +91,7 @@ def to_text(result: RecordInput, *, width: int = _DEFAULT_WIDTH) -> str:
         The report, one line per row of output.
 
     Raises:
-        ValueError: If the record is malformed or uses an unsupported version.
+        ValueError: If a saved document is malformed or of another version.
     """
     buffer = io.StringIO()
     console = Console(

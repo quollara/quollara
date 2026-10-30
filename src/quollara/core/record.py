@@ -69,9 +69,7 @@ def _aware(value: object) -> bool:
 
 @cache
 def _schema() -> dict[str, Any]:
-    resource = files("quollara.core").joinpath(
-        f"schemas/run-record-{SCHEMA_VERSION}.schema.json"
-    )
+    resource = files("quollara.core").joinpath("schemas/run-record.schema.json")
     result: dict[str, Any] = json.loads(resource.read_text(encoding="utf-8"))
     return result
 
@@ -86,11 +84,23 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(_schema(), format_checker=_FORMATS)
 
 
+def as_result(value: RecordInput) -> RunResult:
+    """Returns a live result as it is, or reads a saved document.
+
+    A ``RunResult`` checks itself when it is created, so only a document
+    from outside is validated, by :func:`read`.
+
+    Raises:
+        ValueError: If a document is not a supported, consistent run record.
+    """
+    return value if isinstance(value, RunResult) else read(value)
+
+
 def read(value: RecordInput) -> RunResult:
     """Validates a record and decodes its presentation values.
 
-    No source is read and no check is executed. Both live results and saved
-    documents use this boundary; malformed records never acquire invented
+    No source is read and no check is executed. A live result is validated
+    through its ``to_dict()``; malformed records never acquire invented
     counts or a different status during reconstruction.
 
     Args:

@@ -1,122 +1,139 @@
 import dataclasses
-import json
-import struct
-from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 import pytest
-from jsonschema import Draft202012Validator
 
 from quollara.core import ir
-from quollara.core._canonical import NODES, dumps, encode, schema
+from quollara.core._canonical import NODES, encode
+from quollara.core.definition import canonical_json
 from quollara.core.errors import SuiteDefinitionError
-from quollara.core.record import schema as record_schema
 from quollara.core.result import Severity
 
 
 class TestEncode:
-    @pytest.mark.parametrize(
-        ("value", "expected"),
-        [
-            (None, {"type": "null"}),
-            (True, {"type": "boolean", "value": True}),
-            (2**80, {"type": "integer", "value": "1208925819614629174706176"}),
-            (1.0, {"type": "float64", "bits": "3ff0000000000000"}),
-            (-0.0, {"type": "float64", "bits": "8000000000000000"}),
-            (float("inf"), {"type": "float64", "bits": "7ff0000000000000"}),
-            (
-                struct.unpack(">d", bytes.fromhex("7ff8000000000042"))[0],
-                {"type": "float64", "bits": "7ff8000000000042"},
-            ),
-            (Decimal("100.00"), {"type": "decimal", "value": "100.00"}),
-            ("café", {"type": "string", "value": "café"}),
-            (b"\x00\xff", {"type": "bytes", "hex": "00ff"}),
-            (date(2025, 1, 2), {"type": "date", "value": "2025-01-02"}),
-            (
-                time(1, 2, 3, fold=1),
-                {"type": "time", "value": "01:02:03", "fold": 1, "zone": None},
-            ),
-            (
-                timedelta(days=-1, microseconds=2),
-                {"type": "duration", "days": -1, "seconds": 0, "microseconds": 2},
-            ),
-            (
-                Severity.WARN,
-                {
-                    "type": "enum",
-                    "class": "quollara.core.result.Severity",
-                    "value": {"type": "string", "value": "warn"},
-                },
-            ),
-        ],
-    )
-    def test_keeps_exact_scalar_identity(self, value: Any, expected: Any) -> None:
-        assert encode(value) == expected
-        json.dumps(encode(value), allow_nan=False)
-
-    def test_keeps_zone_identity_and_fold(self) -> None:
-        value = datetime(2025, 11, 2, 1, 30, fold=1, tzinfo=ZoneInfo("America/Toronto"))
-        assert encode(value) == {
-            "type": "datetime",
-            "value": "2025-11-02T01:30:00-05:00",
-            "fold": 1,
-            "zone": {"kind": "zoneinfo", "key": "America/Toronto"},
-        }
-        assert encode(datetime(2025, 1, 2, tzinfo=UTC))["zone"] == {
-            "kind": "offset",
-            "offset": {"type": "duration", "days": 0, "seconds": 0, "microseconds": 0},
-            "name": "UTC",
-        }
-        assert (
-            encode(time(1, tzinfo=timezone(timedelta(hours=1), "custom")))["zone"][
-                "name"
-            ]
-            == "custom"
-        )
+    @pytest.mark.parametrize("value", [None, True, 2**80, "café"])
+    def test_writes_values_json_keeps_exactly_as_they_are(self, value: Any) -> None:
+        assert encode(value, "x") == value
 
     @pytest.mark.parametrize(
         ("value", "expected"),
         [
-            (pa.int64(), {"name": "int64"}),
+            (0.95, {"float": "0.95"}),
+            (-0.0, {"float": "-0.0"}),
+            (float("inf"), {"float": "Infinity"}),
+            (float("nan"), {"float": "NaN"}),
+            (Decimal("100.00"), {"decimal": "100.00"}),
+            (date(2025, 1, 2), {"date": "2025-01-02"}),
+            (time(1, 2, 3), {"time": "01:02:03"}),
+            (datetime(2025, 1, 2, 3, 4, 5), {"datetime": "2025-01-02T03:04:05"}),
             (
-                pa.decimal128(20, 3),
-                {"name": "decimal", "bits": 128, "precision": 20, "scale": 3},
+                datetime(2025, 1, 2, tzinfo=UTC),
+                {"datetime": "2025-01-02T00:00:00+00:00"},
             ),
-            (
-                pa.timestamp("us", "UTC"),
-                {"name": "timestamp", "unit": "us", "timezone": "UTC"},
-            ),
-            (pa.time64("us"), {"name": "time", "bits": 64, "unit": "us"}),
-            (pa.duration("ns"), {"name": "duration", "bits": 64, "unit": "ns"}),
+            (timedelta(days=-1, microseconds=2), {"duration": "-PT86399.999998S"}),
         ],
     )
-    def test_records_arrow_types_structurally(
-        self, value: pa.DataType, expected: dict[str, Any]
+    def test_tags_values_json_cannot_keep_exactly(
+        self, value: Any, expected: Any
     ) -> None:
-        assert encode(value) == {"type": "arrow", "value": expected}
+        assert encode(value, "x") == expected
 
-    def test_keeps_container_kind_and_user_mapping_order(self) -> None:
-        assert (
-            len({dumps(encode(v)) for v in ([1, 2], (1, 2), {1, 2}, frozenset([1, 2]))})
-            == 4
-        )
-        assert encode({"b", "a"})["items"] == [
-            {"type": "string", "value": "a"},
-            {"type": "string", "value": "b"},
+    def test_keeps_a_named_time_zone(self) -> None:
+        zone = ZoneInfo("America/Toronto")
+        assert encode(datetime(2025, 11, 2, 1, 30, fold=1, tzinfo=zone), "x") == {
+            "datetime": "2025-11-02T01:30:00-05:00",
+            "zone": "America/Toronto",
+        }
+        # A time has no offset in a named zone; the name keeps it apart.
+        assert encode(time(1, tzinfo=zone), "x") == {
+            "time": "01:00:00",
+            "zone": "America/Toronto",
+        }
+
+    def test_values_of_different_types_stay_different(self) -> None:
+        written = [
+            encode(value, "x")
+            for value in (100, 100.0, Decimal("100"), "100", {"float": "100.0"})
         ]
-        assert encode({"a": 1, "b": 2}) != encode({"b": 2, "a": 1})
+        assert len({canonical_json(value) for value in written}) == 5
+
+    def test_writes_an_enum_as_its_value(self) -> None:
+        assert encode(Severity.WARN, "x") == "warn"
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (pa.int64(), "int64"),
+            (pa.date32(), "date32[day]"),
+            (pa.decimal128(20, 3), "decimal128(20, 3)"),
+            (pa.timestamp("us", "UTC"), "timestamp[us, tz=UTC]"),
+            (pa.list_(pa.int64()), "list<item: int64>"),
+        ],
+    )
+    def test_writes_arrow_types_by_their_names(
+        self, value: pa.DataType, expected: str
+    ) -> None:
+        assert encode(value, "x") == {"arrow": expected}
+
+    def test_writes_containers_as_arrays_and_tagged_objects(self) -> None:
+        assert encode([2, 1], "x") == encode((2, 1), "x") == [2, 1]
+        assert encode({"b", "a"}, "x") == encode(frozenset("ab"), "x") == ["a", "b"]
+        assert encode({"b": 1.5, "a": 2}, "x") == {
+            "dict": {"b": {"float": "1.5"}, "a": 2}
+        }
         shared = [1]
-        assert encode([shared, shared])["items"][0] == encode([1])
+        assert encode([shared, shared], "x") == [[1], [1]]
 
-    @pytest.mark.parametrize("value", [pa.list_(pa.int64()), "\ud800", object()])
-    def test_refuses_unsupported_values(self, value: Any) -> None:
-        with pytest.raises(SuiteDefinitionError, match="field"):
-            encode(value)
+    def test_writes_a_node_with_its_fields_and_leaves_defaults_out(self) -> None:
+        column = ir.col("quantity")
+        assert encode(column.between(1, 5), "x") == {
+            "node": "between",
+            "operand": {"node": "col", "name": "quantity"},
+            "low": {"node": "lit", "value": 1},
+            "high": {"node": "lit", "value": 5},
+        }
+        assert encode(column.is_valid_date(), "x") == {
+            "node": "is_valid_date",
+            "operand": {"node": "col", "name": "quantity"},
+        }
 
-    def test_refuses_nonstandard_timezones_and_unclosed_elements(self) -> None:
+    def test_sorts_the_values_of_a_membership_test(self) -> None:
+        column = ir.col("status")
+        assert encode(column.is_in(["paid", "open"]), "x") == encode(
+            column.is_in(["open", "paid"]), "x"
+        )
+
+    @pytest.mark.parametrize(
+        ("value", "words"),
+        [
+            (object(), "x is of type object"),
+            (b"\x00", "x is of type bytes"),
+            (lambda: 0, "x is of type function"),
+            ("\ud800", "x is text that is not valid Unicode"),
+            ({1: 2}, "x has a key that is not text"),
+            (ir.Element(binding=object()), "x has an element that no list binds"),
+        ],
+    )
+    def test_refuses_what_it_cannot_record_without_quoting_it(
+        self, value: Any, words: str
+    ) -> None:
+        with pytest.raises(SuiteDefinitionError) as raised:
+            encode(value, "x")
+        assert str(raised.value).startswith(
+            f"{words}, which a check's definition cannot record. Use a bool"
+        )
+
+    def test_refuses_a_cycle(self) -> None:
+        cycle: list[Any] = []
+        cycle.append(cycle)
+        with pytest.raises(SuiteDefinitionError, match="x\\[\\] contains itself"):
+            encode(cycle, "x")
+
+    def test_refuses_a_time_zone_of_another_kind(self) -> None:
         class CustomZone(tzinfo):
             def utcoffset(self, dt: datetime | None) -> timedelta:
                 return timedelta(0)
@@ -127,26 +144,20 @@ class TestEncode:
             def tzname(self, dt: datetime | None) -> str:
                 return "custom"
 
-        with pytest.raises(SuiteDefinitionError, match="timezone"):
-            encode(time(1, tzinfo=CustomZone()))
-        with pytest.raises(SuiteDefinitionError, match="unclosed"):
-            encode(ir.Element(binding=object()))
+        with pytest.raises(SuiteDefinitionError, match=r"Use zoneinfo\.ZoneInfo"):
+            encode(time(1, tzinfo=CustomZone()), "x")
 
-    def test_covers_every_concrete_ir_node_and_pins_effective_defaults(self) -> None:
+    def test_names_every_ir_node_and_pins_its_defaults(self) -> None:
         x = ir.col("x")
         roots = [
-            x,
             x.field("name"),
             x.list_len(),
             x.list_get(-1),
             x.list_all(lambda e: e.gt(0)),
             x.list_any(lambda e: e.gt(0)),
-            x.is_null(),
             ~x.is_null(),
             x.gt(0) & x.lt(5),
             x.gt(0) | x.lt(5),
-            ir.lit(1),
-            x.gt(0),
             x.near(1.0, within=0.1),
             x.is_in([1, 2]),
             x.between(1, 5),
@@ -167,7 +178,6 @@ class TestEncode:
             ir.maximum(x),
             ir.mean(x),
         ]
-        seen = {type(node) for root in roots for node in ir.walk(root)}
         concrete = {
             value
             for value in vars(ir).values()
@@ -176,12 +186,47 @@ class TestEncode:
             and issubclass(value, (ir.Expr, ir.Agg))
             and dataclasses.is_dataclass(value)
         }
-        assert seen == concrete == set(NODES)
-        validator = Draft202012Validator(
-            {"$ref": "#/$defs/canonical_value", "$defs": schema()["$defs"]}
-        )
+        assert {type(node) for root in roots for node in ir.walk(root)} == concrete
+        # Renaming a class must never change a version, so names are pinned.
+        assert {kind.__name__: name for kind, name in NODES.items()} == {
+            "Col": "col",
+            "Field": "field",
+            "ListLen": "list_len",
+            "ListGet": "list_get",
+            "Element": "element",
+            "ListAll": "list_all",
+            "ListAny": "list_any",
+            "IsNull": "is_null",
+            "Not": "not",
+            "And": "and",
+            "Or": "or",
+            "Lit": "lit",
+            "Compare": "compare",
+            "Near": "near",
+            "IsIn": "is_in",
+            "Between": "between",
+            "RegexMatch": "regex_match",
+            "StrLen": "str_len",
+            "IsValidDate": "is_valid_date",
+            "Add": "add",
+            "Parse": "parse",
+            "Fails": "fails",
+            "CountTrue": "count_true",
+            "IsDuplicated": "is_duplicated",
+            "RowCount": "row_count",
+            "Count": "count",
+            "CountWhere": "count_where",
+            "CountInvalid": "count_invalid",
+            "NUnique": "n_unique",
+            "Minimum": "minimum",
+            "Maximum": "maximum",
+            "Mean": "mean",
+        }
+        assert set(NODES) == concrete
         for root in roots:
-            validator.validate(encode(root))
+            encode(root, "x")
+        # Defaults are left out, so changing one changes meaning silently
+        # unless the IR's revision changes too.
         defaults = {
             kind.__name__: {
                 f.name: f.default
@@ -190,35 +235,10 @@ class TestEncode:
             }
             for kind in concrete
         }
-        defaults = {kind: fields for kind, fields in defaults.items() if fields}
-        assert (
-            defaults
-            == {
-                1: {
-                    "Element": {"depth": 0, "binding": None},
-                    "IsValidDate": {"format": "%Y-%m-%d"},
-                    "Parse": {"exact": False},
-                }
-            }[ir.REVISION]
-        )
-
-
-class TestDumps:
-    def test_sorts_object_keys_and_preserves_unicode_and_array_order(self) -> None:
-        assert dumps({"z": [2, 1], "a": "café"}) == '{"a":"café","z":[2,1]}'
-        with pytest.raises(ValueError, match="JSON compliant"):
-            dumps(float("nan"))
-
-
-class TestSchema:
-    def test_generated_definition_vocabulary_matches_the_published_contract(
-        self,
-    ) -> None:
-        generated, published = schema(), record_schema()
-        Draft202012Validator.check_schema(generated)
-        assert generated["$defs"] == {
-            k: v for k, v in published["$defs"].items() if k.startswith("canonical_")
-        }
-        assert {
-            k: v for k, v in generated.items() if k not in ("$schema", "$defs")
-        } == published["properties"]["definitions"]["items"]
+        assert {kind: fields for kind, fields in defaults.items() if fields} == {
+            1: {
+                "Element": {"depth": 0, "binding": None},
+                "IsValidDate": {"format": "%Y-%m-%d"},
+                "Parse": {"exact": False},
+            }
+        }[ir.REVISION]

@@ -30,8 +30,7 @@ class TestCheckDefinition:
             CheckDefinition.from_dict(row)
 
     @pytest.mark.parametrize(
-        "change",
-        ["hash", "value", "node", "field", "format", "ir_revision", "metric", "extra"],
+        "change", ["hash", "value", "node", "field", "ir_revision", "missing", "extra"]
     )
     def test_rejects_malformed_or_tampered_definitions(self, change: str) -> None:
         row = between_definition()
@@ -40,40 +39,70 @@ class TestCheckDefinition:
             case "hash":
                 row["check_version"] = "0" * 64
             case "value":
-                body["fields"]["high"]["value"] = "200"
+                body["fields"]["high"] = 200
             case "node":
                 body["computes"]["rows"]["node"] = "PRIVATE_VALUE"
             case "field":
-                body["fields"]["high"] = {"type": "PRIVATE_VALUE"}
-            case "format" | "ir_revision":
-                body[change] = 2
-            case "metric":
-                body["computes"]["rows"] = body["failing_rows"]
+                body["fields"]["PRIVATE_FIELD"] = "PRIVATE_VALUE"
+            case "ir_revision":
+                body["ir_revision"] = 2
+            case "missing":
+                del body["computes"]
             case "extra":
                 row["PRIVATE_KEY"] = "PRIVATE_VALUE"
-        with pytest.raises(ValueError, match="Invalid check definition") as caught:
+        with pytest.raises(ValueError, match="check definition") as caught:
             CheckDefinition.from_dict(row)
         assert "PRIVATE" not in str(caught.value)
 
     @pytest.mark.parametrize(
-        "body", ["{", "null", "{}", '{"x":NaN}', '{"x":"\\ud800"}']
+        ("body", "words"),
+        [
+            ("{", "body must be JSON text"),
+            ("null", "body must hold ir_revision, fields, computes and failing_rows"),
+            ("{}", "body must hold ir_revision, fields, computes and failing_rows"),
+            (
+                '{"computes":{},"failing_rows":null,"fields":{},"ir_revision":0}',
+                "body must hold ir_revision, fields, computes and failing_rows",
+            ),
+            (
+                '{"computes":{},"failing_rows":null,"fields":{"x":NaN},'
+                '"ir_revision":1}',
+                "body must be strict JSON",
+            ),
+            (
+                '{"computes":{},"failing_rows":null,"fields":{"x":"\ud800"},'
+                '"ir_revision":1}',
+                "must be valid Unicode",
+            ),
+        ],
     )
-    def test_rejects_malformed_constructor_bodies(self, body: str) -> None:
-        with pytest.raises(ValueError, match="Invalid check definition"):
+    def test_rejects_malformed_constructor_bodies(self, body: str, words: str) -> None:
+        with pytest.raises(ValueError, match=words):
             CheckDefinition("between", 1, body)
 
-    def test_requires_canonical_body_text(self) -> None:
-        with pytest.raises(ValueError, match="Invalid check definition"):
+    def test_requires_compact_body_text(self) -> None:
+        with pytest.raises(ValueError, match="body must be compact JSON text"):
             CheckDefinition(
                 "between", 1, json.dumps(between_definition()["definition"])
             )
 
-    def test_refuses_impossible_dates_even_when_constructed_directly(self) -> None:
+    def test_the_order_of_keys_changes_neither_version_nor_equality(self) -> None:
         body = between_definition()["definition"]
-        body["fields"]["day"] = {"type": "date", "value": "2025-02-30"}
-        text = json.dumps(body, sort_keys=True, separators=(",", ":"))
-        with pytest.raises(ValueError, match="Invalid check definition"):
-            CheckDefinition("between", 1, text)
+        written = json.dumps(body, separators=(",", ":"))
+        backwards = json.dumps(dict(reversed(body.items())), separators=(",", ":"))
+        assert written != backwards
+        assert CheckDefinition("between", 1, written) == CheckDefinition(
+            "between", 1, backwards
+        )
+        assert CheckDefinition("between", 1, backwards).body == backwards
+
+    def test_the_version_is_the_hash_of_the_readable_definition(self) -> None:
+        row = between_definition()
+        body = json.dumps(row["definition"], sort_keys=True, separators=(",", ":"))
+        assert CheckDefinition("between", 1, body).check_version == BETWEEN_VERSION
+        assert BETWEEN_VERSION == (
+            "5edb752ff5cad290c857ed3cee517c9980a6fc58a4df681131f175e920406059"
+        )
 
 
 class TestSuiteVersion:

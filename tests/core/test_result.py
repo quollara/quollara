@@ -6,7 +6,13 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from support.definitions import RESULT_BODY, between_definition, result_definition
+from support.definitions import (
+    RESULT_BODY,
+    between_definition,
+    result_definition,
+    suite_version_of,
+    version_of,
+)
 
 from quollara.core.definition import CheckDefinition
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
@@ -30,10 +36,8 @@ STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
 
 
 FINISHED = STARTED + timedelta(seconds=1.5)
-NOT_NULL_VERSION = "93659bad75c8df39f97cb30ae76885a0ed93df118b1090e4f2defeaa990c29ab"
-NOT_NULL_SUITE_VERSION = (
-    "e945c20a420b5b65377fbde6765fc116220d7bf1018558b7f4f2f67068fc5a21"
-)
+NOT_NULL_VERSION = version_of("not_null", 1, json.loads(RESULT_BODY))
+NOT_NULL_SUITE_VERSION = suite_version_of([("not_null:a", NOT_NULL_VERSION)])
 RUN_STEPS = [step for step in Step if step is not Step.DECIDE]
 
 MISSING = ErrorInfo(
@@ -831,8 +835,15 @@ class TestRunResult:
 
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
+        assert list(data) == [
+            "schema_version",
+            "run",
+            "checks",
+            "warnings",
+            "definitions",
+        ]
         assert data == {
-            "schema_version": 10,
+            "schema_version": 1,
             "definitions": [
                 {
                     "check_version": NOT_NULL_VERSION,

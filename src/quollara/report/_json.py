@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import json
 
-from quollara.core.record import RecordInput, read
+from quollara.core.record import RecordInput, as_result
 
 
 def to_json(result: RecordInput, *, indent: int | None = 2) -> str:
     """Returns a run result as a JSON document.
 
-    A live result or saved document is validated against the published
-    contract. Observed and required values are exact text with type fields;
-    counts remain integers. Text outside ASCII is kept as is.
+    The document is ``result.to_dict()``; a saved document is validated
+    first and written back the same. Observed and required values are exact
+    text with type fields; counts remain integers. Text outside ASCII is
+    kept as is.
 
     Example::
 
@@ -27,8 +28,8 @@ def to_json(result: RecordInput, *, indent: int | None = 2) -> str:
         The JSON document.
 
     Raises:
-        ValueError: If the record is malformed or uses an unsupported version.
+        ValueError: If a saved document is malformed or of another version.
     """
     return json.dumps(
-        read(result).to_dict(), indent=indent, ensure_ascii=False, allow_nan=False
+        as_result(result).to_dict(), indent=indent, ensure_ascii=False, allow_nan=False
     )

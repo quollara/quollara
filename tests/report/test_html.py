@@ -119,7 +119,7 @@ class TestToHtml:
         assert titles(root) == ["Summary", "Data", "Checks", "Run"]
         assert texts(root, "Summary") == {
             "Checks": "1 passed, 0 warned, 1 failed, 0 errors (2 checks)",
-            "Suite version": "c88ccfee6cdb",
+            "Suite version": "4c1da8cc5433",
             "Rows read": "10000",
         }
         assert texts(root, "Data") == {
@@ -127,7 +127,7 @@ class TestToHtml:
             "Source": "https://example.org/orders.csv",
             "Modified at": "2026-10-17T06:11:21+00:00",
             "Source kind": "file",
-            "Data as of": "2026-10-19T14:03:07.120004+00:00",
+            "Data as of": "2026-10-19T14:03:07+00:00",
             "Fingerprint": "sha256 3f9a1c2b4d5e" + "7" * 52 + " (file)",
             "Consistency": "copy",
         }

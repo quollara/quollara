@@ -1,5 +1,6 @@
 import dataclasses
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -10,7 +11,11 @@ from typing import Any, ClassVar
 import numpy as np
 import pyarrow as pa
 import pytest
-from support.definitions import BETWEEN_VERSION, between_definition
+from support.definitions import (
+    BETWEEN_VERSION,
+    between_definition,
+    not_null_definition,
+)
 
 from quollara.core import ir
 from quollara.core._declaration import record
@@ -44,35 +49,38 @@ class TestRecord:
     @pytest.mark.parametrize(
         ("rule", "expected"),
         [
-            (Between("quantity", 1, 100), BETWEEN_VERSION),
+            (
+                Between("quantity", 1, 100),
+                "5edb752ff5cad290c857ed3cee517c9980a6fc58a4df681131f175e920406059",
+            ),
             (
                 NotNull("quantity"),
-                "1883a5fd38a27bc57a4cc7d950d6eaff2bd72eaec1b0a674b711e8dcef3594a8",
+                "66b2a06ccf19b900d479befcfa2897fd242059857f7d25ec36e8ed8b3a1b0a30",
             ),
             (
                 Unique("order_id"),
-                "b8ec958c7b1cefadec954b1ef65fea0f2525286ddd81afee7c9ea804db3e41c5",
+                "95a9157494c6be74dc6ddb0bdb09e63284287a1c1d0d12a439de17e5856b3261",
             ),
             (
                 InSet("status", ["paid", "open"]),
-                "2590a51ff2dd550d39aa4186a6aa93001f509dafe06955c51be2e9d5a35b96d7",
+                "253f11efa96c30641f8a436ec8b2689d3b11017a4f2c6633a380102c22f7d110",
             ),
             (
                 Matches("code", "^[A-Z]+$"),
-                "139f4d2d240b857afd226f54e0a25f7edc541ecc1f908e6529bc3e7972693af8",
+                "a72764c54416cfa370d853f840fd4c237729f60185e552133e25e9cd3e7bd343",
             ),
             (
                 Satisfies(ir.col("quantity").gt(0)),
-                "431c98648d9a4d8d1e8fdcd5faac993e4491e2f1962d8ec2dcab93646f80052a",
+                "4e4305f864994b5320d005e0234646c16421530a63618a5b8bf128cd6774f126",
             ),
         ],
     )
     def test_pins_built_in_versions(self, rule: Rule, expected: str) -> None:
         assert version(rule) == expected
 
-    def test_records_the_declared_fields_and_computation(self) -> None:
-        captured = record(Between("quantity", 1, 100))
-        assert captured.to_dict() == between_definition()
+    def test_records_the_declaration_as_a_reader_writes_it(self) -> None:
+        assert record(Between("quantity", 1, 100)).to_dict() == between_definition()
+        assert record(NotNull("quantity")).to_dict() == not_null_definition()
 
     @pytest.mark.parametrize(
         "kwargs",
@@ -202,49 +210,63 @@ class TestRecord:
 
         if revision is not None:
             Missing.revision = revision
-        with pytest.raises(SuiteDefinitionError, match="revision"):
+        expected = (
+            "Missing declares no revision of its own. Add revision: ClassVar[int] = 1"
+            if revision is None
+            else "Missing's revision must be a whole number from 1 to"
+        )
+        with pytest.raises(SuiteDefinitionError, match=re.escape(expected)):
             record(Missing())
 
     @pytest.mark.parametrize(
-        "parameter",
+        ("parameter", "kind"),
         [
-            lambda: 1,
-            pa.table({"PRIVATE_COLUMN": [1]}),
-            np.int64(1),
-            np.float64(1),
-            np.longdouble(1),
+            (lambda: 1, "function"),
+            (pa.table({"PRIVATE_COLUMN": [1]}), "pyarrow.lib.Table"),
+            (np.int64(1), "numpy.int64"),
+            (np.float64(1), "numpy.float64"),
+            (np.longdouble(1), "numpy.longdouble"),
         ],
     )
-    def test_unsupported_fields_are_refused_without_values(
-        self, parameter: Any
+    def test_unsupported_fields_are_refused_by_type_without_values(
+        self, parameter: Any, kind: str
     ) -> None:
-        with pytest.raises(SuiteDefinitionError, match=r"fields\.parameter") as caught:
+        with pytest.raises(SuiteDefinitionError) as caught:
             record(Probe(parameter))
+        assert str(caught.value).startswith(f"parameter is of type {kind}, which")
         assert "PRIVATE" not in str(caught.value)
 
     def test_cycles_are_refused(self) -> None:
         cycle: list[Any] = []
         cycle.append(cycle)
-        with pytest.raises(SuiteDefinitionError, match="cyclic"):
+        with pytest.raises(SuiteDefinitionError, match="contains itself"):
             record(Probe(cycle))
-
-    @pytest.mark.parametrize("flag", [False, True])
-    def test_removed_versioning_flag_is_refused(self, flag: bool) -> None:
-        class Legacy(Probe):
-            revision: ClassVar[int] = 1
-            versioned: ClassVar[bool] = flag
-
-        with pytest.raises(SuiteDefinitionError, match="remove this flag"):
-            record(Legacy())
 
     def test_state_outside_declared_fields_is_refused(self) -> None:
         rule = Probe()
         object.__setattr__(rule, "PRIVATE", "PRIVATE_VALUE")
         with pytest.raises(
-            SuiteDefinitionError, match="outside dataclass fields"
+            SuiteDefinitionError, match="outside its dataclass fields"
         ) as caught:
             record(rule)
         assert "PRIVATE" not in str(caught.value)
+
+    def test_extra_slots_are_refused(self) -> None:
+        @dataclass(frozen=True)
+        class Cached(Probe):
+            __slots__ = ("cache",)
+            revision: ClassVar[int] = 1
+
+        with pytest.raises(SuiteDefinitionError, match="outside its dataclass fields"):
+            record(Cached())
+
+    def test_a_slotted_rule_is_recorded(self) -> None:
+        @dataclass(frozen=True, slots=True)
+        class Slotted(Probe):
+            revision: ClassVar[int] = 1
+            limit: int = 3
+
+        assert version(Slotted(limit=4)) != version(Slotted())
 
     def test_pins_effective_defaults_independently_of_omitted_fields(self) -> None:
         # Changing defaults changes semantics even when omitted from the hash.

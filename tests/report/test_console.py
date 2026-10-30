@@ -248,7 +248,7 @@ class TestToText:
 
         assert summary == {
             "Checks": "1 passed, 1 warned, 1 failed, 1 error (4 checks)",
-            "Suite version": "fa3bbf0e3066",
+            "Suite version": "6da3f917252f",
             "Rows read": "10000",
         }
 
@@ -280,7 +280,7 @@ class TestToText:
             "Source": "https://example.org/orders.csv",
             "Modified at": "2026-10-17T06:11:21+00:00",
             "Source kind": "file",
-            "Data as of": "2026-10-19T14:03:07.120004+00:00",
+            "Data as of": "2026-10-19T14:03:07+00:00",
             "Fingerprint": "sha256 3f9a1c2b4d5e" + "7" * 52 + " (file)",
             "Consistency": "copy",
         }
@@ -295,7 +295,7 @@ class TestToText:
             "Source": "in-memory DataFrame",
             "Source kind": "unknown",
             "Data as of": "unknown",
-            "Read completed": "2026-10-19T14:03:07.120004+00:00",
+            "Read completed": "2026-10-19T14:03:07+00:00",
             "Fingerprint": "unavailable",
             "Consistency": "unknown",
         }

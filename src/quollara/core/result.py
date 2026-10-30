@@ -15,8 +15,8 @@ from typing import Any, Literal, Protocol, assert_never
 from quollara.core.definition import CheckDefinition, suite_version
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 
-SCHEMA_VERSION = 10
-"""The exact published run-record contract, including additive changes."""
+SCHEMA_VERSION = 1
+"""The version of the run record's format, which the packaged schema describes."""
 
 type Scalar = (
     bool | int | float | str | Decimal | date | datetime | time | timedelta | None
@@ -765,9 +765,11 @@ class RunResult:
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
 
-        One document holds ``schema_version``, ``run``, ``checks``, and
-        ``warnings``. Every field is declared by the packaged JSON Schema;
-        any contract change, including additions, increments the version.
+        One document holds ``schema_version``, ``run``, ``checks``,
+        ``warnings`` and ``definitions``: each check's definition once,
+        which its ``check_version`` names. Every field is declared by the
+        packaged JSON Schema; any change to it, including an added field,
+        increments the version.
 
         Timestamps are ISO-8601 strings with their UTC offset, and enums are
         their string values. Measurements are exact text with types;
@@ -809,9 +811,6 @@ class RunResult:
         run["source_details"] = snapshot.get("details", {})
         return {
             "schema_version": SCHEMA_VERSION,
-            "definitions": [
-                definition.to_dict() for definition in self.check_definitions
-            ],
             "run": run,
             "checks": [
                 {"run_id": self.run_id, "position": position, **check.to_dict()}
@@ -820,6 +819,9 @@ class RunResult:
             "warnings": [
                 {"run_id": self.run_id, "position": position, **warning.to_dict()}
                 for position, warning in enumerate(self.warnings)
+            ],
+            "definitions": [
+                definition.to_dict() for definition in self.check_definitions
             ],
         }
 
