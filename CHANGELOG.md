@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- A run records the part of the data it checked as values: when the
+  suite's `where=` is a column equal to a value, or several joined with
+  `&`, `result.slice` holds them, such as `{"day": date(2026, 10, 27)}`,
+  and the record `slice` and `slice_types`, as exact text and types. It is
+  read from the condition, so it is the same on every runtime, and kept
+  when the data could not be read; `{}` for every row, null for anything
+  else. In tables both are JSON text with sorted keys, to group by. A
+  value compared with a column now reads as words, `lit(5).lt(col("q"))`
+  as `q > 5`, not as code. `FingerprintCovers` no longer has `rows_read`,
+  which nothing used.
 - Every check has a version: the SHA-256 of its definition, which the
   record keeps under `definitions`, written as the check reads:
   `"fields": {"column": "quantity", "low": 1, "high": 100}`, with IR nodes

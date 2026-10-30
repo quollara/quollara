@@ -668,6 +668,7 @@ def daily_events(day: date) -> qa.Suite:
 today = qa.run(daily_events(date(2026, 10, 27)))
 today.row_count   # 3: today's rows
 today.where       # "day is 2026-10-27"
+today.slice       # {"day": date(2026, 10, 27)}: the rows asked for, as values
 ```
 
 - **Every check runs as if the table held only those rows,** as if each
@@ -683,6 +684,12 @@ today.where       # "day is 2026-10-27"
   says why.
 - **Reports say so:** the Data section shows `Rows  where day is
   2026-10-27`, and "Rows read" counts those rows.
+- **The record says it as values:** when `where=` is a column equal to a
+  value, or several joined with `&`, `result.slice` holds those values,
+  such as `{"day": date(2026, 10, 27)}`, however the condition is written,
+  and on every runtime, since it is read from the condition, not the data.
+  It is kept when the data could not be read. A run of every row has `{}`;
+  any other condition, such as a range, has None, and only its words.
 - **What is read:** BigQuery reads only the partitions the condition
   selects, so tables that require a partition filter can be checked. Trino
   pins the selected rows of an Iceberg or Delta Lake version, or copies
@@ -838,7 +845,7 @@ snapshot.data_as_of                    # effective data time or acquisition boun
 snapshot.taken_at                      # when acquisition completed
 snapshot.fingerprint_kind              # sha256, etag, iceberg_snapshot, delta_version, or None
 snapshot.fingerprint                   # full digest or version token, or None
-snapshot.fingerprint_covers            # file, table, table_metadata, rows_read, or None
+snapshot.fingerprint_covers            # file, table, table_metadata, or None
 snapshot.consistency                   # how the read was held
 snapshot.engine_version                # server/session version, when reported
 ```
@@ -1001,8 +1008,11 @@ page = qa.report.to_html(result)    # one self-contained HTML page
 Each run gives one JSON document, also when it could not read its data:
 
 - `schema_version`: the version of the document's format, `1`.
-- `run`: the run's ID, suite, status, times, rows read, where the data
-  came from, and the run's error.
+- `run`: the run's ID, suite, status, times, rows read, the part of the
+  data it checked, where the data came from, and the run's error. The part
+  checked is `where`, in words, and `slice`, the same as values: each
+  column's exact text, such as `{"day": "2026-10-27"}`, with its type in
+  `slice_types`, `{"day": "date"}`.
 - `checks`: one row per check, with its counts, what it observed and
   required, and its error.
 - `warnings`: one row per warning.
@@ -1041,7 +1051,9 @@ definitions = tables["check_definitions"]
   columns every time, even when empty, so they survive Parquet. Counts are
   integers; an observed or required value is exact text with its type,
   such as `"0.25"` and `"float"`; times are in UTC; an error's `details`
-  and a definition are JSON text.
+  and a definition are JSON text. So are `slice` and `slice_types`, with
+  their keys sorted, so the runs of one day share one value of `slice` to
+  group by, and `json_extract(slice, '$.day')` reads the day.
 - **The same run twice** in one call is kept once; two different documents
   with one run ID raise `ValueError`. Storing the tables, and keeping each
   run once across calls, is up to your application.
