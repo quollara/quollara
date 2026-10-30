@@ -42,9 +42,13 @@ class NotNull(Rule):
         check_mostly(self.mostly)
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts all rows, and the rows where the column is missing."""
+        """Counts the valid rows, those missing the column, and the invalid rows."""
         missing = ir.count_where(ir.col(self.column).is_null())
-        return {"rows": ir.row_count(), "missing": missing}
+        return {
+            "rows": ir.row_count(),
+            "missing": missing,
+            "invalid": ir.count_invalid(),
+        }
 
     def failing_rows(self) -> ir.Expr:
         """Rows where the column is missing."""
@@ -54,20 +58,23 @@ class NotNull(Rule):
         """Passes if the share of rows with a value is at least ``mostly``.
 
         With no rows, it passes, because there is nothing to check. No row is
-        skipped: a missing value is what this rule checks.
+        skipped: a missing value is what this rule checks. An invalid row
+        has no value it can use, so it counts against the share.
 
         Args:
-            values: The computed ``rows`` and ``missing`` counts.
+            values: The computed ``rows`` (the valid ones), ``missing`` and
+                ``invalid`` counts.
 
         Returns:
-            The outcome: the share of rows with a value, required to be at
-            least ``mostly``, with the number of missing values as the
+            The outcome: the share of rows with a valid value, required to
+            be at least ``mostly``, with the number of missing values as the
             failing count.
         """
         rows, missing = values["rows"], values["missing"]
-        if rows == 0:
+        invalid = values.get("invalid", 0)
+        if rows + invalid == 0:
             return Outcome.vacuous_pass("no rows to check", skipped=0)
-        share = (rows - missing) / rows
+        share = (rows - missing) / (rows + invalid)
         return Outcome.within(
             share,
             minimum=self.mostly,

@@ -53,11 +53,12 @@ class Matches(Rule):
         self.failing_rows()
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts all rows, the present values, and those that do not match."""
+        """Counts valid rows, present values, those not matching, and invalid rows."""
         return {
             "rows": ir.row_count(),
             "values": ir.count(ir.col(self.column)),
-            "invalid": ir.count_where(self.failing_rows()),
+            "failing": ir.count_where(self.failing_rows()),
+            "invalid": ir.count_invalid(),
         }
 
     def failing_rows(self) -> ir.Expr:
@@ -68,11 +69,12 @@ class Matches(Rule):
         """Passes if the share of present values that match is at least ``mostly``."""
         return share_outcome(
             values["values"],
-            values["invalid"],
+            values["failing"],
             self.mostly,
             "do not match",
             skipped=values["rows"] - values["values"],
             missing_columns=(self.column,),
+            invalid=values.get("invalid", 0),
         )
 
     def describe(self) -> str:

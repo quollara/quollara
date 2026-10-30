@@ -20,6 +20,7 @@ class TestSatisfies:
             "rows": ir.row_count(),
             "failing": ir.count_where(~SHIPPED_AFTER),
             "undecided": ir.count_where(undecided),
+            "invalid": ir.count_invalid(),
             "missing_0": ir.count_where(undecided & c("shipped_at").is_null()),
             "missing_1": ir.count_where(undecided & c("created_at").is_null()),
         }

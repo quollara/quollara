@@ -21,14 +21,26 @@ class TestBetween:
         assert rule.metrics() == {
             "rows": ir.row_count(),
             "values": ir.count(ir.col("Ward")),
-            "invalid": ir.count_where(failing),
+            "failing": ir.count_where(failing),
+            "invalid": ir.count_invalid(),
             "minimum": ir.minimum(ir.col("Ward")),
             "maximum": ir.maximum(ir.col("Ward")),
         }
 
+    def test_invalid_rows_count_against_the_share_and_never_pass(self) -> None:
+        outcome = Between("Ward", 1, 25).evaluate(
+            {"rows": 0, "values": 0, "failing": 0, "invalid": 2}
+        )
+
+        assert (outcome.passed, outcome.observed, outcome.message) == (
+            False,
+            0.0,
+            "no valid values",
+        )
+
     def test_failure_message_reports_the_values_found(self) -> None:
         outcome = Between("Ward", 1, 25).evaluate(
-            {"rows": 13, "values": 10, "invalid": 2, "minimum": 0, "maximum": 99}
+            {"rows": 13, "values": 10, "failing": 2, "minimum": 0, "maximum": 99}
         )
 
         assert outcome == Outcome(
@@ -54,7 +66,7 @@ class TestBetween:
     )
     def test_one_sided_messages(self, rule: Between, message: str) -> None:
         outcome = rule.evaluate(
-            {"rows": 4, "values": 4, "invalid": 1, "minimum": "a", "maximum": "z"}
+            {"rows": 4, "values": 4, "failing": 1, "minimum": "a", "maximum": "z"}
         )
 
         assert outcome.message is not None
@@ -62,7 +74,7 @@ class TestBetween:
 
     def test_passing_message_has_no_range(self) -> None:
         outcome = Between("Ward", 1, 25).evaluate(
-            {"rows": 10, "values": 10, "invalid": 0, "minimum": 1, "maximum": 25}
+            {"rows": 10, "values": 10, "failing": 0, "minimum": 1, "maximum": 25}
         )
 
         assert outcome.message == "0 of 10 values are outside [1, 25]"
@@ -71,15 +83,15 @@ class TestBetween:
         rule = Between("Ward", 1, 25, mostly=0.98)
 
         assert rule.evaluate(
-            {"rows": 50, "values": 50, "invalid": 1, "minimum": 0, "maximum": 1}
+            {"rows": 50, "values": 50, "failing": 1, "minimum": 0, "maximum": 1}
         ).passed
         assert not rule.evaluate(
-            {"rows": 50, "values": 50, "invalid": 2, "minimum": 0, "maximum": 1}
+            {"rows": 50, "values": 50, "failing": 2, "minimum": 0, "maximum": 1}
         ).passed
 
     def test_no_rows_passes_vacuously(self) -> None:
         outcome = Between("Ward", 1, 25).evaluate(
-            {"rows": 0, "values": 0, "invalid": 0, "minimum": None, "maximum": None}
+            {"rows": 0, "values": 0, "failing": 0, "minimum": None, "maximum": None}
         )
 
         assert outcome == Outcome.vacuous_pass("no values to check", skipped=0)

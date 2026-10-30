@@ -8,7 +8,7 @@ from conformance.values import same
 from support.nodes import UnknownAgg, UnknownExpr
 
 from quollara.core import ir
-from quollara.core.reference import aggregate, evaluate, rows_where
+from quollara.core.reference import RowFailure, aggregate, evaluate, rows_where
 
 x = ir.col("x")
 
@@ -68,7 +68,7 @@ class TestEvaluate:
         assert actual == Decimal("100000000000000000000000000000000000.00")
 
     def test_integer_overflow_is_visible(self) -> None:
-        with pytest.raises(OverflowError, match="signed Int64"):
+        with pytest.raises(RowFailure, match="signed Int64"):
             evaluate(ir.col("a") + 1, [{"a": 2**63 - 1}], 0)
 
     @pytest.mark.parametrize(
@@ -180,7 +180,46 @@ class TestAggregate:
 
 
 class TestRowsWhere:
+    def test_a_row_the_condition_fails_on_is_left_out(self) -> None:
+        rows = [{"x": 2**63 - 1}, {"x": 1}]
+
+        assert rows_where(ir.col("x").add(1).gt(0), rows) == [1]
+
     def test_a_filter_keeps_the_rows_where_its_condition_is_true(self) -> None:
         rows = [{"x": v} for v in [1, None, 3, 0]]
 
         assert rows_where(x.gt(0), rows) == [0, 2]  # null and false leave a row out
+
+
+BIG = 2**63 - 1
+
+
+class TestFails:
+    @pytest.mark.parametrize(
+        ("row", "expected"),
+        [
+            ({"a": BIG, "b": 1}, True),
+            ({"a": 1, "b": 1}, False),
+            ({"a": None, "b": 1}, False),
+        ],
+        ids=["overflow", "fits", "missing"],
+    )
+    def test_says_where_a_sum_does_not_fit_and_is_never_missing(
+        self, row: dict[str, int | None], expected: bool
+    ) -> None:
+        assert evaluate(ir.fails(ir.col("a").add(ir.col("b"))), [row], 0) is expected
+
+    def test_a_failure_passes_through_or_whatever_the_other_side(self) -> None:
+        either = ir.col("a").add(1).gt(0) | ir.lit(True)
+
+        with pytest.raises(RowFailure):
+            evaluate(either, [{"a": BIG}], 0)
+        assert evaluate(ir.fails(either), [{"a": BIG}], 0) is True
+
+    def test_a_row_whose_key_fails_is_the_duplicate_of_none(self) -> None:
+        rows = [{"a": BIG}, {"a": 0}, {"a": 0}]
+        duplicated = ir.is_duplicated(ir.col("a").add(1))
+
+        assert [evaluate(duplicated, rows, i) for i in (1, 2)] == [True, True]
+        with pytest.raises(RowFailure):
+            evaluate(duplicated, rows, 0)

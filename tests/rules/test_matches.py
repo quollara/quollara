@@ -14,14 +14,15 @@ class TestMatches:
         assert Matches("Business Phone", PHONE).metrics() == {
             "rows": ir.row_count(),
             "values": ir.count(ir.col("Business Phone")),
-            "invalid": ir.count_where(~ir.col("Business Phone").matches(PHONE)),
+            "failing": ir.count_where(~ir.col("Business Phone").matches(PHONE)),
+            "invalid": ir.count_invalid(),
         }
 
     def test_failing_rows_are_the_mismatches(self) -> None:
         assert Matches("p", PHONE).failing_rows() == ~ir.col("p").matches(PHONE)
 
     @pytest.mark.parametrize(
-        ("values", "invalid", "mostly", "passed", "share"),
+        ("values", "failing", "mostly", "passed", "share"),
         [
             pytest.param(100, 0, 1.0, True, 1.0, id="all_match"),
             pytest.param(100, 1, 1.0, False, 0.99, id="one_mismatch"),
@@ -30,10 +31,10 @@ class TestMatches:
         ],
     )
     def test_passes_when_the_matching_share_reaches_mostly(
-        self, values: int, invalid: int, mostly: float, passed: bool, share: float
+        self, values: int, failing: int, mostly: float, passed: bool, share: float
     ) -> None:
         outcome = Matches("p", PHONE, mostly=mostly).evaluate(
-            {"rows": values + 7, "values": values, "invalid": invalid}
+            {"rows": values + 7, "values": values, "failing": failing}
         )
 
         assert outcome == Outcome(
@@ -41,19 +42,19 @@ class TestMatches:
             observed=share,
             unit=Unit.SHARE,
             required=Requirement(minimum=mostly),
-            failing=invalid,
+            failing=failing,
             skipped=7,
             missing_columns=("p",),
-            message=f"{invalid} of {values} values do not match",
+            message=f"{failing} of {values} values do not match",
         )
 
     def test_rows_without_a_value_are_skipped_not_judged(self) -> None:
-        outcome = Matches("p", PHONE).evaluate({"rows": 10, "values": 10, "invalid": 1})
+        outcome = Matches("p", PHONE).evaluate({"rows": 10, "values": 10, "failing": 1})
 
         assert (outcome.skipped, outcome.missing_columns) == (0, ())
 
     def test_no_present_values_passes_vacuously_skipping_every_row(self) -> None:
-        outcome = Matches("p", PHONE).evaluate({"rows": 3, "values": 0, "invalid": 0})
+        outcome = Matches("p", PHONE).evaluate({"rows": 3, "values": 0, "failing": 0})
 
         assert outcome == Outcome.vacuous_pass(
             "no values to check", skipped=3, missing_columns=["p"]

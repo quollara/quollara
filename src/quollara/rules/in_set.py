@@ -58,11 +58,12 @@ class InSet(Rule):
         self.failing_rows()
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts all rows, the present values, and those not in the set."""
+        """Counts valid rows, present values, those not in the set, and invalid rows."""
         return {
             "rows": ir.row_count(),
             "values": ir.count(ir.col(self.column)),
-            "invalid": ir.count_where(self.failing_rows()),
+            "failing": ir.count_where(self.failing_rows()),
+            "invalid": ir.count_invalid(),
         }
 
     def failing_rows(self) -> ir.Expr:
@@ -73,11 +74,12 @@ class InSet(Rule):
         """Passes if the share of allowed present values is at least ``mostly``."""
         return share_outcome(
             values["values"],
-            values["invalid"],
+            values["failing"],
             self.mostly,
             "are not in the set",
             skipped=values["rows"] - values["values"],
             missing_columns=(self.column,),
+            invalid=values.get("invalid", 0),
         )
 
     def describe(self) -> str:

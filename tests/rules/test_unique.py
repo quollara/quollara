@@ -22,6 +22,7 @@ class TestUnique:
             "rows": ir.row_count(),
             "keyed": ir.count_where(a.is_not_null() & b.is_not_null()),
             "duplicated": ir.count_where(ir.is_duplicated(a, b)),
+            "invalid": ir.count_invalid(),
             "missing_0": ir.count_where(a.is_null()),
             "missing_1": ir.count_where(b.is_null()),
         }

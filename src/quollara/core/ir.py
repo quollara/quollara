@@ -17,6 +17,13 @@ that:
 - A pattern matches anywhere unless anchored with ``^`` and ``$``, which
   mean the start and end of the whole string, and uses only constructs
   every regex engine reads the same way.
+- An expression can fail on a row: an :func:`~Expr.add` whose sum does not
+  fit Int64. A failure passes through every operator that reads it,
+  including ``&`` and ``|``: it is never decided from the other side.
+  :func:`fails` says where an expression fails. A check leaves the rows on
+  which one of its expressions fails out of its other aggregations, and
+  counts them as invalid (:func:`count_invalid`); an aggregation asked to
+  read such a row fails as a whole.
 
 Nodes are immutable and compare by value. ``str(node)`` shows the builder
 code that creates a node.
@@ -865,6 +872,34 @@ class Add(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class Fails(Expr):
+    """True where evaluating any operand fails on the row; false otherwise.
+
+    An expression fails on a row where an ``add`` in it, wherever it is
+    nested, does not fit Int64 on that row. ``fails`` is never null, and
+    never fails itself. With no operand that can fail, it is false.
+
+    Attributes:
+        operands: The expressions to evaluate; at least one.
+    """
+
+    operands: tuple[Expr, ...]
+
+    def __post_init__(self) -> None:
+        """Requires at least one operand.
+
+        Raises:
+            ValueError: If there are no operands.
+        """
+        if not self.operands:
+            raise ValueError("fails needs at least one expression")
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"fails({', '.join(str(o) for o in self.operands)})"
+
+
+@dataclass(frozen=True, slots=True)
 class CountTrue(Expr):
     """Counts true predicates within a row, producing a non-null Int64.
 
@@ -956,6 +991,23 @@ class CountWhere(Agg):
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
         return f"count_where({self.predicate})"
+
+
+@dataclass(frozen=True, slots=True)
+class CountInvalid(Agg):
+    """The number of rows a check applies to that are invalid for it.
+
+    A row is invalid for a check where one of the check's expressions fails
+    on it (:class:`Fails`): its metrics, its failing-row condition, or its
+    own ``where=``. The check's other aggregations leave these rows out, so
+    a rule adds this count to judge them, as rows that did not pass. It
+    means something only among a check's metrics; a run computes it, and a
+    runtime never does.
+    """
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return "count_invalid()"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1108,6 +1160,67 @@ def count_where(predicate: Expr) -> CountWhere:
             that Python's ``==`` returns.
     """
     return CountWhere(_expression(predicate, "count_where"))
+
+
+def count_invalid() -> CountInvalid:
+    """Returns the count of the rows a check applies to that are invalid for it.
+
+    A rule declares it among its metrics to judge those rows, which its
+    other metrics leave out, such as in a share's denominator::
+
+        def metrics(self):
+            c = ir.col(self.column)
+            return {
+                "rows": ir.row_count(),  # the valid rows
+                "failing": ir.count_where(c.is_null()),
+                "invalid": ir.count_invalid(),
+            }
+    """
+    return CountInvalid()
+
+
+def fails(*operands: Expr) -> Fails:
+    """Returns an expression that is true where an operand fails on the row.
+
+    Example::
+
+        ir.fails(ir.col("a").add(ir.col("b")))  # where the sum overflows
+
+    Args:
+        *operands: The expressions to evaluate.
+
+    Raises:
+        ValueError: If no operands are given.
+        TypeError: If an operand is not an IR expression.
+    """
+    return Fails(tuple(_expression(o, "fails") for o in operands))
+
+
+def can_fail(*nodes: Node) -> bool:
+    """Reports whether an expression can fail on a row, from its nodes alone.
+
+    Args:
+        *nodes: The trees to inspect.
+
+    Returns:
+        True if a tree holds an ``add`` outside :func:`fails`, whatever its
+        operands' types; a float or decimal sum never fails, so this can be
+        true for an expression that does not.
+    """
+
+    def failing(node: Node) -> bool:
+        if isinstance(node, Fails):
+            return False
+        if isinstance(node, Add):
+            return True
+        for field in dataclasses.fields(node):
+            value = getattr(node, field.name)
+            for child in value if isinstance(value, tuple) else (value,):
+                if isinstance(child, Node) and failing(child):
+                    return True
+        return False
+
+    return any(failing(node) for node in nodes)
 
 
 def count_true(*predicates: Expr) -> CountTrue:

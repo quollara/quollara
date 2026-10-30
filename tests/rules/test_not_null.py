@@ -13,6 +13,7 @@ class TestNotNull:
         assert NotNull("Ward").metrics() == {
             "rows": ir.row_count(),
             "missing": ir.count_where(ir.col("Ward").is_null()),
+            "invalid": ir.count_invalid(),
         }
 
     @pytest.mark.parametrize(
@@ -46,6 +47,12 @@ class TestNotNull:
         outcome = NotNull("Licence No.").evaluate({"rows": 160_039, "missing": 3})
 
         assert outcome.message == "3 of 160039 rows are missing Licence No."
+
+    def test_invalid_rows_count_against_the_share(self) -> None:
+        outcome = NotNull("Ward").evaluate({"rows": 3, "missing": 1, "invalid": 1})
+
+        # 2 of the 4 rows have a valid value; the invalid one is not failing.
+        assert (outcome.passed, outcome.observed, outcome.failing) == (False, 0.5, 1)
 
     def test_dataset_without_rows_passes_vacuously(self) -> None:
         outcome = NotNull("Ward").evaluate({"rows": 0, "missing": 0})

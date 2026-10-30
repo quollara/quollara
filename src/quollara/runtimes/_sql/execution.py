@@ -155,9 +155,9 @@ class _Execution:
 
         The query reads every row the source holds, which are only those a
         suite's ``where=`` selects, if it has one. It computes their count,
-        every metric and failing-row count with its scope as a mask, and the
-        error count of each scope. A scope with errors makes the errors of
-        its keys.
+        and every metric and failing-row count with its scope as a mask,
+        which leaves out the rows the scope fails on. A scope the engine
+        cannot compute makes the errors of its keys.
         """
         errors: dict[str, QuollaraError] = {}
         nodes = {
@@ -170,9 +170,13 @@ class _Execution:
             _ROWS: (ir.row_count(), None)
         }
         for number, scope in enumerate(scopes):
+            # The scope is computed on its own, so that a scope the engine
+            # cannot compute is the error of its keys alone. A row it fails
+            # on is left out of them, so failing there is not an error.
+            computed = ir.count_where(ir.fails(scope))
             try:
-                self.compiler().metric(ir.count_where(scope))
-                batch[("scope", number)] = (ir.count_where(scope), None)
+                self.compiler().metric(computed)
+                batch[("scope", number)] = (computed, None)
             except UnsupportedSqlError as exc:
                 problems[scope] = exc
         # Each key is compiled alone first: a node with no faithful SQL is

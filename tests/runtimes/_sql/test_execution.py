@@ -172,7 +172,7 @@ class TestBind:
         assert isinstance(rejected.__cause__, sqlite3.OperationalError)
         assert caplog.records == []
 
-    def test_a_scope_with_errors_is_the_error_of_its_keys(self) -> None:
+    def test_a_row_its_scope_fails_on_is_left_out_of_its_keys(self) -> None:
         dataset = SQLiteDataset(pa.table({"n": [2**63 - 1, 0]}))
         overflow = (ir.col("n") + 1).gt(0)
         plan = Plan(
@@ -182,9 +182,8 @@ class TestBind:
 
         result = computed(dataset, plan)
 
-        assert result.values == {"whole": 2}
-        error_type, message = OVERFLOW
-        assert typed(result.errors) == {"scoped": (error_type, f"where=: {message}")}
+        assert result.values == {"scoped": 1, "whole": 2}
+        assert result.errors == {}
         assert len(dataset.relation.queries) == 1
 
     def test_a_scope_the_engine_rejects_is_the_error_of_its_keys(self) -> None:

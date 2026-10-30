@@ -24,29 +24,30 @@ class TestInSet:
         assert rule.metrics() == {
             "rows": ir.row_count(),
             "values": ir.count(ir.col("Category")),
-            "invalid": ir.count_where(outside),
+            "failing": ir.count_where(outside),
+            "invalid": ir.count_invalid(),
         }
         assert rule.failing_rows() == outside
 
     @pytest.mark.parametrize(
-        ("invalid", "mostly", "passed"),
+        ("failing", "mostly", "passed"),
         [(0, 1.0, True), (1, 1.0, False), (2, 0.98, True), (3, 0.98, False)],
     )
     def test_passes_when_the_allowed_share_reaches_mostly(
-        self, invalid: int, mostly: float, passed: bool
+        self, failing: int, mostly: float, passed: bool
     ) -> None:
         outcome = InSet("Category", CATEGORIES, mostly=mostly).evaluate(
-            {"rows": 104, "values": 100, "invalid": invalid}
+            {"rows": 104, "values": 100, "failing": failing}
         )
 
         assert outcome.passed is passed
-        assert outcome.failing == invalid
-        assert outcome.message == f"{invalid} of 100 values are not in the set"
+        assert outcome.failing == failing
+        assert outcome.message == f"{failing} of 100 values are not in the set"
         assert (outcome.skipped, outcome.missing_columns) == (4, ("Category",))
 
     def test_no_present_values_passes_vacuously_skipping_every_row(self) -> None:
         outcome = InSet("Category", CATEGORIES).evaluate(
-            {"rows": 2, "values": 0, "invalid": 0}
+            {"rows": 2, "values": 0, "failing": 0}
         )
 
         assert outcome == Outcome.vacuous_pass(

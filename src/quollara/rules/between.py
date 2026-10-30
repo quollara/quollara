@@ -52,7 +52,7 @@ class Between(Rule):
         self.failing_rows()
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts all rows, the present values, and those outside the bounds.
+        """Counts valid rows, present values, those out of bounds, and invalid rows.
 
         Also finds the smallest and largest values, which the failure
         message reports.
@@ -61,7 +61,8 @@ class Between(Rule):
         return {
             "rows": ir.row_count(),
             "values": ir.count(c),
-            "invalid": ir.count_where(self.failing_rows()),
+            "failing": ir.count_where(self.failing_rows()),
+            "invalid": ir.count_invalid(),
             "minimum": ir.minimum(c),
             "maximum": ir.maximum(c),
         }
@@ -74,13 +75,14 @@ class Between(Rule):
         """Passes if at least ``mostly`` of the present values are within bounds."""
         outcome = share_outcome(
             values["values"],
-            values["invalid"],
+            values["failing"],
             self.mostly,
             f"are {self._outside()}",
             skipped=values["rows"] - values["values"],
             missing_columns=(self.column,),
+            invalid=values.get("invalid", 0),
         )
-        if values["invalid"]:
+        if values["failing"]:
             lowest, highest = written(values["minimum"]), written(values["maximum"])
             found = f"values range from {lowest} to {highest}"
             outcome = dataclasses.replace(

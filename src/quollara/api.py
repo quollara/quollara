@@ -209,6 +209,28 @@ class FailingRows:
         """
         return self._held().for_check(check)
 
+    def invalid(self, check: str | HasCheckId) -> pa.Table:
+        """Returns the rows that were invalid for one check, as they were read.
+
+        A row is invalid for a check where one of its expressions fails on
+        it, such as an ``add`` that overflows. Such rows are found for every
+        check whose expressions can fail, and kept within the same
+        ``limit``.
+
+        Args:
+            check: A check ID, or the rule object itself.
+
+        Returns:
+            The check's invalid rows in read order, with the original
+            schema; an empty table if it had none.
+
+        Raises:
+            LookupError: If no run has successfully loaded rows into this view.
+            KeyError: If the run looked for neither the check's failing rows
+                nor its invalid rows.
+        """
+        return self._held().invalid_for(check)
+
     def _held(self) -> CapturedFailingRows:
         if self._rows is None:
             raise LookupError(
@@ -572,13 +594,18 @@ def _check_result(
     runtime: Runtime,
 ) -> CheckResult:
     keys = CheckKeys(index)
-    metric_keys = {name: keys.metric(name) for name in check.metrics()}
+    declared = check.metrics()
+    metric_keys = {
+        name: keys.metric(name)
+        for name, metric in declared.items()
+        if not isinstance(metric, ir.CountInvalid)
+    }
     # A check has one error, as a run has: the first of its keys', in the
     # order they decide it.
     computed_keys = [*metric_keys.values()]
     if check.where is not None:
         computed_keys.append(keys.applies_to)
-    computed_keys.append(keys.failing_rows)
+    computed_keys += [keys.invalid_where, keys.invalid, keys.failing_rows]
     for key in computed_keys:
         if (problem := computed.errors.get(key)) is None:
             continue
@@ -591,7 +618,14 @@ def _check_result(
         info = _check_error(check, Step.COMPUTE, stopped, problem, raised_by)
         return _errored(check, info)
 
-    values = {name: computed.values[key] for name, key in metric_keys.items()}
+    # Rows its where= fails on are among those it applies to, and invalid,
+    # as are those its expressions fail on.
+    invalid_where = computed.values.get(keys.invalid_where, 0)
+    invalid = computed.values.get(keys.invalid, 0) + invalid_where
+    values = {
+        name: computed.values[metric_keys[name]] if name in metric_keys else invalid
+        for name in declared
+    }
     rule = type(check).__name__
     try:
         outcome = check.evaluate(values)
@@ -612,16 +646,18 @@ def _check_result(
 
     stated = statement(check)
     # Every row the check applies to is in exactly one count.
-    applies_to = (
+    applies_to = invalid_where + (
         computed.row_count if check.where is None else computed.values[keys.applies_to]
     )
     passing = None
     if outcome.failing is not None and outcome.skipped is not None:
-        passing = applies_to - outcome.failing - outcome.skipped
+        passing = applies_to - outcome.failing - outcome.skipped - invalid
         if passing < 0:
+            valid = " valid rows" if invalid else ""
             failure = QuollaraError(
                 f"{rule} counted {outcome.failing} failing and {outcome.skipped} "
-                f"skipped rows, more than the {applies_to} the check applies to",
+                f"skipped rows, more than the {applies_to - invalid}{valid} the "
+                "check applies to",
                 error_type=ErrorType.INVALID_DEFINITION,
             )
             return _errored(check, _undecided(check, failure))
@@ -640,6 +676,7 @@ def _check_result(
         passing=passing,
         failing=outcome.failing,
         skipped=outcome.skipped,
+        invalid=invalid,
         missing_columns=outcome.missing_columns,
         message=outcome.message,
     )

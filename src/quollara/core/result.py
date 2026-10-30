@@ -198,8 +198,15 @@ class CheckResult:
         failing: How many of them failed, likewise.
         skipped: How many of them the check skipped because a value it
             needs is missing; they neither passed nor failed. Likewise.
-            ``passing + failing + skipped`` is ``applies_to``.
+        invalid: How many of them were invalid for the check: one of its
+            expressions, or its ``where=``, failed on the row, such as an
+            ``add`` that overflowed. They did not pass, and count against
+            what the check requires. For every check that decided, 0 unless
+            given; None for one that did not, whatever was given.
+            ``passing + failing + skipped + invalid`` is ``applies_to``.
         missing_columns: The columns that were missing in the skipped rows.
+        invalid_columns: The columns whose values were invalid in the
+            invalid rows; empty when an expression failed instead.
         message: Additional detail about the outcome.
         error: Why the check could not decide, stopped at ``compute`` or
             ``decide``. Set if and only if ``status`` is ``ERROR``.
@@ -219,20 +226,24 @@ class CheckResult:
     passing: int | None = None
     failing: int | None = None
     skipped: int | None = None
+    invalid: int | None = None
     missing_columns: tuple[str, ...] = ()
+    invalid_columns: tuple[str, ...] = ()
     message: str | None = None
     error: ErrorInfo | None = None
 
     def __post_init__(self) -> None:
-        """Fills in the statement, and validates ``error`` and the counts.
+        """Fills in the statement and ``invalid``, and validates the rest.
 
         Raises:
             ValueError: If ``error`` is set without an ``ERROR`` status, or
                 missing with one, or stopped at a step a check has not;
-                ``applies_to`` is missing for a check that
-                decided, or set for one that did not; or ``passing``,
-                ``failing`` and ``skipped`` are not given together, are
-                negative, or do not add up to ``applies_to``.
+                ``applies_to`` is missing for a check that decided, or it or
+                ``invalid`` is set for one that did not; ``invalid`` is
+                negative or more than ``applies_to``; ``invalid_columns`` is
+                given without invalid rows; or ``passing``, ``failing`` and
+                ``skipped`` are not given together, are negative, or do not
+                add up, with ``invalid``, to ``applies_to``.
         """
         if not self.statement:
             object.__setattr__(self, "statement", self.description)
@@ -243,6 +254,16 @@ class CheckResult:
         decided = self.status not in (Status.ERROR, Status.NOT_RUN)
         if decided != (self.applies_to is not None):
             raise ValueError("applies_to is set if and only if the check decided")
+        if decided and self.invalid is None:
+            object.__setattr__(self, "invalid", 0)
+        if not decided and self.invalid:
+            raise ValueError("invalid is set only for a check that decided")
+        if not decided:
+            object.__setattr__(self, "invalid", None)
+        if self.invalid is not None and not 0 <= self.invalid <= (self.applies_to or 0):
+            raise ValueError("invalid must be from 0 to applies_to")
+        if self.invalid_columns and not self.invalid:
+            raise ValueError("invalid_columns names the columns of invalid rows")
         counts = [self.passing, self.failing, self.skipped]
         given = [count for count in counts if count is not None]
         if not given:
@@ -251,8 +272,10 @@ class CheckResult:
             raise ValueError("passing, failing and skipped are given together")
         if any(count < 0 for count in given):
             raise ValueError("passing, failing and skipped must not be negative")
-        if sum(given) != self.applies_to:
-            raise ValueError("passing, failing and skipped must add up to applies_to")
+        if sum(given) + (self.invalid or 0) != self.applies_to:
+            raise ValueError(
+                "passing, failing, skipped and invalid must add up to applies_to"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
@@ -267,12 +290,13 @@ class CheckResult:
         range ``observed`` had to be in, as :meth:`Requirement.to_dict`, or
         None for a check that did not decide by a range.
 
-        ``applies_to``, ``passing``, ``failing`` and ``skipped`` are the
-        rows the check applies to, and how many of them passed, failed and
-        were skipped for a missing value; each is None where the check has
-        no such count. ``missing_columns`` are the columns that were missing
-        in the skipped rows. ``error`` is as :meth:`ErrorInfo.to_dict`, or
-        None.
+        ``applies_to``, ``passing``, ``failing``, ``skipped`` and
+        ``invalid`` are the rows the check applies to, and how many of them
+        passed, failed, were skipped for a missing value, and were invalid;
+        each is None where the check has no such count. ``missing_columns``
+        are the columns that were missing in the skipped rows, and
+        ``invalid_columns`` those whose values were invalid in the invalid
+        rows. ``error`` is as :meth:`ErrorInfo.to_dict`, or None.
         """
         return {
             "check_id": self.check_id,
@@ -290,7 +314,9 @@ class CheckResult:
             "passing": self.passing,
             "failing": self.failing,
             "skipped": self.skipped,
+            "invalid": self.invalid,
             "missing_columns": list(self.missing_columns),
+            "invalid_columns": list(self.invalid_columns),
             "message": self.message,
             "error": None if self.error is None else self.error.to_dict(),
         }
@@ -609,7 +635,7 @@ class RunResult:
         their string values.
         """
         return {
-            "schema_version": 5,
+            "schema_version": 6,
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,

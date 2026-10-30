@@ -31,10 +31,10 @@ class Plan:
         scopes: For metrics and conditions computed on a subset of the
             table, by key: the condition that selects the subset. A scoped
             metric or condition is computed as if the table held only the
-            rows where its scope is true, so rows where the scope is false
-            or null are left out, even for expressions that depend on other
-            rows, such as ``is_duplicated``. Failing-row positions still
-            refer to the whole table.
+            rows where its scope is true, so rows where the scope is false,
+            null, or fails are left out, even for expressions that depend on
+            other rows, such as ``is_duplicated``. Failing-row positions
+            still refer to the whole table.
     """
 
     metrics: Mapping[str, ir.Agg]
@@ -141,9 +141,13 @@ class Execution(Protocol):
         value it cannot hold, without affecting the other keys. The error's
         message never quotes another library's or the engine's text, which
         can quote the data: its ``__cause__`` holds that. A scoped key
-        is computed on its scope's rows alone, and a scope that fails is the
-        error of every key it limits. Failing rows come from the same read,
-        each row once, in the dataset's own schema.
+        is computed on its scope's rows alone, leaving out the rows its
+        scope fails on, and a scope that cannot be computed at all is the
+        error of every key it limits. A key whose expression fails on one of
+        its rows, as an ``add`` that overflows does, is an error: a run
+        scopes its keys so that they never read such a row, and counts them
+        with ``ir.fails``. Failing rows come from the same read, each row
+        once, in the dataset's own schema.
 
         Args:
             plan: The metrics to compute.

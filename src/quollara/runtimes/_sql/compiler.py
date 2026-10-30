@@ -8,7 +8,8 @@ error flags independently of nullable values.
 
 A scope is a mask over the whole table, not a filter: aggregates read only
 the rows it selects, and windows group only those rows. So one query computes
-every key, whatever its scope, and failing rows need no row identity.
+every key, whatever its scope, and failing rows need no row identity. A row
+the scope fails on is left out, as one where it is false.
 
 A suite's ``where=`` condition is not a scope: the source applies it as it
 reads, so the source's read holds only the rows it selects.
@@ -72,6 +73,10 @@ class SqlSyntax:
         """Makes a predicate usable as a projected Boolean value."""
         return predicate
 
+    def flag(self, predicate: str) -> str:
+        """Makes a predicate that is never null, such as an error flag, a value."""
+        return self.boolean(predicate)
+
     def row_number(self, partition: str, order: Sequence[str]) -> str:
         """Numbers the rows of each partition, in read order if there is one."""
         by = f" ORDER BY {', '.join(order)}" if order else ""
@@ -129,6 +134,10 @@ class SqlDialect(Protocol):
 
     def boolean(self, predicate: str) -> str:
         """Makes a predicate usable as a projected Boolean value."""
+        ...
+
+    def flag(self, predicate: str) -> str:
+        """Makes a predicate that is never null, such as an error flag, a value."""
         ...
 
     def row_number(self, partition: str, order: Sequence[str]) -> str:
@@ -403,7 +412,13 @@ class SqlCompiler:
         if scope is None:
             return None
         with self._within(None, None):
-            return self._condition(self._lower(scope))
+            mask = self._condition(self._lower(scope))
+        if mask.error == "FALSE":
+            return mask
+        # A row the scope fails on is left out, as if it were false.
+        kept = f"({self.dialect.predicate(mask.text)}) AND NOT ({mask.error})"
+        # A null mask leaves the row out too, so the flag needs no null.
+        return SqlValue(self._project(self.dialect.flag(kept), [mask]), pa.bool_())
 
     @contextmanager
     def _within(self, scope: ir.Expr | None, mask: SqlValue | None) -> Generator[None]:
@@ -490,6 +505,16 @@ class SqlCompiler:
             operands = [self._lower(node.operand, container=True)]
         elif isinstance(node, ir.Lit):
             value = self._literal(node)
+        elif isinstance(node, ir.Fails):
+            # Every value carries its own error flag; this reads it, so it
+            # never fails itself.
+            operands = [self._lower(operand) for operand in node.operands]
+            errors = [operand.error for operand in operands if operand.error != "FALSE"]
+            if not errors:
+                value = self._literal(ir.lit(False))
+            else:
+                failed = " OR ".join(f"({error})" for error in errors)
+                value = SqlValue(self.dialect.flag(failed), pa.bool_())
         else:
             navigation = isinstance(node, (ir.Field, ir.ListGet, ir.ListLen))
             operands = [
@@ -526,7 +551,7 @@ class SqlCompiler:
                 self._project(value.text, operands),
                 value.type,
                 self.dialect.predicate(
-                    self._project(self.dialect.boolean(value.error), operands)
+                    self._project(self.dialect.flag(value.error), operands)
                 )
                 if value.error != "FALSE"
                 else "FALSE",

@@ -64,6 +64,14 @@ class SQLServerDialect(SqlSyntax):
             f"CASE WHEN {predicate} THEN 1 WHEN NOT ({predicate}) THEN 0 ELSE NULL END"
         )
 
+    def flag(self, predicate: str) -> str:
+        """Project a predicate that is never null, naming it once.
+
+        Naming it once keeps nested error flags linear in size: SQL Server
+        expands every derived column where it is read.
+        """
+        return f"CASE WHEN {predicate} THEN 1 ELSE 0 END"
+
     def row_number(self, partition: str, order: Sequence[str]) -> str:
         """Numbers partition rows; T-SQL requires an order, if only nominal."""
         by = ", ".join(order) or "(SELECT NULL)"

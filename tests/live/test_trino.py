@@ -161,9 +161,9 @@ class TestTrinoRuntime:
                 scopes={"scoped": c("active"), "bad_scope": (c("n") + 1).gt(0)},
             )
             result = execution.compute(plan)
-            assert result.values == {"scoped": 0, "rows": 3}
-            assert set(result.errors) == {"overflow", "hidden", "bad_scope"}
-            assert str(result.errors["bad_scope"]).startswith("where=:")
+            # The row the scope fails on is left out of the key it scopes.
+            assert result.values == {"scoped": 0, "rows": 3, "bad_scope": 2}
+            assert set(result.errors) == {"overflow", "hidden"}
 
     def test_list_short_circuit_cannot_hide_later_arithmetic_errors(
         self, trino_connect: Callable[[], Any]

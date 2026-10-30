@@ -182,7 +182,7 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
     frame = _load(read)
     schema = read.schema
 
-    filters = _translated(scopes, to_predicate, schema, frame, scope_errors)
+    filters = _translated(scopes, _scope_predicate, schema, frame, scope_errors)
     scope_of: dict[str, str] = {}
     for key, scope in plan.scopes.items():
         name = names[scope]
@@ -195,6 +195,22 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
             scope_of[key] = name
     exprs = _translated(metrics, translate, schema, frame, errors)
     predicates = _translated(conditions, to_predicate, schema, frame, errors)
+    # A key whose expression fails on one of its rows is an error, as the IR
+    # says: a run's own keys never read such a row.
+    failable = {
+        key: ir.fails(*operands)
+        for key, operands in {
+            **{key: _operands(metrics[key]) for key in exprs},
+            **{key: (conditions[key],) for key in predicates},
+        }.items()
+        if operands and ir.can_fail(*operands)
+    }
+    untranslated: dict[str, QuollaraError] = {}
+    failures = _translated(failable, translate, schema, frame, untranslated)
+    for key, problem in untranslated.items():
+        exprs.pop(key, None)
+        predicates.pop(key, None)
+        errors[key] = problem
 
     # Failing-row conditions read the rows with their positions.
     position = arrow.unused_name("_position", table.column_names)
@@ -221,12 +237,23 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
             rows(key, positions=True), predicate, position, limit
         )
         queries[key] = evidence
+    for key, failure in failures.items():
+        queries[_FAILS + key] = rows(key).select(failure.any())
     try:
         computed = dict(
             zip(queries, pl.collect_all(list(queries.values())), strict=True)
         )
     except pl.exceptions.PolarsError:
         computed = _one_by_one(queries, in_scope, scope_of, errors)
+    for key in failures:
+        errors.pop(_FAILS + key, None)
+        found = computed.pop(_FAILS + key, None)
+        if found is not None and found.item() and key in computed:
+            del computed[key]
+            errors[key] = ExecutionError(
+                "add result does not fit signed Int64",
+                error_type=ErrorType.INVALID_DATA,
+            )
     positions = {
         key: _evidence_positions(computed[key], position, limit)
         for key in predicates
@@ -239,6 +266,28 @@ def _compute(table: pa.Table, plan: Plan) -> ComputeResult:
         failing_rows=(
             InMemoryRows(_failing_rows(table, positions)) if plan.failing_rows else None
         ),
+    )
+
+
+# Queries that find whether a key's expression fails on its rows; no plan
+# key starts with a NUL.
+_FAILS = "\x00fails:"
+
+
+def _scope_predicate(node: ir.Expr, schema: pa.Schema) -> pl.Expr:
+    """True where a scope is true; a row the scope fails on is left out."""
+    predicate = to_predicate(node, schema)
+    if not ir.can_fail(node):
+        return predicate
+    return predicate & ~translate(ir.fails(node), schema)
+
+
+def _operands(node: ir.Agg) -> tuple[ir.Expr, ...]:
+    """The row expressions an aggregation reads."""
+    return tuple(
+        value
+        for name in node.__dataclass_fields__
+        if isinstance(value := getattr(node, name), ir.Expr)
     )
 
 
@@ -296,17 +345,11 @@ def _evidence_positions(
 
 
 def _execution_error(exc: pl.exceptions.PolarsError) -> ExecutionError:
-    # Polars's message can quote the data, so only its class is said, but
-    # for an overflow, which Polars reports as a failed conversion. The run
-    # logs the message.
-    if "conversion from `i128` to `i64` failed" in str(exc):
-        error = ExecutionError(
-            "add result does not fit signed Int64", error_type=ErrorType.INVALID_DATA
-        )
-    else:
-        error = ExecutionError(
-            f"polars could not compute expression ({type(exc).__name__})"
-        )
+    # Polars's message can quote the data, so only its class is said. The
+    # run logs the message.
+    error = ExecutionError(
+        f"polars could not compute expression ({type(exc).__name__})"
+    )
     error.__cause__ = exc
     return error
 

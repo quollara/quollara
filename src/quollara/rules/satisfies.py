@@ -53,7 +53,7 @@ class Satisfies(Rule):
         check_mostly(self.mostly)
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts all rows, failing rows, and undecided rows.
+        """Counts valid rows, failing and undecided ones, and invalid rows.
 
         Also counts, for each column the condition uses, the undecided rows
         where that column is missing, to say which were.
@@ -63,6 +63,7 @@ class Satisfies(Rule):
             "rows": ir.row_count(),
             "failing": ir.count_where(self.failing_rows()),
             "undecided": ir.count_where(undecided),
+            "invalid": ir.count_invalid(),
         }
         for index, value in enumerate(ir.referenced_values(self.condition)):
             missing = undecided & value.is_null()
@@ -87,6 +88,7 @@ class Satisfies(Rule):
             skipped=undecided,
             # A condition is only undecided where a value it needs is missing.
             missing_columns=missing or columns,
+            invalid=values.get("invalid", 0),
         )
 
     def describe(self) -> str:

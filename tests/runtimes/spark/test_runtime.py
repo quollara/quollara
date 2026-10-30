@@ -87,7 +87,7 @@ class TestSparkRuntime:
         with pytest.raises(ExecutionError, match="released"):
             pending.materialize()
 
-    def test_errors_are_independent_even_when_scope_or_limit_hides_overflow(
+    def test_errors_are_independent_even_when_a_limit_hides_overflow(
         self, spark_session: SparkSession
     ) -> None:
         frame = spark_session.createDataFrame(
@@ -111,11 +111,11 @@ class TestSparkRuntime:
                 ),
             )
             assert result.row_count == 3
-            assert result.values == {"safe": 2, "scoped": 1}
+            # The row the scope fails on is left out of the keys it scopes.
+            assert result.values == {"safe": 2, "scoped": 1, "bad_scope": 1}
             fits = "add result does not fit signed Int64"
             assert typed(result.errors) == {
                 "bad": (ErrorType.INVALID_DATA, fits),
-                "bad_scope": (ErrorType.INVALID_DATA, f"where=: {fits}"),
                 "zero_limit": (ErrorType.INVALID_DATA, fits),
             }
             assert result.failing_rows is not None

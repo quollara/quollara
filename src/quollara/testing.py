@@ -1,7 +1,7 @@
 """Try a check on a few example rows, before any real data.
 
 :func:`evaluate` shows, row by row, whether each example fails, passes, is
-skipped, or is out of the check's ``where=`` scope: a unit test for a
+skipped, is invalid, or is out of the check's ``where=`` scope: a unit test for a
 declaration, in a notebook or in a team's tests. It needs no source and no
 engine, and shows the value every runtime must compute; a run's mean may
 differ from it within the accuracy :class:`~quollara.core.ir.Mean` allows.
@@ -42,11 +42,14 @@ class Evaluation:
         rows: The rows, with their values as the rule saw them, after any
             ``schema=`` types; None is a missing value.
         verdicts: One per row: ``"fails"``, ``"passes"``,
-            ``"skipped: <column> is missing"``, or ``"out of scope"``. Empty
-            for a custom rule without a failing-row condition.
+            ``"skipped: <column> is missing"``, ``"invalid: <reason>"``, or
+            ``"out of scope"``. Empty for a custom rule without a failing-row
+            condition.
         failing: The positions of the rows that fail.
         skipped: The positions of the rows skipped because a value the rule
             needs is missing.
+        invalid: The positions of the rows that are invalid for the check:
+            one of its expressions, or its ``where=``, fails on the row.
         outcome: The rule's decision on the reference values. A run's mean
             can differ within the IR's accuracy, so a tight bound can give
             a different decision.
@@ -59,6 +62,7 @@ class Evaluation:
     failing: tuple[int, ...]
     skipped: tuple[int, ...]
     outcome: Outcome
+    invalid: tuple[int, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -119,6 +123,9 @@ def evaluate(
     own definition of each expression. Each row gets a verdict:
 
     - ``"out of scope"``: ``where=`` does not select it;
+    - ``"invalid: <reason>"``: one of the check's expressions, or its
+      ``where=``, fails on the row, such as an ``add`` that overflows; the
+      check's other values leave it out;
     - ``"fails"``: the rule's failing-row condition selects it;
     - ``"skipped: <column> is missing"``: judged alone, the row is skipped
       because a value the rule needs is missing;
@@ -167,27 +174,45 @@ def evaluate(
         # A run's check has the first of its errors, as its reason.
         raise next(iter(checked.errors.values()))
     plan, keys = checked.plan, CheckKeys(0)
-    metrics = {name: plan.metrics[keys.metric(name)] for name in rule.metrics()}
+    metrics = {
+        name: plan.metrics[keys.metric(name)]
+        for name, metric in rule.metrics().items()
+        if not isinstance(metric, ir.CountInvalid)
+    }
     condition = plan.failing_rows.get(keys.failing_rows)
 
     every = table.to_pylist()
     in_scope = list(range(len(every)))
+    reasons: dict[int, str] = {}
     if (where := plan.scopes.get(keys.applies_to)) is not None:
         in_scope = reference.rows_where(where, every)
-    subset = [every[i] for i in in_scope]
-    outcome = _decide(rule, metrics, subset)
+        # A row its where= fails on is invalid, not out of scope.
+        for position in range(len(every)):
+            if (reason := _failure(where, every, position)) is not None:
+                reasons[position] = reason
+    scoped = [every[i] for i in in_scope]
+    if (counted := plan.metrics.get(keys.invalid)) is not None:
+        assert isinstance(counted, ir.CountWhere)  # count_where(fails(...))
+        for index, position in enumerate(in_scope):
+            if (reason := _failure(counted.predicate, scoped, index)) is not None:
+                reasons[position] = reason
+    # The check's values are computed on its valid rows alone, as a run's.
+    valid = [position for position in in_scope if position not in reasons]
+    subset = [every[i] for i in valid]
+    outcome = _decide(rule, metrics, subset, invalid=len(reasons))
     columns, examples = tuple(table.schema.names), tuple(every)
+    invalid = tuple(sorted(reasons))
     if condition is None:
-        return Evaluation(rule, columns, examples, (), (), (), outcome)
+        return Evaluation(rule, columns, examples, (), (), (), outcome, invalid)
 
-    failing = {
-        in_scope[i] for i in reference.failing_positions(condition, subset, None)
-    }
-    scope = set(in_scope)
+    failing = {valid[i] for i in reference.failing_positions(condition, subset, None)}
+    scope = set(in_scope) | set(reasons)
     verdicts, skipped = [], []
     for position, row in enumerate(every):
         if position not in scope:
             verdicts.append("out of scope")
+        elif position in reasons:
+            verdicts.append(f"invalid: {reasons[position]}")
         elif position in failing:
             verdicts.append("fails")
         elif (missing := _missing(rule, metrics, row, position)) is not None:
@@ -203,6 +228,7 @@ def evaluate(
         tuple(sorted(failing)),
         tuple(skipped),
         outcome,
+        invalid,
     )
 
 
@@ -258,12 +284,28 @@ def _table(
     return pa.table(columns) if columns else arrow.without_columns(len(rows))
 
 
+def _failure(node: ir.Expr, rows: list[reference.Row], index: int) -> str | None:
+    """Why ``node`` fails on ``rows[index]``, in Quollara's words; None if not."""
+    operands = node.operands if isinstance(node, ir.Fails) else (node,)
+    for operand in operands:
+        try:
+            reference.evaluate(operand, rows, index)
+        except reference.RowFailure as exc:
+            return str(exc)
+    return None
+
+
 def _decide(
-    rule: Rule, metrics: Mapping[str, ir.Agg], rows: list[reference.Row]
+    rule: Rule,
+    metrics: Mapping[str, ir.Agg],
+    rows: list[reference.Row],
+    *,
+    invalid: int = 0,
 ) -> Outcome:
-    """Decides the rule on the reference values of some rows."""
+    """Decides the rule on the reference values of some valid rows."""
     values = {
-        name: reference.aggregate(metric, rows) for name, metric in metrics.items()
+        name: reference.aggregate(metrics[name], rows) if name in metrics else invalid
+        for name in rule.metrics()
     }
     outcome = rule.evaluate(values)
     if not isinstance(outcome, Outcome):

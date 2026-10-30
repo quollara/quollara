@@ -611,3 +611,43 @@ class TestListAny:
     def test_rejects_non_expression_operands(self) -> None:
         with pytest.raises(TypeError, match="expects"):
             ir.ListAny(ir.col("x"), False)  # type: ignore[arg-type]
+
+
+class TestFails:
+    def test_is_true_where_an_operand_fails_and_reads_as_its_builder(self) -> None:
+        node = ir.fails(a.add(1), b.gt(0))
+
+        assert node == ir.Fails((ir.Add(a, ir.lit(1)), b.gt(0)))
+        assert str(node) == "fails(col('a').add(1), col('b').gt(0))"
+
+    def test_needs_an_operand_and_refuses_what_is_not_ir(self) -> None:
+        with pytest.raises(ValueError, match="at least one"):
+            ir.fails()
+        with pytest.raises(TypeError, match="fails expects an IR expression"):
+            ir.fails(True)  # type: ignore[arg-type]
+
+
+class TestCanFail:
+    @pytest.mark.parametrize(
+        ("nodes", "expected"),
+        [
+            ((a.gt(0),), False),
+            ((a.add(b).gt(0),), True),
+            ((ir.count_where(a.add(1).gt(0)),), True),
+            ((a.gt(0), b.add(1)), True),
+            # fails() reads a failure, so it never fails itself.
+            ((ir.fails(a.add(1)),), False),
+            ((ir.col("x").list_all(lambda x: x.add(1).gt(0)),), True),
+        ],
+        ids=["plain", "sum", "aggregation", "any of several", "fails", "list body"],
+    )
+    def test_is_true_for_a_sum_anywhere_but_inside_fails(
+        self, nodes: tuple[ir.Node, ...], expected: bool
+    ) -> None:
+        assert ir.can_fail(*nodes) is expected
+
+
+class TestCountInvalid:
+    def test_reads_as_its_builder(self) -> None:
+        assert ir.count_invalid() == ir.CountInvalid()
+        assert str(ir.count_invalid()) == "count_invalid()"

@@ -6,7 +6,7 @@ Rows stay outside results and reports, and are transferred only on request.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import pyarrow as pa
@@ -27,10 +27,15 @@ class FailingRows:
         indices: For each key, the positions in ``rows`` of that key's
             failing rows, in read order. Runtimes key by plan key; runs pass
             the view check IDs, in suite order.
+        invalid: For each check ID, the positions in ``rows`` of the rows
+            that were invalid for it, in read order; runs fill it in for
+            the checks whose expressions can fail. Runtimes leave it empty:
+            to them, these are conditions like any other, in ``indices``.
     """
 
     rows: pa.Table
     indices: Mapping[str, pa.Array[Any]]
+    invalid: Mapping[str, pa.Array[Any]] = field(default_factory=dict)
 
     @classmethod
     def none(cls) -> FailingRows:
@@ -57,6 +62,7 @@ class FailingRows:
         Returns:
             The dataset's columns, plus a column listing the keys (check
             IDs) each row failed, in order, named :attr:`failed_checks_column`.
+            A row held only because it was invalid is left out.
         """
         reasons: list[list[str]] = [[] for _ in range(self.rows.num_rows)]
         for check_id, indices in self.indices.items():
@@ -64,7 +70,31 @@ class FailingRows:
                 if index is not None:  # never null: every captured row is in rows
                     reasons[index].append(check_id)
         checks = pa.array(reasons, pa.list_(pa.string()))
-        return self.rows.append_column(self.failed_checks_column, checks)
+        combined = self.rows.append_column(self.failed_checks_column, checks)
+        if all(reasons):
+            return combined
+        failed = pa.array([i for i, r in enumerate(reasons) if r], pa.int64())
+        return arrow.take(combined, failed)
+
+    def invalid_for(self, check: str | HasCheckId) -> pa.Table:
+        """Returns the rows that were invalid for one check, as they were read.
+
+        Args:
+            check: A check ID, or the rule object itself.
+
+        Returns:
+            The rows, in read order, with the dataset's own schema; an empty
+            table if the check had none.
+
+        Raises:
+            KeyError: If the run looked for neither the check's failing rows
+                nor its invalid rows, as :meth:`for_check` says.
+        """
+        check_id = check if isinstance(check, str) else check.check_id
+        if check_id not in self.invalid:
+            self.for_check(check_id)  # raises if the check was not looked for
+            return self.rows.slice(0, 0)
+        return arrow.take(self.rows, self.invalid[check_id])
 
     def for_check(self, check: str | HasCheckId) -> pa.Table:
         """Returns one check's failing rows, with the dataset's own schema.

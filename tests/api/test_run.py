@@ -711,19 +711,79 @@ class TestRun:
             failing_rows=failures,
         )
         assert [check.status for check in result.checks] == [
-            qa.Status.ERROR,
+            qa.Status.FAILED,
             qa.Status.PASSED,
             qa.Status.FAILED,
         ]
         assert result.checks[2].failing == 1
-        # Polars quotes the sum; the record says the overflow in its own words.
-        assert result.checks[0].error == ErrorInfo(
-            Step.COMPUTE,
-            ErrorType.INVALID_DATA,
-            "PolarsRuntime",
-            "Could not compute the check: add result does not fit signed Int64. "
-            f"Fix the data and run again. {LOGGED}",
-            cause="polars.exceptions.InvalidOperationError",
+        # The row whose sum overflows is invalid; the other row still passes.
+        overflowed = result.checks[0]
+        assert (
+            overflowed.applies_to,
+            overflowed.passing,
+            overflowed.failing,
+            overflowed.skipped,
+            overflowed.invalid,
+            overflowed.invalid_columns,
+        ) == (2, 1, 0, 0, 1, ())
+        assert overflowed.observed == 0.5
+        assert failures.invalid("sum").column("a").to_pylist() == [2**63 - 1]
+        assert failures.for_check("sum").num_rows == 0
+
+    def test_a_row_its_where_fails_on_is_invalid_among_those_it_applies_to(
+        self,
+    ) -> None:
+        failures = qa.FailingRows()
+        table = {"a": [2**63 - 1, -5, 1], "name": ["x", "y", None]}
+        check = qa.rules.NotNull("name", where=(ir.col("a") + 1).gt(0))
+
+        result = qa.run(
+            qa.Suite("scoped", dataset=qa.sources.InMemory(table), checks=[check]),
+            failing_rows=failures,
+        )
+
+        scoped = result.checks[0]
+        assert (
+            scoped.applies_to,
+            scoped.passing,
+            scoped.failing,
+            scoped.skipped,
+            scoped.invalid,
+        ) == (2, 0, 1, 0, 1)
+        # Neither the missing name nor the invalid row passed.
+        assert scoped.observed == 0.0
+        assert failures.invalid(check).column("a").to_pylist() == [2**63 - 1]
+        assert failures.all().column("a").to_pylist() == [1]
+
+    def test_a_rule_that_does_not_count_invalid_rows_decides_on_the_valid_ones(
+        self,
+    ) -> None:
+        @dataclasses.dataclass(frozen=True)
+        class NoNegativeSums(Rule):
+            rule_type: ClassVar[str] = "no_negative_sums"
+
+            def metrics(self) -> Mapping[str, ir.Agg]:
+                total = ir.col("a") + 1
+                return {"rows": ir.row_count(), "negative": ir.count_where(total.lt(0))}
+
+            def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+                return Outcome.passed_if(
+                    values["negative"] == 0, observed=values["rows"]
+                )
+
+            def describe(self) -> str:
+                return "no sum is negative"
+
+        result = run_on_orders(
+            NoNegativeSums(), data=pa.table({"a": [2**63 - 1, 1, 2]})
+        )
+
+        [check] = result.checks
+        assert (check.status, check.observed, check.applies_to, check.invalid) == (
+            Status.PASSED,
+            2,
+            3,
+            1,
         )
 
     def test_passing_check(self) -> None:

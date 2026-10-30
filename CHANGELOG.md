@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- A row on which a check's expression fails, such as a sum that overflows
+  Int64, is `invalid` for that check, instead of making the whole check an
+  `ERROR`. Checks count `invalid` beside `passing`, `failing` and
+  `skipped`, and the four add up to `applies_to`; `invalid_columns` names
+  the columns whose values were invalid. Invalid rows never pass, so they
+  count against what a check requires; aggregates are computed on the
+  valid rows. A row a check's `where=` fails on is invalid too. Reports say
+  "1 row invalid: add result does not fit signed Int64",
+  `qa.testing.evaluate` gives the verdict `invalid: <reason>` and
+  `tried.invalid`, and `qa.FailingRows.invalid(check)` gives the rows. The
+  JSON document's `schema_version` is 6.
+- For rule authors: `ir.count_invalid()` gives a rule the count of its
+  invalid rows, which its other metrics leave out; the built-in rules'
+  metric for their failing values is `failing`, and `invalid` is that
+  count. `ir.fails(expression)` is true where an expression fails on a row.
+- For runtime authors: a plan's scope leaves out the rows it fails on,
+  instead of failing its keys; runtimes compute `ir.Fails`.
+
 - A column the source could not read as declared is one of
   `result.warnings`, at step `read`, of type `invalid_data`, with the column
   in `details["column"]`, in the data's column order. Its reason never

@@ -29,6 +29,24 @@ class RuleLike:
 
 
 class TestFailingRows:
+    def test_invalid_rows_are_held_apart_from_the_failing_ones(self) -> None:
+        held = FailingRows(
+            rows=ROWS,
+            indices={"not_null:Ward": pa.array([1], pa.int32())},
+            invalid={"not_null:Ward": pa.array([0, 2], pa.int64())},
+        )
+
+        assert held.invalid_for("not_null:Ward").column("Ward").to_pylist() == [25, 7]
+        assert held.invalid_for(RuleLike("not_null:Ward")).num_rows == 2
+        # A row held only because it was invalid failed no check.
+        assert held.combined().column("Ward").to_pylist() == [None]
+
+    def test_a_check_without_invalid_rows_has_none(self) -> None:
+        assert FAILING.invalid_for("not_null:Ward").schema == ROWS.schema
+        assert FAILING.invalid_for("not_null:Ward").num_rows == 0
+        with pytest.raises(KeyError, match="no failing rows were captured"):
+            FAILING.invalid_for("unknown")
+
     def test_combined_lists_each_row_once_with_the_checks_it_failed(self) -> None:
         rows = FAILING.combined()
 

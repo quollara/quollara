@@ -18,6 +18,9 @@ CONCRETE_NODES = [
 ]
 """Every node type the IR defines."""
 
+RUNTIME_NODES = [node for node in CONCRETE_NODES if node is not ir.CountInvalid]
+"""Every node type a runtime computes: a run computes ``count_invalid()``."""
+
 
 @dataclass(frozen=True, slots=True)
 class UnknownExpr(ir.Expr):

@@ -3,7 +3,7 @@ import math
 import polars as pl
 import pyarrow as pa
 import pytest
-from support.nodes import CONCRETE_NODES, UnknownAgg, UnknownExpr
+from support.nodes import CONCRETE_NODES, RUNTIME_NODES, UnknownAgg, UnknownExpr
 
 from quollara.core import ir
 from quollara.runtimes.polars._translate import (
@@ -65,7 +65,7 @@ class TestToPolars:
         assert ir.Col in CONCRETE_NODES
         assert ir.CountWhere in CONCRETE_NODES
 
-    @pytest.mark.parametrize("node_type", CONCRETE_NODES, ids=lambda n: n.__name__)
+    @pytest.mark.parametrize("node_type", RUNTIME_NODES, ids=lambda n: n.__name__)
     def test_every_node_defined_in_the_ir_has_a_translation(
         self,
         node_type: type[ir.Node],

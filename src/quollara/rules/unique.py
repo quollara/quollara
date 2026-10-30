@@ -53,7 +53,7 @@ class Unique(Rule):
         self.failing_rows()
 
     def metrics(self) -> Mapping[str, ir.Agg]:
-        """Counts all rows, those with a complete key, and those whose key repeats.
+        """Counts valid rows, complete keys, repeated keys, and invalid rows.
 
         For a key of several columns, also counts the rows where each key
         column is missing, to say which were.
@@ -64,6 +64,7 @@ class Unique(Rule):
             "rows": ir.row_count(),
             "keyed": ir.count_where(keyed),
             "duplicated": ir.count_where(self.failing_rows()),
+            "invalid": ir.count_invalid(),
         }
         if len(keys) > 1:
             for index, key in enumerate(keys):
@@ -89,6 +90,7 @@ class Unique(Rule):
             unit="rows",
             skipped=values["rows"] - values["keyed"],
             missing_columns=missing,
+            invalid=values.get("invalid", 0),
         )
 
     def describe(self) -> str:

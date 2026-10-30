@@ -6,6 +6,8 @@ assume the core type rules have passed.
 
 from __future__ import annotations
 
+import functools
+import operator
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -445,14 +447,60 @@ def _(node: ir.Add, bindings: _Bindings) -> pl.Expr:
     )
     left, right = convert(node.left, bindings), convert(node.right, bindings)
     if pa.types.is_integer(dtype):
-        # Int64 addition wraps in Polars. A wide intermediate plus a strict
-        # narrowing cast makes overflow visible instead of corrupting values.
-        return (left.cast(pl.Int128) + right.cast(pl.Int128)).cast(pl.Int64)
+        # Int64 addition wraps in Polars. A wide intermediate never does; a
+        # sum that does not fit is missing here, and ir.Fails finds it, so a
+        # run never reads it.
+        total = left.cast(pl.Int128) + right.cast(pl.Int128)
+        return total.cast(pl.Int64, strict=False)
     if pa.types.is_floating(dtype):
         return left.cast(pl.Float64) + right.cast(pl.Float64)
     assert isinstance(dtype, pa.Decimal128Type)
     decimal = pl.Decimal(dtype.precision, dtype.scale)
     return (left.cast(decimal) + right.cast(decimal)).cast(decimal)
+
+
+@to_polars.register
+def _(node: ir.Fails, bindings: _Bindings) -> pl.Expr:
+    parts = [_failure(operand, bindings) for operand in node.operands]
+    found = [part for part in parts if part is not None]
+    if not found:
+        return pl.lit(False)
+    return functools.reduce(operator.or_, found)
+
+
+def _failure(node: ir.Expr, bindings: _Bindings) -> pl.Expr | None:
+    """True where ``node`` fails on the row, never null; None if it cannot fail."""
+    if not ir.can_fail(node):
+        return None
+    parts: list[pl.Expr | None] = []
+    if isinstance(node, (ir.ListAll, ir.ListAny)):
+        parts.append(_failure(node.operand, bindings))
+        if ir.can_fail(node.predicate):
+            # A body that fails on any actual element fails the row.
+            failing = ir.ListAny(node.operand, ir.Fails((node.predicate,)))
+            parts.append(to_polars(failing, bindings).fill_null(False))
+    else:
+        for name in node.__dataclass_fields__:
+            value = getattr(node, name)
+            for child in value if isinstance(value, tuple) else (value,):
+                if isinstance(child, ir.Expr):
+                    parts.append(_failure(child, bindings))
+    if isinstance(node, ir.Add) and pa.types.is_integer(
+        typecheck.addition_type(node, bindings.types)
+    ):
+        # Per row, as the sum is: an empty table has no row to fail on.
+        scalar = _is_scalar(node.left) and _is_scalar(node.right)
+        convert = _row_expression if scalar else to_polars
+        left = convert(node.left, bindings).cast(pl.Int128)
+        right = convert(node.right, bindings).cast(pl.Int128)
+        total = left + right
+        overflow = (total < _INT64_MIN) | (total > _INT64_MAX)
+        parts.append(overflow.fill_null(False))
+    found = [part for part in parts if part is not None]
+    return functools.reduce(operator.or_, found) if found else None
+
+
+_INT64_MIN, _INT64_MAX = -(2**63), 2**63 - 1
 
 
 @to_polars.register

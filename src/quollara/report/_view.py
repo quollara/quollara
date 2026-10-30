@@ -225,6 +225,7 @@ def _row(check: CheckResult, *, row_errors: bool, read: int | None) -> Row:
     details = (
         _detail(check, row_errors=row_errors),
         _skipped_note(check),
+        _invalid_note(check),
         _applies_note(check, read),
         _rounding_note(check),
     )
@@ -261,6 +262,19 @@ def _skipped_note(check: CheckResult) -> Detail | None:
     return Detail(
         f"{rows} skipped: {_either(check.missing_columns)} is missing", "note"
     )
+
+
+def _invalid_note(check: CheckResult) -> Detail | None:
+    # Rows a check could not judge as declared did not pass; said for every
+    # status, as skipped rows are.
+    if not check.invalid:
+        return None
+    rows = _counted(check.invalid, "row")
+    if check.invalid_columns:
+        return Detail(
+            f"{rows} invalid: {_either(check.invalid_columns)} is invalid", "note"
+        )
+    return Detail(f"{rows} invalid: add result does not fit signed Int64", "note")
 
 
 def _applies_note(check: CheckResult, read: int | None) -> Detail | None:

@@ -169,7 +169,7 @@ class TestQuantifierComposition:
     ) -> None:
         table = pa.table({"x": [[0, 2**63 - 1]]})
         expr = quantify(ir.col("x"), lambda x: (x + x).gt(-1 if not all_ else 0), all_)
-        with pytest.raises(OverflowError):
+        with pytest.raises(reference.RowFailure):
             reference.evaluate(expr, table.to_pylist(), 0)
         result = compute(
             runtime, table, Plan({"bad": ir.count_where(expr), "good": ir.row_count()})
@@ -321,7 +321,7 @@ class TestQuantifierComposition:
         empty = pa.table({"x": pa.array([None, []], type=pa.list_(pa.int64()))})
         assert_predicate(runtime, empty, expr, [None, all_])
         present = pa.table({"x": pa.array([[None]], type=pa.list_(pa.int64()))})
-        with pytest.raises(OverflowError):
+        with pytest.raises(reference.RowFailure):
             reference.evaluate(expr, present.to_pylist(), 0)
         result = compute(runtime, present, Plan({"bad": ir.count_where(expr)}))
         assert set(result.errors) == {"bad"}

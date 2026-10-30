@@ -26,11 +26,16 @@ def share_outcome(
     unit: str = "values",
     skipped: int = 0,
     missing_columns: Sequence[str] = (),
+    invalid: int = 0,
 ) -> Outcome:
     """Decides a rule that passes when the share of passing items is high enough.
 
+    Invalid rows count against it: they are in the share's denominator, as
+    failing items are, and never pass.
+
     Args:
-        judged: How many values or rows were judged; skipped rows are not.
+        judged: How many valid values or rows were judged; skipped and
+            invalid rows are not.
         failing: How many of them failed.
         mostly: The share that must pass, from 0 to 1.
         problem: What the failing items do, for the message, such as
@@ -38,17 +43,22 @@ def share_outcome(
         unit: What was judged, for the message: "values" or "rows".
         skipped: How many rows were skipped because a value was missing.
         missing_columns: The columns that were missing in the skipped rows.
+        invalid: How many rows were invalid for the check.
 
     Returns:
-        The outcome: the passing share, required to be at least ``mostly``,
-        with the skipped rows. With nothing to judge, a vacuous pass.
+        The outcome: the passing share of the judged and invalid rows,
+        required to be at least ``mostly``, with the skipped rows. With
+        nothing to judge and no invalid row, a vacuous pass.
     """
     columns = tuple(missing_columns) if skipped else ()
-    if judged == 0:
+    if judged + invalid == 0:
         return Outcome.vacuous_pass(
             f"no {unit} to check", skipped=skipped, missing_columns=columns
         )
-    share = (judged - failing) / judged
+    share = (judged - failing) / (judged + invalid)
+    message = (
+        f"{failing} of {judged} {unit} {problem}" if judged else f"no valid {unit}"
+    )
     return Outcome.within(
         share,
         minimum=mostly,
@@ -56,7 +66,7 @@ def share_outcome(
         failing=failing,
         skipped=skipped,
         missing_columns=columns,
-        message=f"{failing} of {judged} {unit} {problem}",
+        message=message,
     )
 
 

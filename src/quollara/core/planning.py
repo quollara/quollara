@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
+
+import pyarrow as pa
 
 from quollara.core import ir
 from quollara.core.capture import FailingRows
@@ -45,6 +48,57 @@ class CheckKeys:
         # No "." as in metric keys, and not only digits as in condition keys.
         return f"{self.index}:applies_to"
 
+    @property
+    def invalid(self) -> str:
+        """The key of the metric that counts the rows a check's expressions fail on.
+
+        It counts only the rows its ``where=`` selects.
+        """
+        return f"{self.index}:invalid"
+
+    @property
+    def invalid_where(self) -> str:
+        """The key of the metric that counts the rows a check's ``where=`` fails on."""
+        return f"{self.index}:invalid_where"
+
+    @property
+    def invalid_rows(self) -> str:
+        """The key of the condition that finds the rows :attr:`invalid` counts."""
+        return f"{self.index}:invalid_rows"
+
+    @property
+    def invalid_where_rows(self) -> str:
+        """The key of the condition that finds the rows :attr:`invalid_where` counts."""
+        return f"{self.index}:invalid_where_rows"
+
+
+def row_expressions(check: Rule) -> tuple[ir.Expr, ...]:
+    """Returns every row expression a check computes, but its ``where=``.
+
+    Args:
+        check: The check.
+
+    Returns:
+        The operands of its metrics, then its failing-row condition, if any.
+    """
+    found: list[ir.Expr] = []
+    for metric in check.metrics().values():
+        found.extend(_operands(metric))
+    condition = check.failing_rows()
+    if condition is not None:
+        found.append(condition)
+    return tuple(dict.fromkeys(found))
+
+
+def _operands(node: ir.Node) -> list[ir.Expr]:
+    found: list[ir.Expr] = []
+    for name in node.__dataclass_fields__:
+        value = getattr(node, name)
+        for child in value if isinstance(value, tuple) else (value,):
+            if isinstance(child, ir.Expr):
+                found.append(child)
+    return found
+
 
 def plan_checks(
     checks: Sequence[Rule], *, failing_rows: bool, limit: int | None = None
@@ -52,7 +106,11 @@ def plan_checks(
     """Returns the plan that computes a suite's checks.
 
     A check with ``where=`` has its metrics and condition scoped to the rows
-    the condition selects, and one more metric that counts those rows.
+    the condition selects, and one more metric that counts those rows. A
+    check whose expressions can fail on a row also leaves out the rows they
+    fail on, and counts them, as it does the rows its ``where=`` fails on;
+    with failing rows, it finds those rows too. A metric that is
+    ``ir.count_invalid()`` is not planned: a run gives it these counts.
 
     Args:
         checks: The suite's checks, in order.
@@ -69,16 +127,40 @@ def plan_checks(
         keys = CheckKeys(index)
         owned = []
         for name, metric in check.metrics().items():
+            if isinstance(metric, ir.CountInvalid):
+                continue
             metrics[keys.metric(name)] = metric
             owned.append(keys.metric(name))
         condition = check.failing_rows() if failing_rows else None
         if condition is not None:
             conditions[keys.failing_rows] = condition
             owned.append(keys.failing_rows)
-        if check.where is not None:
+        where = check.where
+        if where is not None:
             metrics[keys.applies_to] = ir.row_count()
-            owned.append(keys.applies_to)
-            scopes.update(dict.fromkeys(owned, check.where))
+            scopes[keys.applies_to] = where
+            # A row its where= fails on is left out of every key it scopes,
+            # and counted here.
+            if ir.can_fail(where):
+                metrics[keys.invalid_where] = ir.count_where(ir.fails(where))
+                if failing_rows:
+                    conditions[keys.invalid_where_rows] = ir.fails(where)
+        expressions = row_expressions(check)
+        scope = where
+        if ir.can_fail(*expressions):
+            failure = ir.fails(*expressions)
+            metrics[keys.invalid] = ir.count_where(failure)
+            if failing_rows:
+                conditions[keys.invalid_rows] = failure
+            if where is not None:
+                scopes[keys.invalid] = where
+                if failing_rows:
+                    scopes[keys.invalid_rows] = where
+            # The check's own keys read only its valid rows.
+            valid = ~failure
+            scope = valid if where is None else where & valid
+        if scope is not None:
+            scopes.update(dict.fromkeys(owned, scope))
     return Plan(
         metrics=metrics,
         failing_rows=conditions,
@@ -105,4 +187,17 @@ def by_check_id(checks: Sequence[Rule], captured: FailingRows | None) -> Failing
         for index, check in enumerate(checks)
         if CheckKeys(index).failing_rows in captured.indices
     }
-    return FailingRows(rows=captured.rows, indices=indices)
+    invalid: dict[str, pa.Array[Any]] = {}
+    for index, check in enumerate(checks):
+        keys = CheckKeys(index)
+        found = [
+            captured.indices[key]
+            for key in (keys.invalid_rows, keys.invalid_where_rows)
+            if key in captured.indices
+        ]
+        if found:
+            # Both are positions in the same rows, in read order.
+            positions = {i for array in found for i in array.to_pylist()}
+            merged = sorted(i for i in positions if i is not None)
+            invalid[check.check_id] = pa.array(merged, pa.int64())
+    return FailingRows(rows=captured.rows, indices=indices, invalid=invalid)

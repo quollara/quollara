@@ -758,6 +758,12 @@ mixed numeric families are rejected. Integer addition is checked for signed
 enough precision for an additional carry digit. Floating-point operands widen
 to Float64 and follow IEEE arithmetic. Null operands produce null.
 
+**A row whose sum overflows is invalid** for the checks that compute it: the
+check counts it in `invalid`, judges the other rows, and the row counts
+against what it requires, as a failing row does. The failure is never
+decided from the other side of `&` or `|`. `ir.fails(expression)` is true
+where an expression fails on the row.
+
 **Numbers.** Integers and decimals are exact within their supported ranges.
 Floats follow IEEE 754 arithmetic, so `0.1 + 0.2` is not `0.3`. Comparisons
 use the stored values, with no hidden tolerance; NaN equals NaN and sorts
@@ -791,6 +797,7 @@ check.applies_to      # 4: the rows the check applies to
 check.passing         # 3
 check.failing         # 1
 check.skipped         # 0: rows left out because quantity was missing
+check.invalid         # 0: rows on which the check's expressions failed
 check.message         # '1 of 4 values are outside [1, 100]; values range from 1 to 250'
 
 result.snapshot       # where the data came from, when, and its fingerprint
@@ -798,10 +805,18 @@ result.passed         # False
 ```
 
 - **Counts:** `applies_to` is the rows a check applies to: those its
-  `where=` selects, or every row read. A check that judges rows one by one
-  puts each of them in exactly one of `passing`, `failing` and `skipped`,
-  which add up to `applies_to`; a check that decides from an aggregate has
-  only `applies_to`. A check that errored or did not run counts nothing.
+  `where=` selects, or every row read. `invalid` is those on which one of
+  its expressions, or its `where=`, failed, such as a sum that overflows;
+  `invalid_columns` names the columns whose values were invalid, if any.
+  A check that judges rows one by one puts every other row in exactly one
+  of `passing`, `failing` and `skipped`, so the four add up to
+  `applies_to`; a check that decides from an aggregate has only
+  `applies_to` and `invalid`, and decides on the valid rows. A check that
+  errored or did not run counts nothing.
+- **Invalid rows count against a check:** they never pass, so a check that
+  requires 100% fails when a row is invalid. Reports say how many, such as
+  `1 row invalid: add result does not fit signed Int64`, and
+  `failures.invalid(check)` gives them, with the failing rows.
 - **Statuses:** `PASSED`; `WARNED` and `FAILED`, the data broke a rule;
   `ERROR`, the check could not decide, for example on a missing column;
   `NOT_RUN`, no check ran because the data could not be read or the checks
@@ -1021,6 +1036,10 @@ Neither `Outcome.within()` nor an equality comparison adds a tolerance.
   skipped rows, so a run can count the rows that passed. A rule that gives
   neither decides from an aggregate. Reports show skipped rows as the
   built-in rules' are.
+- **Invalid rows:** a rule's metrics never read a row on which one of its
+  expressions fails; the run counts those rows itself. To judge them, as
+  the built-in rules do, add `"invalid": ir.count_invalid()` to the
+  metrics, and count them in the share's denominator.
 
 ## Testing your checks
 
@@ -1063,10 +1082,11 @@ mean. A check with bounds tighter than that accuracy can therefore pass in
 the quick test and fail in a run. Choose a tolerance suited to your data.
 
 - **Verdicts:** a row is out of scope where `where=` does not select it.
-  Otherwise it fails, is skipped because a value the check needs is
-  missing, or passes. A custom rule that only evaluates aggregate metrics
+  It is invalid, with why, where one of the check's expressions, or its
+  `where=`, fails on it. Otherwise it fails, is skipped because a value
+  the check needs is missing, or passes. A custom rule that only evaluates aggregate metrics
   gives no row verdicts; the last line says what it decided.
-- **In tests:** `tried.failing` and `tried.skipped` are row positions,
+- **In tests:** `tried.failing`, `tried.skipped` and `tried.invalid` are row positions,
   and `tried.passed` the outcome, so `assert tried.failing == (0,)` pins
   what a check means. In a notebook, the result shows as a table.
 - **Types:** rows are typed as `InMemory` types a dict, so a column of

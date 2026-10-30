@@ -36,6 +36,8 @@ def check(
     failing: int | None = 0,
     skipped: int | None = None,
     missing_columns: tuple[str, ...] = (),
+    invalid: int = 0,
+    invalid_columns: tuple[str, ...] = (),
     applies_to: int = 10000,
     message: str | None = None,
 ) -> CheckResult:
@@ -47,7 +49,7 @@ def check(
     passing = None
     if failing is not None or skipped is not None:
         failing, skipped = failing or 0, skipped or 0
-        passing = applies_to - failing - skipped
+        passing = applies_to - failing - skipped - invalid
     return CheckResult(
         check_id=check_id,
         rule_type=check_id.split(":")[0],
@@ -62,7 +64,9 @@ def check(
         passing=passing,
         failing=failing,
         skipped=skipped,
+        invalid=invalid,
         missing_columns=missing_columns,
+        invalid_columns=invalid_columns,
         message=message,
     )
 

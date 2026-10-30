@@ -223,6 +223,35 @@ class TestEvaluate:
             i for i, v in enumerate(verdicts) if v.startswith("skipped")
         )
 
+    def test_a_row_an_expression_fails_on_is_invalid_and_counts_against_it(
+        self,
+    ) -> None:
+        tried = qa.testing.evaluate(
+            qa.rules.Satisfies(c("a").add(c("b")).gt(0), mostly=0.5),
+            [{"a": 2**63 - 1, "b": 1}, {"a": 1, "b": 1}, {"a": None, "b": 1}],
+        )
+
+        assert tried.verdicts == (
+            "invalid: add result does not fit signed Int64",
+            "passes",
+            "skipped: a is missing",
+        )
+        assert tried.invalid == (0,)
+        # One of the two rows judged passed: the invalid one did not.
+        assert tried.outcome.observed == 0.5
+
+    def test_a_row_its_where_fails_on_is_invalid_not_out_of_scope(self) -> None:
+        tried = qa.testing.evaluate(
+            qa.rules.NotNull("b", where=c("a").add(1).gt(0)),
+            [{"a": 2**63 - 1, "b": 1}, {"a": -5, "b": 1}, {"a": 1, "b": None}],
+        )
+
+        assert tried.verdicts == (
+            "invalid: add result does not fit signed Int64",
+            "out of scope",
+            "fails",
+        )
+
     def test_a_pattern_check_skips_a_missing_value(self) -> None:
         tried = qa.testing.evaluate(
             qa.rules.Matches("sku", "^[A-Z]$"),

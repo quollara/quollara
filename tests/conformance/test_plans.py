@@ -23,7 +23,6 @@ LICENCES = pa.table(
 
 ROWS = ir.row_count()
 OVERFLOW = (ErrorType.INVALID_DATA, "add result does not fit signed Int64")
-SCOPE_OVERFLOW = (ErrorType.INVALID_DATA, f"where=: {OVERFLOW[1]}")
 
 
 class TestValues:
@@ -174,10 +173,10 @@ class TestErrors:
         assert set(result.failing_rows.indices) == {"missing_name"}
         assert result.failing_rows.rows.column("name").to_pylist() == [None]
 
-    def test_overflow_in_scope_is_isolated_to_the_keys_it_limits(
+    def test_a_row_the_scope_fails_on_is_left_out_of_its_keys(
         self, runtime: Runtime
     ) -> None:
-        table = pa.table({"a": [2**63 - 1]})
+        table = pa.table({"a": [2**63 - 1, 0]})
         result = compute(
             runtime,
             table,
@@ -189,11 +188,10 @@ class TestErrors:
                 ),
             ),
         )
-        assert result.values == {"whole": 1}
-        assert typed(result.errors) == {
-            "scoped": SCOPE_OVERFLOW,
-            "scoped_rows": SCOPE_OVERFLOW,
-        }
+        assert result.values == {"scoped": 1, "whole": 2}
+        assert result.errors == {}
+        assert result.failing_rows is not None
+        assert result.failing_rows.rows.column("a").to_pylist() == [0]
 
     @pytest.mark.parametrize("scope_failure", [False, True])
     def test_zero_limit_error_is_detected_without_another_failed_query(
@@ -211,11 +209,13 @@ class TestErrors:
                 scopes={"bad": overflow} if scope_failure else {},
             ),
         )
-        assert typed(result.errors) == {
-            "bad": SCOPE_OVERFLOW if scope_failure else OVERFLOW
-        }
+        # A row the scope fails on is left out; the condition must not fail.
+        assert typed(result.errors) == ({} if scope_failure else {"bad": OVERFLOW})
         assert result.failing_rows is not None
-        assert result.failing_rows.indices == {}
+        indices = result.failing_rows.indices
+        assert {key: value.to_pylist() for key, value in indices.items()} == (
+            {"bad": []} if scope_failure else {}
+        )
 
 
 class TestFailingRows:
@@ -304,7 +304,7 @@ class TestFailingRows:
             is None
         )
 
-    def test_zero_evidence_limit_still_validates_scopes_and_predicates(
+    def test_zero_evidence_limit_still_validates_predicates(
         self,
         runtime: Runtime,
     ) -> None:
@@ -328,16 +328,13 @@ class TestFailingRows:
         )
         assert result.row_count == 2
         assert result.values == {}
-        assert typed(result.errors) == {
-            "bad_scope": SCOPE_OVERFLOW,
-            "bad_predicate": OVERFLOW,
-        }
+        assert typed(result.errors) == {"bad_predicate": OVERFLOW}
         assert result.failing_rows is not None
         assert result.failing_rows.rows.schema == table.schema
         assert result.failing_rows.rows.num_rows == 0
         assert {
             key: value.to_pylist() for key, value in result.failing_rows.indices.items()
-        } == {"healthy": [], "safe_subset": [], "unknown": []}
+        } == {"bad_scope": [], "healthy": [], "safe_subset": [], "unknown": []}
 
     def test_zero_evidence_limit_validates_without_inventing_rows_on_empty_input(
         self,

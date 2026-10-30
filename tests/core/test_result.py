@@ -198,40 +198,55 @@ class TestCheckResult:
         assert result.statement == kept
         assert result.to_dict()["statement"] == kept
 
-    def test_the_four_counts_are_recorded_together(self) -> None:
+    def test_the_five_counts_are_recorded_together(self) -> None:
         result = CheckResult(
             check_id="in_set:Ward",
             rule_type="in_set",
             description="Ward is one of the 25 wards",
             columns=("Ward",),
             severity=Severity.ERROR,
-            status=Status.PASSED,
+            status=Status.FAILED,
             applies_to=20,
-            passing=17,
+            passing=15,
             failing=0,
             skipped=3,
+            invalid=2,
             missing_columns=("Ward",),
+            invalid_columns=("Ward",),
         )
 
         recorded = result.to_dict()
-        assert [
-            recorded[key] for key in ("applies_to", "passing", "failing", "skipped")
-        ] == [20, 17, 0, 3]
+        keys = ("applies_to", "passing", "failing", "skipped", "invalid")
+        assert [recorded[key] for key in keys] == [20, 15, 0, 3, 2]
+        assert recorded["invalid_columns"] == ["Ward"]
+
+    def test_a_check_that_decided_has_no_invalid_rows_unless_given(self) -> None:
+        assert check(Status.PASSED).invalid == 0
+        assert check(Status.NOT_RUN).invalid is None
 
     @pytest.mark.parametrize(
         ("counts", "message"),
         [
-            ((20, 16, 0, 3), "must add up to applies_to"),
-            ((20, 17, None, 3), "given together"),
-            ((20, 21, -1, 0), "must not be negative"),
-            ((None, None, None, None), "applies_to is set if and only if"),
+            ((20, 16, 0, 3, 0), "must add up to applies_to"),
+            ((20, 17, 0, 3, 1), "must add up to applies_to"),
+            ((20, 17, None, 3, 0), "given together"),
+            ((20, 21, -1, 0, 0), "must not be negative"),
+            ((None, None, None, None, None), "applies_to is set if and only if"),
+            ((2, None, None, None, 3), "invalid must be from 0 to applies_to"),
         ],
-        ids=["do not add up", "one missing", "negative", "no applies_to"],
+        ids=[
+            "do not add up",
+            "invalid on top",
+            "one missing",
+            "negative",
+            "no applies_to",
+            "too many invalid",
+        ],
     )
     def test_counts_that_do_not_say_what_happened_are_refused(
         self, counts: tuple[int | None, ...], message: str
     ) -> None:
-        applies_to, passing, failing, skipped = counts
+        applies_to, passing, failing, skipped, invalid = counts
         with pytest.raises(ValueError, match=message):
             CheckResult(
                 check_id="in_set:Ward",
@@ -244,7 +259,12 @@ class TestCheckResult:
                 passing=passing,
                 failing=failing,
                 skipped=skipped,
+                invalid=invalid,
             )
+
+    def test_invalid_columns_need_invalid_rows(self) -> None:
+        with pytest.raises(ValueError, match="columns of invalid rows"):
+            replace(check(Status.PASSED), invalid_columns=("a",))
 
     @pytest.mark.parametrize("status", [Status.ERROR, Status.NOT_RUN])
     def test_a_check_that_did_not_decide_counts_nothing(self, status: Status) -> None:
@@ -652,7 +672,7 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 5,
+            "schema_version": 6,
             "run_id": "run-1",
             "suite": "business_licences",
             "dataset": "licences",
@@ -692,7 +712,9 @@ class TestRunResult:
                     "passing": None,
                     "failing": None,
                     "skipped": None,
+                    "invalid": 0,
                     "missing_columns": [],
+                    "invalid_columns": [],
                     "message": None,
                     "error": None,
                 }

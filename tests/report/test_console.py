@@ -529,6 +529,27 @@ class TestToText:
         assert f"         {note}" in lines
 
     @pytest.mark.parametrize(
+        ("result", "note"),
+        [
+            (
+                check("satisfies", Status.FAILED, observed=0.5, invalid=2),
+                "2 rows invalid: add result does not fit signed Int64",
+            ),
+            (
+                check("not_null:a", Status.FAILED, invalid=1, invalid_columns=("a",)),
+                "1 row invalid: a is invalid",
+            ),
+        ],
+        ids=["an expression failed", "a column's value"],
+    )
+    def test_a_note_says_how_many_rows_were_invalid_and_why(
+        self, result: CheckResult, note: str
+    ) -> None:
+        lines = qa.report.to_text(run_result(result)).splitlines()
+
+        assert f"         {note}" in lines
+
+    @pytest.mark.parametrize(
         "result",
         [check(skipped=0), check(failing=None, skipped=None), errored()],
         ids=["none skipped", "not a row check", "error"],

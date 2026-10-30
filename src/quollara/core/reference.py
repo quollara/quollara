@@ -22,6 +22,14 @@ type Row = dict[str, Any]
 """One row: column names to plain Python values, with None for missing."""
 
 
+class RowFailure(ArithmeticError):
+    """An expression failed on a row, such as an ``add`` that overflowed.
+
+    Its message is Quollara's own words, such as ``"add result does not fit
+    signed Int64"``.
+    """
+
+
 def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
     """Returns the value of a row expression for ``rows[index]``.
 
@@ -37,6 +45,8 @@ def evaluate(node: ir.Expr, rows: list[Row], index: int) -> Any:
         The expression's value for that row; None where it is null.
 
     Raises:
+        RowFailure: If the expression fails on that row. Every operand is
+            evaluated, so a failure passes through ``&`` and ``|``.
         NotImplementedError: If the expression has a node with no reference
             semantics.
     """
@@ -168,15 +178,29 @@ def _value(
                     return a + b
             value = a + b
             if isinstance(value, int) and not -(2**63) <= value < 2**63:
-                raise OverflowError("add result does not fit signed Int64")
+                raise RowFailure("add result does not fit signed Int64")
             return value
         case ir.CountTrue(predicates):
-            return sum(_value(p, rows, index, elements) is True for p in predicates)
+            # Every predicate is evaluated, so a failure in any passes through.
+            results = [_value(p, rows, index, elements) for p in predicates]
+            return sum(result is True for result in results)
+        case ir.Fails(operands):
+            failed = False
+            for operand in operands:
+                try:
+                    _value(operand, rows, index, elements)
+                except RowFailure:
+                    failed = True
+            return failed
         case ir.IsDuplicated(operands):
             key = _key(operands, rows, index)
             if key is None:
                 return None
-            matches = (_key(operands, rows, other) == key for other in range(len(rows)))
+            # Another row whose key fails is the duplicate of none.
+            matches = (
+                _key(operands, rows, other, failed=None) == key
+                for other in range(len(rows))
+            )
             return sum(matches) > 1
     raise NotImplementedError(f"no reference semantics for {type(node).__name__}")
 
@@ -192,8 +216,11 @@ def aggregate(node: ir.Agg, rows: list[Row]) -> Any:
         The aggregation's value, as a plain Python scalar.
 
     Raises:
+        RowFailure: If its operand fails on a row: a run leaves such rows
+            out of a check's aggregations.
         NotImplementedError: If the aggregation has a node with no reference
-            semantics.
+            semantics, such as :class:`~quollara.core.ir.CountInvalid`, which
+            only a run computes.
     """
     indexes = range(len(rows))
     match node:
@@ -237,8 +264,21 @@ def _non_null(operand: ir.Expr, rows: list[Row]) -> list[Any]:
     return [value for value in values if value is not None]
 
 
-def _key(operands: tuple[ir.Expr, ...], rows: list[Row], index: int) -> Any:
-    values = tuple(evaluate(operand, rows, index) for operand in operands)
+_RAISE = object()
+
+
+def _key(
+    operands: tuple[ir.Expr, ...], rows: list[Row], index: int, *, failed: Any = _RAISE
+) -> Any:
+    """A row's duplicate key, None if a part is missing; ``failed`` if it fails."""
+    values = []
+    for operand in operands:
+        try:
+            values.append(evaluate(operand, rows, index))
+        except RowFailure:
+            if failed is _RAISE:
+                raise
+            return failed
     if any(value is None for value in values):
         return None
     return tuple(_NAN if _is_nan(value) else value for value in values)
@@ -248,8 +288,8 @@ def rows_where(condition: ir.Expr, rows: list[Row]) -> list[int]:
     """Returns the positions of the rows where a condition is true.
 
     This is a filter, as ``where=`` applies it: a row where the condition is
-    false or null is left out. A check limited by ``where=`` is computed on
-    the rows at these positions, as if the table held only them.
+    false, null, or fails is left out. A check limited by ``where=`` is
+    computed on the rows at these positions, as if the table held only them.
 
     Args:
         condition: A boolean row expression.
@@ -258,7 +298,14 @@ def rows_where(condition: ir.Expr, rows: list[Row]) -> list[int]:
     Returns:
         The positions, in order.
     """
-    return [i for i in range(len(rows)) if evaluate(condition, rows, i) is True]
+    return [i for i in range(len(rows)) if _true(condition, rows, i)]
+
+
+def _true(condition: ir.Expr, rows: list[Row], index: int) -> bool:
+    try:
+        return evaluate(condition, rows, index) is True
+    except RowFailure:
+        return False
 
 
 def failing_positions(

@@ -726,7 +726,19 @@ def _(node: ir.IsDuplicated, bindings: Bindings) -> TypeFamily:
 
 
 @_infer.register
+def _(node: ir.Fails, bindings: Bindings) -> TypeFamily:
+    for operand in node.operands:
+        _infer(operand, bindings)
+    return TypeFamily.BOOLEAN
+
+
+@_infer.register
 def _(node: ir.RowCount, bindings: Bindings) -> TypeFamily:
+    return TypeFamily.INTEGER
+
+
+@_infer.register
+def _(node: ir.CountInvalid, bindings: Bindings) -> TypeFamily:
     return TypeFamily.INTEGER
 
 
