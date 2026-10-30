@@ -5,6 +5,7 @@ import types
 from datetime import UTC, datetime
 
 import pytest
+from support.records import document
 from support.text_report import section
 
 import quollara as qa
@@ -97,6 +98,18 @@ def no_forced_color(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestShow:
+    @pytest.mark.usefixtures("no_forced_color")
+    def test_a_saved_document_prints_without_a_live_result(self) -> None:
+        file = io.StringIO()
+        qa.report.show(document(), file=file, width=200)
+        assert file.getvalue().splitlines()[0] == "orders: FAILED"
+        assert "2 rows invalid: quantity is not a valid int64" in file.getvalue()
+
+    def test_a_saved_document_displays_in_a_notebook(self, notebook: list[str]) -> None:
+        qa.report.show(document())
+        assert len(notebook) == 1
+        assert "Order quantities are in range" in notebook[0]
+
     @pytest.mark.usefixtures("no_forced_color")
     def test_writes_the_text_report_to_a_file(self) -> None:
         result = run_result(SKU_FAILED, errored())
@@ -202,6 +215,18 @@ class TestShow:
 
 
 class TestToText:
+    def test_a_saved_document_restores_the_measurement_for_formatting(self) -> None:
+        text = qa.report.to_text(document(), width=200)
+        assert "25%" in text
+        assert "100%" in text
+        assert section(text, "Summary")["Rows read"] == "5"
+
+    def test_an_unsupported_saved_version_is_rejected(self) -> None:
+        saved = document()
+        saved["schema_version"] = 8
+        with pytest.raises(ValueError, match="unsupported record version"):
+            qa.report.to_text(saved)
+
     def test_the_report_reads_top_to_bottom(self) -> None:
         result = run_result(check(), SKU_FAILED, snapshot=SNAPSHOT)
 

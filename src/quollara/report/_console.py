@@ -12,7 +12,8 @@ from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
-from quollara.core.result import RunResult, Status
+from quollara.core.record import RecordInput
+from quollara.core.result import Status
 from quollara.report import _notebook
 from quollara.report._html import fragment
 from quollara.report._view import (
@@ -30,7 +31,7 @@ _DEFAULT_WIDTH = 100
 
 
 def show(
-    result: RunResult, *, file: TextIO | None = None, width: int | None = None
+    result: RecordInput, *, file: TextIO | None = None, width: int | None = None
 ) -> None:
     """Prints the console report, or shows the HTML report in a notebook.
 
@@ -47,10 +48,13 @@ def show(
         qa.report.show(result)
 
     Args:
-        result: The run result to report.
+        result: A live result or decoded run-record document.
         file: Where to print. Defaults to standard output.
         width: The width in characters. Defaults to the terminal's width, or
             100 when the output is not a terminal.
+
+    Raises:
+        ValueError: If the record is malformed or uses an unsupported version.
     """
     if file is None and _notebook.in_notebook():
         # A notebook shows the same report as a result displayed alone.
@@ -72,7 +76,7 @@ def show(
     console.print(_report(view(result)))
 
 
-def to_text(result: RunResult, *, width: int = _DEFAULT_WIDTH) -> str:
+def to_text(result: RecordInput, *, width: int = _DEFAULT_WIDTH) -> str:
     """Returns the console report as plain text, without color codes.
 
     Example::
@@ -80,11 +84,14 @@ def to_text(result: RunResult, *, width: int = _DEFAULT_WIDTH) -> str:
         logger.info("%s", qa.report.to_text(result))
 
     Args:
-        result: The run result to report.
+        result: A live result or decoded run-record document.
         width: The width in characters; longer text wraps.
 
     Returns:
         The report, one line per row of output.
+
+    Raises:
+        ValueError: If the record is malformed or uses an unsupported version.
     """
     buffer = io.StringIO()
     console = Console(

@@ -6,7 +6,8 @@ from html import escape
 from typing import assert_never
 from urllib.parse import urlsplit
 
-from quollara.core.result import RunResult, Status
+from quollara.core.record import RecordInput
+from quollara.core.result import Status
 from quollara.report._view import (
     Detail,
     Field,
@@ -23,7 +24,7 @@ from quollara.report._view import (
 _LINKABLE = ("http", "https", "file")
 
 
-def to_html(result: RunResult) -> str:
+def to_html(result: RecordInput) -> str:
     """Returns the report as one self-contained HTML page.
 
     The page has its style inline, loads nothing, and runs no JavaScript, so
@@ -39,10 +40,13 @@ def to_html(result: RunResult) -> str:
         Path("orders-report.html").write_text(html, encoding="utf-8")
 
     Args:
-        result: The run result to report.
+        result: A live result or decoded run-record document.
 
     Returns:
         The HTML document.
+
+    Raises:
+        ValueError: If the record is malformed or uses an unsupported version.
     """
     page = view(result)
     title = _e(f"{page.suite}: {status_label(page.status)} · Quollara report")
@@ -56,7 +60,7 @@ def to_html(result: RunResult) -> str:
     )
 
 
-def fragment(result: RunResult) -> str:
+def fragment(result: RecordInput) -> str:
     """Returns the report as an HTML fragment with its own scoped style.
 
     For notebooks: the style applies only inside the report, and colors

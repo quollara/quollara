@@ -1,7 +1,8 @@
 """Reports that turn a run result into readable or machine-readable output.
 
-Every report is a function of a ``RunResult``. ``to_<format>()`` returns the
-report, and ``show()`` displays it.
+Every report accepts a ``RunResult`` or a decoded current-version JSON
+document. ``to_<format>()`` returns the report, and ``show()`` displays it.
+Saved documents are validated and rendered without reading their sources.
 
 Example::
 

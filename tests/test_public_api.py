@@ -26,6 +26,7 @@ class TestPublicApi:
             "SuiteDefinitionError",
             "__version__",
             "formats",
+            "records",
             "report",
             "rules",
             "run",

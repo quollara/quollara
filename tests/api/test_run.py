@@ -496,7 +496,7 @@ class TestRun:
         assert not dataset.relation.held
         with pytest.raises(ChecksFailedError, match="Could not load the failing rows"):
             result.raise_for_failures()
-        assert result.to_dict()["error"]["message"] == message
+        assert result.to_dict()["run"]["error"]["message"] == message
         assert section(qa.report.to_text(result, width=2000), "Run")["Error"] == message
         assert qa.report.to_html(result).count(escape(message)) == 1
 
@@ -530,7 +530,6 @@ class TestRun:
         )
         assert result.checks[0].status is Status.FAILED
         assert result.duration == timedelta(seconds=7)
-        assert result.to_dict()["duration_seconds"] == 7
         assert failures.run_id == result.run_id
         assert failures.for_check("not_null:n")["n"].to_pylist() == [None]
         assert not dataset.relation.held
@@ -679,7 +678,7 @@ class TestRun:
             "Not Found Error",
             {"http_status": 404, "resource": "abc"},
         )
-        recorded = result.to_dict()["error"]
+        recorded = result.to_dict()["run"]["error"]
         assert (recorded["engine_code"], recorded["details"]) == (
             "Not Found Error",
             {"http_status": 404, "resource": "abc"},
@@ -1736,7 +1735,7 @@ class TestRun:
         every_row = run_on_orders(rule)
 
         assert (result.where, every_row.where) == ("status is 'paid'", None)
-        assert result.to_dict()["where"] == "status is 'paid'"
+        assert result.to_dict()["run"]["where"] == "status is 'paid'"
         data = section(qa.report.to_text(result, width=2000), "Data")
         assert list(data)[:2] == ["Dataset", "Rows"]
         assert data["Rows"] == "where status is 'paid'"

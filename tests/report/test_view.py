@@ -59,9 +59,9 @@ class TestView:
             "—",
         ]
         recorded = json.loads(qa.report.to_json(result))["checks"][0]
-        assert recorded["observed"] == 0.1
-        assert recorded["required"]["minimum"] is None
-        assert recorded["required"]["maximum"] == maximum
+        assert recorded["observed"] == "0.1"
+        assert recorded["required_minimum"] is None
+        assert recorded["required_maximum"] == str(maximum)
         assert recorded["status"] == "passed"
 
     @pytest.mark.parametrize("status", [Status.FAILED, Status.WARNED])
@@ -86,7 +86,7 @@ class TestView:
         assert "rounding" not in qa.report.to_json(result)
         assert document["checks"][0]["message"] is None
         assert document["checks"][0]["status"] == status.value
-        assert document["checks"][0]["observed"] == 61800666026.48999
+        assert document["checks"][0]["observed"] == "61800666026.48999"
 
     @pytest.mark.parametrize(
         ("status", "observed"),
@@ -131,8 +131,8 @@ class TestView:
         assert qa.report.to_text(result, width=1000).count(REASON) == 1
         assert qa.report.to_html(result).count(escape(REASON)) == 1
         document = json.loads(qa.report.to_json(result))
-        assert document["error"]["message"] == REASON
-        assert document["status"] == "error"
+        assert document["run"]["error"]["message"] == REASON
+        assert document["run"]["status"] == "error"
 
     @pytest.mark.parametrize(
         ("step", "shown_in", "not_in"),
@@ -217,7 +217,7 @@ class TestView:
         html = qa.report.to_html(result)
         assert "&lt;requests&gt;.csv" in html
         assert "<requests>.csv" not in html
-        assert json.loads(qa.report.to_json(result))["snapshot"]["details"] == {
+        assert json.loads(qa.report.to_json(result))["run"]["source_details"] == {
             "member": "<requests>.csv",
             "encoding": "cp1252",
         }
@@ -284,9 +284,7 @@ class TestView:
         data = section(qa.report.to_text(result), "Data")
         assert data["Fingerprint"] == f"{shown} 00123 (table)"
         assert f"{shown} 00123 (table)" in qa.report.to_html(result)
-        assert (
-            json.loads(qa.report.to_json(result))["snapshot"]["fingerprint"] == "00123"
-        )
+        assert json.loads(qa.report.to_json(result))["run"]["fingerprint"] == "00123"
 
     def test_distinct_data_times_within_one_second_remain_distinguishable(self) -> None:
         result = run_result(
@@ -336,4 +334,5 @@ class TestView:
         rows = escape("where status is '<paid>'")
         html = qa.report.to_html(result)
         assert f"<dt>Dataset</dt><dd>orders</dd><dt>Rows</dt><dd>{rows}</dd>" in html
-        assert json.loads(qa.report.to_json(result))["where"] == "status is '<paid>'"
+        saved = json.loads(qa.report.to_json(result))
+        assert saved["run"]["where"] == "status is '<paid>'"

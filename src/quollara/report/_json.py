@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import json
 
-from quollara.core.result import RunResult
+from quollara.core.record import RecordInput, read
 
 
-def to_json(result: RunResult, *, indent: int | None = 2) -> str:
+def to_json(result: RecordInput, *, indent: int | None = 2) -> str:
     """Returns a run result as a JSON document.
 
-    The document is ``result.to_dict()``: it starts with ``schema_version``,
-    and NaN and infinities are encoded as strings, so any strict JSON parser
-    accepts it. Text outside ASCII is kept as is.
+    A live result or saved document is validated against the published
+    contract. Observed and required values are exact text with type fields;
+    counts remain integers. Text outside ASCII is kept as is.
 
     Example::
 
@@ -20,12 +20,15 @@ def to_json(result: RunResult, *, indent: int | None = 2) -> str:
         pathlib.Path("report.json").write_text(report, encoding="utf-8")
 
     Args:
-        result: The run result to report.
+        result: A live result or decoded run-record document.
         indent: Spaces per indentation level, or None for a single line.
 
     Returns:
         The JSON document.
+
+    Raises:
+        ValueError: If the record is malformed or uses an unsupported version.
     """
     return json.dumps(
-        result.to_dict(), indent=indent, ensure_ascii=False, allow_nan=False
+        read(result).to_dict(), indent=indent, ensure_ascii=False, allow_nan=False
     )

@@ -11,13 +11,14 @@ BUSINESS_LICENCES_CSV = (
 
 
 class TestFile:
-    def test_the_business_licences_export_is_a_complete_typed_snapshot(self) -> None:
+    def test_the_export_is_complete_and_declares_the_types_checks_use(self) -> None:
         dataset = File(BUSINESS_LICENCES_CSV, schema={"Ward": pa.int64()})
 
         snapshot = dataset.snapshot()
 
         assert snapshot.table.num_rows > 100_000
-        assert snapshot.table.schema.field("Ward").type == pa.int64()
+        assert snapshot.table.schema.field("Ward").type == pa.string()
+        assert snapshot.schema.field("Ward").type == pa.int64()
         assert snapshot.table.schema.field("Licence No.").type == pa.string()
         assert snapshot.info.source == BUSINESS_LICENCES_CSV
         assert snapshot.info.modified_at is not None

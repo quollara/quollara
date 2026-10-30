@@ -14,6 +14,9 @@ from typing import Any, Literal, Protocol, assert_never
 
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 
+SCHEMA_VERSION = 9
+"""The exact published run-record contract, including additive changes."""
+
 type Scalar = (
     bool | int | float | str | Decimal | date | datetime | time | timedelta | None
 )
@@ -163,9 +166,9 @@ class Requirement:
         to the name of its type.
         """
         return {
-            "minimum": _json(self.minimum),
+            "minimum": _text(self.minimum),
             "minimum_type": _type_of(self.minimum),
-            "maximum": _json(self.maximum),
+            "maximum": _text(self.maximum),
             "maximum_type": _type_of(self.maximum),
         }
 
@@ -280,15 +283,15 @@ class CheckResult:
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
 
-        ``observed_type`` names the observed value's type, or is None for no
-        value, so a reader can decode values that JSON holds as strings:
+        Observed and required values are exact text, or None. Their type
+        fields say how to decode them:
         ``"decimal"``, ``"date"``, ``"datetime"``, ``"time"``, ``"duration"``,
         and the ``"NaN"`` and infinities of a ``"float"``. The other types are
         ``"boolean"``, ``"integer"``, and ``"string"``.
 
-        ``unit`` is ``"share"``, ``"count"``, or None. ``required`` is the
-        range ``observed`` had to be in, as :meth:`Requirement.to_dict`, or
-        None for a check that did not decide by a range.
+        ``unit`` is ``"share"``, ``"count"``, or None. ``required_minimum``
+        and ``required_maximum`` are the inclusive range's ends, with their
+        types; all four fields are None when no range was required.
 
         ``applies_to``, ``passing``, ``failing``, ``skipped`` and
         ``invalid`` are the rows the check applies to, and how many of them
@@ -298,6 +301,16 @@ class CheckResult:
         ``invalid_columns`` those whose values were invalid in the invalid
         rows. ``error`` is as :meth:`ErrorInfo.to_dict`, or None.
         """
+        required = (
+            self.required.to_dict()
+            if self.required
+            else {
+                "minimum": None,
+                "minimum_type": None,
+                "maximum": None,
+                "maximum_type": None,
+            }
+        )
         return {
             "check_id": self.check_id,
             "rule_type": self.rule_type,
@@ -306,10 +319,10 @@ class CheckResult:
             "columns": list(self.columns),
             "severity": self.severity.value,
             "status": self.status.value,
-            "observed": _json(self.observed),
+            "observed": _text(self.observed),
             "observed_type": _type_of(self.observed),
             "unit": self.unit.value if self.unit is not None else None,
-            "required": self.required.to_dict() if self.required else None,
+            **{f"required_{key}": value for key, value in required.items()},
             "applies_to": self.applies_to,
             "passing": self.passing,
             "failing": self.failing,
@@ -718,16 +731,16 @@ class RunResult:
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
 
-        The dictionary starts with ``schema_version``, which identifies its
-        shape. Adding a field keeps the version, so consumers should ignore
-        fields they do not know. Removing, renaming, or retyping a field, or
-        changing what a value means, increments it.
+        One document holds ``schema_version``, ``run``, ``checks``, and
+        ``warnings``. Every field is declared by the packaged JSON Schema;
+        any contract change, including additions, increments the version.
 
         Timestamps are ISO-8601 strings with their UTC offset, and enums are
-        their string values.
+        their string values. Measurements are exact text with types;
+        counts stay integers. Checks and warnings carry the run's ID and
+        their zero-based position. No data rows are included.
         """
-        return {
-            "schema_version": 8,
+        run = {
             "run_id": self.run_id,
             "suite": self.suite,
             "dataset": self.dataset,
@@ -736,15 +749,40 @@ class RunResult:
             "quollara_version": self.quollara_version,
             "started_at": self.started_at.isoformat(),
             "finished_at": self.finished_at.isoformat(),
-            "duration_seconds": self.duration.total_seconds(),
-            "row_count": self.row_count,
-            "snapshot": self.snapshot.to_dict() if self.snapshot is not None else None,
+            "rows_read": self.row_count,
             "status": self.status.value,
-            "passed": self.passed,
-            "status_counts": {s.value: n for s, n in self.status_counts.items()},
             "error": None if self.error is None else self.error.to_dict(),
-            "warnings": [warning.to_dict() for warning in self.warnings],
-            "checks": [check.to_dict() for check in self.checks],
+        }
+        snapshot = self.snapshot.to_dict() if self.snapshot is not None else {}
+        run.update(
+            {
+                key: snapshot.get(key)
+                for key in (
+                    "source",
+                    "source_kind",
+                    "taken_at",
+                    "data_as_of",
+                    "modified_at",
+                    "fingerprint_kind",
+                    "fingerprint",
+                    "fingerprint_covers",
+                    "consistency",
+                    "engine_version",
+                )
+            }
+        )
+        run["source_details"] = snapshot.get("details", {})
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "run": run,
+            "checks": [
+                {"run_id": self.run_id, "position": position, **check.to_dict()}
+                for position, check in enumerate(self.checks)
+            ],
+            "warnings": [
+                {"run_id": self.run_id, "position": position, **warning.to_dict()}
+                for position, warning in enumerate(self.warnings)
+            ],
         }
 
 
@@ -763,21 +801,27 @@ def _require_aware(label: str, moment: datetime) -> None:
         raise ValueError(f"{label} must be timezone-aware")
 
 
-def _json(value: Scalar) -> Any:
-    """Encodes a value so that strict JSON (``allow_nan=False``) accepts it."""
+def _text(value: Scalar) -> str | None:
+    """Encodes a measurement as exact text, independently of its type."""
     match value:
+        case None:
+            return None
+        case bool():
+            return "true" if value else "false"
         case float() if math.isnan(value):
             return "NaN"
         case float() if math.isinf(value):
             return "Infinity" if value > 0 else "-Infinity"
-        case Decimal():
+        case int() | float() | Decimal():
             return str(value)
         case datetime() | date() | time():
             return value.isoformat()
         case timedelta():
             return _iso_duration(value)
-        case _:
+        case str():
             return value
+        case _:
+            assert_never(value)
 
 
 def _iso_duration(duration: timedelta) -> str:

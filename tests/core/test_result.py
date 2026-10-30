@@ -361,8 +361,8 @@ class TestCheckResult:
             (math.nan, "NaN", "float"),
             (math.inf, "Infinity", "float"),
             (-math.inf, "-Infinity", "float"),
-            (1.5, 1.5, "float"),
-            (7, 7, "integer"),
+            (1.5, "1.5", "float"),
+            (7, "7", "integer"),
             (Decimal("1.50"), "1.50", "decimal"),
             (date(2026, 10, 19), "2026-10-19", "date"),
             (
@@ -374,7 +374,7 @@ class TestCheckResult:
             (timedelta(hours=1, minutes=30), "PT5400S", "duration"),
             (timedelta(milliseconds=1500), "PT1.5S", "duration"),
             (-timedelta(seconds=2), "-PT2S", "duration"),
-            (True, True, "boolean"),
+            (True, "true", "boolean"),
             ("text", "text", "string"),
             ("2026-10-19", "2026-10-19", "string"),
             (None, None, None),
@@ -409,9 +409,11 @@ class TestCheckResult:
             encoded,
             type_name,
         )
-        if encoded_check["required"] is not None:
-            required = encoded_check["required"]
-            assert (required["minimum"], required["minimum_type"]) == (
+        if encoded_check["required_minimum"] is not None:
+            assert (
+                encoded_check["required_minimum"],
+                encoded_check["required_minimum_type"],
+            ) == (
                 encoded,
                 type_name,
             )
@@ -447,22 +449,32 @@ class TestCheckResult:
             "checks"
         ]
 
-        assert (share["unit"], share["required"]) == (
+        assert (
+            share["unit"],
+            {key: value for key, value in share.items() if key.startswith("required_")},
+        ) == (
             "share",
             {
-                "minimum": "0.98",
-                "minimum_type": "decimal",
-                "maximum": 1.0,
-                "maximum_type": "float",
+                "required_minimum": "0.98",
+                "required_minimum_type": "decimal",
+                "required_maximum": "1.0",
+                "required_maximum_type": "float",
             },
         )
-        assert (latest["unit"], latest["required"]) == (
+        assert (
+            latest["unit"],
+            {
+                key: value
+                for key, value in latest.items()
+                if key.startswith("required_")
+            },
+        ) == (
             None,
             {
-                "minimum": "2026-10-13",
-                "minimum_type": "date",
-                "maximum": None,
-                "maximum_type": None,
+                "required_minimum": "2026-10-13",
+                "required_minimum_type": "date",
+                "required_maximum": None,
+                "required_maximum_type": None,
             },
         )
 
@@ -518,7 +530,7 @@ class TestSnapshotInfo:
 
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
-        assert data["snapshot"] == {
+        assert {key: data["run"][key] for key in snapshot.to_dict()} == {
             "source": "https://example.org/licences.csv",
             "source_kind": "file",
             "taken_at": "2026-10-19T14:00:00+00:00",
@@ -778,31 +790,36 @@ class TestRunResult:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert data == {
-            "schema_version": 8,
-            "run_id": "run-1",
-            "suite": "business_licences",
-            "dataset": "licences",
-            "where": None,
-            "runtime": "polars",
-            "quollara_version": "0.1.0",
-            "started_at": "2026-10-19T10:00:00-04:00",
-            "finished_at": "2026-10-19T10:00:01.500000-04:00",
-            "duration_seconds": 1.5,
-            "row_count": 160039,
-            "snapshot": None,
-            "status": "failed",
-            "passed": False,
-            "status_counts": {
-                "passed": 0,
-                "warned": 0,
-                "not_run": 0,
-                "failed": 1,
-                "error": 0,
+            "schema_version": 9,
+            "run": {
+                "run_id": "run-1",
+                "suite": "business_licences",
+                "dataset": "licences",
+                "where": None,
+                "runtime": "polars",
+                "quollara_version": "0.1.0",
+                "started_at": "2026-10-19T10:00:00-04:00",
+                "finished_at": "2026-10-19T10:00:01.500000-04:00",
+                "rows_read": 160039,
+                "source": None,
+                "source_kind": None,
+                "taken_at": None,
+                "data_as_of": None,
+                "modified_at": None,
+                "fingerprint_kind": None,
+                "fingerprint": None,
+                "fingerprint_covers": None,
+                "consistency": None,
+                "engine_version": None,
+                "source_details": {},
+                "status": "failed",
+                "error": None,
             },
-            "error": None,
             "warnings": [],
             "checks": [
                 {
+                    "run_id": "run-1",
+                    "position": 0,
                     "check_id": "not_null:a",
                     "rule_type": "not_null",
                     "description": "a has no null values",
@@ -813,7 +830,10 @@ class TestRunResult:
                     "observed": None,
                     "observed_type": None,
                     "unit": None,
-                    "required": None,
+                    "required_minimum": None,
+                    "required_minimum_type": None,
+                    "required_maximum": None,
+                    "required_maximum_type": None,
                     "applies_to": 0,
                     "passing": None,
                     "failing": None,
@@ -869,7 +889,7 @@ class TestRunResult:
         assert result.status is Status.ERROR
         assert not result.passed
         assert result.status_counts[Status.ERROR] == 0
-        assert result.to_dict()["error"] == {
+        assert result.to_dict()["run"]["error"] == {
             "step": step.value,
             "type": "not_found",
             "raised_by": "File",
@@ -888,7 +908,9 @@ class TestRunResult:
         result = run_result(check(Status.PASSED), warnings=(warning,))
 
         assert result.status is Status.PASSED
-        assert result.to_dict()["warnings"] == [warning.to_dict()]
+        assert result.to_dict()["warnings"] == [
+            {"run_id": "run-1", "position": 0, **warning.to_dict()}
+        ]
 
     @pytest.mark.parametrize(
         ("status", "error", "message"),

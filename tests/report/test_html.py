@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from support.records import document
 from support.text_report import section
 
 import quollara as qa
@@ -61,6 +62,23 @@ HOSTILE = "<script>alert('x')</script> & \"quoted\""
 
 
 class TestToHtml:
+    def test_a_saved_document_preserves_counts_and_escapes_its_description(
+        self,
+    ) -> None:
+        saved = document()
+        saved["checks"][0]["description"] = HOSTILE
+        markup = qa.report.to_html(saved)
+        root, _ = parse(markup)
+        assert root.all("script") == []
+        assert root.one("div", "qa-description").text == HOSTILE
+        assert rows(root)[0].all("td", "qa-num")[0].text == "25%"
+
+    def test_a_saved_document_with_inconsistent_status_is_rejected(self) -> None:
+        saved = document()
+        saved["run"]["status"] = "passed"
+        with pytest.raises(ValueError, match="run/status"):
+            qa.report.to_html(saved)
+
     def test_the_page_is_a_complete_self_contained_document(self) -> None:
         markup = qa.report.to_html(run_result(SKU_FAILED, snapshot=SNAPSHOT))
 
@@ -226,6 +244,7 @@ class TestToHtml:
             run_result(SKU_FAILED, check(), errored(), snapshot=SNAPSHOT),
             run_result(
                 check(
+                    "no_observation",
                     observed=None,
                     unit=None,
                     required=None,
@@ -233,6 +252,7 @@ class TestToHtml:
                     message="none",
                 ),
                 check(
+                    "tolerated_failure",
                     observed=0.99,
                     required=Requirement(minimum=0.98),
                     failing=1,

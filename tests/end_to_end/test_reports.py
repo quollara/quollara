@@ -1,11 +1,75 @@
 import json
+from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 from support.text_report import section
 
 import quollara as qa
 
 
 class TestReports:
+    def test_saved_records_reopen_and_become_tables_after_the_source_is_gone(
+        self, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "orders.csv"
+        source.write_text('quantity\n5\n250\n""\nPRIVATE_BAD_VALUE\nN/A\n')
+        suite = qa.Suite(
+            "orders",
+            dataset=qa.sources.File(source, schema={"quantity": pa.int64()}),
+            checks=[qa.rules.Between("quantity", 1, 100)],
+        )
+        result = qa.run(suite)
+        before_text = qa.report.to_text(result)
+        before_html = qa.report.to_html(result)
+        saved = tmp_path / "run.json"
+        saved.write_text(qa.report.to_json(result), encoding="utf-8")
+        source.unlink()
+
+        document = json.loads(saved.read_text(encoding="utf-8"))
+        qa.records.validate(document)
+        assert qa.report.to_text(document) == before_text
+        assert qa.report.to_html(document) == before_html
+        assert "PRIVATE_BAD_VALUE" not in saved.read_text(encoding="utf-8")
+        assert "PRIVATE_BAD_VALUE" not in before_text + before_html
+
+        tables = qa.records.to_tables([document])
+        checks = tables["check_results"]
+        assert checks.select(
+            ["passing", "failing", "skipped", "invalid"]
+        ).to_pylist() == [
+            {"passing": 1, "failing": 1, "skipped": 1, "invalid": 2},
+        ]
+        assert pc.sum(checks["invalid"]).as_py() == 2
+        warning = tables["warnings"].to_pylist()[0]
+        assert json.loads(warning["details"])["invalid"] == 2
+        assert tables["runs"]["rows_read"].to_pylist() == [5]
+        for name, table in tables.items():
+            path = tmp_path / f"{name}.parquet"
+            pq.write_table(table, path)
+            assert pq.read_table(path).equals(table)
+
+    def test_a_saved_failed_read_keeps_unknown_counts_and_not_run_checks(
+        self, tmp_path: Path
+    ) -> None:
+        suite = qa.Suite(
+            "missing orders",
+            dataset=qa.sources.File(tmp_path / "missing.csv"),
+            checks=[qa.rules.NotNull("quantity")],
+        )
+        document = json.loads(qa.report.to_json(qa.run(suite)))
+        tables = qa.records.to_tables([document])
+
+        assert tables["runs"]["rows_read"].to_pylist() == [None]
+        assert tables["runs"]["source_kind"].to_pylist() == [None]
+        assert tables["runs"]["status"].to_pylist() == ["error"]
+        assert tables["check_results"]["status"].to_pylist() == ["not_run"]
+        assert tables["check_results"]["invalid"].to_pylist() == [None]
+        assert tables["warnings"].num_rows == 0
+        assert tables["warnings"].num_columns == 9
+        assert "missing orders: ERROR" in qa.report.to_text(document)
+
     def test_a_real_run_is_reported_as_text_and_json(self) -> None:
         data = {"order_id": [1, 2, None], "sku": ["ABC-1234", "bad", None]}
         suite = qa.Suite(
@@ -31,7 +95,7 @@ class TestReports:
         assert "         1 of 3 rows are missing order_id" in lines
         assert "         1 of 2 values do not match" in lines
         assert "         1 row skipped: sku is missing" in lines
-        assert document["schema_version"] == 8
+        assert document["schema_version"] == 9
         assert [
             (check["check_id"], check["skipped"], check["missing_columns"])
             for check in document["checks"]

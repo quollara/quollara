@@ -25,7 +25,7 @@ class TestCkan:
         assert resources[TABLE].kind == "table"
         assert resources[CSV_EXPORT].kind == "file"
 
-    def test_the_business_licences_table_is_a_typed_verified_snapshot(self) -> None:
+    def test_the_table_retains_text_and_declares_the_types_checks_use(self) -> None:
         portal = Ckan(PORTAL)
 
         table = portal.resource(TABLE).snapshot()
@@ -33,8 +33,12 @@ class TestCkan:
 
         assert table.table.num_rows > 100_000
         assert "_id" not in table.table.column_names
-        assert table.table.schema.field("Ward").type == pa.int64()
-        assert table.table.schema.field("Issued").type == pa.date32()
+        assert table.table.schema.field("Ward").type == pa.string()
+        assert table.table.schema.field("Issued").type == pa.string()
+        assert table.schema.field("Ward").type == pa.int64()
+        assert table.schema.field("Issued").type == pa.date32()
+        assert export.table.schema.field("Ward").type == pa.string()
+        assert export.schema.field("Ward").type == pa.int64()
         assert table.info.source == f"{PORTAL}/datastore/dump/{TABLE}"
         # The CSV export is written from the table after each refresh.
         assert export.table.num_rows == table.table.num_rows

@@ -316,6 +316,7 @@ Use an existing classic PySpark 4.0.x session and a batch DataFrame. Spark
 owns readers, connectors, credentials, storage options, and distributed
 execution. Quollara runs the same IR-defined checks in that application.
 
+<!-- skip: needs a caller-owned Spark session and input data -->
 ```python
 from quollara.runtimes.spark import SparkRuntime
 
@@ -341,6 +342,7 @@ Connect and streaming are outside this first integration.
 
 Install `quollara[sqlserver]` and use a SQL Server 2019 or 2022 table directly:
 
+<!-- skip: needs a configured SQL Server and input table -->
 ```python
 import os
 
@@ -529,6 +531,8 @@ remain available as result metadata and for source completeness verification.
 Use explicit field and list access to build checks inside typed structures:
 
 ```python
+from quollara.core import ir
+
 email = ir.col("customer").field("contact").field("email")
 items = ir.col("order").field("items")
 quantity = items.list_get(0).field("quantity")
@@ -982,12 +986,69 @@ page = qa.report.to_html(result)    # one self-contained HTML page
   missing`, whether it passed or not.
 - **In a notebook,** a result alone in a cell shows the HTML report.
 - **The JSON document** is the record to keep or send on. Each observed
-  value, and each end of a required range, comes with its type, such as
-  `"date"` or `"decimal"`, so values that JSON holds as strings decode the
-  same way everywhere.
+  value, and each end of a required range, is exact text with its type,
+  such as `"float"`, `"date"`, or `"decimal"`. Counts remain integers.
 - **The HTML page** loads nothing and runs no JavaScript, so you can attach or
   archive it.
 - **Links:** the snapshot's source is a link in terminals and HTML.
+
+### Save a run, reopen its report, and analyze it
+
+The SDK produces **one JSON document per run**, including a failed attempt.
+Version 9 has four top-level fields: `schema_version`, `run`, `checks`, and
+`warnings`. `run` holds the identity, status, `rows_read`, times, source
+provenance, and any run error. Each check and warning carries `run_id` and
+a zero-based `position`, so its parent and original order survive conversion
+to tables. Unavailable values are explicitly null; an empty warning list
+means the run had no warnings.
+
+```python
+import json
+from pathlib import Path
+
+# Save the one document wherever your application keeps run history.
+Path("run.json").write_text(qa.report.to_json(result), encoding="utf-8")
+
+# Later, without the original dataset or suite:
+saved = json.loads(Path("run.json").read_text(encoding="utf-8"))
+qa.records.validate(saved)
+qa.report.show(saved)
+Path("report.html").write_text(qa.report.to_html(saved), encoding="utf-8")
+
+# Multiple saved documents become three Arrow tables with fixed schemas.
+tables = qa.records.to_tables([saved])
+runs = tables["runs"]
+checks = tables["check_results"]
+warnings = tables["warnings"]
+```
+
+Every reporter accepts a live result or a decoded document. Reopening a
+record validates it and restores the same report without reading the
+source or executing checks. A failed read retains its error, `not_run`
+checks, and unknown counts; those counts never become zero.
+
+In the check table, `passing`, `failing`, `skipped`, and `invalid` keep the
+four row outcomes separate. `observed`, `required_minimum`, and
+`required_maximum` have corresponding `_type` fields, preserving large
+integers, decimals, dates, and special floats without rounding. Run times
+become UTC timestamps with microsecond precision. Errors remain nullable
+structs; their arbitrary `details`, and warning `details`, are strict JSON
+text in tables. `source_details` is a string-to-string map.
+
+Empty tables keep their columns and types, including through Parquet.
+Each table carries `quollara.schema_version` metadata. Within one call,
+identical copies of the same run are counted once; conflicting documents
+with the same run ID raise `ValueError`. The SDK returns tables; your
+application chooses where to store them and how to query run history.
+
+`qa.records.schema()` returns the packaged JSON Schema (Draft 2020-12).
+`qa.records.validate()` checks both its shape and relationships such as
+counts, parent IDs, and status. Malformed or unsupported records raise
+`ValueError` without quoting rejected values. Every published contract
+change, including an added field, gets a new schema version. Version 8
+documents need conversion by their producer; this SDK has no migration
+reader. Python result attributes such as `result.row_count` and
+`result.snapshot` remain available as before.
 
 ## Failing rows
 

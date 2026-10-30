@@ -1,0 +1,178 @@
+import json
+from copy import deepcopy
+from datetime import UTC, datetime
+from pathlib import Path
+from types import MappingProxyType
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from support.records import document
+
+from quollara.records import schema, to_tables, validate
+
+
+class TestSchema:
+    def test_exposes_the_current_published_contract(self) -> None:
+        assert schema()["properties"]["schema_version"]["const"] == 9
+        assert schema()["required"] == ["schema_version", "run", "checks", "warnings"]
+
+
+class TestValidate:
+    def test_accepts_a_saved_document_without_changing_it(self) -> None:
+        saved = document()
+        original = deepcopy(saved)
+        validate(saved)
+        assert saved == original
+
+    def test_rejects_a_document_missing_a_required_field(self) -> None:
+        saved = document()
+        del saved["run"]["rows_read"]
+        with pytest.raises(ValueError, match="required"):
+            validate(saved)
+
+
+class TestToTables:
+    def test_accepts_a_read_only_document_mapping(self) -> None:
+        tables = to_tables([MappingProxyType(document())])
+        assert tables["runs"]["run_id"].to_pylist() == ["run-1"]
+
+    def test_preserves_check_and_warning_order_within_a_run(self) -> None:
+        saved = document()
+        saved["checks"].append(
+            {**saved["checks"][0], "check_id": "second", "position": 1}
+        )
+        saved["warnings"].append(
+            {**saved["warnings"][0], "position": 1, "raised_by": "Second"}
+        )
+        tables = to_tables([saved])
+        assert tables["check_results"]["check_id"].to_pylist() == [
+            "between:quantity",
+            "second",
+        ]
+        assert tables["check_results"]["position"].to_pylist() == [0, 1]
+        assert tables["warnings"]["raised_by"].to_pylist() == ["File", "Second"]
+        assert tables["warnings"]["position"].to_pylist() == [0, 1]
+
+    def test_splits_records_with_join_keys_counts_and_order(self) -> None:
+        first = document()
+        second = document()
+        for row in (second["run"], *second["checks"], *second["warnings"]):
+            row["run_id"] = "run-2"
+        tables = to_tables(iter([first, second]))
+
+        assert set(tables) == {"runs", "check_results", "warnings"}
+        assert tables["runs"]["run_id"].to_pylist() == ["run-1", "run-2"]
+        assert tables["check_results"]["run_id"].to_pylist() == ["run-1", "run-2"]
+        assert tables["check_results"].select(
+            ["passing", "failing", "skipped", "invalid"]
+        ).to_pylist() == [
+            {"passing": 1, "failing": 1, "skipped": 1, "invalid": 2},
+            {"passing": 1, "failing": 1, "skipped": 1, "invalid": 2},
+        ]
+        assert tables["warnings"]["position"].to_pylist() == [0, 0]
+
+    def test_preserves_timestamp_precision_and_mixed_error_details(self) -> None:
+        saved = document()
+        saved["warnings"][0]["details"].update(retry=False, elapsed=0.125, absent=None)
+        tables = to_tables([saved])
+
+        assert tables["runs"]["started_at"][0].as_py() == datetime(
+            2026, 10, 30, 13, 0, 0, 123456, tzinfo=UTC
+        )
+        assert tables["runs"]["source_details"][0].as_py() == [
+            ("format", "csv"),
+            ("encoding", "utf-8"),
+        ]
+        details = json.loads(tables["warnings"]["details"][0].as_py())
+        assert details == {
+            "column": "quantity",
+            "invalid": 2,
+            "values": 5,
+            "expected": "a valid int64",
+            "retry": False,
+            "elapsed": 0.125,
+            "absent": None,
+        }
+        assert tables["check_results"]["observed"].to_pylist() == ["0.25"]
+        assert tables["check_results"].schema.field("passing").type == pa.int64()
+        assert not tables["runs"].schema.field("run_id").nullable
+
+    @pytest.mark.parametrize("empty", [False, True])
+    def test_declared_tables_survive_parquet_including_when_empty(
+        self, tmp_path: Path, empty: bool
+    ) -> None:
+        tables = to_tables([] if empty else [document()])
+        assert {name: table.num_columns for name, table in tables.items()} == {
+            "runs": 22,
+            "check_results": 25,
+            "warnings": 9,
+        }
+        for name, table in tables.items():
+            path = tmp_path / f"{name}.parquet"
+            pq.write_table(table, path)
+            restored = pq.read_table(path)
+            assert restored.equals(table)
+            assert restored.schema.metadata == {b"quollara.schema_version": b"9"}
+
+    @pytest.mark.parametrize("target", ["run", "check"])
+    def test_errors_remain_queryable_structs(self, target: str) -> None:
+        saved = document()
+        error = {
+            key: value
+            for key, value in saved["warnings"][0].items()
+            if key not in ("run_id", "position")
+        }
+        error.update(step="compute", type="not_found", details={"retry": False})
+        saved["run"]["status"] = "error"
+        if target == "run":
+            saved["run"]["error"] = error
+        saved["checks"][0].update(
+            status="not_run" if target == "run" else "error",
+            error=None if target == "run" else error,
+            applies_to=None,
+            passing=None,
+            failing=None,
+            skipped=None,
+            invalid=None,
+            invalid_columns=[],
+        )
+        table = to_tables([saved])["runs" if target == "run" else "check_results"]
+        recorded_error = table["error"][0].as_py()
+        assert recorded_error["step"] == "compute"
+        assert recorded_error["type"] == "not_found"
+        assert json.loads(recorded_error["details"]) == {"retry": False}
+
+    def test_identical_deliveries_are_counted_once(self) -> None:
+        saved = document()
+        tables = to_tables([saved, deepcopy(saved)])
+        assert {name: table.num_rows for name, table in tables.items()} == {
+            "runs": 1,
+            "check_results": 1,
+            "warnings": 1,
+        }
+
+    def test_conflicting_deliveries_are_rejected_including_boolean_numeric_details(
+        self,
+    ) -> None:
+        first, second = document(), document()
+        first["warnings"][0]["details"]["flag"] = 1
+        second["warnings"][0]["details"]["flag"] = True
+        with pytest.raises(ValueError, match="Conflicting run records"):
+            to_tables([first, second])
+
+    def test_invalid_documents_are_rejected_before_arrow_conversion(self) -> None:
+        saved = document()
+        saved["checks"][0]["passing"] = "PRIVATE_VALUE"
+        with pytest.raises(ValueError, match="checks/0/passing") as caught:
+            to_tables([saved])
+        assert "PRIVATE_VALUE" not in str(caught.value)
+
+    def test_non_string_detail_keys_are_rejected_before_duplicate_comparison(
+        self,
+    ) -> None:
+        saved = document()
+        saved["warnings"][0]["details"][1] = "PRIVATE_VALUE"
+        with pytest.raises(ValueError, match="strict JSON") as caught:
+            to_tables([saved])
+        assert "PRIVATE_VALUE" not in str(caught.value)

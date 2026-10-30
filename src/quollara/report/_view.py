@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, assert_never
 
+from quollara.core.record import RecordInput, read
 from quollara.core.result import CheckResult, ErrorInfo, RunResult, Status, Step
 from quollara.report._values import duration, rounding_only, shown, shown_measure
 
@@ -85,8 +86,9 @@ class ReportView:
     run: Section
 
 
-def view(result: RunResult) -> ReportView:
+def view(result: RecordInput) -> ReportView:
     """Returns what every report shows for a run."""
+    result = read(result)
     checks_note = _checks_note(result)
     row_errors = checks_note is None or checks_note.kind != "error"
     rows = (

@@ -1,0 +1,621 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:quollara:run-record:9",
+  "title": "Quollara run record, version 9",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 9
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "suite": {
+          "type": "string"
+        },
+        "dataset": {
+          "type": "string"
+        },
+        "where": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "warned",
+            "failed",
+            "error"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "rows_read": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "quollara_version": {
+          "type": "string"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_kind": {
+          "enum": [
+            "file",
+            "table",
+            "dataframe",
+            "in_memory",
+            "unknown",
+            null
+          ]
+        },
+        "taken_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "data_as_of": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "modified_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "fingerprint_kind": {
+          "enum": [
+            "sha256",
+            "etag",
+            "iceberg_snapshot",
+            "delta_version",
+            null
+          ]
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fingerprint_covers": {
+          "enum": [
+            "file",
+            "table",
+            "table_metadata",
+            "rows_read",
+            null
+          ]
+        },
+        "consistency": {
+          "enum": [
+            "copy",
+            "row_count_checked",
+            "time_travel",
+            "transaction",
+            "table_version",
+            "working_copy",
+            "checkpoint",
+            "shared_memory",
+            "unknown",
+            null
+          ]
+        },
+        "engine_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_details": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/error"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "suite",
+        "dataset",
+        "where",
+        "status",
+        "started_at",
+        "finished_at",
+        "rows_read",
+        "runtime",
+        "quollara_version",
+        "source",
+        "source_kind",
+        "taken_at",
+        "data_as_of",
+        "modified_at",
+        "fingerprint_kind",
+        "fingerprint",
+        "fingerprint_covers",
+        "consistency",
+        "engine_version",
+        "source_details",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "check_id": {
+            "type": "string"
+          },
+          "rule_type": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warn"
+            ]
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "warned",
+              "not_run",
+              "failed",
+              "error"
+            ]
+          },
+          "unit": {
+            "enum": [
+              "count",
+              "share",
+              null
+            ]
+          },
+          "applies_to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "passing": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "failing": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "skipped": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "invalid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "missing_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "invalid_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "observed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "required_minimum": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "required_maximum": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed_type": {
+            "enum": [
+              "boolean",
+              "integer",
+              "float",
+              "decimal",
+              "string",
+              "date",
+              "datetime",
+              "time",
+              "duration",
+              null
+            ]
+          },
+          "required_minimum_type": {
+            "enum": [
+              "boolean",
+              "integer",
+              "float",
+              "decimal",
+              "string",
+              "date",
+              "datetime",
+              "time",
+              "duration",
+              null
+            ]
+          },
+          "required_maximum_type": {
+            "enum": [
+              "boolean",
+              "integer",
+              "float",
+              "decimal",
+              "string",
+              "date",
+              "datetime",
+              "time",
+              "duration",
+              null
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/$defs/error"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run_id",
+          "position",
+          "check_id",
+          "rule_type",
+          "description",
+          "statement",
+          "columns",
+          "severity",
+          "status",
+          "unit",
+          "applies_to",
+          "passing",
+          "failing",
+          "skipped",
+          "invalid",
+          "missing_columns",
+          "invalid_columns",
+          "observed",
+          "required_minimum",
+          "required_maximum",
+          "observed_type",
+          "required_minimum_type",
+          "required_maximum_type",
+          "message",
+          "error"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "observed_type": {
+                  "type": "null"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "observed": {
+                  "type": "null"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "observed": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "required_minimum_type": {
+                  "type": "null"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "required_minimum": {
+                  "type": "null"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "required_minimum": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "required_maximum_type": {
+                  "type": "null"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "required_maximum": {
+                  "type": "null"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "required_maximum": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "step": {
+            "enum": [
+              "read",
+              "compute",
+              "decide",
+              "load_failing_rows",
+              "clean_up"
+            ]
+          },
+          "type": {
+            "enum": [
+              "invalid_data",
+              "invalid_definition",
+              "not_found",
+              "permission_denied",
+              "limit_exceeded",
+              "timed_out",
+              "unavailable",
+              "not_supported",
+              "unknown"
+            ]
+          },
+          "raised_by": {
+            "type": "string"
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "required": [
+          "run_id",
+          "position",
+          "step",
+          "type",
+          "raised_by",
+          "cause",
+          "engine_code",
+          "message",
+          "details"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "run",
+    "checks",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "enum": [
+            "read",
+            "compute",
+            "decide",
+            "load_failing_rows",
+            "clean_up"
+          ]
+        },
+        "type": {
+          "enum": [
+            "invalid_data",
+            "invalid_definition",
+            "not_found",
+            "permission_denied",
+            "limit_exceeded",
+            "timed_out",
+            "unavailable",
+            "not_supported",
+            "unknown"
+          ]
+        },
+        "raised_by": {
+          "type": "string"
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "required": [
+        "step",
+        "type",
+        "raised_by",
+        "cause",
+        "engine_code",
+        "message",
+        "details"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

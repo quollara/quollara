@@ -2,12 +2,33 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hypothesis import settings
+from jsonschema import Draft202012Validator
 from support.ckan import FakeCkanPortal
 from support.s3 import LocalS3
 from support.web import LocalWebServer
+
+from quollara.core.record import schema
+from quollara.core.result import RunResult
+
+_RECORD_VALIDATOR = Draft202012Validator(schema())
+
+
+@pytest.fixture(autouse=True)
+def validate_run_documents(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Validate every run document produced by a test against the public schema."""
+    original = RunResult.to_dict
+
+    def checked(result: RunResult) -> dict[str, Any]:
+        document = original(result)
+        _RECORD_VALIDATOR.validate(document)
+        return document
+
+    monkeypatch.setattr(RunResult, "to_dict", checked)
+
 
 # Generated-data tests are deterministic and keep no example database. The
 # default profile is quick; run the thorough one before merging:
