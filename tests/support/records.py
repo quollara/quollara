@@ -15,6 +15,7 @@ def document() -> dict[str, Any]:
             "suite_version": SUITE_VERSION,
             "dataset": "orders.csv",
             "where": None,
+            "labels": {"pipeline": "daily_orders"},
             "slice": {},
             "slice_types": {},
             "status": "failed",
@@ -84,5 +85,7 @@ def document() -> dict[str, Any]:
                 },
             }
         ],
+        # Polars runs in the process: there is no engine to give IDs.
+        "engine_jobs": [],
         "definitions": [between_definition()],
     }

@@ -297,3 +297,17 @@ class TestSQLServer:
             assert relation.query(
                 SqlQuery("SELECT COUNT_BIG(*) AS n FROM " + relation.source.text)
             ) == [{"n": 1}]
+
+    def test_a_run_records_no_engine_jobs_since_the_driver_gives_no_ids(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        with native_table(sqlserver_connection_string, "id int", [(1,)]) as dataset:
+            result = qa.run(
+                qa.Suite("links", dataset=dataset, checks=[qa.rules.NotNull("id")]),
+                runtime=SQLServerRuntime(),
+                labels={"pipeline": "daily"},
+            )
+
+        assert result.status is qa.Status.PASSED
+        assert result.labels == {"pipeline": "daily"}
+        assert result.engine_jobs == ()

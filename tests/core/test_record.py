@@ -15,7 +15,7 @@ from support.definitions import (
 from support.records import document
 
 from quollara.core.record import read, schema
-from quollara.core.result import RunResult, Status, Step
+from quollara.core.result import EngineJob, RunResult, Status, Step
 
 
 class TestSchema:
@@ -29,7 +29,7 @@ class TestSchema:
         # same change. After the first release, it also raises the version.
         assert published["properties"]["schema_version"]["const"] == 1
         assert digest == (
-            "e821053080cf66d9aa881f125fbcd98777dcc19fea06f586d53d94745df01c0c"
+            "d359b26ae9c0fb0315a5d60bba36108359f9983f46f34109b83bbe2dca5591bb"
         )
 
     def test_callers_cannot_change_the_packaged_contract(self) -> None:
@@ -146,6 +146,59 @@ class TestRead:
 
         with pytest.raises(ValueError, match="Invalid run record at run"):
             read(saved)
+
+    def test_restores_labels_and_engine_jobs(self) -> None:
+        saved = document()
+        saved["run"]["labels"] = {"commit": "a1b2c3d", "pipeline": "daily_orders"}
+        saved["engine_jobs"] = [
+            {"run_id": "run-1", "position": 0, "step": "read", "job_id": "q-1"},
+            {"run_id": "run-1", "position": 1, "step": "clean_up", "job_id": "q-2"},
+        ]
+
+        restored = read(saved)
+
+        assert restored.labels == {"commit": "a1b2c3d", "pipeline": "daily_orders"}
+        assert restored.engine_jobs == (
+            EngineJob(Step.READ, "q-1"),
+            EngineJob(Step.CLEAN_UP, "q-2"),
+        )
+        assert restored.to_dict() == saved
+
+    @pytest.mark.parametrize(
+        ("job", "path"),
+        [
+            ({"run_id": "other", "position": 0}, "engine_jobs/0/run_id"),
+            ({"position": 1}, "engine_jobs/0/position"),
+            ({"position": 0.0}, "engine_jobs/0/position"),
+            ({"step": "decide"}, "engine_jobs/0/step"),
+            ({"job_id": ""}, "engine_jobs/0/job_id"),
+        ],
+        ids=["another run", "out of order", "not an integer", "decide", "no ID"],
+    )
+    def test_rejects_an_engine_job_that_does_not_fit(
+        self, job: dict[str, Any], path: str
+    ) -> None:
+        saved = document()
+        row = {"run_id": "run-1", "position": 0, "step": "compute", "job_id": "q-1"}
+        saved["engine_jobs"] = [row | job]
+
+        with pytest.raises(ValueError, match=path):
+            read(saved)
+
+    @pytest.mark.parametrize(
+        "labels",
+        [{"": "x"}, {"PRIVATE_NAME": 1}, {"PRIVATE_NAME": None}],
+        ids=["empty name", "number", "null"],
+    )
+    def test_rejects_labels_that_are_not_text_without_quoting_them(
+        self, labels: dict[str, Any]
+    ) -> None:
+        saved = document()
+        saved["run"]["labels"] = labels
+
+        with pytest.raises(ValueError, match="run/labels") as caught:
+            read(saved)
+        assert "PRIVATE" not in str(caught.value)
 
     def test_aggregate_measurements_keep_unknown_row_counts(self) -> None:
         saved = document()

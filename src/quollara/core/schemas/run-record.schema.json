@@ -26,6 +26,16 @@
             "null"
           ]
         },
+        "labels": {
+          "description": "Text the caller gave the run, by name: {} for none.",
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "slice": {
           "description": "The part of the data checked, as each column's exact text: {} for every row, null for a where= that is not equalities.",
           "type": [
@@ -192,6 +202,7 @@
         "suite",
         "dataset",
         "where",
+        "labels",
         "slice",
         "slice_types",
         "status",
@@ -583,6 +594,42 @@
         "additionalProperties": false
       }
     },
+    "engine_jobs": {
+      "description": "The work the engine ran for the run, in the order sent, by the engine's own IDs.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "step": {
+            "enum": [
+              "read",
+              "compute",
+              "load_failing_rows",
+              "clean_up"
+            ]
+          },
+          "job_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "run_id",
+          "position",
+          "step",
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
     "definitions": {
       "type": "array",
       "items": {
@@ -649,6 +696,7 @@
     "run",
     "checks",
     "warnings",
+    "engine_jobs",
     "definitions"
   ],
   "additionalProperties": false,

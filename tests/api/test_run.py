@@ -21,7 +21,7 @@ from support.text_report import section
 import quollara as qa
 from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
 from quollara import __version__ as version
-from quollara.core import ir, typecheck
+from quollara.core import engine_jobs, ir, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
 from quollara.core.errors import (
     ErrorType,
@@ -42,6 +42,7 @@ from quollara.core.runtime import (
 )
 from quollara.core.sql import SqlInvalidValues
 from quollara.rules import Between, NotNull, Satisfies
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
 
 LICENCES_WITH_PHONES = qa.sources.InMemory(
@@ -442,6 +443,58 @@ class OverCounting(Rule):
 
 def counts(check: CheckResult) -> tuple[int | None, ...]:
     return (check.applies_to, check.passing, check.failing, check.skipped)
+
+
+class SendingRuntime:
+    """Polars, sending engine work at each step, as an engine's adapter does.
+
+    It reads a little before and after the data, computes, transfers the
+    failing rows, and drops what it held; each sends one piece of work.
+    """
+
+    name = "sending"
+
+    def __init__(self, fail: str | None = None) -> None:
+        self.fail = fail
+
+    @contextmanager
+    def bind(self, dataset: Dataset, where: ir.Expr | None = None) -> Iterator[Any]:
+        engine_jobs.sent("metadata")
+        try:
+            if self.fail == "read":
+                raise SourceError("the table is gone", error_type=ErrorType.NOT_FOUND)
+            with PolarsRuntime().bind(dataset, where) as execution:
+                yield SendingExecution(execution, self.fail)
+        finally:
+            engine_jobs.sent("drop")
+
+
+class SendingExecution:
+    def __init__(self, execution: Execution, fail: str | None) -> None:
+        self.execution = execution
+        self.fail = fail
+        self.snapshot = execution.snapshot
+        self.schema = execution.schema
+        self.invalid_values = execution.invalid_values
+
+    def compute(self, plan: Plan) -> ComputeResult:
+        engine_jobs.sent("checks")
+        if self.fail == "compute":
+            raise ExecutionError("out of memory")
+        computed = self.execution.compute(plan)
+        rows = computed.failing_rows
+        sending = None if rows is None else SendingRows(rows)
+        return dataclasses.replace(computed, failing_rows=sending)
+
+
+class SendingRows:
+    def __init__(self, rows: Any) -> None:
+        self.rows = rows
+        self.counts = rows.counts
+
+    def materialize(self) -> Any:
+        engine_jobs.sent("failing rows")
+        return self.rows.materialize()
 
 
 class TestRun:
@@ -1965,3 +2018,103 @@ class TestRun:
         assert result.status is qa.Status.ERROR
         assert [c.status for c in result.checks] == [qa.Status.NOT_RUN]
         assert result.row_count is None
+
+    def test_labels_are_recorded_with_the_run(self) -> None:
+        suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
+
+        result = qa.run(suite, labels={"pipeline": "daily_orders", "commit": "a1b2"})
+
+        assert result.labels == {"commit": "a1b2", "pipeline": "daily_orders"}
+        assert result.to_dict()["run"]["labels"] == {
+            "commit": "a1b2",
+            "pipeline": "daily_orders",
+        }
+        assert qa.run(suite).labels == {}
+
+    def test_labels_are_kept_when_the_read_fails(self) -> None:
+        suite = qa.Suite(
+            "orders",
+            dataset=FailingDataset(FileNotFoundError("gone")),
+            checks=[NotNull("quantity")],
+        )
+
+        result = qa.run(suite, labels={"pipeline": "daily_orders"})
+
+        assert result.status is Status.ERROR
+        assert result.labels == {"pipeline": "daily_orders"}
+
+    @pytest.mark.parametrize(
+        ("labels", "error"),
+        [({"pipeline": 7}, TypeError), ({"": "x"}, ValueError), ("x", TypeError)],
+        ids=["value not text", "empty name", "not a mapping"],
+    )
+    def test_bad_labels_are_refused_before_anything_is_read(
+        self, labels: Any, error: type[Exception]
+    ) -> None:
+        dataset = CountingDataset({"quantity": [1, 2]})
+        suite = qa.Suite("orders", dataset=dataset, checks=[NotNull("quantity")])
+
+        with pytest.raises(error, match="labels"):
+            qa.run(suite, labels=labels)
+        assert dataset.snapshots == 0
+
+    def test_a_runtime_without_engine_ids_records_no_engine_jobs(self) -> None:
+        suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
+
+        result = qa.run(suite, failing_rows=qa.FailingRows())
+
+        assert result.engine_jobs == ()
+        assert result.to_dict()["engine_jobs"] == []
+
+    def test_engine_work_is_recorded_under_the_step_it_was_sent_for(self) -> None:
+        suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
+
+        result = qa.run(suite, runtime=SendingRuntime(), failing_rows=qa.FailingRows())
+
+        assert result.status is Status.PASSED
+        assert [(job.step, job.job_id) for job in result.engine_jobs] == [
+            (Step.READ, "metadata"),
+            (Step.COMPUTE, "checks"),
+            (Step.LOAD_FAILING_ROWS, "failing rows"),
+            (Step.CLEAN_UP, "drop"),
+        ]
+        assert [row["position"] for row in result.to_dict()["engine_jobs"]] == [
+            0,
+            1,
+            2,
+            3,
+        ]
+
+    def test_the_work_of_a_failed_read_is_kept(self) -> None:
+        suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
+
+        result = qa.run(suite, runtime=SendingRuntime(fail="read"))
+
+        assert result.error is not None
+        assert result.error.step is Step.READ
+        assert [(job.step, job.job_id) for job in result.engine_jobs] == [
+            (Step.READ, "metadata"),
+            (Step.READ, "drop"),
+        ]
+
+    def test_work_sent_while_leaving_after_a_failure_is_clean_up(self) -> None:
+        suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
+
+        result = qa.run(suite, runtime=SendingRuntime(fail="compute"))
+
+        assert result.error is not None
+        assert result.error.step is Step.COMPUTE
+        assert [(job.step, job.job_id) for job in result.engine_jobs] == [
+            (Step.READ, "metadata"),
+            (Step.COMPUTE, "checks"),
+            (Step.CLEAN_UP, "drop"),
+        ]
+
+    def test_each_run_records_only_its_own_work(self) -> None:
+        suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
+
+        first = qa.run(suite, runtime=SendingRuntime())
+        second = qa.run(suite, runtime=SendingRuntime())
+
+        assert len(first.engine_jobs) == len(second.engine_jobs) == 3
+        assert engine_jobs.run_id() is None

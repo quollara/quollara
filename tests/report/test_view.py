@@ -12,10 +12,17 @@ from support.text_report import section
 
 import quollara as qa
 from quollara.core.errors import ErrorType
-from quollara.core.result import Requirement, SnapshotInfo, Status, Step
+from quollara.core.result import (
+    EngineJob,
+    Requirement,
+    SnapshotInfo,
+    Status,
+    Step,
+)
 
 from .html_tree import parse
 from .results import (
+    RUN_ID,
     RUN_STEPS,
     STARTED,
     check,
@@ -369,3 +376,30 @@ class TestView:
         assert f"<dt>Dataset</dt><dd>orders</dd><dt>Rows</dt><dd>{rows}</dd>" in html
         saved = json.loads(qa.report.to_json(result))
         assert saved["run"]["where"] == "status is '<paid>'"
+
+    def test_labels_follow_the_run_id_and_engine_jobs_stay_in_the_record(
+        self,
+    ) -> None:
+        result = replace(
+            run_result(check()),
+            labels={"pipeline": "<daily>", "commit": "a1b2c3d"},
+            engine_jobs=(EngineJob(Step.COMPUTE, "20261030_232054_00081_jtzu2"),),
+        )
+
+        run = section(qa.report.to_text(result), "Run")
+        assert list(run.items())[:3] == [
+            ("Run ID", RUN_ID),
+            ("Label commit", "a1b2c3d"),
+            ("Label pipeline", "<daily>"),
+        ]
+        html = qa.report.to_html(result)
+        assert f"<dt>Label pipeline</dt><dd>{escape('<daily>')}</dd>" in html
+        for report in (qa.report.to_text(result), html):
+            assert "20261030_232054_00081_jtzu2" not in report
+        saved = json.loads(qa.report.to_json(result))
+        assert saved["engine_jobs"][0]["job_id"] == "20261030_232054_00081_jtzu2"
+
+    def test_a_run_without_labels_shows_none(self) -> None:
+        run = section(qa.report.to_text(run_result(check())), "Run")
+
+        assert not any(name.startswith("Label") for name in run)

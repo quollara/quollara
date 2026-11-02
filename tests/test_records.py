@@ -21,6 +21,7 @@ class TestSchema:
             "run",
             "checks",
             "warnings",
+            "engine_jobs",
             "definitions",
         ]
 
@@ -92,7 +93,13 @@ class TestToTables:
             row["run_id"] = "run-2"
         tables = to_tables(iter([first, second]))
 
-        assert set(tables) == {"runs", "check_results", "warnings", "check_definitions"}
+        assert set(tables) == {
+            "runs",
+            "check_results",
+            "warnings",
+            "engine_jobs",
+            "check_definitions",
+        }
         assert tables["runs"]["run_id"].to_pylist() == ["run-1", "run-2"]
         assert tables["check_results"]["run_id"].to_pylist() == ["run-1", "run-2"]
         assert tables["check_results"].select(
@@ -135,9 +142,10 @@ class TestToTables:
     ) -> None:
         tables = to_tables([] if empty else [document()])
         assert {name: table.num_columns for name, table in tables.items()} == {
-            "runs": 25,
+            "runs": 26,
             "check_results": 26,
             "warnings": 9,
+            "engine_jobs": 4,
             "check_definitions": 4,
         }
         for name, table in tables.items():
@@ -206,13 +214,53 @@ class TestToTables:
         assert recorded_error["type"] == "not_found"
         assert json.loads(recorded_error["details"]) == {"retry": False}
 
+    def test_labels_are_json_text_with_sorted_keys(self) -> None:
+        labelled = document()
+        labelled["run"]["labels"] = {"pipeline": "daily_orders", "commit": "a1b2c3d"}
+        unlabelled = document()
+        for row in (unlabelled["run"], *unlabelled["checks"], *unlabelled["warnings"]):
+            row["run_id"] = "run-2"
+        unlabelled["run"]["labels"] = {}
+
+        runs = to_tables([labelled, unlabelled])["runs"]
+
+        assert runs["labels"].to_pylist() == [
+            '{"commit":"a1b2c3d","pipeline":"daily_orders"}',
+            "{}",
+        ]
+
+    def test_engine_jobs_are_rows_that_find_their_run(self) -> None:
+        first, second = document(), document()
+        for row in (second["run"], *second["checks"], *second["warnings"]):
+            row["run_id"] = "run-2"
+        first["engine_jobs"] = [
+            {"run_id": "run-1", "position": 0, "step": "read", "job_id": "q-1"},
+            {"run_id": "run-1", "position": 1, "step": "compute", "job_id": "q-2"},
+        ]
+        second["engine_jobs"] = [
+            {"run_id": "run-2", "position": 0, "step": "clean_up", "job_id": "q-3"},
+        ]
+
+        jobs = to_tables([first, second])["engine_jobs"]
+
+        assert jobs.to_pylist() == [
+            {"run_id": "run-1", "position": 0, "step": "read", "job_id": "q-1"},
+            {"run_id": "run-1", "position": 1, "step": "compute", "job_id": "q-2"},
+            {"run_id": "run-2", "position": 0, "step": "clean_up", "job_id": "q-3"},
+        ]
+        assert not jobs.schema.field("job_id").nullable
+
     def test_identical_deliveries_are_counted_once(self) -> None:
         saved = document()
+        saved["engine_jobs"] = [
+            {"run_id": "run-1", "position": 0, "step": "compute", "job_id": "q-1"}
+        ]
         tables = to_tables([saved, deepcopy(saved)])
         assert {name: table.num_rows for name, table in tables.items()} == {
             "runs": 1,
             "check_results": 1,
             "warnings": 1,
+            "engine_jobs": 1,
             "check_definitions": 1,
         }
 

@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import pyarrow as pa
 
+from quollara.core import engine_jobs
 from quollara.core.errors import (
     Detail,
     ErrorType,
@@ -208,6 +209,10 @@ class _Relation:
         if not self.active:
             raise ExecutionError("BigQuery read has been released")
         source = self.dataset.source
+        labels = {"application": "quollara"}
+        if (run_id := engine_jobs.run_id()) is not None:
+            # Finds a run's jobs, their cost and plans, in INFORMATION_SCHEMA.
+            labels["quollara_run_id"] = run_id
         config = bigquery.QueryJobConfig(
             maximum_bytes_billed=source.maximum_bytes_billed,
             job_timeout_ms=max(1, int(source.timeout * 1000)),
@@ -218,7 +223,7 @@ class _Relation:
             write_disposition=None,
             create_disposition=None,
             connection_properties=[],
-            labels={"application": "quollara"},
+            labels=labels,
             query_parameters=[_parameter(p) for p in query.parameters],
         )
         job = None
@@ -231,6 +236,7 @@ class _Relation:
                 timeout=source.timeout,
                 job_retry=None,
             )
+            engine_jobs.sent(job.job_id)
             return job.result(timeout=source.timeout, job_retry=None)
         except BadRequest as exc:
             # Rejected: the shared execution tries fewer checks per query.

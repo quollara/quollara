@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 
+from quollara.core import engine_jobs
 from quollara.core.errors import (
     ErrorType,
     ExecutionError,
@@ -31,6 +32,7 @@ from quollara.sources._engine import UNMAPPED, Meaning, engine_error
 from quollara.sources.spark._schema import declared_schema
 
 if TYPE_CHECKING:
+    from pyspark import SparkContext
     from pyspark.sql import SparkSession
 
     from quollara.sources.spark._source import SparkDataFrame
@@ -106,6 +108,42 @@ def _failure(
     return engine_error("Spark", condition, meaning, exc, error=error, details=details)
 
 
+class _Jobs:
+    """The Spark jobs of the run in progress, found by the tag it puts on them.
+
+    Spark tags every job started from this thread while the tag is set,
+    beside the caller's own tags and job group. Outside a run, nothing is
+    tagged or recorded.
+    """
+
+    def __init__(self, context: SparkContext) -> None:
+        self.context = context
+        run_id = engine_jobs.run_id()
+        self.tag = None if run_id is None else f"quollara-run-{run_id}"
+        self.recorded: set[int] = set()
+        if self.tag is not None:
+            context.addJobTag(self.tag)
+
+    def record(self) -> None:
+        """Records the run's jobs that Spark started since the last call."""
+        if self.tag is None:
+            return
+        # PySpark's own tracker finds jobs by group only; the JVM's by tag.
+        tracker = self.context._jsc.sc().statusTracker()
+        for job in sorted(tracker.getJobIdsForTag(self.tag)):
+            if job not in self.recorded:
+                self.recorded.add(job)
+                engine_jobs.sent(str(job))
+
+    def close(self) -> None:
+        """Records the last jobs, and takes the tag off this thread."""
+        if self.tag is not None:
+            try:
+                self.record()
+            finally:
+                self.context.removeJobTag(self.tag)
+
+
 class _Relation:
     def __init__(
         self,
@@ -114,8 +152,10 @@ class _Relation:
         order: tuple[str, ...],
         schema: pa.Schema,
         snapshot: SnapshotInfo,
+        jobs: _Jobs,
     ) -> None:
         self.session = session
+        self.jobs = jobs
         self.source = SqlQuery(_quote(table))
         self.order = order
         self.schema = schema
@@ -143,6 +183,9 @@ class _Relation:
             raise _failure(exc, SqlQueryError) from exc
         except Exception as exc:
             raise _failure(exc) from exc
+        finally:
+            # A failed query's jobs are the run's work too.
+            self.jobs.record()
 
     def query(self, query: SqlQuery) -> list[dict[str, Any]]:
         table = self._execute(query)
@@ -209,7 +252,7 @@ def open_frame(
     frame = dataset.frame
     shared = f"_quollara_input_{uuid.uuid4().hex}"
     name = f"_quollara_read_{uuid.uuid4().hex}"
-    relation = session = blocks = None
+    relation = session = blocks = jobs = None
     shared_created = False
     try:
         try:
@@ -232,6 +275,7 @@ def open_frame(
                     f"this session runs Spark {owner.version}",
                     error_type=ErrorType.NOT_SUPPORTED,
                 )
+            jobs = _Jobs(owner.sparkContext)
             schema = declared_schema(frame.schema.jsonValue())
             if len(set(schema.names)) != len(schema.names):
                 raise SourceError(
@@ -282,6 +326,7 @@ def open_frame(
             # bridge is deliberately isolated and tested against Spark 4.0.x.
             blocks = held._jdf.logicalPlan().rdd()
             held.count()
+            jobs.record()
             data_as_of = datetime.now(UTC)
             held.createOrReplaceTempView(name)
             owner.catalog.dropGlobalTempView(shared)
@@ -301,7 +346,7 @@ def open_frame(
                 },
             )
             order = (*dataset.order_by, row_id)
-            relation = _Relation(session, name, order, schema, snapshot)
+            relation = _Relation(session, name, order, schema, snapshot, jobs)
         except SourceError:
             raise
         except Exception as exc:
@@ -319,8 +364,12 @@ def open_frame(
                 if shared_created:
                     frame.sparkSession.catalog.dropGlobalTempView(shared)
             finally:
-                if blocks is not None:
-                    blocks.unpersist(True)
+                try:
+                    if blocks is not None:
+                        blocks.unpersist(True)
+                finally:
+                    if jobs is not None:
+                        jobs.close()
         except Exception as exc:
             if not failed:
                 raise ExecutionError(

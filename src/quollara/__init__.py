@@ -32,6 +32,7 @@ from quollara.core.errors import (
 from quollara.core.result import (
     CheckResult,
     Consistency,
+    EngineJob,
     ErrorInfo,
     FingerprintCovers,
     FingerprintKind,
@@ -48,6 +49,7 @@ __all__ = [
     "CheckResult",
     "ChecksFailedError",
     "Consistency",
+    "EngineJob",
     "ErrorInfo",
     "ErrorType",
     "FailingRows",

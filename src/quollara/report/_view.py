@@ -187,6 +187,9 @@ def _data(result: RunResult) -> Section:
 def _run(result: RunResult) -> Section:
     fields = [
         Field("Run ID", result.run_id),
+        # The caller's own links, one per line; the engine's job IDs are long
+        # and many, and stay in the record.
+        *(Field(f"Label {name}", value) for name, value in result.labels.items()),
         Field("Started at", _moment(result.started_at)),
         Field("Duration", duration(result.duration, places=2)),
         Field("Runtime", result.runtime),

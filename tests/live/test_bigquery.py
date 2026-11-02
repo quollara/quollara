@@ -200,6 +200,34 @@ class TestBigQuery:
         )
         assert "evidence transport unavailable" not in result.error.message
 
+    def test_the_record_names_each_job_and_each_job_names_the_run(
+        self, native_table: BigQueryTable
+    ) -> None:
+        client = native_table.source.client
+        suite = qa.Suite(
+            "links", dataset=native_table, checks=[qa.rules.NotNull("amount")]
+        )
+
+        result = qa.run(
+            suite,
+            runtime=BigQueryRuntime(),
+            failing_rows=qa.FailingRows(limit=1),
+            labels={"pipeline": "daily"},
+        )
+
+        assert result.status is qa.Status.FAILED
+        assert [job.step for job in result.engine_jobs] == [
+            qa.Step.READ,
+            qa.Step.COMPUTE,
+            qa.Step.LOAD_FAILING_ROWS,
+        ]
+        for job in result.engine_jobs:
+            ran = client.get_job(job.job_id, location=client.location)
+            assert ran.labels == {
+                "application": "quollara",
+                "quollara_run_id": result.run_id,
+            }
+
     def test_a_suite_where_reads_a_table_that_requires_a_partition_filter(
         self, native_table: BigQueryTable
     ) -> None:

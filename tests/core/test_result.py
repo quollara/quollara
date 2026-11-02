@@ -19,6 +19,7 @@ from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 from quollara.core.result import (
     CheckResult,
     Consistency,
+    EngineJob,
     ErrorInfo,
     FingerprintCovers,
     FingerprintKind,
@@ -30,6 +31,7 @@ from quollara.core.result import (
     Status,
     Step,
     Unit,
+    checked_labels,
 )
 
 STARTED = datetime(2026, 10, 19, 14, 0, 0, tzinfo=UTC)
@@ -873,6 +875,37 @@ class TestRunResult:
         with pytest.raises(TypeError):
             result.slice["day"] = 2  # type: ignore[index]
 
+    def test_labels_are_kept_sorted_by_name_and_cannot_be_changed(self) -> None:
+        result = replace(run_result(), labels={"pipeline": "daily", "commit": "a1"})
+
+        assert list(result.labels.items()) == [("commit", "a1"), ("pipeline", "daily")]
+        with pytest.raises(TypeError):
+            result.labels["commit"] = "b2"  # type: ignore[index]
+
+    def test_a_run_without_labels_has_none(self) -> None:
+        assert run_result().labels == {}
+        assert run_result().to_dict()["run"]["labels"] == {}
+
+    def test_labels_must_be_text(self) -> None:
+        with pytest.raises(TypeError, match=r"labels\['pipeline'\]"):
+            replace(run_result(), labels={"pipeline": 7})  # type: ignore[dict-item]
+
+    def test_engine_jobs_are_written_in_order_with_their_run_and_position(
+        self,
+    ) -> None:
+        jobs = (EngineJob(Step.READ, "q-2"), EngineJob(Step.COMPUTE, "q-1"))
+        result = replace(run_result(), engine_jobs=list(jobs))  # type: ignore[arg-type]
+
+        assert result.engine_jobs == jobs
+        assert result.to_dict()["engine_jobs"] == [
+            {"run_id": "run-1", "position": 0, "step": "read", "job_id": "q-2"},
+            {"run_id": "run-1", "position": 1, "step": "compute", "job_id": "q-1"},
+        ]
+
+    def test_engine_jobs_must_be_engine_jobs(self) -> None:
+        with pytest.raises(TypeError, match="EngineJob"):
+            replace(run_result(), engine_jobs=("q-1",))  # type: ignore[arg-type]
+
     def test_duration_is_time_between_start_and_finish(self) -> None:
         assert run_result().duration == timedelta(seconds=1.5)
 
@@ -880,10 +913,14 @@ class TestRunResult:
         # Pins the whole shape: a change here must also decide whether
         # schema_version changes (see RunResult.to_dict).
         eastern = timezone(timedelta(hours=-4))
-        result = run_result(
-            check(Status.FAILED),
-            started_at=STARTED.astimezone(eastern),
-            finished_at=FINISHED.astimezone(eastern),
+        result = replace(
+            run_result(
+                check(Status.FAILED),
+                started_at=STARTED.astimezone(eastern),
+                finished_at=FINISHED.astimezone(eastern),
+            ),
+            labels={"pipeline": "daily"},
+            engine_jobs=(EngineJob(Step.COMPUTE, "job-1"),),
         )
 
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
@@ -893,6 +930,7 @@ class TestRunResult:
             "run",
             "checks",
             "warnings",
+            "engine_jobs",
             "definitions",
         ]
         assert data == {
@@ -911,6 +949,7 @@ class TestRunResult:
                 "suite_version": NOT_NULL_SUITE_VERSION,
                 "dataset": "licences",
                 "where": None,
+                "labels": {"pipeline": "daily"},
                 "slice": {},
                 "slice_types": {},
                 "runtime": "polars",
@@ -933,6 +972,9 @@ class TestRunResult:
                 "error": None,
             },
             "warnings": [],
+            "engine_jobs": [
+                {"run_id": "run-1", "position": 0, "step": "compute", "job_id": "job-1"}
+            ],
             "checks": [
                 {
                     "run_id": "run-1",
@@ -1079,6 +1121,65 @@ class TestRunResult:
             "not_null:a (not_run); Could not read dataset 'licences': no such "
             "file. No check ran."
         )
+
+
+class TestEngineJob:
+    def test_to_dict_names_the_step_and_the_id(self) -> None:
+        job = EngineJob(Step.LOAD_FAILING_ROWS, "20261030_232054_00081_jtzu2")
+
+        assert job.to_dict() == {
+            "step": "load_failing_rows",
+            "job_id": "20261030_232054_00081_jtzu2",
+        }
+
+    def test_work_is_never_sent_at_decide(self) -> None:
+        with pytest.raises(ValueError, match="never at decide"):
+            EngineJob(Step.DECIDE, "q-1")
+
+    @pytest.mark.parametrize(
+        ("job_id", "error"), [("", ValueError), (3, TypeError), (None, TypeError)]
+    )
+    def test_the_id_is_text(self, job_id: object, error: type[Exception]) -> None:
+        with pytest.raises(error, match="job ID"):
+            EngineJob(Step.COMPUTE, job_id)  # type: ignore[arg-type]
+
+
+class TestCheckedLabels:
+    def test_gives_each_label_in_the_order_given(self) -> None:
+        assert checked_labels({"pipeline": "daily", "commit": ""}) == [
+            ("pipeline", "daily"),
+            ("commit", ""),
+        ]
+
+    def test_a_text_subclass_is_kept_as_plain_text(self) -> None:
+        class Name(str):
+            pass
+
+        [(name, value)] = checked_labels({Name("team"): Name("data")})
+
+        assert (type(name), type(value)) == (str, str)
+        assert (name, value) == ("team", "data")
+
+    @pytest.mark.parametrize(
+        ("labels", "error", "message"),
+        [
+            ([("team", "data")], TypeError, "labels must map names to text, got list"),
+            ({1: "PRIVATE"}, TypeError, "labels: a name is of type int, not text"),
+            ({"": "PRIVATE"}, ValueError, "labels: a name is empty"),
+            (
+                {"team": b"PRIVATE"},
+                TypeError,
+                r"labels\['team'\] is of type bytes, not text",
+            ),
+        ],
+        ids=["not a mapping", "name not text", "empty name", "value not text"],
+    )
+    def test_refuses_what_is_not_text_without_quoting_values(
+        self, labels: object, error: type[Exception], message: str
+    ) -> None:
+        with pytest.raises(error, match=message) as caught:
+            checked_labels(labels)
+        assert "PRIVATE" not in str(caught.value)
 
 
 class TestStep:

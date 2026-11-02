@@ -10,6 +10,7 @@ class TestPublicApi:
             "CheckDefinition",
             "ChecksFailedError",
             "Consistency",
+            "EngineJob",
             "ErrorInfo",
             "ErrorType",
             "FailingRows",

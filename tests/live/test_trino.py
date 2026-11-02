@@ -370,3 +370,44 @@ class TestTrinoRuntime:
         finally:
             with trino_connect() as connection:
                 connection.cursor().execute(f"DROP TABLE IF EXISTS {table}").fetchall()
+
+    def test_the_record_names_each_query_trino_ran_for_the_run(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        with native_table(
+            trino_connect, "id bigint, n bigint", [(1, 1), (2, 250)], order_by=["id"]
+        ) as dataset:
+            suite = qa.Suite(
+                "links", dataset=dataset, checks=[qa.rules.Between("n", 1, 100)]
+            )
+            result = qa.run(
+                suite,
+                runtime=TrinoRuntime(),
+                failing_rows=qa.FailingRows(),
+                labels={"pipeline": "daily"},
+            )
+
+        assert result.status is qa.Status.FAILED
+        assert result.labels == {"pipeline": "daily"}
+        jobs = result.engine_jobs
+        ids = ", ".join(f"'{job.job_id}'" for job in jobs)
+        with trino_connect() as reader:
+            cursor = reader.cursor()
+            cursor.execute(
+                "SELECT query_id, query FROM system.runtime.queries "
+                f"WHERE query_id IN ({ids})"
+            )
+            ran = dict(cursor.fetchall())
+        # Every ID is one of Trino's queries, each recorded once.
+        assert len(ran) == len(jobs)
+        steps = {job.step for job in jobs}
+        assert steps == {
+            qa.Step.READ,
+            qa.Step.COMPUTE,
+            qa.Step.LOAD_FAILING_ROWS,
+            qa.Step.CLEAN_UP,
+        }
+        read = [ran[job.job_id] for job in jobs if job.step is qa.Step.READ]
+        assert any(text.startswith("CREATE TABLE") for text in read)
+        assert jobs[-1].step is qa.Step.CLEAN_UP
+        assert ran[jobs[-1].job_id].startswith("DROP TABLE")

@@ -1,7 +1,8 @@
 """Validate run documents and turn them into tables, without storing them.
 
-``to_tables([result.to_dict()])`` returns ``runs``, ``check_results``, and
-``warnings``, plus deduplicated ``check_definitions``, as Arrow tables.
+``to_tables([result.to_dict()])`` returns ``runs``, ``check_results``,
+``warnings`` and ``engine_jobs``, plus deduplicated ``check_definitions``, as
+Arrow tables.
 Their schemas are fixed, including when empty.
 The SDK does not write these tables or access the checked data again.
 """
@@ -42,11 +43,14 @@ def validate(document: Mapping[str, Any]) -> None:
 
 
 def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
-    """Returns four declared Arrow tables for results and check definitions.
+    """Returns five declared Arrow tables for results and check definitions.
 
     Counts stay integers; observed and required measurements are exact text
     with types. A run's ``slice`` and ``slice_types`` are JSON text with
-    sorted keys, so one part of the data is one value to group by.
+    sorted keys, so one part of the data is one value to group by, and so
+    are its ``labels``, so ``json_extract(labels, '$.pipeline')`` reads one.
+    Each engine job is a row of ``engine_jobs``, so a query finds the run of
+    an engine's job by its ``job_id``.
     Instants become UTC timestamps with microsecond precision.
     Errors are structs; only their arbitrary ``details`` maps become JSON
     text. Source details remain string-to-string maps. Every table carries
@@ -59,10 +63,10 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
         documents: An iterable of decoded current-version run documents.
 
     Returns:
-        Four Arrow tables keyed by ``runs``, ``check_results``, ``warnings``,
-        and ``check_definitions``. Definitions are deduplicated by full version
-        within this batch, and each ``definition`` is the record's
-        ``definition`` object as JSON text.
+        Five Arrow tables keyed by ``runs``, ``check_results``, ``warnings``,
+        ``engine_jobs`` and ``check_definitions``. Definitions are
+        deduplicated by full version within this batch, and each
+        ``definition`` is the record's ``definition`` object as JSON text.
 
     Raises:
         ValueError: If a document is invalid or two documents for one run ID
@@ -88,6 +92,7 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
         rows["runs"].append(_physical(document["run"]))
         rows["check_results"].extend(_physical(row) for row in document["checks"])
         rows["warnings"].extend(_physical(row) for row in document["warnings"])
+        rows["engine_jobs"].extend(_physical(row) for row in document["engine_jobs"])
         for definition in document["definitions"]:
             version = definition["check_version"]
             if version in definitions and definitions[version] != definition:
@@ -126,6 +131,7 @@ def _schemas() -> dict[str, pa.Schema]:
             ("runs", properties["run"]),
             ("check_results", properties["checks"]["items"]),
             ("warnings", properties["warnings"]["items"]),
+            ("engine_jobs", properties["engine_jobs"]["items"]),
             ("check_definitions", properties["definitions"]["items"]),
         )
     }
@@ -167,7 +173,7 @@ def _physical(row: Mapping[str, Any]) -> dict[str, Any]:
         output["details"] = json.dumps(
             output["details"], ensure_ascii=False, allow_nan=False
         )
-    for key in ("slice", "slice_types"):
+    for key in ("slice", "slice_types", "labels"):
         # Sorted keys: the same part of the data is the same text, to group by.
         if output.get(key) is not None:
             output[key] = canonical_json(output[key])

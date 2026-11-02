@@ -18,6 +18,7 @@ from google.api_core.exceptions import (
 from google.auth.exceptions import DefaultCredentialsError
 from google.cloud import bigquery
 
+from quollara.core import engine_jobs
 from quollara.core.errors import (
     ErrorType,
     ExecutionError,
@@ -27,9 +28,11 @@ from quollara.core.errors import (
 )
 from quollara.core.result import (
     Consistency,
+    EngineJob,
     FingerprintCovers,
     FingerprintKind,
     SourceKind,
+    Step,
 )
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources.bigquery import BigQuery
@@ -341,6 +344,61 @@ class TestOpenTable:
 
 
 class TestRelation:
+    def test_every_job_is_the_runs_work_and_carries_the_runs_id(
+        self, mock_client: Any
+    ) -> None:
+        compute = create_autospec(bigquery.QueryJob, instance=True)
+        compute.job_id, compute.location = "job-2", "US"
+        compute.result.return_value = []
+        read_at = mock_client.query.return_value
+        mock_client.query.side_effect = [read_at, compute]
+        table = BigQuery(client=mock_client).table("project.dataset.table")
+
+        with engine_jobs.recording("6f0d3c2e-run") as log, table.open_sql() as relation:
+            log.step = Step.COMPUTE
+            relation.query(SqlQuery("SELECT 1"))
+
+        assert log.jobs == (
+            EngineJob(Step.READ, "job-1"),
+            EngineJob(Step.COMPUTE, "job-2"),
+        )
+        for call in mock_client.query.call_args_list:
+            assert call.kwargs["job_config"].labels == {
+                "application": "quollara",
+                "quollara_run_id": "6f0d3c2e-run",
+            }
+
+    def test_outside_a_run_jobs_carry_only_the_application(
+        self, mock_client: Any
+    ) -> None:
+        with BigQuery(client=mock_client).table("project.dataset.table").open_sql():
+            pass
+
+        config = mock_client.query.call_args.kwargs["job_config"]
+        assert config.labels == {"application": "quollara"}
+
+    def test_a_job_that_fails_is_the_runs_work_too(self, mock_client: Any) -> None:
+        table = BigQuery(client=mock_client).table("project.dataset.table")
+        with engine_jobs.recording("run-1") as log, table.open_sql() as relation:
+            mock_client.query.return_value.result.side_effect = [
+                cast(Any, InternalServerError)(
+                    "failed", errors=[{"reason": "resourcesExceeded"}]
+                )
+            ]
+            with pytest.raises(ExecutionError):
+                relation.query(SqlQuery("SELECT 1"))
+
+        assert [job.job_id for job in log.jobs] == ["job-1", "job-1"]
+
+    def test_a_job_bigquery_never_created_has_no_id(self, mock_client: Any) -> None:
+        table = BigQuery(client=mock_client).table("project.dataset.table")
+        with engine_jobs.recording("run-1") as log, table.open_sql() as relation:
+            mock_client.query.side_effect = cast(Any, ServiceUnavailable)("offline")
+            with pytest.raises(ExecutionError):
+                relation.query(SqlQuery("SELECT 1"))
+
+        assert [job.job_id for job in log.jobs] == ["job-1"]
+
     def test_rejected_queries_do_not_release_the_read(self, mock_client: Any) -> None:
         with (
             BigQuery(client=mock_client)

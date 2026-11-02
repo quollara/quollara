@@ -551,6 +551,40 @@ _CHECK_STEPS = (Step.COMPUTE, Step.DECIDE)
 
 
 @dataclass(frozen=True, slots=True)
+class EngineJob:
+    """One piece of work an engine ran for a run, by the engine's own ID.
+
+    Attributes:
+        step: The part of the run it was sent for: ``read``, ``compute``,
+            ``load_failing_rows`` or ``clean_up``.
+        job_id: The engine's ID for it, such as a BigQuery job ID, a Trino
+            query ID or a Spark job ID, as the engine gives it.
+    """
+
+    step: Step
+    job_id: str
+
+    def __post_init__(self) -> None:
+        """Validates the step and the ID.
+
+        Raises:
+            ValueError: If the step is ``decide``, which belongs to one check,
+                or the ID is empty.
+            TypeError: If the ID is not text.
+        """
+        if self.step is Step.DECIDE:
+            raise ValueError("an engine's work is sent by the run, never at decide")
+        if not isinstance(self.job_id, str):
+            raise TypeError("an engine's job ID must be text")
+        if not self.job_id:
+            raise ValueError("an engine's job ID must not be empty")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the job as a JSON-compatible dictionary."""
+        return {"step": self.step.value, "job_id": self.job_id}
+
+
+@dataclass(frozen=True, slots=True)
 class ErrorInfo:
     """What went wrong in a run, or in one check, in fields a program can act on.
 
@@ -631,6 +665,11 @@ class RunResult:
             ``where=`` when it is equalities of columns to values, joined
             with ``&``. ``{}`` for a run of every row; None for a ``where=``
             that is not values, such as a range. Kept when the read fails.
+        labels: Text the caller gave the run, by name, such as
+            ``{"pipeline": "daily_orders"}``, sorted by name; ``{}`` if none.
+        engine_jobs: The work the engine ran for the run, in the order it
+            was sent, by the engine's own IDs, including the work of a read
+            that failed. Empty for a runtime whose engine gives no IDs.
         suite_version: The full hash of check IDs and versions, including for
             empty suites. Check order and suite where do not affect it.
         check_definitions: Unique immutable definitions, sorted by full version.
@@ -650,6 +689,8 @@ class RunResult:
     warnings: tuple[ErrorInfo, ...] = ()
     where: str | None = None
     slice: Mapping[str, Scalar] | None = None
+    labels: Mapping[str, str] = field(default_factory=dict)
+    engine_jobs: tuple[EngineJob, ...] = ()
 
     @property
     def suite_version(self) -> str:
@@ -675,8 +716,10 @@ class RunResult:
                 only a check stops; a check did not run although the run
                 did not stop before the checks, or one ran although it did;
                 or the slice does not fit ``where``: values without it, or
-                ``{}`` with it.
-            TypeError: If a slice's column is not text or a value not a scalar.
+                ``{}`` with it; or a label's name is empty.
+            TypeError: If a slice's column is not text or a value not a
+                scalar, a label's name or value is not text, or an engine
+                job is not an ``EngineJob``.
         """
         _require_aware("started_at", self.started_at)
         _require_aware("finished_at", self.finished_at)
@@ -702,6 +745,12 @@ class RunResult:
                 if not isinstance(value, _SCALARS):
                     raise TypeError("a slice's values must be scalars")
             object.__setattr__(self, "slice", MappingProxyType(dict(self.slice or {})))
+        labels = checked_labels(self.labels)
+        object.__setattr__(self, "labels", MappingProxyType(dict(sorted(labels))))
+        jobs = tuple(self.engine_jobs)
+        if not all(isinstance(job, EngineJob) for job in jobs):
+            raise TypeError("engine_jobs must hold EngineJob values")
+        object.__setattr__(self, "engine_jobs", jobs)
 
     @property
     def passed(self) -> bool:
@@ -785,7 +834,8 @@ class RunResult:
         """Returns the result as a JSON-compatible dictionary.
 
         One document holds ``schema_version``, ``run``, ``checks``,
-        ``warnings`` and ``definitions``: each check's definition once,
+        ``warnings``, ``engine_jobs`` and ``definitions``: each check's
+        definition once,
         which its ``check_version`` names. Every field is declared by the
         packaged JSON Schema; any change to it, including an added field,
         increments the version.
@@ -801,6 +851,7 @@ class RunResult:
             "suite_version": self.suite_version,
             "dataset": self.dataset,
             "where": self.where,
+            "labels": dict(self.labels),
             "slice": None
             if self.slice is None
             else {column: _text(value) for column, value in self.slice.items()},
@@ -845,6 +896,10 @@ class RunResult:
                 {"run_id": self.run_id, "position": position, **warning.to_dict()}
                 for position, warning in enumerate(self.warnings)
             ],
+            "engine_jobs": [
+                {"run_id": self.run_id, "position": position, **job.to_dict()}
+                for position, job in enumerate(self.engine_jobs)
+            ],
             "definitions": [
                 definition.to_dict() for definition in self.check_definitions
             ],
@@ -852,6 +907,41 @@ class RunResult:
 
 
 _SCALARS = (bool, int, float, Decimal, str, date, time, timedelta)
+
+
+def checked_labels(labels: object) -> list[tuple[str, str]]:
+    """Returns a run's labels as name and value pairs, if they are all text.
+
+    A refusal names the label, or the type of a name that is not text, and
+    never quotes a value.
+
+    Args:
+        labels: What the caller gave as the run's labels.
+
+    Returns:
+        Each label's name and value, in the order given.
+
+    Raises:
+        TypeError: If ``labels`` is not a mapping, or a name or a value is
+            not text.
+        ValueError: If a name is empty.
+    """
+    if not isinstance(labels, Mapping):
+        raise TypeError(f"labels must map names to text, got {type(labels).__name__}")
+    pairs = []
+    for name, value in labels.items():
+        if not isinstance(name, str):
+            raise TypeError(
+                f"labels: a name is of type {type(name).__name__}, not text"
+            )
+        if not name:
+            raise ValueError("labels: a name is empty")
+        if not isinstance(value, str):
+            raise TypeError(
+                f"labels[{name!r}] is of type {type(value).__name__}, not text"
+            )
+        pairs.append((str(name), str(value)))
+    return pairs
 
 
 def _is_nan(value: Scalar) -> bool:

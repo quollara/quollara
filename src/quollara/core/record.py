@@ -20,6 +20,7 @@ from quollara.core.errors import ErrorType
 from quollara.core.result import (
     SCHEMA_VERSION,
     CheckResult,
+    EngineJob,
     ErrorInfo,
     Requirement,
     RunResult,
@@ -136,7 +137,7 @@ def read(value: RecordInput) -> RunResult:
         parts = []
         for part in failure.absolute_path:
             parts.append(str(part))
-            if part in ("details", "source_details", "definitions"):
+            if part in ("details", "source_details", "definitions", "labels"):
                 break
         path = "/".join(parts) or "document"
         _invalid(path, f"does not satisfy {failure.validator}")
@@ -162,6 +163,10 @@ def read(value: RecordInput) -> RunResult:
     for position, row in enumerate(document["warnings"]):
         _identity(row, run, position, f"warnings/{position}")
         warnings.append(_problem(row))
+    jobs = []
+    for position, row in enumerate(document["engine_jobs"]):
+        _identity(row, run, position, f"engine_jobs/{position}")
+        jobs.append(EngineJob(Step(row["step"]), row["job_id"]))
     selected = _slice(run)
     with _fields("run", "inconsistent timestamps, lifecycle, error, or slice"):
         restored = RunResult(
@@ -179,6 +184,8 @@ def read(value: RecordInput) -> RunResult:
             warnings=tuple(warnings),
             where=run["where"],
             slice=selected,
+            labels=run["labels"],
+            engine_jobs=tuple(jobs),
         )
     if restored.status.value != run["status"]:
         _invalid("run/status", "disagrees with the checks and run error")

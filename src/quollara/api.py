@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import UTC, datetime
 from types import FrameType
@@ -16,7 +17,7 @@ from typing import assert_never
 import pyarrow as pa
 
 from quollara._version import __version__
-from quollara.core import ir, typecheck
+from quollara.core import engine_jobs, ir, typecheck
 from quollara.core._declaration import record as record_definition
 from quollara.core.capture import FailingRows as CapturedFailingRows
 from quollara.core.dataset import Dataset
@@ -50,9 +51,10 @@ from quollara.core.result import (
     SnapshotInfo,
     Status,
     Step,
+    checked_labels,
 )
 from quollara.core.rule import Outcome, Rule, validate_ir
-from quollara.core.runtime import ComputeResult, InvalidValues, Runtime
+from quollara.core.runtime import ComputeResult, Execution, InvalidValues, Runtime
 from quollara.core.words import in_words, statement
 
 
@@ -286,6 +288,7 @@ def run(
     *,
     runtime: Runtime | None = None,
     failing_rows: FailingRows | None = None,
+    labels: Mapping[str, str] | None = None,
 ) -> RunResult:
     """Runs every check in a suite on one read of its dataset.
 
@@ -294,11 +297,12 @@ def run(
     If the suite has a ``where=`` condition, the read holds only the rows it
     selects. The result records what was read and when.
 
-    Nothing is raised: whatever fails, and wherever, the result's ``error``
-    says where the run stopped, what went wrong, and why. If the data cannot
-    be read, or the checks cannot be computed, every check is ``NOT_RUN``.
-    A check that cannot decide is ``ERROR``, and its own ``error`` says why
-    in the same way; the other checks are not affected.
+    Once it starts, nothing is raised: whatever fails, and wherever, the
+    result's ``error`` says where the run stopped, what went wrong, and why.
+    If the data cannot be read, or the checks cannot be computed, every
+    check is ``NOT_RUN``. A check that cannot decide is ``ERROR``, and its
+    own ``error`` says why in the same way; the other checks are not
+    affected.
     A ``where=`` condition that does not fit the data, such as one naming a
     missing column, stops the run while reading. Once the checks are decided
     they keep their results, even if loading the failing rows or cleaning
@@ -310,6 +314,8 @@ def run(
     Every check keeps its definition and version, even when the run cannot
     read the data. A check whose declaration changed after its suite was
     created, such as a list it holds, stops the run before anything is read.
+    The result records the engine's ID for each piece of work it sent, where
+    the engine gives one.
 
     Example::
 
@@ -326,17 +332,41 @@ def run(
             status. If loading them fails, the run is ``ERROR`` and records
             why; the checks keep their results and the view keeps its
             earlier rows and run ID.
+        labels: Text to record with the run, by name, to tie it to what
+            started it, such as ``{"pipeline": "daily_orders"}``. Quollara
+            gives no name a meaning. Labels go wherever the record goes, so
+            they should hold no secrets or personal data.
 
     Returns:
         The result of every check, in suite order. Its finish time includes
         loading the failing rows.
+
+    Raises:
+        TypeError: If ``labels`` is not a mapping, or a label's name or value
+            is not text. Nothing has run.
+        ValueError: If a label's name is empty. Nothing has run.
     """
+    given = dict(checked_labels({} if labels is None else labels))
     if runtime is None:
         # Imported here, so that importing Quollara does not load Polars.
         from quollara.runtimes.polars import PolarsRuntime
 
         runtime = PolarsRuntime()
     run_id = str(uuid.uuid4())
+    with engine_jobs.recording(run_id) as log:
+        result = _run(suite, runtime, failing_rows, run_id, given, log)
+    return replace(result, engine_jobs=log.jobs)
+
+
+def _run(
+    suite: Suite,
+    runtime: Runtime,
+    failing_rows: FailingRows | None,
+    run_id: str,
+    labels: Mapping[str, str],
+    log: engine_jobs.Log,
+) -> RunResult:
+    """Runs a suite, telling the log which step the run is in."""
     started_at = _utc_now()
 
     def result_of(
@@ -361,6 +391,7 @@ def run(
             error=error,
             where=None if suite.where is None else in_words(suite.where),
             slice=ir.slice_of(suite.where),
+            labels=labels,
         )
 
     def stopped(step: Step, exc: Exception) -> ErrorInfo:
@@ -376,7 +407,7 @@ def run(
         suite._validate_unchanged()
         step = Step.READ
         # bind() reads nothing; entering its context reads the data.
-        with runtime.bind(suite.dataset, where=suite.where) as execution:
+        with _bound(runtime, suite, log) as execution:
             snapshot = execution.snapshot
             step = Step.COMPUTE
             invalid_values = execution.invalid_values
@@ -405,6 +436,7 @@ def run(
             # Transfer while the runtime still holds the same read. Failure
             # cannot undo completed check outcomes or replace earlier rows.
             if failing_rows is not None:
+                log.step = Step.LOAD_FAILING_ROWS
                 try:
                     rows = computed.failing_rows
                     captured = by_check_id(
@@ -431,6 +463,24 @@ def run(
     # No check ran; the view retains any rows from its earlier run.
     checks = suite._declared_checks
     return result_of(checks, snapshot, error=error)
+
+
+@contextmanager
+def _bound(
+    runtime: Runtime, suite: Suite, log: engine_jobs.Log
+) -> Generator[Execution]:
+    """Reads the suite's data, telling the log where the run is.
+
+    The run reads while entering, computes inside, and cleans up while
+    leaving, whether or not the checks fail.
+    """
+    log.step = Step.READ
+    with runtime.bind(suite.dataset, where=suite.where) as execution:
+        log.step = Step.COMPUTE
+        try:
+            yield execution
+        finally:
+            log.step = Step.CLEAN_UP
 
 
 _logger = logging.getLogger(__name__)

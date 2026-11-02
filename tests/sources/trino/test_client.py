@@ -17,6 +17,7 @@ from trino.exceptions import (
 )
 from trino.transaction import IsolationLevel
 
+from quollara.core import engine_jobs
 from quollara.core.errors import (
     ErrorType,
     ExecutionError,
@@ -30,6 +31,7 @@ from quollara.core.result import (
     FingerprintCovers,
     FingerprintKind,
     SourceKind,
+    Step,
 )
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources.trino import Trino
@@ -40,6 +42,7 @@ def mock_connection() -> Any:
     connection = create_autospec(Connection, instance=True)
     cursor = create_autospec(Cursor, instance=True)
     connection.cursor.return_value = cursor
+    cursor.query_id = None
     connection.isolation_level = IsolationLevel.AUTOCOMMIT
     connection.columns = [("n", "bigint")]
     connection.changed = False
@@ -53,8 +56,17 @@ def mock_connection() -> Any:
     connection.table_type = "BASE TABLE"
     connection.version = 42
 
+    connection.unreachable = False
+    connection.query_ids = []
+
     def execute(sql: str, params: list[Any] | None = None) -> None:
         connection.calls.append((sql, params))
+        # Each query has a new cursor, which Trino names once it accepts it.
+        cursor.query_id = None
+        if connection.unreachable:
+            raise TrinoConnectionError("secret")
+        cursor.query_id = f"20261030_000000_{len(connection.calls):05d}_test"
+        connection.query_ids.append(cursor.query_id)
         columns, rows = [], []
         if sql == "SELECT version()":
             columns, rows = [("version", "varchar")], [["484"]]
@@ -293,6 +305,61 @@ class TestOpenTable:
             pytest.fail("a read without a connection must not open")
 
         assert str(excinfo.value) == "Trino failed (KeyError)"
+
+    def test_every_query_is_the_runs_work_by_its_trino_query_id(
+        self, mock_connection: Any
+    ) -> None:
+        dataset = _source(mock_connection).table("x", catalog="c", schema="s")
+
+        with engine_jobs.recording("run-1") as log, dataset.open_sql() as relation:
+            log.step = Step.COMPUTE
+            relation.query(SqlQuery("SELECT test"))
+            log.step = Step.CLEAN_UP
+
+        sent = mock_connection.query_ids
+        assert [job.job_id for job in log.jobs] == sent
+        steps = [job.step for job in log.jobs]
+        # Settings, version, metadata and the working copy; one check query;
+        # the drop.
+        assert steps == [Step.READ] * (len(sent) - 2) + [Step.COMPUTE, Step.CLEAN_UP]
+        assert mock_connection.calls[-1][0].startswith("DROP TABLE")
+
+    def test_a_query_that_fails_is_the_runs_work_too(
+        self, mock_connection: Any
+    ) -> None:
+        mock_connection.create_error = TrinoQueryError(
+            {"errorName": "EXCEEDED_TIME_LIMIT", "message": "secret"}
+        )
+        dataset = _source(mock_connection).table("x", catalog="c", schema="s")
+
+        with (
+            engine_jobs.recording("run-1") as log,
+            pytest.raises(SourceError),
+            dataset.open_sql(),
+        ):
+            pytest.fail("acquisition should fail")
+
+        create = next(
+            index
+            for index, (sql, _) in enumerate(mock_connection.calls)
+            if sql.startswith("CREATE TABLE")
+        )
+        assert log.jobs[create].job_id == mock_connection.query_ids[create]
+        assert [job.job_id for job in log.jobs] == mock_connection.query_ids
+
+    def test_a_query_trino_never_accepted_has_no_id(self, mock_connection: Any) -> None:
+        mock_connection.unreachable = True
+        dataset = _source(mock_connection).table("x", catalog="c", schema="s")
+
+        with (
+            engine_jobs.recording("run-1") as log,
+            pytest.raises(SourceError),
+            dataset.open_sql(),
+        ):
+            pytest.fail("acquisition should fail")
+
+        assert mock_connection.calls
+        assert log.jobs == ()
 
     def test_a_failure_while_reading_keeps_trinos_name_and_query(
         self, mock_connection: Any

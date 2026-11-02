@@ -12,6 +12,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import engine_jobs
 from quollara.core.errors import (
     Detail,
     ErrorType,
@@ -156,6 +157,10 @@ def _execute(connection: Any, query: SqlQuery) -> tuple[list[Any], list[list[Any
         # Never include connection details, SQL text, or data in diagnostics.
         raise _failure(exc) from exc
     finally:
+        # Every query Trino started is the run's work, whether or not it
+        # failed; Trino gives no ID to a query it never accepted.
+        if (query_id := cursor.query_id) is not None:
+            engine_jobs.sent(query_id)
         # Closing cancels outstanding queries, including a failed acquisition.
         failed = sys.exception() is not None
         try:

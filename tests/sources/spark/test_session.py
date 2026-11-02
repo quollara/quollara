@@ -10,8 +10,9 @@ from pyspark.sql import functions as sf
 from pyspark.sql.types import StringType
 from support.spark import spark_session as spark_session
 
+from quollara.core import engine_jobs
 from quollara.core.errors import ErrorType, ExecutionError, SourceError
-from quollara.core.result import Consistency, SourceKind
+from quollara.core.result import Consistency, SourceKind, Step
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources import SparkDataFrame
 
@@ -79,6 +80,52 @@ class TestOpenFrame:
             except RuntimeError:
                 assert fail
             assert context._jsc.sc().getPersistentRDDs().size() == before
+
+    def test_the_runs_jobs_carry_its_tag_and_are_recorded_by_step(
+        self, spark_session: SparkSession
+    ) -> None:
+        context = spark_session.sparkContext
+        context.addJobTag("callers-tag")
+        context.setJobGroup("callers-group", "the caller's own")
+        try:
+            source = SparkDataFrame(spark_session.range(4))
+            with engine_jobs.recording("run-1") as log, source.open_sql() as relation:
+                assert "quollara-run-run-1" in set(context.getJobTags())
+                read = relation.source.text
+                log.step = Step.COMPUTE
+                relation.query(SqlQuery(f"SELECT count(*) AS n FROM {read}"))
+                log.step = Step.LOAD_FAILING_ROWS
+                relation.fetch(SqlQuery(f"SELECT * FROM {read}"))
+            # The caller's own tag and group are as they were.
+            assert set(context.getJobTags()) == {"callers-tag"}
+            assert context.getLocalProperty("spark.jobGroup.id") == "callers-group"
+        finally:
+            context.removeJobTag("callers-tag")
+            context.setLocalProperty("spark.jobGroup.id", None)  # type: ignore[arg-type]
+
+        tracker = context._jsc.sc().statusTracker()
+        tagged = sorted(tracker.getJobIdsForTag("quollara-run-run-1"))
+        assert [job.job_id for job in log.jobs] == [str(job) for job in tagged]
+        steps = [job.step for job in log.jobs]
+        assert steps == sorted(steps, key=list(Step).index)
+        assert {Step.READ, Step.COMPUTE, Step.LOAD_FAILING_ROWS} <= set(steps)
+
+    def test_a_query_that_fails_records_its_jobs(
+        self, spark_session: SparkSession
+    ) -> None:
+        source = SparkDataFrame(spark_session.range(1))
+        with engine_jobs.recording("run-2") as log, source.open_sql() as relation:
+            read = len(log.jobs)
+            with pytest.raises(ExecutionError):
+                relation.query(SqlQuery("SELECT raise_error('secret value')"))
+            assert len(log.jobs) > read
+
+    def test_outside_a_run_no_job_is_tagged(self, spark_session: SparkSession) -> None:
+        context = spark_session.sparkContext
+        with SparkDataFrame(spark_session.range(1)).open_sql() as relation:
+            tags = set(context.getJobTags())
+            assert not any(tag.startswith("quollara-run-") for tag in tags)
+            relation.query(SqlQuery("SELECT 1 AS n"))
 
     def test_analysis_failure_does_not_break_the_held_read(
         self, spark_session: SparkSession
