@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A run can be linked to what started it and to the engine's work.
+  `qa.run(suite, labels={"pipeline": "daily_orders"})` records text labels
+  as `result.labels` and the record's `run.labels`, JSON text with sorted
+  keys in tables; reports show each as `Label <name>` under Run ID. A label
+  that is not text, or an empty name, raises when `run()` is called,
+  without quoting its value. `result.engine_jobs` and the record's new
+  `engine_jobs` part, a fifth table, hold the engine's ID for each piece
+  of work the run sent and the step it was for: BigQuery job IDs, Trino
+  query IDs and Spark job IDs; none on SQL Server, whose driver gives none,
+  or Polars. BigQuery jobs are also labelled `quollara_run_id`, and Spark
+  jobs tagged `quollara-run-<run_id>` while the run works.
 - A run records the part of the data it checked as values: when the
   suite's `where=` is a column equal to a value, or several joined with
   `&`, `result.slice` holds them, such as `{"day": date(2026, 10, 27)}`,

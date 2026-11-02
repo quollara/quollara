@@ -834,6 +834,8 @@ result.snapshot       # where the data came from, when, and its fingerprint
 result.passed         # False
 result.suite_version  # full hash of the check IDs and versions
 result.check_definitions  # unique definitions, sorted by full version
+result.labels         # {"pipeline": "daily_orders"}: what you gave run(labels=)
+result.engine_jobs    # the engine's ID for each piece of work the run sent
 ```
 
 The snapshot uses common fields across sources:
@@ -1012,13 +1014,17 @@ Each run gives one JSON document, also when it could not read its data:
   data it checked, where the data came from, and the run's error. The part
   checked is `where`, in words, and `slice`, the same as values: each
   column's exact text, such as `{"day": "2026-10-27"}`, with its type in
-  `slice_types`, `{"day": "date"}`.
+  `slice_types`, `{"day": "date"}`. Its `labels` are those you gave
+  `run()`, `{}` if none.
 - `checks`: one row per check, with its counts, what it observed and
   required, and its error.
 - `warnings`: one row per warning.
+- `engine_jobs`: one row per piece of work the engine ran for the run, in
+  the order sent: its `step` and the engine's `job_id`.
 - `definitions`: each check's definition, once.
 
-Each check and warning carries the run's `run_id` and its `position`, so
+Each check, warning and engine job carries the run's `run_id` and its
+`position`, so
 it keeps its run and its order when the document is split into tables. A
 value that is not known is `null`; it never becomes zero.
 
@@ -1035,11 +1041,12 @@ qa.records.validate(saved)
 qa.report.show(saved)
 Path("report.html").write_text(qa.report.to_html(saved), encoding="utf-8")
 
-# Many saved documents become four tables.
+# Many saved documents become five tables.
 tables = qa.records.to_tables([saved])
 runs = tables["runs"]
 checks = tables["check_results"]
 warnings = tables["warnings"]
+jobs = tables["engine_jobs"]
 definitions = tables["check_definitions"]
 ```
 
@@ -1053,7 +1060,8 @@ definitions = tables["check_definitions"]
   such as `"0.25"` and `"float"`; times are in UTC; an error's `details`
   and a definition are JSON text. So are `slice` and `slice_types`, with
   their keys sorted, so the runs of one day share one value of `slice` to
-  group by, and `json_extract(slice, '$.day')` reads the day.
+  group by, and `json_extract(slice, '$.day')` reads the day; and so are
+  `labels`, so `json_extract(labels, '$.pipeline')` reads a label.
 - **The same run twice** in one call is kept once; two different documents
   with one run ID raise `ValueError`. Storing the tables, and keeping each
   run once across calls, is up to your application.
@@ -1163,6 +1171,35 @@ with no padding at the ends of lines. To send it through a logger instead:
 ```python
 logger.info("%s", qa.report.to_text(result))
 ```
+
+### Link a run to your pipeline and to the engine's work
+
+Give a run labels, to say which pipeline run, job or commit it ran for:
+
+```python
+result = qa.run(suite, labels={"pipeline": "daily_orders", "commit": "a1b2c3d"})
+result.labels   # {"commit": "a1b2c3d", "pipeline": "daily_orders"}
+```
+
+- **Labels** are text, by name; Quollara gives no name a meaning. A name
+  that is empty, or a name or value that is not text, raises when `run()`
+  is called, before anything is read, naming the label but never its
+  value. The record keeps them, and reports show each as `Label pipeline`
+  under Run ID. They go wherever the record goes, so keep secrets and
+  personal data out of them.
+- **The engine's work:** `result.engine_jobs` lists each piece of work the
+  engine ran for the run, as a `qa.EngineJob`, in the order sent, with the
+  step it was for: `read`, `compute`, `load_failing_rows` or `clean_up`;
+  work sent by a read that failed is kept. To find the run of a job, query the `engine_jobs`
+  table by `job_id`. Reports leave them out; the record has them.
+
+| Runtime | `job_id` | The run's ID on the engine's side |
+|---|---|---|
+| BigQuery | Each query job's ID | Each job's label `quollara_run_id`, beside `application: quollara`, so `INFORMATION_SCHEMA.JOBS` finds a run's jobs and their cost |
+| Trino | Each query's ID | None: the connection is yours, so set `client_tags` on it |
+| Spark | Each job's ID in the application named in `source_details` | The job tag `quollara-run-<run_id>`, added beside your own tags and job group while the run works |
+| SQL Server | None: the driver gives no query ID | None |
+| Polars | None: it runs in the process | None |
 
 ## Custom rules
 
