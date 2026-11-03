@@ -492,17 +492,71 @@ remain available as result metadata and for source completeness verification.
 | Rule | Checks that |
 |---|---|
 | `NotNull(column)` | the column has no missing values |
+| `Absent(column)` | the column has no value, usually with `where=` |
 | `Unique(columns)` | each value, or combination of values, appears once |
-| `Matches(column, pattern)` | values match a regular expression |
-| `InSet(column, values)` | values are among the allowed ones |
-| `Between(column, low=, high=)` | values are within the bounds (either may be omitted) |
-| `Satisfies(condition)` | every row satisfies a condition, such as one column against another |
+| `InSet(column, values)` | values are among the allowed ones; with several columns, combinations are |
+| `NotInSet(column, values)` | values are none of the forbidden ones, such as placeholders; with several columns, combinations are |
+| `Between(column, low=, high=)` | values are within the bounds; either may be omitted, and `include_low=False` or `include_high=False` leaves an end out |
+| `Matches(column, pattern)` | text matches a regular expression |
+| `NotMatches(column, pattern)` | text does not match a regular expression |
+| `LengthBetween(column, low=, high=)` | text has a number of characters within the bounds |
+| `DateFormat(column, format)` | text is a real date written in a format, such as `"%d/%m/%Y"` |
+| `ColumnsAscending(columns)` | values never go down from one column to a later one, such as an order's timestamps |
+| `ColumnsEqual(columns)` | the columns hold the same value |
+| `SumEquals(columns, total)` | the columns add up to a column, or a number |
+| `AllOrNone(columns)` | the columns are all present or all missing |
+| `Satisfies(condition)` | every row satisfies a condition of your own, built with `ir` |
+
+```python
+from datetime import date
+from decimal import Decimal
+
+from quollara.core import ir
+
+orders_today = qa.sources.InMemory(
+    {
+        "status": ["paid", "cancelled", "paid"],
+        "cancel_reason": [None, "fraud", "fraud"],
+        "created_at": [date(2026, 10, 1), date(2026, 10, 1), date(2026, 10, 2)],
+        "shipped_at": [date(2026, 10, 3), None, date(2026, 10, 1)],
+        "country": ["CA", "US", "CA"],
+        "currency": ["CAD", "USD", "USD"],
+        "subtotal": [Decimal("10.00"), Decimal("5.00"), Decimal("2.50")],
+        "tax": [Decimal("1.30"), Decimal("0.65"), Decimal("0.33")],
+        "total": [Decimal("11.30"), Decimal("5.65"), Decimal("2.84")],
+    },
+    name="orders",
+)
+order_checks = qa.Suite(
+    "orders",
+    dataset=orders_today,
+    checks=[
+        qa.rules.ColumnsAscending(["created_at", "shipped_at"]),
+        qa.rules.SumEquals(["subtotal", "tax"], "total"),
+        qa.rules.InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")]),
+        qa.rules.Absent("cancel_reason", where=ir.col("status").ne("cancelled")),
+    ],
+)
+[check.failing for check in qa.run(order_checks).checks]   # [1, 1, 1, 1]
+```
 
 - **Tolerance:** `mostly=0.98` passes if at least 98% of values pass.
 - **Missing values:** a rule skips the rows where its column is missing:
   they neither pass nor fail, and the percentage covers the other rows.
   Every report says how many rows a check skipped, and which column was
-  missing. `NotNull` is the rule that requires a value.
+  missing. `NotNull` is the rule that requires a value; `Absent` and
+  `AllOrNone` judge missing values too, so these three skip nothing.
+- **Across columns:** `ColumnsAscending` and `ColumnsEqual` compare every
+  pair of values present, not only neighbours, so a missing value between
+  two others leaves their pair judged; a row with fewer than two values
+  is skipped. `SumEquals` skips a row missing any of its values.
+- **Combinations:** `InSet` and `NotInSet` over several columns judge each
+  row's combination. Two single-column checks would pass `("CA", "USD")`,
+  since each value is allowed on its own.
+- **Numbers:** comparisons use the stored values, with no tolerance.
+  `SumEquals` adds integers and decimals exactly, and compares floats up to
+  float rounding (see Numbers below); give `within=` where the data rounds
+  too, such as a total kept to the cent.
 - **Warnings:** `severity=qa.Severity.WARN` reports a violation as `WARNED`,
   and the run still passes.
 - **Names:** each check gets an ID such as `between:quantity`. Use `name=` to
@@ -751,7 +805,15 @@ shipped.check(shipped_after).skipped         # 1: order 3 has not shipped yet
 
 Calendar validity checks more than a regular expression's shape. An invalid
 non-null date is a failure; an actual null is skipped and can be checked with
-`NotNull`. The initial format is strict `%Y-%m-%d`, including leap-year rules.
+`NotNull`. The format is `%Y-%m-%d` by default, and `DateFormat` and
+`.is_valid_date(format=)` take others made of fixed-width directives: `%Y`
+(four digits), `%m`, `%d`, `%H`, `%M` and `%S` (two each), and `%%`, with
+letters, spaces and `- / . : , _` between them, such as `"%d/%m/%Y"` or
+`"%Y-%m-%dT%H:%M:%S"`. A value has the format's exact shape, each part in its
+range and a real day of its month, so `" 2024-01-01"` with a space is not a
+date written `YYYY-MM-DD`. Two-digit years and month names are refused: one
+guesses a century, the other depends on a language. Every runtime checks the
+same way; none parses the format.
 
 ```python
 dates = qa.sources.InMemory(
@@ -799,16 +861,28 @@ above other numbers. Only a mean is approximate: its allowed error grows
 with the number of values and their average magnitude, as `ir.Mean` defines.
 Errors are usually confined to the last few digits, but large positive and
 negative values can cancel and lose a small average entirely.
-Use an explicit tolerance for floats:
+
+To compare floats that were added or stored with rounding, use `.near()`:
 
 ```python
 reconciles = qa.rules.Satisfies(
+    (ir.col("subtotal") + ir.col("tax")).near(ir.col("total"))
+)
+kept_to_the_cent = qa.rules.Satisfies(
     (ir.col("subtotal") + ir.col("tax")).near(ir.col("total"), within=0.005)
 )
 ```
 
-Row-level `.near()` accepts floating-point values only. Use decimal columns
-and `.eq()` for amounts whose arithmetic must be exact.
+- **Up to float rounding:** floats are equal where they differ by no more
+  than storing and adding them can cause, which grows with their size:
+  `0.1 + 0.2` is near `0.3`, and a cent off on a billion is not.
+  `ir.Near` states the allowance step by step, and every runtime computes
+  it in that order, so all decide every row alike.
+- **`within=`** adds a tolerance of your own, for data that rounds too,
+  such as a total kept to the cent: `1.01` is within `0.01` of `1.0`.
+- **Integers and decimals are exact:** `.near()` compares them as `.eq()`
+  does, and refuses `within=`. `.eq()` on floats compares the stored
+  values exactly.
 
 `ir.count_true(predicate1, predicate2, ...)` counts true predicates across the
 current row; false and null predicates contribute zero. This is distinct from

@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- More built-in row-level rules, one per concept, so common checks need
+  no `ir`: `NotInSet` (placeholders and other forbidden values),
+  `NotMatches`, `LengthBetween` (characters, as `str_len` counts them),
+  `DateFormat` (text that is a real date written in a format such as
+  `"%d/%m/%Y"`), `ColumnsAscending` (values never go down from one column
+  to a later one), `ColumnsEqual`, `SumEquals` (columns add up to a column
+  or a number), `AllOrNone` and `Absent`. `Between` takes `include_low=`
+  and `include_high=`, so `Between("amount", low=0, include_low=False)`
+  requires amounts greater than 0. `InSet` and `NotInSet` take several
+  columns, with combinations of values, such as
+  `InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")])`. Existing
+  checks keep their versions.
+- `.near()` compares floats up to float rounding: they are equal where they
+  differ by no more than storing and adding them can cause, which grows
+  with their size, so `0.1 + 0.2` is near `0.3`. `within=` adds a tolerance
+  to that, so `1.01` is within `0.01` of `1.0`. `ir.Near` states the
+  allowance step by step in Float64, and every runtime computes it in that
+  order, so all decide every row alike. Without `within=`, integers and
+  decimals compare exactly, as `.eq()`; with it, they are refused, with
+  "integers and decimals are exact, so give no within=".
+- `.is_valid_date(format=)` takes formats of fixed-width directives, `%Y`,
+  `%m`, `%d`, `%H`, `%M`, `%S` and `%%`, with letters, spaces and
+  `- / . : , _` between them. Each runtime checks the shape, each part's
+  range and the calendar day the same way; none parses the format. Its
+  statement reads `order_date is a date written DD/MM/YYYY`.
+- A type error in a check's own expression is its own: a check whose
+  expressions can fail on a row, such as an `add`, a `parse` or a declared
+  CSV column, no longer reports it as `where=: …`, in runs and in
+  `qa.testing.evaluate`; and `evaluate` keeps `where=:` on a `where=` that
+  can fail.
+
 - A run can be linked to what started it and to the engine's work.
   `qa.run(suite, labels={"pipeline": "daily_orders"})` records text labels
   as `result.labels` and the record's `run.labels`, JSON text with sorted
