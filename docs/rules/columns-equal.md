@@ -1,0 +1,71 @@
+# ColumnsEqual
+
+`ColumnsEqual(columns)` checks that, in each row, the columns hold the same
+value. It suits values that must agree, such as a billing and a shipping
+country.
+
+## Example
+
+```python
+import quollara as qa
+
+orders = qa.sources.InMemory(
+    {
+        "order_id": [1, 2, 3],
+        "billing_country": ["CA", "US", "CA"],
+        "shipping_country": ["CA", "CA", None],
+    },
+    name="orders",
+)
+same_country = qa.rules.ColumnsEqual(["billing_country", "shipping_country"])
+suite = qa.Suite("orders", dataset=orders, checks=[same_country])
+qa.report.show(qa.run(suite))
+```
+
+<!-- excerpt -->
+```text
+Status   Check                                                        Observed   Required   Failing
+───────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   columns_equal:billing_country,shipping_country                    50%       100%         1
+         billing_country = shipping_country, where both are present
+         1 of 2 rows have different values
+         1 row skipped: shipping_country is missing
+```
+
+Order 2 is billed to the United States and shipped to Canada. Order 3 has no
+shipping country, so there is nothing to compare, and the check skips it.
+
+## Comparing values
+
+Every pair of present values is compared, so with three columns, two values
+that agree pass even when the third is missing. Values are compared as they
+are stored, with no tolerance, and the columns' types must compare with each
+other.
+
+## Missing values
+
+A row with fewer than two values present is skipped, and reported. To require
+the values, add [`NotNull`](not-null.md) for each column.
+
+## Options
+
+`mostly=` tolerates a share of rows that disagree, and `where=` limits the
+check to some rows. The options every rule shares are explained in
+[what every check shares](../checks.md).
+
+## Failing rows
+
+The failing rows are the rows whose values disagree:
+
+```python
+failures = qa.FailingRows()
+qa.run(suite, failing_rows=failures)
+for row in failures.for_check(same_country).to_pylist():
+    print(row)
+```
+
+```text
+{'order_id': 2, 'billing_country': 'US', 'shipping_country': 'CA'}
+```
+
+To check that a column is the sum of others, use [`SumEquals`](sum-equals.md).

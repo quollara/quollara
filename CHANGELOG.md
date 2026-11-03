@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The README is short and user-facing: what Quollara is for, install, a
+  quick start, the story of one team's checks from writing them to
+  comparing runs over time, and how it works. The reference moves to a user
+  guide in `docs/`, with one page per built-in rule and per source. Every
+  code block in the README and the guide runs in the test suite, and every
+  output they show is what the code prints.
 - More built-in row-level rules, one per concept, so common checks need
   no `ir`: `NotInSet` (placeholders and other forbidden values),
   `NotMatches`, `LengthBetween` (characters, as `str_len` counts them),
