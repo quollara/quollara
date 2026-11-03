@@ -86,6 +86,14 @@ class TestInWords:
                 (c("status").eq("paid") & c("amount").gt(0)) | c("note").is_null(),
                 "(status is 'paid' and amount > 0) or note is missing",
             ),
+            (c("ok"), "ok is true"),
+            (c("customer").field("email").is_not_null(), "customer.email is present"),
+            (c("items").list_get(0).field("sku").eq("A"), "items[0].sku is 'A'"),
+            (c("items").list_get(-1).is_null(), "items[-1] is missing"),
+            (c("a").field("b").matches("^x"), "a.b matches '^x'"),
+            (c("a").field("on").is_valid_date(), "a.on is a date written YYYY-MM-DD"),
+            (c("sku").str_len().eq(8), "length of sku is 8"),
+            (c("items").list_len().ge(1), "number of items in items ≥ 1"),
         ],
     )
     def test_simple_conditions_are_written_in_words(
@@ -94,31 +102,241 @@ class TestInWords:
         assert in_words(condition) == words
 
     @pytest.mark.parametrize(
+        ("condition", "words"),
+        [
+            (~c("status").eq("paid"), "status is not 'paid'"),
+            (~c("status").ne("paid"), "status is 'paid'"),
+            (~c("quantity").lt(5), "not (quantity < 5)"),
+            (
+                ~c("status").is_in(["void", "test"]),
+                "status is not one of 'void', 'test'",
+            ),
+            (~c("quantity").between(1, 100), "quantity is not between 1 and 100"),
+            (~c("sku").matches("^X"), "sku does not match '^X'"),
+            (
+                ~c("issued").is_valid_date(format="%d/%m/%Y"),
+                "issued is not a date written DD/MM/YYYY",
+            ),
+            (~c("ok"), "ok is false"),
+            (
+                ~(c("lat").eq(0) & c("lon").eq(0)),
+                "not (lat is 0 and lon is 0)",
+            ),
+            (~~c("a").is_null(), "not (a is present)"),
+        ],
+    )
+    def test_negations_are_written_in_words(
+        self, condition: ir.Expr, words: str
+    ) -> None:
+        assert in_words(condition) == words
+
+    @pytest.mark.parametrize(
+        ("condition", "words"),
+        [
+            (
+                c("lat").is_null().eq(c("lon").is_null()),
+                "lat is missing exactly when lon is missing",
+            ),
+            (
+                c("start").is_null().ne(c("end").is_null()),
+                "either start is missing or end is missing, not both",
+            ),
+            (
+                ~c("start").is_null().eq(c("end").is_null()),
+                "either start is missing or end is missing, not both",
+            ),
+            (
+                (c("a").gt(0) & c("b").gt(0)).eq(c("c").is_null()),
+                "(a > 0 and b > 0) exactly when c is missing",
+            ),
+            (
+                c("a").is_null().eq(c("b").is_null()) & c("c").gt(0),
+                "(a is missing exactly when b is missing) and c > 0",
+            ),
+        ],
+    )
+    def test_two_conditions_compared_are_written_in_words(
+        self, condition: ir.Expr, words: str
+    ) -> None:
+        assert in_words(condition) == words
+
+    @pytest.mark.parametrize(
+        ("condition", "words"),
+        [
+            (
+                ir.count_true(c("a").eq("3"), c("b").eq("3")).eq(1),
+                "exactly 1 of (a is '3'; b is '3') is true",
+            ),
+            (
+                ir.count_true(c("a").gt(0), c("b").gt(0), c("c").gt(0)).eq(2),
+                "exactly 2 of (a > 0; b > 0; c > 0) are true",
+            ),
+            (
+                ir.count_true(c("a").is_not_null(), c("b").is_not_null()).eq(0),
+                "none of (a is present; b is present) is true",
+            ),
+            (
+                ir.count_true(c("a").is_not_null(), c("b").is_not_null()).eq(2),
+                "all of (a is present; b is present) are true",
+            ),
+            (
+                ir.count_true(c("a").gt(0), c("b").gt(0)).ne(1),
+                "not exactly 1 of (a > 0; b > 0) is true",
+            ),
+            (
+                ir.count_true(c("a").gt(0), c("b").gt(0)).ge(1),
+                "at least 1 of (a > 0; b > 0) is true",
+            ),
+            (
+                ir.count_true(c("a").gt(0), c("b").gt(0)).le(1),
+                "at most 1 of (a > 0; b > 0) is true",
+            ),
+            (
+                ir.count_true(c("a").gt(0), c("b").gt(0), c("c").gt(0)).gt(1),
+                "more than 1 of (a > 0; b > 0; c > 0) is true",
+            ),
+            (
+                ir.count_true(c("a").gt(0), c("b").gt(0), c("c").gt(0)).lt(2),
+                "fewer than 2 of (a > 0; b > 0; c > 0) are true",
+            ),
+            (
+                ir.lit(1).le(ir.count_true(c("a").gt(0), c("b").gt(0))),
+                "at least 1 of (a > 0; b > 0) is true",
+            ),
+            (
+                ir.count_true(c("a").is_not_null(), c("b").is_not_null()).is_in([0, 2]),
+                "0 or 2 of (a is present; b is present) are true",
+            ),
+            (
+                ir.count_true(c("a").gt(0), c("b").gt(0), c("c").gt(0)).is_in(
+                    [0, 1, 3]
+                ),
+                "0, 1 or 3 of (a > 0; b > 0; c > 0) are true",
+            ),
+            (
+                ir.count_true(c("a").gt(0), c("b").gt(0), c("c").gt(0)).between(1, 2),
+                "between 1 and 2 of (a > 0; b > 0; c > 0) are true",
+            ),
+            (
+                ir.count_true(c("a").is_in(["x", "y"]), c("b").gt(0) | c("c").gt(0)).eq(
+                    1
+                ),
+                "exactly 1 of (a is one of 'x', 'y'; b > 0 or c > 0) is true",
+            ),
+        ],
+    )
+    def test_counts_of_true_conditions_are_written_in_words(
+        self, condition: ir.Expr, words: str
+    ) -> None:
+        assert in_words(condition) == words
+
+    @pytest.mark.parametrize(
+        ("condition", "words"),
+        [
+            (
+                c("items").list_all(lambda item: item.field("quantity").between(1, 9)),
+                "item.quantity is between 1 and 9 for every item in items",
+            ),
+            (
+                c("params").list_any(lambda item: item.field("key").eq("id")),
+                "item.key is 'id' for at least one item in params",
+            ),
+            (
+                c("tags").list_all(lambda tag: tag.str_len().gt(0)),
+                "length of item > 0 for every item in tags",
+            ),
+            (
+                c("flags").list_any(lambda flag: flag),
+                "item is true for at least one item in flags",
+            ),
+            (
+                c("items").list_all(
+                    lambda item: item.field("q").is_not_null() & item.field("q").gt(0)
+                ),
+                "(item.q is present and item.q > 0) for every item in items",
+            ),
+            (
+                c("groups").list_all(
+                    lambda group: group.field("values").list_any(
+                        lambda value: value.gt(group.field("minimum"))
+                    )
+                ),
+                "(item2 > item.minimum for at least one item2 in item.values) "
+                "for every item in groups",
+            ),
+            (
+                c("status").eq("paid")
+                & c("items").list_all(lambda item: item.field("q").gt(0)),
+                "status is 'paid' and (item.q > 0 for every item in items)",
+            ),
+            (
+                ~c("items").list_all(lambda item: item.gt(0)),
+                "not (item > 0 for every item in items)",
+            ),
+            (
+                c("items").list_all(lambda item: item.gt(c("minimum"))),
+                "item > minimum for every item in items",
+            ),
+        ],
+    )
+    def test_conditions_on_list_items_are_written_in_words(
+        self, condition: ir.Expr, words: str
+    ) -> None:
+        assert in_words(condition) == words
+
+    @pytest.mark.parametrize(
         "condition",
         [
-            c("sku").str_len().eq(8),
-            ~c("status").eq("paid"),
             ir.is_duplicated(c("sku")),
-            c("flag"),
+            ~ir.is_duplicated(c("sku")),
             (c("subtotal") + 1).eq(c("total")),
             (c("subtotal") + c("tax")).is_null(),
             ir.lit(0.3).near(c("total"), within=0.005),
             (c("subtotal") + 1).near(c("total"), within=0.005),
             c("total").near(c("subtotal") + 1, within=0.005),
+            ir.count_true().eq(0),
+            ir.count_true(c("a").gt(0)).eq(c("n")),
+            ir.count_true(c("a").gt(0), ir.is_duplicated(c("b"))).eq(1),
+            ir.count_true(c("a").gt(0)).eq(1.5),
+            ir.count_true(c("a").gt(0)).is_in([0.5]),
+            c("a").is_null().eq(ir.is_duplicated(c("b"))),
+            c("a").is_null().ne(ir.is_duplicated(c("b"))),
+            c("a").is_null().lt(c("b").is_null()),
+            c("items").list_all(lambda item: ir.is_duplicated(item)),
+            c("items").list_all(lambda item: item.gt(0) & ir.is_duplicated(item)),
+            c("groups").list_all(
+                lambda group: group.list_any(
+                    lambda value: value.str_len().eq(1) | ir.is_duplicated(group)
+                )
+            ),
         ],
         ids=[
-            "length",
-            "not",
             "duplicated",
-            "boolean column",
+            "not duplicated",
             "comparison of a sum with a value",
             "missing sum",
             "near with the value first",
             "near a sum with a value",
             "near a value with a sum",
+            "count of no conditions",
+            "count compared with a column",
+            "count of a condition without words",
+            "count compared with a fraction",
+            "count one of fractions",
+            "condition exactly when one without words",
+            "condition or one without words, not both",
+            "conditions ordered",
+            "list items under a condition without words",
+            "list items under a part without words",
+            "nested list items under a condition without words",
         ],
     )
     def test_anything_else_is_written_as_the_builder_code(
         self, condition: ir.Expr
     ) -> None:
         assert in_words(condition) == str(condition)
+
+    def test_a_part_without_words_is_its_builder_code(self) -> None:
+        condition = c("status").eq("paid") & ir.is_duplicated(c("sku"))
+
+        assert in_words(condition) == "status is 'paid' and is_duplicated(col('sku'))"

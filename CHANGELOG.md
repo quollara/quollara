@@ -27,6 +27,14 @@
   `- / . : , _` between them. Each runtime checks the shape, each part's
   range and the calendar day the same way; none parses the format. Its
   statement reads `order_date is a date written DD/MM/YYYY`.
+- `Satisfies` says more conditions in words instead of code: negations
+  (`sku does not match '^X'`, `not (lat is 0 and lon is 0)`), a boolean
+  column (`ok is true`), two conditions compared (`lat is missing exactly
+  when lon is missing`), counts with `count_true` (`exactly 1 of (a is
+  '3'; b is '3') is true`), struct fields and list items as paths
+  (`order.items[0].quantity > 0`), lengths (`length of sku is 8`), and
+  `list_all` and `list_any` (`item.quantity > 0 for every item in
+  order.items`). The same words state a `where=` condition.
 - A type error in a check's own expression is its own: a check whose
   expressions can fail on a row, such as an `add`, a `parse` or a declared
   CSV column, no longer reports it as `where=: …`, in runs and in

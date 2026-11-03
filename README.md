@@ -798,7 +798,11 @@ shipped.check(shipped_after).skipped         # 1: order 3 has not shipped yet
 - **Missing values** follow the same policy: a row the condition can't
   decide is skipped, and the report names the column that was missing.
 - **The description** says the condition in words, "shipped_at ≥
-  created_at", or shows it as code when it is not simple.
+  created_at". Negations, counts of true conditions, struct fields and
+  list items have words too: `~c("sku").matches("^X")` reads "sku does not
+  match '^X'", `ir.count_true(a, b).eq(1)` "exactly 1 of (…; …) is true",
+  and a `list_all` "item.quantity > 0 for every item in order.items". A
+  condition without words, such as `ir.is_duplicated(...)`, shows as code.
 - **`where=` and `mostly=`** work as for every rule.
 
 ### Calendar dates and arithmetic

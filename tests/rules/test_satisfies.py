@@ -80,7 +80,7 @@ class TestSatisfies:
                 Satisfies(c("quantity").gt(0), mostly=0.99),
                 "quantity > 0 in at least 99% of rows",
             ),
-            (Satisfies(c("sku").str_len().eq(8)), "col('sku').str_len().eq(8)"),
+            (Satisfies(c("sku").str_len().eq(8)), "length of sku is 8"),
         ],
     )
     def test_describe_says_the_condition_in_words(
