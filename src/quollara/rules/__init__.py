@@ -8,9 +8,22 @@ from the computed values, so it runs the same on every runtime.
 
 from quollara.rules.between import Between
 from quollara.rules.in_set import InSet
+from quollara.rules.length_between import LengthBetween
 from quollara.rules.matches import Matches
+from quollara.rules.not_in_set import NotInSet
+from quollara.rules.not_matches import NotMatches
 from quollara.rules.not_null import NotNull
 from quollara.rules.satisfies import Satisfies
 from quollara.rules.unique import Unique
 
-__all__ = ["Between", "InSet", "Matches", "NotNull", "Satisfies", "Unique"]
+__all__ = [
+    "Between",
+    "InSet",
+    "LengthBetween",
+    "Matches",
+    "NotInSet",
+    "NotMatches",
+    "NotNull",
+    "Satisfies",
+    "Unique",
+]

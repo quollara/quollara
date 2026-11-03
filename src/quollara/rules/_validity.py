@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from quollara.core import ir
 from quollara.core.rule import Outcome, Unit
+from quollara.core.words import written
+
+_LISTED = 5
 
 
 def check_mostly(mostly: float) -> None:
@@ -73,3 +77,43 @@ def share_outcome(
 def mostly_suffix(mostly: float, of: str = "present values") -> str:
     """Returns ``" in at least 98% of present values"``, or "" when mostly is 1."""
     return "" if mostly == 1 else f" in at least {mostly * 100:g}% of {of}"
+
+
+def listed(values: Sequence[ir.LiteralValue]) -> str:
+    """Returns up to five values as written, then how many more there are.
+
+    Args:
+        values: The values a rule lists, such as an allowed set.
+
+    Returns:
+        Such as ``"'new', 'paid' and 3 more"``.
+    """
+    shown = ", ".join(written(value) for value in values[:_LISTED])
+    if len(values) > _LISTED:
+        shown += f" and {len(values) - _LISTED} more"
+    return shown
+
+
+def set_values(
+    rule: str, values: Sequence[ir.LiteralValue], kind: str
+) -> tuple[ir.LiteralValue, ...]:
+    """Validates and stores the values of a set rule, such as InSet's.
+
+    Args:
+        rule: The rule's name, for messages.
+        values: The values the rule was given.
+        kind: What the values are, for messages, such as ``"allowed"``.
+
+    Returns:
+        The values, as a tuple.
+
+    Raises:
+        TypeError: If ``values`` is a single string.
+        ValueError: If ``values`` is empty.
+    """
+    if isinstance(values, str | bytes):
+        raise TypeError(f"{rule} expects a collection of values, not a string")
+    stored = tuple(values)
+    if not stored:
+        raise ValueError(f"{rule} needs at least one {kind} value")
+    return stored

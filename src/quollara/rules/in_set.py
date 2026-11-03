@@ -8,10 +8,13 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
-from quollara.core.words import written
-from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
-
-_LISTED = 5
+from quollara.rules._validity import (
+    check_mostly,
+    listed,
+    mostly_suffix,
+    set_values,
+    share_outcome,
+)
 
 
 @dataclass(frozen=True)
@@ -49,12 +52,7 @@ class InSet(Rule):
             ValueError: If ``values`` is empty or holds None or NaN, or
                 ``mostly`` is not between 0 and 1.
         """
-        if isinstance(self.values, str | bytes):
-            raise TypeError("InSet expects a collection of values, not a string")
-        values = tuple(self.values)
-        if not values:
-            raise ValueError("InSet needs at least one allowed value")
-        object.__setattr__(self, "values", values)
+        object.__setattr__(self, "values", set_values("InSet", self.values, "allowed"))
         check_mostly(self.mostly)
         self.failing_rows()
 
@@ -85,7 +83,5 @@ class InSet(Rule):
 
     def describe(self) -> str:
         """Returns the rule as a sentence, listing up to five allowed values."""
-        listed = ", ".join(written(value) for value in self.values[:_LISTED])
-        if len(self.values) > _LISTED:
-            listed += f" and {len(self.values) - _LISTED} more"
-        return f"{self.column} is one of {listed}{mostly_suffix(self.mostly)}"
+        values = listed(tuple(self.values))
+        return f"{self.column} is one of {values}{mostly_suffix(self.mostly)}"

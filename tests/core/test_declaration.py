@@ -22,7 +22,17 @@ from quollara.core._declaration import record
 from quollara.core.errors import SuiteDefinitionError
 from quollara.core.result import Severity
 from quollara.core.rule import Outcome, Rule
-from quollara.rules import Between, InSet, Matches, NotNull, Satisfies, Unique
+from quollara.rules import (
+    Between,
+    InSet,
+    LengthBetween,
+    Matches,
+    NotInSet,
+    NotMatches,
+    NotNull,
+    Satisfies,
+    Unique,
+)
 
 
 @dataclass(frozen=True)
@@ -73,6 +83,22 @@ class TestRecord:
                 Satisfies(ir.col("quantity").gt(0)),
                 "4e4305f864994b5320d005e0234646c16421530a63618a5b8bf128cd6774f126",
             ),
+            (
+                NotInSet("status", ["test", "void"]),
+                "8e2d212fc9c5d2f78da0a7e361f91eb0dc9a3af1cae90add701bdbf3ae4e61e5",
+            ),
+            (
+                NotMatches("code", "^TEST-"),
+                "b263b7b7ab83a9e4c7d550f3df48b2c232adaeb0c39d674c1e851022f7004f75",
+            ),
+            (
+                LengthBetween("sku", 8, 8),
+                "9f8e84a28434840c94a9e3537c554309b7d5a9e89d7c7004d7b96a8f66f719f2",
+            ),
+            (
+                Between("quantity", low=0, include_low=False),
+                "337b1bd8dfa4a4fd91d532193219bd8239e4e50fc1a7333a734e5b276da20811",
+            ),
         ],
     )
     def test_pins_built_in_versions(self, rule: Rule, expected: str) -> None:
@@ -90,6 +116,7 @@ class TestRecord:
             {"mostly": 1.0},
             {"where": None},
             {"severity": Severity.ERROR},
+            {"include_low": True, "include_high": True},
         ],
     )
     def test_presentation_and_explicit_defaults_preserve_versions(
@@ -107,6 +134,7 @@ class TestRecord:
             {"where": ir.col("paid").eq(True)},
             {"high": 100.0},
             {"high": Decimal("100")},
+            {"include_high": False},
         ],
     )
     def test_meaning_and_scalar_type_changes_get_new_versions(
@@ -271,7 +299,18 @@ class TestRecord:
     def test_pins_effective_defaults_independently_of_omitted_fields(self) -> None:
         # Changing defaults changes semantics even when omitted from the hash.
         # A deliberate change must bump revision and add a new guard entry.
-        for kind in (Between, InSet, Matches, NotNull, Satisfies, Unique):
+        kinds = (
+            Between,
+            InSet,
+            LengthBetween,
+            Matches,
+            NotInSet,
+            NotMatches,
+            NotNull,
+            Satisfies,
+            Unique,
+        )
+        for kind in kinds:
             defaults = {
                 f.name: f.default
                 for f in dataclasses.fields(kind)
@@ -285,6 +324,11 @@ class TestRecord:
                 "mostly": 1.0,
             }
             if kind is Between:
+                # Both ends included is the meaning Between always had.
+                expected.update(
+                    low=None, high=None, include_low=True, include_high=True
+                )
+            if kind is LengthBetween:
                 expected.update(low=None, high=None)
             assert defaults == {1: expected}[kind.revision]
             assert type(defaults["mostly"]) is float

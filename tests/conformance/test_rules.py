@@ -10,11 +10,23 @@ from quollara.core import ir
 from quollara.core.planning import plan_checks
 from quollara.core.rule import Rule
 from quollara.core.runtime import Runtime
-from quollara.rules import Between, InSet, Matches, NotNull, Satisfies, Unique
+from quollara.rules import (
+    Between,
+    InSet,
+    LengthBetween,
+    Matches,
+    NotInSet,
+    NotMatches,
+    NotNull,
+    Satisfies,
+    Unique,
+)
 
 from .strategies import COLUMNS, GROUPS, PATTERNS, STRING_COLUMNS, tables
 
-type RowRule = NotNull | Unique | Matches | InSet | Between
+type RowRule = (
+    NotNull | Unique | Matches | NotMatches | LengthBetween | InSet | NotInSet | Between
+)
 
 
 _mostly = st.sampled_from([1.0, 0.5, 0.0]) | st.floats(0, 1)
@@ -24,7 +36,20 @@ _mostly = st.sampled_from([1.0, 0.5, 0.0]) | st.floats(0, 1)
 def row_rules(draw: st.DrawFn) -> RowRule:
     """A built-in row-level rule on columns its types suit."""
     mostly = draw(_mostly)
-    kind = draw(st.sampled_from(["not_null", "unique", "matches", "in_set", "between"]))
+    kind = draw(
+        st.sampled_from(
+            [
+                "not_null",
+                "unique",
+                "matches",
+                "not_matches",
+                "length_between",
+                "in_set",
+                "not_in_set",
+                "between",
+            ]
+        )
+    )
     if kind == "not_null":
         return NotNull(draw(st.sampled_from(list(COLUMNS))), mostly=mostly)
     if kind == "unique":
@@ -34,22 +59,37 @@ def row_rules(draw: st.DrawFn) -> RowRule:
             )
         )
         return Unique(names, mostly=mostly)
-    if kind == "matches":
+    if kind in ("matches", "not_matches", "length_between"):
         column = draw(st.sampled_from([*STRING_COLUMNS, "untyped"]))
-        return Matches(column, draw(st.sampled_from(PATTERNS)), mostly=mostly)
+        if kind == "length_between":
+            low, high = sorted(
+                draw(st.lists(st.integers(0, 3), min_size=2, max_size=2))
+            )
+            sides = draw(st.sampled_from(["both", "low", "high"]))
+            return LengthBetween(
+                column,
+                low=None if sides == "high" else low,
+                high=None if sides == "low" else high,
+                mostly=mostly,
+            )
+        rule = Matches if kind == "matches" else NotMatches
+        return rule(column, draw(st.sampled_from(PATTERNS)), mostly=mostly)
     columns, literals = draw(st.sampled_from(GROUPS))
     column = draw(st.sampled_from([*columns, "untyped"]))
-    if kind == "in_set":
-        return InSet(
-            column, draw(st.lists(literals, min_size=1, max_size=3)), mostly=mostly
-        )
+    if kind in ("in_set", "not_in_set"):
+        values = draw(st.lists(literals, min_size=1, max_size=3))
+        return (InSet if kind == "in_set" else NotInSet)(column, values, mostly=mostly)
     low, high = sorted(draw(st.lists(literals, min_size=2, max_size=2)))
     sides = draw(st.sampled_from(["both", "low", "high"]))
+    # An end left out of equal bounds admits nothing, which Between refuses.
+    open_ends = low != high or sides != "both"
     return Between(
         column,
         low=None if sides == "high" else low,
         high=None if sides == "low" else high,
         mostly=mostly,
+        include_low=sides == "high" or not open_ends or draw(st.booleans()),
+        include_high=sides == "low" or not open_ends or draw(st.booleans()),
     )
 
 

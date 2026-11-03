@@ -127,3 +127,90 @@ class TestBetween:
 
     def test_check_id(self) -> None:
         assert Between("Ward", 1, 25).check_id == "between:Ward"
+
+    @pytest.mark.parametrize(
+        ("rule", "failing"),
+        [
+            (Between("Fee", low=0, include_low=False), ~ir.col("Fee").gt(0)),
+            (Between("Fee", high=10, include_high=False), ~ir.col("Fee").lt(10)),
+            (
+                Between("Fee", 0, 10, include_high=False),
+                ~(ir.col("Fee").ge(0) & ir.col("Fee").lt(10)),
+            ),
+            (
+                Between("Fee", 0, 10, include_low=False, include_high=False),
+                ~(ir.col("Fee").gt(0) & ir.col("Fee").lt(10)),
+            ),
+        ],
+        ids=["low", "high", "half-open", "open"],
+    )
+    def test_an_end_left_out_excludes_its_bound(
+        self, rule: Between, failing: ir.Expr
+    ) -> None:
+        assert rule.failing_rows() == failing
+
+    def test_both_ends_included_keeps_the_closed_range(self) -> None:
+        # The closed range is the one IR node, so its checks keep their versions.
+        rule = Between("Fee", 0, 10, include_low=True, include_high=True)
+
+        assert rule.failing_rows() == ~ir.col("Fee").between(0, 10)
+
+    @pytest.mark.parametrize(
+        ("rule", "description", "message"),
+        [
+            (
+                Between("Fee", low=0, include_low=False),
+                "Fee is greater than 0",
+                "1 of 4 values are not greater than 0",
+            ),
+            (
+                Between("Fee", high=10, include_high=False),
+                "Fee is less than 10",
+                "1 of 4 values are not less than 10",
+            ),
+            (
+                Between("Fee", 0, 10, include_high=False),
+                "Fee is at least 0 and less than 10",
+                "1 of 4 values are outside [0, 10)",
+            ),
+            (
+                Between("Fee", 0, 10, include_low=False, include_high=False),
+                "Fee is greater than 0 and less than 10",
+                "1 of 4 values are outside (0, 10)",
+            ),
+        ],
+        ids=["low", "high", "half-open", "open"],
+    )
+    def test_an_end_left_out_is_said_in_words(
+        self, rule: Between, description: str, message: str
+    ) -> None:
+        outcome = rule.evaluate(
+            {"rows": 4, "values": 4, "failing": 1, "minimum": 0, "maximum": 10}
+        )
+
+        assert rule.describe() == description
+        assert outcome.message == f"{message}; values range from 0 to 10"
+
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            (
+                {"low": 5, "high": 5, "include_low": False},
+                "no value is within 5 and 5 with an end left out",
+            ),
+            ({"high": 5, "include_low": False}, "include_low=False needs a low bound"),
+            (
+                {"low": 5, "include_high": False},
+                "include_high=False needs a high bound",
+            ),
+            (
+                {"low": 25, "high": 1, "include_low": False},
+                "bounds are reversed",
+            ),
+        ],
+    )
+    def test_ends_that_admit_nothing_fail_when_created(
+        self, kwargs: dict[str, object], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            Between("Fee", **kwargs)  # type: ignore[arg-type]

@@ -231,3 +231,49 @@ class TestBuiltInRules:
         assert check.missing_columns == ("Issued",)
         assert check.message == "2 of 4 rows do not satisfy it"
         assert failures.for_check(rule).column("Ward").to_pylist() == [99, None]
+
+    @pytest.mark.parametrize(
+        ("rule", "column", "failing", "skipped"),
+        [
+            (
+                qa.rules.Between("Ward", low=0, include_low=False),
+                "Ward",
+                [0],
+                1,
+            ),
+            (
+                qa.rules.Between("Ward", 5, 25, include_high=False),
+                "Ward",
+                [99, 25, 0],
+                1,
+            ),
+            (
+                qa.rules.NotInSet("Business Phone", ["CELL"]),
+                "Business Phone",
+                ["CELL"],
+                2,
+            ),
+            (
+                qa.rules.NotMatches("Licence No.", "^B02-48"),
+                "Licence No.",
+                ["B02-4807677"],
+                1,
+            ),
+            (
+                qa.rules.LengthBetween("Licence Address Line 3", 7, 7),
+                "Licence Address Line 3",
+                ["L0C"],
+                1,
+            ),
+        ],
+        ids=lambda value: value.check_id if isinstance(value, Rule) else None,
+    )
+    def test_value_rules_capture_the_rows_they_count(
+        self, rule: Rule, column: str, failing: list[object], skipped: int
+    ) -> None:
+        result, failures = run(rule)
+
+        check = result.check(rule)
+        assert check.status is qa.Status.FAILED
+        assert (check.failing, check.skipped) == (len(failing), skipped)
+        assert failures.for_check(rule).column(column).to_pylist() == failing

@@ -40,7 +40,10 @@ class TestPublicApi:
         assert set(qa.rules.__all__) == {
             "Between",
             "InSet",
+            "LengthBetween",
             "Matches",
+            "NotInSet",
+            "NotMatches",
             "NotNull",
             "Satisfies",
             "Unique",
