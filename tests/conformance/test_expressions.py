@@ -9,7 +9,7 @@ import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
 from support.errors import typed
-from support.runtime import compute
+from support.runtime import NativeRuntime, compute
 
 from quollara.core import arrow, ir, typecheck
 from quollara.core.errors import ErrorType
@@ -401,6 +401,11 @@ class TestNear:
         # A Float32 2**24 stands for every value its rounding reaches, up to
         # about 4 away. 2**24 + 5 narrowed to Float32 would be 2**24 + 4,
         # within that; kept exact, it is 5 away, beyond it.
+        if (
+            isinstance(runtime, NativeRuntime)
+            and runtime.stores(pa.float32()) != pa.float32()
+        ):
+            pytest.skip(f"{runtime.name} holds Float32 values as Float64")
         table = pa.table({"x": pa.array([2**24, None], pa.float32())})
         assert_predicate(runtime, table, ir.col("x").near(2**24 + 1), [True, None])
         assert_predicate(runtime, table, ir.col("x").near(2**24 + 5), [False, None])

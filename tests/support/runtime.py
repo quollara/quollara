@@ -121,6 +121,10 @@ class NativeRuntime:
         """Whether the engine can store values of this type."""
         return self._storage(dtype) is not None
 
+    def stores(self, dtype: pa.DataType) -> pa.DataType | None:
+        """The type the engine stores values of this type as, or None."""
+        return self._storage(dtype)
+
     def holds_literal(self, value: ir.LiteralValue) -> bool:
         """Whether the engine can store a literal's value."""
         try:
@@ -229,7 +233,9 @@ def holdable(runtime: Runtime, table: pa.Table, *parts: ir.Node | Plan) -> pa.Ta
         parts: The generated expressions, or plans, to compute on it.
 
     Returns:
-        The table without the columns the engine cannot store.
+        The table without the columns the engine cannot store, with Float32
+        columns as Float64 where the engine stores them so: float rounding
+        depends on the type, so the reference judges what the engine holds.
     """
     if not isinstance(runtime, NativeRuntime):
         return table
@@ -248,7 +254,15 @@ def holdable(runtime: Runtime, table: pa.Table, *parts: ir.Node | Plan) -> pa.Ta
         assume(not isinstance(node, runtime.unsupported))
         if isinstance(node, ir.Lit):
             assume(runtime.holds_literal(node.value))
-    return runtime.narrow(table.select(held))
+    narrowed = runtime.narrow(table.select(held))
+    widened = [
+        field.with_type(pa.float64())
+        if pa.types.is_float32(field.type)
+        and runtime.stores(field.type) == pa.float64()
+        else field
+        for field in narrowed.schema
+    ]
+    return narrowed.cast(pa.schema(widened))
 
 
 class RecordingRuntime:
