@@ -16,6 +16,7 @@ from quollara.rules import (
     Between,
     ColumnsAscending,
     ColumnsEqual,
+    DateFormat,
     InSet,
     LengthBetween,
     Matches,
@@ -34,6 +35,7 @@ type RowRule = (
     | AllOrNone
     | ColumnsAscending
     | ColumnsEqual
+    | DateFormat
     | SumEquals
     | NotNull
     | Unique
@@ -61,6 +63,7 @@ def row_rules(draw: st.DrawFn) -> RowRule:
                 "matches",
                 "not_matches",
                 "length_between",
+                "date_format",
                 "in_set",
                 "not_in_set",
                 "between",
@@ -76,8 +79,11 @@ def row_rules(draw: st.DrawFn) -> RowRule:
             )
         )
         return Unique(names, mostly=mostly)
-    if kind in ("matches", "not_matches", "length_between"):
+    if kind in ("matches", "not_matches", "length_between", "date_format"):
         column = draw(st.sampled_from([*STRING_COLUMNS, "untyped"]))
+        if kind == "date_format":
+            formats = st.sampled_from(["%Y-%m-%d", "%d/%m/%Y", "%Y%m%d", "%Y-%m"])
+            return DateFormat(column, draw(formats), mostly=mostly)
         if kind == "length_between":
             low, high = sorted(
                 draw(st.lists(st.integers(0, 3), min_size=2, max_size=2))

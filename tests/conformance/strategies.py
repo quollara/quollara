@@ -22,7 +22,11 @@ TORONTO = ZoneInfo("America/Toronto")
 _finite_floats = st.sampled_from([0.0, -0.0, 1.0, 1.5]) | st.floats(-1e6, 1e6)
 _decimals = st.decimals(min_value=-5, max_value=5, places=2)
 _strings = st.sampled_from(
-    ["A", "B", "é", "A\n", "\r", "\u2028", "\x1f", "²", "\u0661", "m²", "A\u0301"]
+    [
+        *["A", "B", "é", "A\n", "\r", "\u2028", "\x1f", "²", "\u0661", "m²", "A\u0301"],
+        # Text that is, or nearly is, a date, for the date format checks.
+        *["2020-01-02", "02/01/2020", "2020-13-01", "20200229"],
+    ]
 ) | st.text(max_size=2)
 _dates = st.dates(min_value=date(2020, 1, 1), max_value=date(2020, 1, 5))
 _times = st.sampled_from([time(0), time(12), time(23, 59)]) | st.times()
