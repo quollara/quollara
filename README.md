@@ -26,7 +26,7 @@ pip install quollara        # or: uv add quollara
 ```
 
 Quollara needs Python 3.12 or newer. This installs everything needed to
-check files (local, at a URL, or in object storage), CKAN portals, and data
+check files (local or at an http(s) URL), CKAN portals, and data
 in memory with Polars, in this process.
 
 To check data where it lives, add the extra named after its engine. Each
@@ -83,27 +83,27 @@ Data
   Dataset           orders
   Source            in-memory dict
   Source kind       in memory
-  Data as of        2026-10-20T01:44:32+00:00
+  Data as of        2026-11-03T04:10:01+00:00
   Fingerprint       unavailable
   Consistency       shared memory
 
 Checks
-Status   Check                                             Observed   Required   Failing
-────────────────────────────────────────────────────────────────────────────────────────
-FAILED   not_null:order_id                                      75%       100%         1
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   not_null:order_id                                                  75%       100%         1
          order_id has no missing values
          1 of 4 rows are missing order_id
-FAILED   between:quantity                                       75%       100%         1
+FAILED   between:quantity                                                   75%       100%         1
          quantity is between 1 and 100
-         1 of 4 values are outside [1, 100]; values
-         range from 1 to 250
-FAILED   in_set:status                                          75%       100%         1
+         1 of 4 values are outside [1, 100]; values range from 1 to
+         250
+FAILED   in_set:status                                                      75%       100%         1
          status is one of 'new', 'paid', 'shipped'
          1 of 4 values are not in the set
 
 Run
-  Run ID            eb1c04b1-4027-447a-8101-1ae8aa752436
-  Started at        2026-10-20T01:44:32+00:00
+  Run ID            53e3b942-4c7b-421d-be8b-d9d994da46cf
+  Started at        2026-11-03T04:10:01+00:00
   Duration          0.01 s
   Runtime           polars
   Quollara version  0.1.0
@@ -308,9 +308,6 @@ execute in the configured project/location. You can provide an existing Google B
 `client=`; caller-owned clients are not closed. Otherwise the source owns
 its client and discovers credentials from the environment when read.
 
-The runnable example and retained live evidence are in
-[`examples/bigquery/`](examples/bigquery/README.md).
-
 ### Native Spark DataFrames
 
 Use an existing classic PySpark 4.0.x session and a batch DataFrame. Spark
@@ -476,9 +473,6 @@ TIMESTAMP with or without a time zone at precision up to six, plus supported
 ROW/ARRAY children. CHAR, MAP, JSON, UUID, intervals, TIME WITH TIME ZONE and
 higher temporal precision are unsupported. Lossy working-table type mappings are
 rejected during acquisition. This integration has been tested on Trino 484.
-
-The local Toronto UAT deployment, loader, reproduction guide and evidence
-are in the Git-ignored [`examples/trino/`](examples/trino/README.md) directory.
 
 ## Rules
 
@@ -988,12 +982,15 @@ When a run cannot complete, `result.error` says where it stopped, what went
 wrong, and why, in fields a program can act on:
 
 ```python
+missing = qa.sources.File("missing.csv")
+result = qa.run(qa.Suite("orders", dataset=missing, checks=[qa.rules.NotNull("order_id")]))
+
 result.error.step        # Step.READ: where the run stopped
 result.error.type        # ErrorType.NOT_FOUND: what went wrong
 result.error.raised_by   # 'File': the part that reported it
 result.error.cause       # 'FileNotFoundError': the original error's class
 result.error.engine_code # the service's own code, such as CKAN's 'Not Found Error'
-result.error.details     # facts, such as {'http_status': 404}
+result.error.details     # facts, such as {'http_status': 404} for a download
 result.error.message     # what failed, why, what helps, and what was kept
 result.warnings          # columns with invalid values, then later problems, such as a failed clean-up
 ```
@@ -1037,6 +1034,10 @@ A check that cannot decide is `ERROR`, and its own `error` has the same
 fields. The other checks are not affected:
 
 ```python
+no_customer = qa.sources.InMemory({"order_id": [1, 2]}, name="orders")
+customers = qa.Suite("orders", dataset=no_customer, checks=[qa.rules.NotNull("customer")])
+result = qa.run(customers)
+
 error = result.check("not_null:customer").error
 error.step               # Step.COMPUTE: its values could not be computed
 error.type               # ErrorType.NOT_FOUND
@@ -1247,6 +1248,9 @@ color only to a terminal, and the same text as `to_text()` everywhere else,
 with no padding at the ends of lines. To send it through a logger instead:
 
 ```python
+import logging
+
+logger = logging.getLogger("orders")
 logger.info("%s", qa.report.to_text(result))
 ```
 
@@ -1426,15 +1430,6 @@ the quick test and fail in a run. Choose a tolerance suited to your data.
 - **No engine:** it computes with Quollara's definition of each
   expression, in plain Python, so it shows what every runtime must
   compute. That suits a few example rows; use `qa.run` for data.
-
-## Examples
-
-- [`examples/toronto_business_licences.py`](examples/toronto_business_licences.py)
-  checks the City of Toronto's business licences from its open-data portal,
-  with patterns it defines itself. The
-  [notebook](examples/toronto_business_licences.ipynb) walks through it.
-- [`examples/airflow_dag.py`](examples/airflow_dag.py) runs a suite in a
-  scheduled task.
 
 ## License
 
