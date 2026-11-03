@@ -1,5 +1,7 @@
 import math
 from datetime import date
+from decimal import Decimal
+from typing import Any
 
 import pyarrow as pa
 import pytest
@@ -277,3 +279,78 @@ class TestBuiltInRules:
         assert check.status is qa.Status.FAILED
         assert (check.failing, check.skipped) == (len(failing), skipped)
         assert failures.for_check(rule).column(column).to_pylist() == failing
+
+
+def money(*values: str | None) -> "pa.Array[Any]":
+    decimals = [None if value is None else Decimal(value) for value in values]
+    return pa.array(decimals, pa.decimal128(6, 2))
+
+
+ORDERS = qa.sources.InMemory(
+    pa.table(
+        {
+            "order_id": [1, 2, 3, 4, 5],
+            "status": ["paid", "paid", "cancelled", "paid", "paid"],
+            "cancel_reason": [None, "fraud", "fraud", None, None],
+            "created": [date(2026, 10, 1)] * 5,
+            "paid": [
+                date(2026, 10, 1),
+                date(2026, 9, 30),
+                None,
+                None,
+                date(2026, 10, 2),
+            ],
+            "shipped": [date(2026, 10, 3), None, None, date(2026, 9, 1), None],
+            "country": ["CA", "US", "CA", "US", None],
+            "currency": ["CAD", "USD", "USD", "USD", "CAD"],
+            "ship_to": ["CA", "US", "CA", "CA", "US"],
+            "subtotal": money("10.00", "5.00", "1.00", "2.50", None),
+            "tax": money("1.30", "0.65", "0.13", "0.33", "0.10"),
+            # Order 4 does not add up; order 5 has no subtotal.
+            "total": money("11.30", "5.65", "1.13", "2.84", "1.00"),
+            "promo_start": [date(2026, 10, 1), None, None, date(2026, 10, 1), None],
+            "promo_end": [date(2026, 10, 8), None, date(2026, 10, 8), None, None],
+        }
+    ),
+    name="orders",
+)
+
+
+class TestRulesAcrossColumns:
+    @pytest.mark.parametrize(
+        ("rule", "failing", "skipped"),
+        [
+            # Order 2 was paid before it was created; order 4 shipped before
+            # it was created, with no payment between: every pair is judged.
+            # Order 3 has only its creation date, so it is skipped.
+            (qa.rules.ColumnsAscending(["created", "paid", "shipped"]), [2, 4], 1),
+            (qa.rules.ColumnsEqual(["country", "ship_to"]), [4], 1),
+            (qa.rules.SumEquals(["subtotal", "tax"], "total"), [4], 1),
+            (qa.rules.AllOrNone(["promo_start", "promo_end"]), [3, 4], 0),
+            (
+                qa.rules.Absent(
+                    "cancel_reason", where=ir.col("status").ne("cancelled")
+                ),
+                [2],
+                0,
+            ),
+            (
+                qa.rules.InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")]),
+                [3],
+                1,
+            ),
+            (qa.rules.NotInSet(["country", "currency"], [("CA", "USD")]), [3], 1),
+        ],
+        ids=lambda value: value.check_id if isinstance(value, Rule) else None,
+    )
+    def test_rules_capture_the_rows_they_count(
+        self, rule: Rule, failing: list[int], skipped: int
+    ) -> None:
+        failures = qa.FailingRows()
+        suite = qa.Suite("orders", dataset=ORDERS, checks=[rule])
+
+        check = qa.run(suite, failing_rows=failures).check(rule)
+
+        assert check.status is qa.Status.FAILED
+        assert (check.failing, check.skipped) == (len(failing), skipped)
+        assert failures.for_check(rule).column("order_id").to_pylist() == failing

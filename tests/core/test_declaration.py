@@ -23,7 +23,11 @@ from quollara.core.errors import SuiteDefinitionError
 from quollara.core.result import Severity
 from quollara.core.rule import Outcome, Rule
 from quollara.rules import (
+    Absent,
+    AllOrNone,
     Between,
+    ColumnsAscending,
+    ColumnsEqual,
     InSet,
     LengthBetween,
     Matches,
@@ -31,6 +35,7 @@ from quollara.rules import (
     NotMatches,
     NotNull,
     Satisfies,
+    SumEquals,
     Unique,
 )
 
@@ -99,6 +104,34 @@ class TestRecord:
                 Between("quantity", low=0, include_low=False),
                 "337b1bd8dfa4a4fd91d532193219bd8239e4e50fc1a7333a734e5b276da20811",
             ),
+            (
+                InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")]),
+                "4da359465cfe8ed527722b14381bc03dc16fd2cc1b367b7844c41d1049778b6f",
+            ),
+            (
+                NotInSet(["lat", "lon"], [(0, 0)]),
+                "133cf29bb77db7c42b86d222afd26d31a918dc4f9cee4ce394fce6afaa80d68b",
+            ),
+            (
+                ColumnsAscending(["created_at", "shipped_at"]),
+                "95bbddb5b7f155ffc816a4634896619f1a1cabc616aaf212a70c67a7eb6dd943",
+            ),
+            (
+                ColumnsEqual(["billing", "shipping"]),
+                "14e27d6815c91281a8e1301b313086c08496826b63eeb3a070a1302c60cd80fe",
+            ),
+            (
+                SumEquals(["subtotal", "tax"], "total"),
+                "b639e1fe1a22a6dbdeb242e2f89f9c28c9f4672f8cd294b647b5901806033972",
+            ),
+            (
+                AllOrNone(["start", "end"]),
+                "fe4b6a2a706f36456782a008e625171e9064d9b10c38a539da78ed26e37ac887",
+            ),
+            (
+                Absent("cancel_reason"),
+                "4febcfbe580cd2d86dac1fe37f2ef28014096dcefa721a55a060074fe8705c43",
+            ),
         ],
     )
     def test_pins_built_in_versions(self, rule: Rule, expected: str) -> None:
@@ -155,6 +188,10 @@ class TestRecord:
             Satisfies(ir.col("status").is_in(["open", "paid"]))
         )
         assert version(InSet("x", [1, 2])) != version(InSet("x", [1, 1, 2]))
+        pairs = [("CA", "CAD"), ("US", "USD")]
+        assert version(InSet(["country", "currency"], pairs)) == version(
+            InSet(["country", "currency"], pairs[::-1])
+        )
 
     def test_new_neutral_fields_do_not_change_the_version(self) -> None:
         @dataclass(frozen=True)
@@ -300,7 +337,11 @@ class TestRecord:
         # Changing defaults changes semantics even when omitted from the hash.
         # A deliberate change must bump revision and add a new guard entry.
         kinds = (
+            Absent,
+            AllOrNone,
             Between,
+            ColumnsAscending,
+            ColumnsEqual,
             InSet,
             LengthBetween,
             Matches,
@@ -308,6 +349,7 @@ class TestRecord:
             NotMatches,
             NotNull,
             Satisfies,
+            SumEquals,
             Unique,
         )
         for kind in kinds:
@@ -330,6 +372,10 @@ class TestRecord:
                 )
             if kind is LengthBetween:
                 expected.update(low=None, high=None)
+            if kind is ColumnsAscending:
+                expected.update(strict=False)
+            if kind is SumEquals:
+                expected.update(within=None)
             assert defaults == {1: expected}[kind.revision]
             assert type(defaults["mostly"]) is float
 

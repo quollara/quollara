@@ -11,7 +11,11 @@ from quollara.core.planning import plan_checks
 from quollara.core.rule import Rule
 from quollara.core.runtime import Runtime
 from quollara.rules import (
+    Absent,
+    AllOrNone,
     Between,
+    ColumnsAscending,
+    ColumnsEqual,
     InSet,
     LengthBetween,
     Matches,
@@ -19,13 +23,26 @@ from quollara.rules import (
     NotMatches,
     NotNull,
     Satisfies,
+    SumEquals,
     Unique,
 )
 
 from .strategies import COLUMNS, GROUPS, PATTERNS, STRING_COLUMNS, tables
 
 type RowRule = (
-    NotNull | Unique | Matches | NotMatches | LengthBetween | InSet | NotInSet | Between
+    Absent
+    | AllOrNone
+    | ColumnsAscending
+    | ColumnsEqual
+    | SumEquals
+    | NotNull
+    | Unique
+    | Matches
+    | NotMatches
+    | LengthBetween
+    | InSet
+    | NotInSet
+    | Between
 )
 
 
@@ -93,8 +110,78 @@ def row_rules(draw: st.DrawFn) -> RowRule:
     )
 
 
+# Groups of columns whose values add up with each other.
+_ADDABLE = [
+    (["int", "untyped"], st.integers(-3, 3), False),
+    (
+        ["decimal", "untyped"],
+        _decimals := st.decimals("-9.99", "9.99", places=2),
+        False,
+    ),
+    (["float", "float32", "untyped"], st.floats(-1e3, 1e3, allow_nan=False), True),
+]
+
+
+@st.composite
+def column_rules(draw: st.DrawFn) -> RowRule:
+    """A built-in rule across columns, or on whether a value is present."""
+    mostly = draw(_mostly)
+    kind = draw(
+        st.sampled_from(
+            ["ascending", "equal", "sum", "all_or_none", "absent", "combination"]
+        )
+    )
+    if kind in ("ascending", "equal"):
+        columns, _ = draw(st.sampled_from(GROUPS))
+        names = draw(
+            st.lists(
+                st.sampled_from([*columns, "untyped"]),
+                min_size=2,
+                max_size=3,
+                unique=True,
+            )
+        )
+        if kind == "equal":
+            return ColumnsEqual(names, mostly=mostly)
+        return ColumnsAscending(names, strict=draw(st.booleans()), mostly=mostly)
+    if kind == "sum":
+        candidates, literals, floats = draw(st.sampled_from(_ADDABLE))
+        names = draw(
+            st.lists(st.sampled_from(candidates), min_size=2, max_size=3, unique=True)
+        )
+        if len(names) == 3 and draw(st.booleans()):
+            *names, total = names
+        else:
+            total = draw(literals)
+        within = draw(st.none() | st.sampled_from([0, 0.5])) if floats else None
+        return SumEquals(names, total, within=within, mostly=mostly)
+    if kind == "all_or_none":
+        names = draw(
+            st.lists(
+                st.sampled_from(list(COLUMNS)), min_size=2, max_size=3, unique=True
+            )
+        )
+        return AllOrNone(names, mostly=mostly)
+    if kind == "absent":
+        return Absent(draw(st.sampled_from(list(COLUMNS))), mostly=mostly)
+    (first, first_values), (second, second_values) = draw(
+        st.lists(st.sampled_from(GROUPS), min_size=2, max_size=2)
+    )
+    names = [draw(st.sampled_from(first)), draw(st.sampled_from(second))]
+    if names[0] == names[1]:
+        names = [names[0], "untyped"]
+    combinations = draw(
+        st.lists(st.tuples(first_values, second_values), min_size=1, max_size=3)
+    )
+    rule = InSet if draw(st.booleans()) else NotInSet
+    return rule(names, combinations, mostly=mostly)
+
+
+_any_rules = st.lists(row_rules() | column_rules(), min_size=1, max_size=3)
+
+
 class TestBuiltInRules:
-    @given(table=tables(), rules=st.lists(row_rules(), min_size=1, max_size=3))
+    @given(table=tables(), rules=_any_rules)
     def test_rules_capture_their_failing_rows_and_pass_by_mostly(
         self, runtime: Runtime, table: pa.Table, rules: list[RowRule]
     ) -> None:
@@ -117,7 +204,7 @@ class TestBuiltInRules:
                 passed = check.status is qa.Status.PASSED
                 assert passed == (check.observed >= rule.mostly), rule
 
-    @given(table=tables(), rules=st.lists(row_rules(), min_size=1, max_size=3))
+    @given(table=tables(), rules=_any_rules)
     def test_every_row_is_in_one_count_as_the_reference_judges_it(
         self, runtime: Runtime, table: pa.Table, rules: list[RowRule]
     ) -> None:

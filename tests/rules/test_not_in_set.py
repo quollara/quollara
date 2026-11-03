@@ -100,7 +100,37 @@ class TestNotInSet:
         self, values: list[object], error: type[Exception], message: str
     ) -> None:
         with pytest.raises(error, match=message):
-            NotInSet("c", values)  # type: ignore[arg-type]
+            NotInSet("c", values)
 
     def test_check_id(self) -> None:
         assert NotInSet("phone", PLACEHOLDERS).check_id == "not_in_set:phone"
+
+
+class TestNotInSetOverColumns:
+    def test_a_row_fails_where_its_combination_is_forbidden(self) -> None:
+        rule = NotInSet(["lat", "lon"], [(0, 0)])
+        forbidden = ir.col("lat").eq(0) & ir.col("lon").eq(0)
+
+        assert rule.failing_rows() == forbidden
+        assert rule.metrics()["failing"] == ir.count_where(forbidden)
+
+    def test_rows_missing_a_value_are_skipped_naming_the_columns(self) -> None:
+        outcome = NotInSet(["lat", "lon"], [(0, 0)]).evaluate(
+            {"rows": 5, "values": 3, "failing": 1, "missing_0": 2, "missing_1": 2}
+        )
+
+        assert (outcome.failing, outcome.skipped) == (1, 2)
+        assert outcome.missing_columns == ("lat", "lon")
+        assert outcome.message == "1 of 3 rows are forbidden combinations"
+
+    @pytest.mark.parametrize(
+        ("values", "description"),
+        [
+            ([(0, 0)], "(lat, lon) is not (0, 0)"),
+            ([(0, 0), (1, 1)], "(lat, lon) is none of (0, 0), (1, 1)"),
+        ],
+    )
+    def test_describe_states_the_combinations(
+        self, values: list[tuple[int, int]], description: str
+    ) -> None:
+        assert NotInSet(["lat", "lon"], values).describe() == description

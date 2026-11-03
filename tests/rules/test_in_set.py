@@ -87,7 +87,7 @@ class TestInSet:
         self, values: list[object], error: type[Exception], message: str
     ) -> None:
         with pytest.raises(error, match=message):
-            InSet("c", values)  # type: ignore[arg-type]
+            InSet("c", values)
 
     def test_check_id(self) -> None:
         assert InSet("Category", CATEGORIES).check_id == "in_set:Category"
@@ -95,3 +95,82 @@ class TestInSet:
     def test_the_description_shows_values_as_written(self) -> None:
         assert InSet("folder", [r"C:\data"]).describe() == r"folder is one of 'C:\data'"
         assert InSet("day", [date(2026, 1, 1)]).describe() == "day is one of 2026-01-01"
+
+
+PAIRS = [("CA", "CAD"), ("US", "USD")]
+COUNTRY, CURRENCY = ir.col("country"), ir.col("currency")
+LISTED = (COUNTRY.eq("CA") & CURRENCY.eq("CAD")) | (
+    COUNTRY.eq("US") & CURRENCY.eq("USD")
+)
+PRESENT = COUNTRY.is_not_null() & CURRENCY.is_not_null()
+
+
+class TestInSetOverColumns:
+    def test_columns_and_combinations_are_stored_as_tuples(self) -> None:
+        rule = InSet(["country", "currency"], [list(pair) for pair in PAIRS])
+
+        assert (rule.column, rule.values) == (("country", "currency"), tuple(PAIRS))
+        assert hash(rule) == hash(InSet(("country", "currency"), PAIRS))
+
+    def test_a_row_fails_where_its_combination_is_not_listed(self) -> None:
+        rule = InSet(["country", "currency"], PAIRS)
+
+        assert rule.failing_rows() == PRESENT & ~LISTED
+        assert rule.metrics() == {
+            "rows": ir.row_count(),
+            "values": ir.count_where(PRESENT),
+            "failing": ir.count_where(PRESENT & ~LISTED),
+            "invalid": ir.count_invalid(),
+            "missing_0": ir.count_where(COUNTRY.is_null()),
+            "missing_1": ir.count_where(CURRENCY.is_null()),
+        }
+
+    def test_rows_missing_a_value_are_skipped_naming_the_columns(self) -> None:
+        outcome = InSet(["country", "currency"], PAIRS).evaluate(
+            {
+                "rows": 10,
+                "values": 8,
+                "failing": 1,
+                "missing_0": 0,
+                "missing_1": 2,
+            }
+        )
+
+        assert (outcome.passed, outcome.failing, outcome.skipped) == (False, 1, 2)
+        assert outcome.missing_columns == ("currency",)
+        assert outcome.message == "1 of 8 rows are not allowed combinations"
+
+    def test_describe_lists_the_combinations(self) -> None:
+        assert InSet(["country", "currency"], PAIRS).describe() == (
+            "(country, currency) is one of ('CA', 'CAD'), ('US', 'USD')"
+        )
+
+    def test_the_order_of_combinations_keeps_the_check_id(self) -> None:
+        rule = InSet(["country", "currency"], PAIRS)
+
+        assert rule.check_id == "in_set:country,currency"
+
+    @pytest.mark.parametrize(
+        ("column", "values", "error", "message"),
+        [
+            (["country"], PAIRS, ValueError, "at least two columns"),
+            (["country", "country"], PAIRS, ValueError, "more than once"),
+            (["country", "currency"], ["CA"], TypeError, "combinations, each a tuple"),
+            (
+                ["country", "currency"],
+                [("CA",)],
+                ValueError,
+                "combinations of 2 values",
+            ),
+            (["country", "currency"], [("CA", None)], ValueError, "cannot hold None"),
+        ],
+    )
+    def test_invalid_combinations_fail_when_created(
+        self,
+        column: list[str],
+        values: list[object],
+        error: type[Exception],
+        message: str,
+    ) -> None:
+        with pytest.raises(error, match=message):
+            InSet(column, values)

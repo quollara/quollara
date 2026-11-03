@@ -38,7 +38,11 @@ class TestPublicApi:
 
     def test_builtin_rules_check_data_values(self) -> None:
         assert set(qa.rules.__all__) == {
+            "Absent",
+            "AllOrNone",
             "Between",
+            "ColumnsAscending",
+            "ColumnsEqual",
             "InSet",
             "LengthBetween",
             "Matches",
@@ -46,6 +50,7 @@ class TestPublicApi:
             "NotMatches",
             "NotNull",
             "Satisfies",
+            "SumEquals",
             "Unique",
         }
         assert not hasattr(qa.rules, "RowCount")

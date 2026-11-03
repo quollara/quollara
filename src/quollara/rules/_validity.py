@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Unit
@@ -79,24 +80,23 @@ def mostly_suffix(mostly: float, of: str = "present values") -> str:
     return "" if mostly == 1 else f" in at least {mostly * 100:g}% of {of}"
 
 
-def listed(values: Sequence[ir.LiteralValue]) -> str:
+def listed(values: Sequence[Any], write: Callable[[Any], str] = written) -> str:
     """Returns up to five values as written, then how many more there are.
 
     Args:
         values: The values a rule lists, such as an allowed set.
+        write: How to write one value.
 
     Returns:
         Such as ``"'new', 'paid' and 3 more"``.
     """
-    shown = ", ".join(written(value) for value in values[:_LISTED])
+    shown = ", ".join(write(value) for value in values[:_LISTED])
     if len(values) > _LISTED:
         shown += f" and {len(values) - _LISTED} more"
     return shown
 
 
-def set_values(
-    rule: str, values: Sequence[ir.LiteralValue], kind: str
-) -> tuple[ir.LiteralValue, ...]:
+def set_values[T](rule: str, values: Sequence[T], kind: str) -> tuple[T, ...]:
     """Validates and stores the values of a set rule, such as InSet's.
 
     Args:
@@ -117,3 +117,65 @@ def set_values(
     if not stored:
         raise ValueError(f"{rule} needs at least one {kind} value")
     return stored
+
+
+def check_columns(rule: str, columns: Sequence[str]) -> tuple[str, ...]:
+    """Validates and stores the columns of a rule across several columns.
+
+    Args:
+        rule: The rule's name, for messages.
+        columns: The columns, in order.
+
+    Returns:
+        The columns, as a tuple.
+
+    Raises:
+        TypeError: If ``columns`` is a single string, or holds anything but
+            strings.
+        ValueError: If there are fewer than two columns, or one is given
+            twice.
+    """
+    if isinstance(columns, str):
+        raise TypeError(f"{rule} takes a list of columns, not a string")
+    stored = tuple(columns)
+    if not all(isinstance(name, str) for name in stored):
+        raise TypeError(f"{rule} takes column names, got {stored!r}")
+    if len(stored) < 2:
+        raise ValueError(f"{rule} needs at least two columns, got {len(stored)}")
+    twice = sorted({name for name in stored if stored.count(name) > 1})
+    if twice:
+        raise ValueError(f"{rule} names {', '.join(map(repr, twice))} more than once")
+    return stored
+
+
+def missing_metrics(skipped: ir.Expr, columns: Sequence[str]) -> dict[str, ir.Agg]:
+    """Counts, per column, the skipped rows where that column is missing.
+
+    Args:
+        skipped: The condition that is true where a rule skips a row.
+        columns: The columns the rule reads, in order.
+
+    Returns:
+        A ``missing_<i>`` metric per column, read back by :func:`missing_in`.
+    """
+    return {
+        f"missing_{index}": ir.count_where(skipped & ir.col(name).is_null())
+        for index, name in enumerate(columns)
+    }
+
+
+def missing_in(values: Mapping[str, Any], columns: Sequence[str]) -> tuple[str, ...]:
+    """Returns the columns that were missing in skipped rows, in order.
+
+    Args:
+        values: The computed metrics, with those of :func:`missing_metrics`.
+        columns: The columns the rule reads, in order.
+    """
+    return tuple(
+        name for index, name in enumerate(columns) if values[f"missing_{index}"]
+    )
+
+
+def joined(names: Sequence[str]) -> str:
+    """Returns ``"a, b and c"``."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
