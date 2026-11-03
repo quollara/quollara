@@ -22,6 +22,8 @@ _ROOT = Path(__file__).parents[1]
 _PAGES = sorted([_ROOT / "README.md", *(_ROOT / "docs").rglob("*.md")])
 
 _FENCE = re.compile(r"^```(\S*)\s*$")
+_LINK = re.compile(r"\]\(([^)\s]+)\)")
+_HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
 _SKIP = re.compile(r"^<!-- skip: (.+) -->$")
 _EXCERPT = "<!-- excerpt -->"
 
@@ -103,6 +105,17 @@ def _normalized(text: str) -> list[str]:
     return [line.rstrip() for line in text.strip("\n").splitlines()]
 
 
+def _prose(text: str) -> str:
+    """Returns a page without its code blocks."""
+    return re.sub(r"^```.*?^```$", "", text, flags=re.MULTILINE | re.DOTALL)
+
+
+def _anchor(heading: str) -> str:
+    """Returns the anchor GitHub gives a heading."""
+    plain = re.sub(r"[^\w\- ]", "", heading.lower())
+    return plain.replace(" ", "-")
+
+
 def _in_order(wanted: list[str], printed: list[str]) -> bool:
     """Whether every wanted line appears in the printed lines, in order."""
     remaining = iter(printed)
@@ -134,6 +147,31 @@ class TestDocumentation:
                 assert _in_order(wanted, actual), (where, actual)
             else:
                 assert actual == wanted, where
+
+    def test_links_lead_to_pages_and_headings(self, page: Path) -> None:
+        text = page.read_text(encoding="utf-8")
+        for target in _LINK.findall(_prose(text)):
+            if target.startswith(("http://", "https://")):
+                continue
+            path, _, anchor = target.partition("#")
+            linked = (page.parent / path).resolve() if path else page
+            assert linked.is_file(), (page.name, target)
+            if anchor and linked.suffix == ".md":
+                headings = _HEADING.findall(_prose(linked.read_text(encoding="utf-8")))
+                assert anchor in {_anchor(h) for h in headings}, (page.name, target)
+
+
+class TestAnchor:
+    @pytest.mark.parametrize(
+        ("heading", "anchor"),
+        [
+            ("Compare runs under the same rule", "compare-runs-under-the-same-rule"),
+            ("Every item, or any item", "every-item-or-any-item"),
+            ("`where=` and names", "where-and-names"),
+        ],
+    )
+    def test_follows_github(self, heading: str, anchor: str) -> None:
+        assert _anchor(heading) == anchor
 
 
 class TestBlocks:

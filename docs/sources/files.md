@@ -1,0 +1,112 @@
+# Files
+
+`qa.sources.File` reads a CSV or Parquet file from a local path or an http(s)
+URL. The format comes from the file's extension, or from `format=`.
+
+```python
+from pathlib import Path
+
+import pyarrow as pa
+
+import quollara as qa
+
+Path("orders.csv").write_text(
+    "order_id,quantity,status\n1,5,new\n2,NA,paid\n3,ten,paid\n", encoding="utf-8"
+)
+orders = qa.sources.File(
+    "orders.csv", schema={"quantity": pa.int64()}, null_values=["NA"]
+)
+result = qa.run(qa.Suite("orders", dataset=orders, checks=[qa.rules.Between("quantity", 1, 100)]))
+check = result.check("between:quantity")
+print(check.passing, check.skipped, check.invalid)
+print(result.warnings[0].message)
+```
+
+```text
+1 1 1
+1 of 3 values in quantity is not a valid int64. If one marks a missing value, list it in null_values=; otherwise fix the data.
+```
+
+## Columns are text unless you declare them
+
+A CSV file's columns are read as text, exactly as written, unless you declare
+their types in `schema=`, so `01234` stays `01234`. A range check on a text
+column is an `ERROR` that names the column and its type, such as `between
+cannot compare col('quantity') (string) with 1 (integer)`; declare the
+column's type in `schema=` to compare numbers.
+
+The declared types are integers, floats, `decimal128`, `bool`, `date32`,
+timestamps with or without a time zone, times, and text. Any other type is
+refused when the reader is made. Parquet files keep their own types.
+
+## A value its type cannot hold makes only its row invalid
+
+A run reads each declared column as its type, by Quollara's own rules
+(`quollara.core.parse`), which accept what Arrow's CSV reader accepts for
+valid data. Each value is then missing, valid, or invalid. In the example
+above, `NA` is missing because `null_values=` lists it, and `ten` is invalid
+because it is not an integer.
+
+A check counts the rows with an invalid value it reads as `invalid`, and
+judges every other row. The run adds one warning per column with invalid
+values, with the counts in its `details`, and its message says how to fix it.
+No value is quoted in the result or in a report; the failing-row view's
+`invalid(check)` gives those rows as they were written. Failing rows are the
+rows as read, so a declared column holds its text there.
+
+## Missing values
+
+Only an empty field is missing. Add other markers with `null_values=["NA"]`;
+what counts as missing is your decision, never Quollara's guess.
+
+## Format readers
+
+The same settings can be packaged in a reusable reader, which file and CKAN
+sources share:
+
+```python
+csv = qa.formats.Csv(schema={"quantity": pa.int64()}, null_values=["NA"])
+orders = qa.sources.File("orders.csv", format=csv)
+parquet = qa.sources.File("orders.parquet", format=qa.formats.Parquet())
+```
+
+The CSV options on `File` are shorthand for a reader. When you pass a reader
+object, put every parsing setting on it: mixing it with `schema`,
+`null_values`, `delimiter` or `encoding` on the source raises an error.
+
+A reader of your own implements `quollara.core.format.Format`: it receives
+the bytes a source acquired and returns a `ReadResult`, which holds the parsed
+table and details of how it was read.
+
+Use `delimiter=";"` for another separator, and `encoding="cp1252"` for a file
+in that encoding. UTF-8 is the default, and a value that cannot be decoded is
+reported, never replaced with a guessed character.
+
+## ZIP archives
+
+`member=` selects a file inside a ZIP archive. An archive that holds exactly
+one file needs no `member=`; one that holds several needs it.
+
+```python
+archived = qa.sources.File("requests.zip", member="requests.csv", encoding="cp1252")
+```
+
+Quollara's own readers read no other compression. A custom reader given as
+`format=` receives compressed bytes as they are.
+
+## What a run records
+
+Each run copies the file and checks that the copy is complete; a local file is
+also checked for changes in size and modification time while it is copied. The
+record holds the file's location, its modification time, when the copy
+completed, and its SHA-256. For a ZIP archive, the fingerprint is the
+archive's SHA-256, and the record's details keep the member's fingerprint and
+the reading options used. A complete download over HTTP cannot tell whether
+the publisher changed the file while it was written.
+
+## Files that cannot be read
+
+Reading is strict, so a file that cannot be read stops the run with a source
+error, and no check runs. A file whose rows have the wrong number of fields is
+one: the error counts those rows and gives their row numbers, without their
+values.
