@@ -79,6 +79,31 @@ class CheckKeys:
         """The key of the condition that finds the rows :attr:`invalid_where` counts."""
         return f"{self.index}:invalid_where_rows"
 
+    def deciding(self, check: Rule) -> tuple[str, ...]:
+        """Returns the check's keys in the order that decides its one error.
+
+        A check has one error: that of the first of these keys that has one.
+        The rows its ``where=`` selects come first, then the rows its
+        expressions fail on, then its metrics and its failing-row condition.
+
+        Args:
+            check: The check at this position.
+
+        Returns:
+            The keys, of which a plan may hold only some.
+        """
+        # The first two are scoped by where= alone, so a problem with where=
+        # reads as one, and a problem with the check's own expressions reads
+        # as its own, though its metrics are also scoped to the rows those
+        # expressions do not fail on, which repeats them.
+        metrics = (
+            self.metric(name)
+            for name, metric in check.metrics().items()
+            if not isinstance(metric, ir.CountInvalid)
+        )
+        where = (self.applies_to,) if check.where is not None else ()
+        return (*where, self.invalid_where, self.invalid, *metrics, self.failing_rows)
+
 
 def invalid_values_key(column: str) -> str:
     """Returns the key of the metric that counts a column's invalid values.

@@ -505,6 +505,28 @@ class TestEvaluate:
         assert check.error.message.startswith(reason)
         assert excinfo.value.error_type is check.error.type
 
+    @pytest.mark.parametrize(
+        ("rule", "message"),
+        [
+            (
+                qa.rules.Satisfies(c("amount").add(1).gt(0)),
+                "add expects a number, but col('amount') is string",
+            ),
+            (
+                qa.rules.NotNull("amount", where=c("amount").add(1).gt(0)),
+                "where=: add expects a number, but col('amount') is string",
+            ),
+        ],
+        ids=["own", "where"],
+    )
+    def test_an_expression_that_can_fail_names_where_only_for_where(
+        self, rule: Rule, message: str
+    ) -> None:
+        with pytest.raises(IRTypeError) as excinfo:
+            qa.testing.evaluate(rule, [{"amount": "12.50"}])
+
+        assert str(excinfo.value) == message
+
     def test_a_rule_that_hands_no_ir_is_refused(self) -> None:
         with pytest.raises(
             TypeError, match=r"failing_rows\(\): .*compare with \.eq\(\)"

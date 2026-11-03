@@ -170,10 +170,11 @@ def evaluate(
     # The rule is planned and type-checked as a run plans and checks it, so
     # its errors, and how it reads numbers, are a run's.
     checked = typecheck.check_plan(plan_checks([rule], failing_rows=True), table.schema)
-    if checked.errors:
+    plan, keys, errors = checked.plan, CheckKeys(0), checked.errors
+    if errors:
         # A run's check has the first of its errors, as its reason.
-        raise next(iter(checked.errors.values()))
-    plan, keys = checked.plan, CheckKeys(0)
+        first = next((key for key in keys.deciding(rule) if key in errors), None)
+        raise errors[first] if first is not None else next(iter(errors.values()))
     metrics = {
         name: plan.metrics[keys.metric(name)]
         for name, metric in rule.metrics().items()

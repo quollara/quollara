@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from html import escape
+from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -1844,6 +1845,65 @@ class TestRun:
             None,
         )
         assert other.status is qa.Status.PASSED
+
+    @pytest.mark.parametrize(
+        ("check", "reason"),
+        [
+            (
+                qa.rules.Satisfies(ir.col("status").add(1).gt(0)),
+                "add expects a number, but col('status') is string",
+            ),
+            (
+                qa.rules.Satisfies(ir.col("amount").parse(pa.int64()).gt(0)),
+                "parse expects a string, but col('amount') is double",
+            ),
+            (
+                qa.rules.NotNull("amount", where=ir.col("status").add(1).gt(0)),
+                "where=: add expects a number, but col('status') is string",
+            ),
+        ],
+        ids=["own-add", "own-parse", "where-add"],
+    )
+    def test_an_expression_that_can_fail_names_where_only_for_where(
+        self, check: Rule, reason: str
+    ) -> None:
+        # A check whose expressions can fail is also limited to the rows they
+        # do not fail on; a type error in them is still the check's own.
+        error = run_on_orders(check).checks[0].error
+
+        assert error == computing(
+            reason, ErrorType.INVALID_DEFINITION, helps=FIX_DEFINITION
+        )
+
+    def test_a_check_on_a_declared_column_names_where_only_for_where(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "orders.csv"
+        path.write_text("quantity,status\n1,paid\nx,lost\n", encoding="utf-8")
+        orders = qa.sources.File(path, schema={"quantity": pa.int64()})
+        paid = ir.col("status").eq("paid")
+
+        result = qa.run(
+            qa.Suite(
+                "orders",
+                dataset=orders,
+                checks=[
+                    qa.rules.Matches("quantity", "^1"),
+                    qa.rules.NotNull("status", where=ir.col("quantity").matches("^1")),
+                    qa.rules.NotNull("quantity", where=paid),
+                ],
+            )
+        )
+
+        own, scoped, fine = result.checks
+        reason = "matches expects a string, but col('quantity') is int64"
+        assert own.error == computing(
+            reason, ErrorType.INVALID_DEFINITION, helps=FIX_DEFINITION
+        )
+        assert scoped.error == computing(
+            f"where=: {reason}", ErrorType.INVALID_DEFINITION, helps=FIX_DEFINITION
+        )
+        assert fine.status is qa.Status.PASSED
 
     def test_the_generated_sentence_says_where_and_the_authors_words_stay(self) -> None:
         plain = qa.rules.Between("amount", low=0.01, where=PAID)

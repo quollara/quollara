@@ -729,11 +729,7 @@ def _check_result(
     }
     # A check has one error, as a run has: the first of its keys', in the
     # order they decide it.
-    computed_keys = [*metric_keys.values()]
-    if check.where is not None:
-        computed_keys.append(keys.applies_to)
-    computed_keys += [keys.invalid_where, keys.invalid, keys.failing_rows]
-    for key in computed_keys:
+    for key in keys.deciding(check):
         if (problem := computed.errors.get(key)) is None:
             continue
         stopped = (
