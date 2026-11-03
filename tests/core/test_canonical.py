@@ -239,6 +239,8 @@ class TestEncode:
             1: {
                 "Element": {"depth": 0, "binding": None},
                 "IsValidDate": {"format": "%Y-%m-%d"},
+                # Float rounding alone; type checking fills in the rest.
+                "Near": {"within": None, "rounding": (), "unit_roundoff": 0.0},
                 "Parse": {"exact": False},
             }
         }[ir.REVISION]

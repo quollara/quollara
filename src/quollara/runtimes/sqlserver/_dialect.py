@@ -9,6 +9,7 @@ import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql import dates, rounding
 from quollara.runtimes._sql.compiler import (
     SqlAggregate,
     SqlSyntax,
@@ -38,6 +39,34 @@ def _operand(value: SqlValue) -> str:
     if pa.types.is_boolean(value.type):
         return f"CAST({value.text} AS int)"
     return value.text
+
+
+def _part(value: str, start: int, width: int) -> str:
+    return f"SUBSTRING({value}, {start + 1}, {width})"
+
+
+def _sql_text(text: str) -> str:
+    return f"N'{text}'"
+
+
+# LEN ignores trailing spaces, so a length is counted in bytes of UTF-16, and
+# a binary collation makes LIKE compare characters as they are.
+_DATES = dates.DateSql(
+    length_is=lambda value, width: (
+        f"DATALENGTH(CONVERT(nvarchar(max), {value})) = {2 * width}"
+    ),
+    shape=lambda value, layout: dates.like_shape(
+        f"{value} COLLATE Latin1_General_100_BIN2",
+        layout,
+        lambda text, start, width: _part(value, start, width),
+        lambda text: f"TRY_CAST({text} AS int)",
+        _sql_text,
+    ),
+    part=_part,
+    text=_sql_text,
+    join=lambda parts: f"CONCAT({', '.join(parts)})",
+    calendar=lambda iso: f"TRY_CONVERT(date, {iso}, 23) IS NOT NULL",
+)
 
 
 def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
@@ -152,8 +181,14 @@ class SQLServerDialect(SqlSyntax):
                     boolean,
                 )
             case ir.Near():
-                a, b = (_operand(v) for v in operands)
-                predicate = f"({a} = {b}) OR ABS({a} - {b}) <= {float(node.within)!r}"
+                # SQL Server's floats hold no NaN or infinity.
+                a, b = (_operand(v) for v in operands[:2])
+                sized = rounding.sizes([_operand(v) for v in operands[2:]])
+                allowed = (
+                    f"{rounding.double(node.tolerance, 'float(53)')} + "
+                    f"({sized} * {rounding.double(node.factor, 'float(53)')})"
+                )
+                predicate = f"({a} = {b}) OR ABS({a} - {b}) <= {allowed}"
             case ir.StrLen():
                 return SqlValue(
                     f"CAST(LEN(CONVERT(nvarchar(max), {texts[0]}) "
@@ -162,12 +197,7 @@ class SQLServerDialect(SqlSyntax):
                 )
             case ir.IsValidDate():
                 a = texts[0]
-                predicate = (
-                    f"DATALENGTH(CONVERT(nvarchar(max), {a})) = 20 AND "
-                    f"{a} COLLATE Latin1_General_100_BIN2 LIKE "
-                    "N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND "
-                    f"TRY_CONVERT(date, {a}, 23) IS NOT NULL"
-                )
+                predicate = dates.written_as(a, node.layout, _DATES)
                 return SqlValue(
                     f"CASE WHEN {a} IS NULL THEN NULL "
                     f"ELSE {self.boolean(predicate)} END",

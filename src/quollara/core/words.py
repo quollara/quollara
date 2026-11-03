@@ -101,8 +101,8 @@ def in_words(condition: ir.Expr) -> str:
             return f"{term} is between {written(low)} and {written(high)}"
         case ir.RegexMatch(ir.Col(name), pattern):
             return f"{name} matches {written(pattern)}"
-        case ir.IsValidDate(ir.Col(name), format):
-            return f"{name} is a valid calendar date in {written(format)} format"
+        case ir.IsValidDate(ir.Col(name)):
+            return f"{name} is a date written {condition.layout.written}"
         case ir.IsNull(ir.Col(name)):
             return f"{name} is missing"
         case ir.Not(ir.IsNull(ir.Col(name))):
@@ -111,6 +111,8 @@ def in_words(condition: ir.Expr) -> str:
             term = _sum(left)
             other = written(right.value) if isinstance(right, ir.Lit) else _sum(right)
             if term is not None and other is not None:
+                if within is None:
+                    return f"{term} = {other}, up to float rounding"
                 return f"{term} is within {written(within)} of {other}"
         case ir.And(left, right):
             return f"{_joined(left, ir.Or)} and {_joined(right, ir.Or)}"

@@ -9,6 +9,7 @@ import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql import dates, rounding
 from quollara.runtimes._sql.compiler import (
     SqlAggregate,
     SqlSyntax,
@@ -21,6 +22,16 @@ def _string(value: SqlValue) -> str:
     return (
         f"COLLATE({value.text}, '')" if pa.types.is_string(value.type) else value.text
     )
+
+
+_DATES = dates.DateSql(
+    length_is=lambda value, width: f"CHAR_LENGTH({value}) = {width}",
+    shape=lambda value, layout: f"REGEXP_CONTAINS({value}, r'{layout.pattern}')",
+    part=lambda value, start, width: f"SUBSTR({value}, {start + 1}, {width})",
+    text=lambda text: f"'{text}'",
+    join=lambda parts: f"CONCAT({', '.join(parts)})",
+    calendar=lambda iso: f"SAFE.PARSE_DATE('%Y-%m-%d', {iso}) IS NOT NULL",
+)
 
 
 def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
@@ -132,15 +143,21 @@ class BigQueryDialect(SqlSyntax):
             case ir.Compare(op):
                 return SqlValue(_compare(op, operands[0], operands[1]), boolean)
             case ir.Near():
-                a, b = texts
+                a, b = texts[:2]
                 equal = _compare(ir.CompareOp.EQ, operands[0], operands[1])
-                tolerance = repr(float(node.within))
+                # BigQuery raises on Float64 overflow; SAFE_ADD gives NULL.
+                sized = rounding.sizes(texts[2:], lambda x, y: f"SAFE_ADD({x}, {y})")
+                tolerance = rounding.double(node.tolerance, "FLOAT64")
+                factor = rounding.double(node.factor, "FLOAT64")
+                limit = rounding.finite_limit("FLOAT64")
                 return SqlValue(
                     f"CASE WHEN {a} IS NULL OR {b} IS NULL THEN NULL "
                     f"WHEN ({equal}) THEN TRUE "
                     f"WHEN IS_NAN({a}) OR IS_NAN({b}) THEN FALSE "
                     f"WHEN SAFE_SUBTRACT({a}, {b}) IS NULL THEN FALSE "
-                    f"ELSE ABS(SAFE_SUBTRACT({a}, {b})) <= {tolerance} END",
+                    f"WHEN NOT COALESCE({sized} <= {limit}, FALSE) THEN FALSE "
+                    f"ELSE COALESCE(ABS(SAFE_SUBTRACT({a}, {b})) <= "
+                    f"SAFE_ADD({tolerance}, ({sized} * {factor})), TRUE) END",
                     boolean,
                 )
             case ir.IsIn():
@@ -164,12 +181,9 @@ class BigQueryDialect(SqlSyntax):
                 return SqlValue(f"LENGTH({_string(operands[0])})", integer)
             case ir.IsValidDate():
                 a = _string(operands[0])
+                written = dates.written_as(a, node.layout, _DATES)
                 return SqlValue(
-                    f"CASE WHEN {a} IS NULL THEN NULL ELSE "
-                    f"REGEXP_CONTAINS({a}, r'^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$') "
-                    f"AND SAFE.PARSE_DATE('%Y-%m-%d', {a}) IS NOT NULL "
-                    f"AND SUBSTR({a}, 1, 4) != '0000' END",
-                    boolean,
+                    f"CASE WHEN {a} IS NULL THEN NULL ELSE {written} END", boolean
                 )
             case ir.Add():
                 return self._add(node, operands, bindings)

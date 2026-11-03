@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import sys
 import typing
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
@@ -46,7 +47,7 @@ from typing import Any, NoReturn
 
 import pyarrow as pa
 
-from quollara.core import _patterns, parse
+from quollara.core import _patterns, date_formats, parse
 
 REVISION = 1
 """Semantic revision of the IR; change only when declarations change meaning."""
@@ -189,17 +190,28 @@ class Expr(Node):
         """Returns an expression that is true where this differs from ``other``."""
         return Compare(CompareOp.NE, self, _as_expr(other))
 
-    def near(self, other: Expr | LiteralValue, *, within: int | float) -> Near:
-        """Returns whether floating values differ by at most ``within``.
+    def near(
+        self, other: Expr | LiteralValue, *, within: int | float | None = None
+    ) -> Near:
+        """Returns whether values are equal up to float rounding, and ``within``.
 
-        Equal values also match, including NaN with NaN and infinities of
-        the same sign. A missing operand makes the result missing.
+        Floats are equal where they differ by no more than storing and
+        adding them can cause, plus ``within``; equal values also match,
+        including NaN with NaN and infinities of the same sign. Without
+        ``within``, integers and decimals compare exactly, as ``eq``. A
+        missing operand makes the result missing.
+
+        Example::
+
+            (col("item_kg") + col("box_kg")).near(col("shipped_kg"))
+            col("total").near(col("expected"), within=0.005)
 
         Args:
-            other: A floating-point expression or numeric literal read as
-                a float by the type rules.
-            within: An inclusive, finite, nonnegative tolerance, read as
-                Float64. Integers and decimals use exact ``eq`` instead.
+            other: A numeric expression, or a numeric literal read in the
+                other operand's type by the type rules.
+            within: An inclusive, finite, nonnegative tolerance added to
+                float rounding, read as Float64; for floats only, since
+                integers and decimals are exact.
 
         Raises:
             TypeError: If ``within`` is not an int or float, or is a bool.
@@ -270,19 +282,25 @@ class Expr(Node):
         return StrLen(self)
 
     def is_valid_date(self, *, format: str = "%Y-%m-%d") -> IsValidDate:
-        """Returns an expression that is true where a string is a valid date.
+        """Returns an expression that is true where text is a date in a format.
+
+        Example::
+
+            col("order_date").is_valid_date(format="%d/%m/%Y")
 
         Args:
-            format: The date format. Only ``%Y-%m-%d`` is supported: four
-                ASCII year digits, then two for the month and two for the
-                day, a real calendar date in years 1 to 9999.
+            format: Fixed-width directives (``%Y``, ``%m``, ``%d``, ``%H``,
+                ``%M``, ``%S``) and literal letters, spaces and
+                ``- / . : , _``; ``%Y-%m-%d`` by default. See
+                :mod:`quollara.core.date_formats`.
 
         Returns:
-            True for a valid date, false for any other text, including text
-            with spaces around a date, and missing where the text is missing.
+            True for a date written in the format, false for any other text,
+            including text with spaces around a date, and missing where the
+            text is missing.
 
         Raises:
-            ValueError: If the format is unsupported.
+            ValueError: If the format is not supported.
         """
         return IsValidDate(self, format)
 
@@ -699,50 +717,97 @@ class Compare(Expr):
 
 @dataclass(frozen=True, slots=True)
 class Near(Expr):
-    """Compares floating values using an explicit absolute tolerance.
+    """Compares floating values up to float rounding, and an optional tolerance.
 
     True if the operands compare equal, including NaN with NaN and an
-    infinity with itself, or if ``abs(left - right) <= within``. Null if
-    either operand is null. The subtraction and tolerance use Float64,
-    widening Float32 values first. Integers and decimals use :class:`Compare`
-    with ``eq`` instead.
+    infinity with itself. Otherwise true where every value it adds is
+    finite and the difference is at most the tolerance plus what float
+    rounding can cause. Null if either operand is null. In Float64, after
+    widening Float32 values, it is exactly::
+
+        sizes = ((|r[0]| + |r[1]|) + ...) + |r[k-1]|
+        near  = sizes <= MAX_FLOAT64
+                and |left - right| <= within + sizes * (k * unit_roundoff)
+
+    where ``r`` are the values in :attr:`rounding`, in order, and ``k`` how
+    many there are. Every runtime computes these steps in this order, so
+    all of them decide every row alike, the boundary included.
+
+    Type checking fills in :attr:`rounding` and :attr:`unit_roundoff`: the
+    values ``left`` and ``right`` add, or the operands themselves, and the
+    rounding unit of their float type (``2**-53``, or ``2**-24`` where one
+    is Float32). That allows a little more than the most that storing those
+    values and adding them can move the two sides apart. Written by a user,
+    both are left out, and the node means only its tolerance. Without
+    ``within``, integers and decimals compare exactly, as ``eq``.
 
     Attributes:
-        left: The left floating-point operand.
-        right: The right floating-point operand.
-        within: A finite, nonnegative int or float, interpreted as Float64.
+        left: The left numeric operand.
+        right: The right numeric operand.
+        within: A finite, nonnegative tolerance added to float rounding,
+            interpreted as Float64; None for float rounding alone. Floats
+            only: integers and decimals are exact.
+        rounding: The values whose sizes bound the rounding, in order.
+        unit_roundoff: The rounding unit those values are stored with.
     """
 
     left: Expr
     right: Expr
-    within: int | float
+    within: int | float | None = None
+    rounding: tuple[Expr, ...] = ()
+    unit_roundoff: float = 0.0
 
     def __post_init__(self) -> None:
-        """Checks that the tolerance is a finite, nonnegative number.
+        """Checks the tolerance and the rounding unit.
 
         Raises:
             TypeError: If the tolerance is not an int or float, or is a bool.
             ValueError: If the tolerance is negative or cannot be represented
-                as a finite Float64.
+                as a finite Float64, or the rounding unit is not 0, 2**-53
+                or 2**-24.
         """
-        message = "near within must be a finite, nonnegative int or float"
-        if isinstance(self.within, bool) or not isinstance(self.within, int | float):
-            raise TypeError(
-                f"near within must be an int or float, not {type(self.within).__name__}"
-            )
-        try:
-            finite = math.isfinite(self.within)
-        except OverflowError:
-            finite = False
-        if not finite or self.within < 0:
-            raise ValueError(message)
+        if self.within is not None:
+            message = "near within must be a finite, nonnegative int or float"
+            if isinstance(self.within, bool) or not isinstance(
+                self.within, int | float
+            ):
+                raise TypeError(
+                    "near within must be an int or float, not "
+                    f"{type(self.within).__name__}"
+                )
+            try:
+                finite = math.isfinite(self.within)
+            except OverflowError:
+                finite = False
+            if not finite or self.within < 0:
+                raise ValueError(message)
+        if self.unit_roundoff not in (0.0, FLOAT64_ROUNDOFF, FLOAT32_ROUNDOFF):
+            raise ValueError("near unit_roundoff must be 0, 2**-53 or 2**-24")
+
+    @property
+    def tolerance(self) -> float:
+        """The tolerance, as Float64: 0 without ``within``."""
+        return 0.0 if self.within is None else float(self.within)
+
+    @property
+    def factor(self) -> float:
+        """``k * unit_roundoff``, which the sizes are multiplied by; exact."""
+        return len(self.rounding) * self.unit_roundoff
 
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
-        return (
-            f"{_receiver(self.left)}.near({_argument(self.right)}, "
-            f"within={self.within!r})"
-        )
+        within = "" if self.within is None else f", within={self.within!r}"
+        return f"{_receiver(self.left)}.near({_argument(self.right)}{within})"
+
+
+FLOAT64_ROUNDOFF = 2.0**-53
+"""Float64's rounding unit: storing or adding moves a value by at most this share."""
+
+FLOAT32_ROUNDOFF = 2.0**-24
+"""The rounding unit of Float32."""
+
+MAX_FLOAT64 = sys.float_info.max
+"""The largest finite Float64, which a finite sum of sizes cannot exceed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -844,27 +909,36 @@ class StrLen(Expr):
 
 @dataclass(frozen=True, slots=True)
 class IsValidDate(Expr):
-    """Calendar validity of an exact ISO date string; null where it is null.
+    """Whether text is a date written in a format; null where it is null.
 
-    Malformed or impossible non-null dates are False, including empty strings,
-    surrounding whitespace, non-ASCII digits, year zero, and timestamp strings.
+    True where the text has the format's exact shape, each part is in its
+    range, and a day is a real day of its month, as
+    :mod:`quollara.core.date_formats` defines; false for any other text,
+    including text with spaces around a date, non-ASCII digits, and year
+    0000.
 
     Attributes:
         operand: A string expression whose original value remains unchanged.
-        format: ``%Y-%m-%d``; other formats are rejected when constructed.
+        format: The format, of fixed-width directives such as ``%d/%m/%Y``;
+            one that is not supported is refused when constructed.
     """
 
     operand: Expr
     format: str = "%Y-%m-%d"
 
     def __post_init__(self) -> None:
-        """Rejects any format but ``%Y-%m-%d``.
+        """Reads the format.
 
         Raises:
-            ValueError: If ``format`` is not ``%Y-%m-%d``.
+            TypeError: If ``format`` is not text.
+            ValueError: If ``format`` is not a supported date format.
         """
-        if self.format != "%Y-%m-%d":
-            raise ValueError("is_valid_date supports only format='%Y-%m-%d'")
+        date_formats.layout(self.format)
+
+    @property
+    def layout(self) -> date_formats.Layout:
+        """Where each part of the format is, and the text a value must match."""
+        return date_formats.layout(self.format)
 
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""

@@ -9,6 +9,7 @@ import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.sql import SqlParameter
+from quollara.runtimes._sql import dates, rounding
 from quollara.runtimes._sql.compiler import (
     SqlAggregate,
     SqlSyntax,
@@ -24,6 +25,16 @@ def _numeric(value: SqlValue) -> str:
         if pa.types.is_floating(value.type)
         else value.text
     )
+
+
+_DATES = dates.DateSql(
+    length_is=lambda value, width: f"length({value}) = {width}",
+    shape=lambda value, layout: f"regexp_like({value}, '{layout.pattern}')",
+    part=lambda value, start, width: f"substring({value}, {start + 1}, {width})",
+    text=lambda text: f"'{text}'",
+    join=lambda parts: f"concat({', '.join(parts)})",
+    calendar=lambda iso: f"try_cast({iso} AS DATE) IS NOT NULL",
+)
 
 
 def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
@@ -186,10 +197,16 @@ class TrinoDialect(SqlSyntax):
             case ir.Compare(op):
                 return SqlValue(_compare(op, operands[0], operands[1]), boolean)
             case ir.Near():
-                a, b = map(_numeric, operands)
+                a, b = (_numeric(value) for value in operands[:2])
                 equal = _compare(ir.CompareOp.EQ, operands[0], operands[1])
+                sized = rounding.sizes([_numeric(value) for value in operands[2:]])
+                allowed = (
+                    f"{rounding.double(node.tolerance, 'DOUBLE')} + "
+                    f"({sized} * {rounding.double(node.factor, 'DOUBLE')})"
+                )
+                finite = f"{sized} <= {rounding.finite_limit('DOUBLE')}"
                 return SqlValue(
-                    f"(({equal}) OR abs({a} - {b}) <= {float(node.within)!r})",
+                    f"(({equal}) OR ({finite} AND abs({a} - {b}) <= {allowed}))",
                     boolean,
                 )
             case ir.IsIn():
@@ -217,13 +234,9 @@ class TrinoDialect(SqlSyntax):
                 return SqlValue(f"CAST(length({texts[0]}) AS BIGINT)", integer)
             case ir.IsValidDate():
                 a = texts[0]
+                written = dates.written_as(a, node.layout, _DATES)
                 return SqlValue(
-                    f"CASE WHEN {a} IS NULL THEN NULL ELSE "
-                    f"length({a}) = 10 AND "
-                    f"regexp_like({a}, '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$') "
-                    f"AND substring({a}, 1, 4) != '0000' "
-                    f"AND try_cast({a} AS DATE) IS NOT NULL END",
-                    boolean,
+                    f"CASE WHEN {a} IS NULL THEN NULL ELSE {written} END", boolean
                 )
             case ir.Add():
                 dtype = typecheck.addition_type(node, bindings)

@@ -26,10 +26,12 @@ class SumEquals(Rule):
 
     For amounts that must reconcile, such as ``subtotal + tax = total``, or
     shares that add up to 100. Integers and decimals add exactly; a sum
-    that does not fit its type makes its row invalid. Floats are rounded
-    when added, so give ``within=``, an absolute tolerance: the largest
-    difference that still counts as equal. A row where a value is missing
-    is skipped, and reported. To compare one column with another, use
+    that does not fit its type makes its row invalid. Floats are compared
+    up to float rounding: the difference storing and adding them can cause,
+    which grows with their size, as ``ir.Near`` defines. Where the data
+    rounds too, such as a total kept to the cent, give ``within=``, an
+    absolute tolerance added to that. A row where a value is missing is
+    skipped, and reported. To compare one column with another, use
     ``ColumnsEqual``.
 
     Example::
@@ -41,8 +43,9 @@ class SumEquals(Rule):
     Attributes:
         columns: At least two columns to add, stored as a tuple.
         total: The column the sum must equal, or a number.
-        within: For floats, the largest difference between the sum and the
-            total that counts as equal; None to compare them exactly.
+        within: For floats, a tolerance added to float rounding, such as
+            0.005 for a total kept to the cent; None for float rounding
+            alone. Integers and decimals are exact, and take none.
         mostly: The share of rows with every value that must add up, from
             0 to 1.
     """
@@ -122,8 +125,7 @@ class SumEquals(Rule):
         total = (
             ir.col(self.total) if isinstance(self.total, str) else ir.lit(self.total)
         )
-        if self.within is None:
-            return added.eq(total)
+        # near compares integers and decimals exactly, floats up to rounding.
         return added.near(total, within=self.within)
 
     def _read(self) -> tuple[str, ...]:

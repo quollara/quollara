@@ -28,6 +28,7 @@ from quollara.rules import (
     Between,
     ColumnsAscending,
     ColumnsEqual,
+    DateFormat,
     InSet,
     LengthBetween,
     Matches,
@@ -122,7 +123,7 @@ class TestRecord:
             ),
             (
                 SumEquals(["subtotal", "tax"], "total"),
-                "b639e1fe1a22a6dbdeb242e2f89f9c28c9f4672f8cd294b647b5901806033972",
+                "810382a19bf980ac7ee2f152324064254971f506c27e3509a432117b247aef4f",
             ),
             (
                 AllOrNone(["start", "end"]),
@@ -131,6 +132,10 @@ class TestRecord:
             (
                 Absent("cancel_reason"),
                 "4febcfbe580cd2d86dac1fe37f2ef28014096dcefa721a55a060074fe8705c43",
+            ),
+            (
+                DateFormat("order_date", "%d/%m/%Y"),
+                "b649c4558b1aaf97eb82b58c443895c0d0f14a5b86b7daeb125014cefa261a18",
             ),
         ],
     )
@@ -342,6 +347,7 @@ class TestRecord:
             Between,
             ColumnsAscending,
             ColumnsEqual,
+            DateFormat,
             InSet,
             LengthBetween,
             Matches,
@@ -358,7 +364,7 @@ class TestRecord:
                 for f in dataclasses.fields(kind)
                 if f.default is not dataclasses.MISSING
             }
-            expected = {
+            expected: dict[str, object] = {
                 "name": None,
                 "description": None,
                 "where": None,
@@ -376,6 +382,8 @@ class TestRecord:
                 expected.update(strict=False)
             if kind is SumEquals:
                 expected.update(within=None)
+            if kind is DateFormat:
+                expected["format"] = "%Y-%m-%d"
             assert defaults == {1: expected}[kind.revision]
             assert type(defaults["mostly"]) is float
 

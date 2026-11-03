@@ -12,9 +12,10 @@ class TestSumEquals:
     @pytest.mark.parametrize(
         ("rule", "condition"),
         [
-            (SumEquals(["a", "b"], "total"), (A + B).eq(TOTAL)),
-            (SumEquals(["a", "b"], 100), (A + B).eq(100)),
-            (SumEquals(["a", "b"], Decimal("1.50")), (A + B).eq(Decimal("1.50"))),
+            # near compares integers and decimals exactly, floats up to rounding.
+            (SumEquals(["a", "b"], "total"), (A + B).near(TOTAL)),
+            (SumEquals(["a", "b"], 100), (A + B).near(100)),
+            (SumEquals(["a", "b"], Decimal("1.50")), (A + B).near(Decimal("1.50"))),
             (
                 SumEquals(["a", "b"], "total", within=0.01),
                 (A + B).near(TOTAL, within=0.01),
@@ -29,7 +30,7 @@ class TestSumEquals:
 
     def test_metrics_say_which_columns_were_missing_in_skipped_rows(self) -> None:
         rule = SumEquals(["a", "b"], "total")
-        undecided = (A + B).eq(TOTAL).is_null()
+        undecided = (A + B).near(TOTAL).is_null()
 
         assert rule.metrics() == {
             "rows": ir.row_count(),

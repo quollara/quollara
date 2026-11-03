@@ -11,6 +11,7 @@ from quollara.rules.all_or_none import AllOrNone
 from quollara.rules.between import Between
 from quollara.rules.columns_ascending import ColumnsAscending
 from quollara.rules.columns_equal import ColumnsEqual
+from quollara.rules.date_format import DateFormat
 from quollara.rules.in_set import InSet
 from quollara.rules.length_between import LengthBetween
 from quollara.rules.matches import Matches
@@ -27,6 +28,7 @@ __all__ = [
     "Between",
     "ColumnsAscending",
     "ColumnsEqual",
+    "DateFormat",
     "InSet",
     "LengthBetween",
     "Matches",

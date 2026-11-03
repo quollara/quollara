@@ -378,7 +378,15 @@ def _(node: ir.Compare, bindings: _Bindings) -> pl.Expr:
 def _(node: ir.Near, bindings: _Bindings) -> pl.Expr:
     left = to_polars(node.left, bindings).cast(pl.Float64)
     right = to_polars(node.right, bindings).cast(pl.Float64)
-    return left.eq(right) | (left - right).abs().le(float(node.within))
+    # The steps and their order are ir.Near's, so every runtime decides the
+    # boundary alike.
+    sizes: pl.Expr = pl.lit(0.0)
+    for position, value in enumerate(node.rounding):
+        size = to_polars(value, bindings).cast(pl.Float64).abs()
+        sizes = size if position == 0 else sizes + size
+    allowed = pl.lit(node.tolerance) + sizes * pl.lit(node.factor)
+    finite = sizes.le(pl.lit(ir.MAX_FLOAT64))
+    return left.eq(right) | (finite & (left - right).abs().le(allowed))
 
 
 def _comparison_operand(node: ir.Expr, bindings: _Bindings) -> pl.Expr:
@@ -441,11 +449,28 @@ def _(node: ir.StrLen, bindings: _Bindings) -> pl.Expr:
 @to_polars.register
 def _(node: ir.IsValidDate, bindings: _Bindings) -> pl.Expr:
     value = _string(node.operand, bindings)
-    # Parsing alone accepts unpadded fields and year zero in some engines.
-    # Constrain the lexical form and Python's calendar range explicitly.
-    shape = value.str.contains(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-    parsed = value.str.strptime(pl.Date, node.format, strict=False, exact=True)
-    valid = shape & value.str.slice(0, 4).ne("0000") & parsed.is_not_null()
+    layout = node.layout
+    # The shape, with each part's range, comes from the format; parsing it
+    # would accept unpadded fields and year zero. Only the calendar check of
+    # the day is the engine's, on the date rebuilt as YYYY-MM-DD.
+    year = value.str.slice(layout.positions["Y"], 4)
+    valid = (
+        value.str.len_chars().eq(layout.width)
+        & value.str.contains(layout.pattern)
+        & year.ne("0000")
+    )
+    if layout.has_date:
+        iso = pl.concat_str(
+            [
+                year,
+                pl.lit("-"),
+                value.str.slice(layout.positions["m"], 2),
+                pl.lit("-"),
+                value.str.slice(layout.positions["d"], 2),
+            ]
+        )
+        parsed = iso.str.strptime(pl.Date, "%Y-%m-%d", strict=False, exact=True)
+        valid = valid & parsed.is_not_null()
     return pl.when(value.is_null()).then(None).otherwise(valid)
 
 

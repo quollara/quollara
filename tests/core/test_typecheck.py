@@ -270,7 +270,7 @@ class TestCheck:
         "dtype", [pa.int64(), pa.decimal128(7, 2), pa.string(), pa.bool_()]
     )
     @pytest.mark.parametrize("literal_first", [False, True])
-    def test_near_rejects_nonfloating_operands(
+    def test_near_with_within_rejects_nonfloating_operands(
         self, dtype: pa.DataType, literal_first: bool
     ) -> None:
         column = ir.col("x")
@@ -280,8 +280,15 @@ class TestCheck:
             else column.near(1.0, within=0.1)
         )
 
-        with pytest.raises(IRTypeError, match="near compares floating-point numbers"):
+        with pytest.raises(IRTypeError, match="within= is a tolerance for floating"):
             typecheck.check(node, pa.schema([("x", dtype)]))
+
+    @pytest.mark.parametrize("dtype", [pa.string(), pa.bool_()])
+    def test_near_without_within_rejects_what_is_not_a_number(
+        self, dtype: pa.DataType
+    ) -> None:
+        with pytest.raises(IRTypeError, match="near expects a number"):
+            typecheck.check(ir.col("x").near(1.0), pa.schema([("x", dtype)]))
 
     @pytest.mark.parametrize("dtype", [pa.float32(), pa.float64(), pa.null()])
     def test_near_accepts_floats_and_missing_values(self, dtype: pa.DataType) -> None:
@@ -863,6 +870,36 @@ class TestCheckPlan:
 
 
 class TestResolve:
+    @pytest.mark.parametrize(
+        ("schema", "unit_roundoff"),
+        [
+            (pa.schema([("a", pa.float64()), ("b", pa.float64())]), 2.0**-53),
+            (pa.schema([("a", pa.float64()), ("b", pa.float32())]), 2.0**-24),
+        ],
+        ids=["float64", "float32"],
+    )
+    def test_near_of_floats_gets_the_values_it_adds_and_their_rounding_unit(
+        self, schema: pa.Schema, unit_roundoff: float
+    ) -> None:
+        a, b = ir.col("a"), ir.col("b")
+
+        resolved = typecheck.resolve((a + b + a).near(b), schema)
+
+        assert resolved == ir.Near(
+            a + b + a, b, rounding=(a, b, a, b), unit_roundoff=unit_roundoff
+        )
+
+    @pytest.mark.parametrize(
+        "dtype", [pa.int64(), pa.decimal128(7, 2)], ids=["int", "decimal"]
+    )
+    def test_near_of_exact_numbers_is_eq(self, dtype: pa.DataType) -> None:
+        a, b = ir.col("a"), ir.col("b")
+        schema = pa.schema([("a", dtype), ("b", dtype)])
+
+        resolved: ir.Expr = typecheck.resolve((a + b).near(a), schema)
+
+        assert resolved == (a + b).eq(a)
+
     @pytest.mark.parametrize("literal_first", [False, True])
     def test_near_reads_a_literal_as_a_float(self, literal_first: bool) -> None:
         column = ir.col("x")
@@ -873,10 +910,10 @@ class TestResolve:
         )
         resolved = typecheck.resolve(node, pa.schema([("x", pa.float32())]))
 
-        assert resolved == (
-            ir.lit(1.0).near(column, within=0.1)
-            if literal_first
-            else column.near(1.0, within=0.1)
+        one = ir.lit(1.0)
+        left, right = (one, column) if literal_first else (column, one)
+        assert resolved == ir.Near(
+            left, right, 0.1, rounding=(left, right), unit_roundoff=2.0**-24
         )
         assert ir.referenced_columns(resolved) == ("x",)
 

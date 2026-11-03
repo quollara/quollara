@@ -342,18 +342,46 @@ class TestNear:
             [True, True, True, False, True, False, True, False, None, None, None],
         )
 
-    def test_zero_tolerance_keeps_exact_equality(self, runtime: Runtime) -> None:
+    def test_a_zero_tolerance_still_allows_float_rounding(
+        self, runtime: Runtime
+    ) -> None:
+        # 0.1 + 0.2 is stored one rounding step above 0.3; .eq() compares
+        # exactly, near never lets rounding alone decide.
         table = pa.table(
             {
-                "left": [0.1 + 0.2, 0.3, math.nan, math.inf, None],
-                "right": [0.3, 0.3, math.nan, math.inf, 0.3],
+                "left": [0.1 + 0.2, 0.3, 0.31, math.nan, math.inf, None],
+                "right": [0.3, 0.3, 0.3, math.nan, math.inf, 0.3],
             }
         )
         assert_predicate(
             runtime,
             table,
             ir.col("left").near(ir.col("right"), within=0),
-            [False, True, True, True, None],
+            [True, True, False, True, True, None],
+        )
+
+    def test_every_runtime_decides_the_boundary_alike(self, runtime: Runtime) -> None:
+        # Totals at successive float steps around 0.1 + 0.2. The verdicts
+        # follow ir.Near's steps in plain floats, independently of Quollara.
+        a, b = 0.1, 0.2
+        totals = [a + b]
+        for _ in range(6):
+            totals = [math.nextafter(totals[0], -math.inf), *totals]
+            totals = [*totals, math.nextafter(totals[-1], math.inf)]
+
+        def near(total: float) -> bool:
+            sizes = (abs(a) + abs(b)) + abs(total)
+            return abs((a + b) - total) <= 0.0 + sizes * (3 * 2.0**-53)
+
+        expected: list[bool | None] = [near(total) for total in totals]
+        # The boundary is inside the totals.
+        assert False in expected
+        assert True in expected
+        table = pa.table(
+            {"a": [a] * len(totals), "b": [b] * len(totals), "total": totals}
+        )
+        assert_predicate(
+            runtime, table, (ir.col("a") + ir.col("b")).near(ir.col("total")), expected
         )
 
     def test_tolerance_applies_to_computed_float_values(self, runtime: Runtime) -> None:
@@ -370,12 +398,14 @@ class TestNear:
     def test_float32_values_and_float64_literal_are_not_narrowed(
         self, runtime: Runtime
     ) -> None:
+        # A Float32 2**24 stands for every value its rounding reaches, up to
+        # about 4 away. 2**24 + 5 narrowed to Float32 would be 2**24 + 4,
+        # within that; kept exact, it is 5 away, beyond it.
         table = pa.table({"x": pa.array([2**24, None], pa.float32())})
+        assert_predicate(runtime, table, ir.col("x").near(2**24 + 1), [True, None])
+        assert_predicate(runtime, table, ir.col("x").near(2**24 + 5), [False, None])
         assert_predicate(
-            runtime, table, ir.col("x").near(2**24 + 1, within=0.5), [False, None]
-        )
-        assert_predicate(
-            runtime, table, ir.col("x").near(2**24 + 1, within=1), [True, None]
+            runtime, table, ir.col("x").near(2**24 + 5, within=1), [True, None]
         )
 
     def test_subtraction_overflow_is_outside_every_finite_tolerance(
@@ -554,6 +584,99 @@ class TestIsValidDate:
             runtime,
             table,
             Plan({"valid": ir.count_where(ir.col("date").is_valid_date())}),
+        )
+        assert result.errors == {}
+        assert result.values == {"valid": 1}
+
+    @pytest.mark.parametrize(
+        ("format", "values"),
+        [
+            (
+                "%d/%m/%Y",
+                {
+                    "29/02/2024": True,
+                    "01/09/2026": True,
+                    "29/02/2023": False,
+                    "31/09/2026": False,
+                    "01/13/2026": False,
+                    "1/09/2026": False,
+                    " 01/09/2026": False,
+                    "01/09/0000": False,
+                    "01-09-2026": False,
+                },
+            ),
+            (
+                "%Y-%m-%dT%H:%M:%S",
+                {
+                    "2026-12-31T23:59:59": True,
+                    "2026-12-31T24:00:00": False,
+                    "2026-12-31T23:60:00": False,
+                    "2026-12-31T23:59:60": False,
+                    "2026-02-30T00:00:00": False,
+                    "2026-12-31 23:59:59": False,
+                },
+            ),
+            (
+                "%Y%m%d",
+                {
+                    "20240229": True,
+                    "20230229": False,
+                    "2024022": False,
+                    "202402291": False,
+                },
+            ),
+            (
+                "%Y-%m",
+                {"2026-12": True, "2026-00": False, "2026-13": False, "0000-01": False},
+            ),
+            (
+                # A literal dot is a dot, not any character.
+                "%d.%m.%Y %H:%M",
+                {"31.12.2026 23:59": True, "31x12x2026 23:59": False},
+            ),
+            (
+                # _ and % mean something to LIKE; here they are characters.
+                "%Y_%m_%d %%",
+                {"2026_01_31 %": True, "2026a01a31 %": False, "2026_01_31 x": False},
+            ),
+        ],
+        ids=["dd/mm/yyyy", "timestamp", "compact", "month", "dots", "like-characters"],
+    )
+    def test_a_format_checks_shape_ranges_and_calendar(
+        self, runtime: Runtime, format: str, values: dict[str, bool]
+    ) -> None:
+        table = pa.table({"date": pa.array([*values, None], pa.string())})
+        expression = ir.col("date").is_valid_date(format=format)
+        assert_expression(runtime, table, expression, [*values.values(), None])
+
+    @given(
+        value=st.datetimes(min_value=datetime(1, 1, 1)),
+        format=st.sampled_from(
+            ["%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%Y%m%d", "%Y-%m-%dT%H:%M:%S"]
+        ),
+    )
+    def test_every_date_written_in_a_format_is_valid(
+        self, runtime: Runtime, value: datetime, format: str
+    ) -> None:
+        # Written by hand: strftime does not pad years below 1000 everywhere.
+        parts = {
+            "%Y": f"{value.year:04d}",
+            "%m": f"{value.month:02d}",
+            "%d": f"{value.day:02d}",
+            "%H": f"{value.hour:02d}",
+            "%M": f"{value.minute:02d}",
+            "%S": f"{value.second:02d}",
+        }
+        text = format
+        for directive, part in parts.items():
+            text = text.replace(directive, part)
+        table = pa.table({"date": [text]})
+        result = compute(
+            runtime,
+            table,
+            Plan(
+                {"valid": ir.count_where(ir.col("date").is_valid_date(format=format))}
+            ),
         )
         assert result.errors == {}
         assert result.values == {"valid": 1}

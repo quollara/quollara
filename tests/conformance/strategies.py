@@ -209,12 +209,14 @@ def string_predicates(draw: st.DrawFn) -> ir.Expr:
 
 @st.composite
 def near_predicates(draw: st.DrawFn) -> ir.Expr:
-    """Explicit tolerances between floating columns and readable literals."""
-    left = ir.col(draw(st.sampled_from(["float", "float32"])))
+    """Floats, or sums of them, near others up to rounding and a tolerance."""
+    left: ir.Expr = ir.col(draw(st.sampled_from(["float", "float32"])))
     right = draw(
         st.sampled_from(["float", "float32"]).map(ir.col) | _finite_floats.map(ir.lit)
     )
-    within = draw(st.sampled_from([0, 1e-9, 0.005, 1.0]))
+    within = draw(st.sampled_from([None, 0, 1e-9, 0.005, 1.0]))
+    if draw(st.booleans()):
+        left = left + ir.col(draw(st.sampled_from(["float", "float32"])))
     return left.near(right, within=within)
 
 

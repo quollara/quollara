@@ -150,7 +150,7 @@ class TestNodes:
         assert str(total.eq(3)) == "col('a').add(col('b')).eq(3)"
         date = a.is_valid_date()
         assert str(date) == "col('a').is_valid_date(format='%Y-%m-%d')"
-        assert in_words(date) == "a is a valid calendar date in '%Y-%m-%d' format"
+        assert in_words(date) == "a is a date written YYYY-MM-DD"
         count = ir.count_true(date, b.is_null())
         assert str(count) == (
             "count_true(col('a').is_valid_date(format='%Y-%m-%d'), col('b').is_null())"
@@ -231,8 +231,8 @@ class TestExpr:
 class TestNear:
     @pytest.mark.parametrize(
         "within",
-        [True, False, "0.1", None, decimal.Decimal("0.1"), decimal.Decimal("NaN")],
-        ids=["true", "false", "string", "none", "decimal", "decimal-nan"],
+        [True, False, "0.1", decimal.Decimal("0.1"), decimal.Decimal("NaN")],
+        ids=["true", "false", "string", "decimal", "decimal-nan"],
     )
     def test_rejects_unsupported_tolerance_types(self, within: object) -> None:
         with pytest.raises(TypeError, match="int or float"):
@@ -265,6 +265,27 @@ class TestNear:
         assert eval(text, BUILDERS) == node
         assert ir.referenced_columns(node) == ("a", "b", "c")
         ir.validate(node)
+
+    def test_without_within_it_means_float_rounding_alone(self) -> None:
+        node = (a + b).near(c)
+
+        assert str(node) == "col('a').add(col('b')).near(col('c'))"
+        assert (node.within, node.tolerance, node.rounding, node.factor) == (
+            None,
+            0.0,
+            (),
+            0.0,
+        )
+
+    def test_the_factor_is_the_rounding_unit_for_each_value(self) -> None:
+        node = ir.Near(a, b, rounding=(a, b, c), unit_roundoff=2.0**-24)
+
+        assert node.factor == 3 * 2.0**-24
+
+    @pytest.mark.parametrize("unit_roundoff", [1e-16, -(2.0**-53), 0.5])
+    def test_rejects_any_other_rounding_unit(self, unit_roundoff: float) -> None:
+        with pytest.raises(ValueError, match="unit_roundoff must be 0, 2"):
+            ir.Near(a, b, unit_roundoff=unit_roundoff)
 
 
 class TestBuilders:
@@ -314,9 +335,12 @@ class TestBuilders:
             "compare with .eq(), not =="
         )
 
-    def test_date_formats_and_non_expression_count_inputs_are_rejected(self) -> None:
-        with pytest.raises(ValueError, match="only format"):
-            ir.col("date").is_valid_date(format="%d/%m/%Y")
+    def test_unsupported_date_formats_and_non_expression_counts_are_rejected(
+        self,
+    ) -> None:
+        assert ir.col("date").is_valid_date(format="%d/%m/%Y").layout.width == 10
+        with pytest.raises(ValueError, match="%y is not a date format directive"):
+            ir.col("date").is_valid_date(format="%d/%m/%y")
         with pytest.raises(TypeError, match="IR expression"):
             ir.count_true(True)  # type: ignore[arg-type]
         with pytest.raises(TypeError, match="IR expression"):

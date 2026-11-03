@@ -11,12 +11,11 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from typing import Any, assert_never
 
-from quollara.core import _patterns, ir, parse
+from quollara.core import _patterns, date_formats, ir, parse
 
 type Row = dict[str, Any]
 """One row: column names to plain Python values, with None for missing."""
@@ -119,17 +118,24 @@ def _value(
                 _value(left, rows, index, elements),
                 _value(right, rows, index, elements),
             )
-        case ir.Near(left, right, within):
+        case ir.Near(left, right):
             a, b = (
                 _value(left, rows, index, elements),
                 _value(right, rows, index, elements),
             )
             if a is None or b is None:
                 return None
-            return bool(
-                _compare(ir.CompareOp.EQ, a, b)
-                or abs(float(a) - float(b)) <= float(within)
-            )
+            if _compare(ir.CompareOp.EQ, a, b):
+                return True
+            # Each step in Float64, in the order ir.Near states.
+            sizes = 0.0
+            for position, part in enumerate(node.rounding):
+                size = abs(float(_value(part, rows, index, elements)))
+                sizes = size if position == 0 else sizes + size
+            if not sizes <= ir.MAX_FLOAT64:
+                return False
+            difference = abs(float(a) - float(b))
+            return difference <= node.tolerance + sizes * node.factor
         case ir.IsIn(operand, values):
             value = _value(operand, rows, index, elements)
             if value is None:
@@ -155,13 +161,7 @@ def _value(
             value = _value(operand, rows, index, elements)
             if value is None:
                 return None
-            if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None:
-                return False
-            try:
-                date.fromisoformat(value)
-            except ValueError:
-                return False
-            return True
+            return date_formats.is_written_as(value, node.layout)
         case ir.Add(left, right):
             a, b = (
                 _value(left, rows, index, elements),

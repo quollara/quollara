@@ -354,3 +354,59 @@ class TestRulesAcrossColumns:
         assert check.status is qa.Status.FAILED
         assert (check.failing, check.skipped) == (len(failing), skipped)
         assert failures.for_check(rule).column("order_id").to_pylist() == failing
+
+
+class TestRulesOnNumbersAndDates:
+    def test_a_float_sum_is_compared_up_to_rounding_and_a_tolerance(self) -> None:
+        # Weights to the gram, stored as floats: only the 0.5 kg slip is real.
+        # Taxes kept to 4 places, totals to the cent: the data rounds too.
+        data = qa.sources.InMemory(
+            {
+                "item_kg": [0.1, 1.234, 19.99, 2.5],
+                "box_kg": [0.2, 0.05, 0.33, 0.25],
+                "shipped_kg": [0.3, 1.284, 20.32, 3.25],
+                "net": [19.99, 5.0, 1.0, 2.5],
+                "tax": [2.5987, 0.65, 0.13, 0.325],
+                "total": [22.59, 5.65, 1.13, 2.83],
+            },
+            name="parcels",
+        )
+        exact = qa.rules.SumEquals(["item_kg", "box_kg"], "shipped_kg")
+        rounded = qa.rules.SumEquals(["net", "tax"], "total", within=0.005)
+        failures = qa.FailingRows()
+
+        result = qa.run(
+            qa.Suite("parcels", dataset=data, checks=[exact, rounded]),
+            failing_rows=failures,
+        )
+
+        assert failures.for_check(exact)["shipped_kg"].to_pylist() == [3.25]
+        assert result.check(rounded).status is qa.Status.PASSED
+        assert result.check(exact).statement == "item_kg + box_kg = shipped_kg"
+
+    def test_date_format_captures_the_values_not_written_so(self) -> None:
+        data = qa.sources.InMemory(
+            {
+                "order_date": [
+                    "29/02/2024",
+                    "31/09/2026",
+                    "2026-09-01",
+                    None,
+                    "01/09/2026",
+                ]
+            },
+            name="orders",
+        )
+        rule = qa.rules.DateFormat("order_date", "%d/%m/%Y")
+        failures = qa.FailingRows()
+
+        check = qa.run(
+            qa.Suite("orders", dataset=data, checks=[rule]), failing_rows=failures
+        ).check(rule)
+
+        assert (check.failing, check.skipped) == (2, 1)
+        assert check.message == "2 of 4 values are not dates written DD/MM/YYYY"
+        assert failures.for_check(rule)["order_date"].to_pylist() == [
+            "31/09/2026",
+            "2026-09-01",
+        ]

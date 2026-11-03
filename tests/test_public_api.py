@@ -43,6 +43,7 @@ class TestPublicApi:
             "Between",
             "ColumnsAscending",
             "ColumnsEqual",
+            "DateFormat",
             "InSet",
             "LengthBetween",
             "Matches",

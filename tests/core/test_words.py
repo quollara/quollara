@@ -57,6 +57,10 @@ class TestInWords:
             ),
             ((c("a") + c("b")).is_in([1, 2]), "a + b is one of 1, 2"),
             (c("total").near(0.3, within=0.005), "total is within 0.005 of 0.3"),
+            (
+                (c("item_kg") + c("box_kg")).near(c("shipped_kg")),
+                "item_kg + box_kg = shipped_kg, up to float rounding",
+            ),
             (c("total").near(c("paid"), within=0), "total is within 0 of paid"),
             (
                 (c("subtotal") + c("tax")).near(c("total"), within=0.005),

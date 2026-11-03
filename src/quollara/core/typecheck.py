@@ -407,7 +407,9 @@ def resolve[N: ir.Node](node: N, bindings: pa.Schema | Bindings) -> N:
 
     Returns:
         The tree with cross-family numeric literals replaced by their exact
-        read values. Literals of the same family remain unchanged.
+        read values. Literals of the same family remain unchanged. A
+        ``near`` of floats gets the values that bound its rounding, and a
+        ``near`` of integers or decimals becomes ``eq``.
 
     Raises:
         IRTypeError: If a comparison's numeric literal cannot be read exactly
@@ -425,8 +427,8 @@ def resolve[N: ir.Node](node: N, bindings: pa.Schema | Bindings) -> N:
         left, right = _comparable(resolved.left, resolved.right, operator, bound)
         return replace(resolved, left=left, right=right)
     if isinstance(resolved, ir.Near):
-        left, right = _near_operands(resolved, bound)
-        return replace(resolved, left=left, right=right)
+        # A near of integers or decimals is an eq: an expression either way.
+        return cast(N, _near(resolved, bound))
     if isinstance(resolved, ir.Between):
         low, high = _between_bounds(resolved, bound)
         return replace(resolved, low=low, high=high)
@@ -900,11 +902,19 @@ def _comparable[L: ir.Expr, R: ir.Expr](
 
 
 def _near_operands(node: ir.Near, bindings: Bindings) -> tuple[ir.Expr, ir.Expr]:
-    """Resolves numeric literals and requires floating-point operands."""
-    message = (
-        "near compares floating-point numbers; integers and decimals are "
-        "exact, so use eq"
+    """Resolves numeric literals; with ``within``, requires floating-point operands.
+
+    Without ``within``, any numbers that compare are accepted: integers and
+    decimals compare exactly.
+    """
+    floats_only = (
+        "near's within= is a tolerance for floating-point numbers; integers "
+        "and decimals are exact, so give no within="
     )
+    if node.within is None:
+        for operand in (node.left, node.right):
+            _expect(operand, _NUMERIC, "a number", "near", bindings)
+        return _comparable(node.left, node.right, "near", bindings)
     # Reject non-floating columns before ordinary comparison resolution can
     # suggest declaring another number family, which near would also reject.
     for operand in (node.left, node.right):
@@ -912,14 +922,50 @@ def _near_operands(node: ir.Near, bindings: Bindings) -> tuple[ir.Expr, ir.Expr]
         if family not in (TypeFamily.FLOATING, TypeFamily.NULL) and not (
             isinstance(operand, ir.Lit) and family in _NUMERIC
         ):
-            raise IRTypeError(message)
+            raise IRTypeError(floats_only)
     left, right = _comparable(node.left, node.right, "near", bindings)
     if any(
         _infer(operand, bindings) not in (TypeFamily.FLOATING, TypeFamily.NULL)
         for operand in (left, right)
     ):
-        raise IRTypeError(message)
+        raise IRTypeError(floats_only)
     return left, right
+
+
+def _near(node: ir.Near, bindings: Bindings) -> ir.Expr:
+    """Returns a near comparison as runtimes compute it.
+
+    Exact numbers compare as ``eq``. Floats get the values whose sizes bound
+    their rounding, and the rounding unit of their type.
+    """
+    left, right = _near_operands(node, bindings)
+    families = {_infer(operand, bindings) for operand in (left, right)}
+    if node.within is None and TypeFamily.FLOATING not in families:
+        return ir.Compare(ir.CompareOp.EQ, left, right)
+    rounding = (*_added(left), *_added(right))
+    float32 = any(_is_float32(value, bindings) for value in rounding)
+    return replace(
+        node,
+        left=left,
+        right=right,
+        rounding=rounding,
+        unit_roundoff=ir.FLOAT32_ROUNDOFF if float32 else ir.FLOAT64_ROUNDOFF,
+    )
+
+
+def _added(node: ir.Expr) -> tuple[ir.Expr, ...]:
+    """The values a sum adds, left to right; any other operand is one value."""
+    if isinstance(node, ir.Add):
+        return (*_added(node.left), *_added(node.right))
+    return (node,)
+
+
+def _is_float32(node: ir.Expr, bindings: Bindings) -> bool:
+    if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
+        return pa.types.is_float32(arrow.value_type(access_field(node, bindings).type))
+    if isinstance(node, ir.Parse):
+        return pa.types.is_float32(node.data_type)
+    return False
 
 
 def _read_literal(literal: ir.Lit, family: TypeFamily, cannot: str) -> ir.Lit:
