@@ -304,11 +304,20 @@ def to_predicate(
 
 def _is_scalar(node: ir.Expr) -> bool:
     # Most operators preserve scalar operands. Duplicate detection depends on
-    # row cardinality even with constant keys, and Add deliberately computes
-    # once per row so checked arithmetic never executes on an empty input.
+    # row cardinality even with constant keys, and arithmetic deliberately
+    # computes once per row so checked arithmetic never executes on an empty
+    # input.
     return not any(
         isinstance(
-            n, (ir.Col, ir.Element, ir.ListAll, ir.ListAny, ir.IsDuplicated, ir.Add)
+            n,
+            (
+                ir.Col,
+                ir.Element,
+                ir.ListAll,
+                ir.ListAny,
+                ir.IsDuplicated,
+                *ir.ARITHMETIC,
+            ),
         )
         for n in ir.walk(node)
     )
@@ -474,28 +483,76 @@ def _(node: ir.IsValidDate, bindings: _Bindings) -> pl.Expr:
     return pl.when(value.is_null()).then(None).otherwise(valid)
 
 
-@to_polars.register
-def _(node: ir.Add, bindings: _Bindings) -> pl.Expr:
-    dtype = typecheck.addition_type(node, bindings.types)
+def _arithmetic_operands(node: ir.Expr, bindings: _Bindings) -> list[pl.Expr]:
     # Broadcast before checked arithmetic, not after it: on an empty table
-    # even an overflowing constant sum must have no row on which to fail.
-    convert = (
-        _row_expression
-        if _is_scalar(node.left) and _is_scalar(node.right)
-        else to_polars
-    )
-    left, right = convert(node.left, bindings), convert(node.right, bindings)
+    # even an overflowing constant result must have no row on which to fail.
+    children = _arithmetic_children(node)
+    scalar = all(_is_scalar(child) for child in children)
+    convert = _row_expression if scalar else to_polars
+    return [convert(child, bindings) for child in children]
+
+
+def _arithmetic_children(node: ir.Expr) -> tuple[ir.Expr, ...]:
+    if isinstance(node, (ir.Neg, ir.Abs)):
+        return (node.operand,)
+    assert isinstance(node, (ir.Add, ir.Sub, ir.Mul, ir.Div))
+    return (node.left, node.right)
+
+
+def _apply(node: ir.Expr, operands: list[pl.Expr]) -> pl.Expr:
+    match node:
+        case ir.Add():
+            return operands[0] + operands[1]
+        case ir.Sub():
+            return operands[0] - operands[1]
+        case ir.Mul():
+            return operands[0] * operands[1]
+        case ir.Div():
+            return operands[0] / operands[1]
+        case ir.Abs():
+            return operands[0].abs()
+    assert isinstance(node, ir.Neg)
+    return -operands[0]
+
+
+def _integer_result(node: ir.Expr, operands: list[pl.Expr]) -> pl.Expr:
+    """The exact result in Int128, which an Int64 result fits or fails."""
+    wide = [operand.cast(pl.Int128) for operand in operands]
+    if isinstance(node, ir.Neg):
+        # Polars cannot negate an Int128; subtracting from zero is exact.
+        return pl.lit(0, pl.Int128) - wide[0]
+    return _apply(node, wide)
+
+
+def _arithmetic(node: ir.Expr, bindings: _Bindings) -> pl.Expr:
+    types = typecheck.arithmetic(node, bindings.types)
+    operands = _arithmetic_operands(node, bindings)
+    dtype = types.result
     if pa.types.is_integer(dtype):
-        # Int64 addition wraps in Polars. A wide intermediate never does; a
-        # sum that does not fit is missing here, and ir.Fails finds it, so a
-        # run never reads it.
-        total = left.cast(pl.Int128) + right.cast(pl.Int128)
-        return total.cast(pl.Int64, strict=False)
+        # Int64 arithmetic wraps in Polars. A wide intermediate never does; a
+        # result that does not fit is missing here, and ir.Fails finds it, so
+        # a run never reads it.
+        return _integer_result(node, operands).cast(pl.Int64, strict=False)
     if pa.types.is_floating(dtype):
-        return left.cast(pl.Float64) + right.cast(pl.Float64)
+        floats = [operand.cast(pl.Float64) for operand in operands]
+        return _apply(node, floats)
     assert isinstance(dtype, pa.Decimal128Type)
     decimal = pl.Decimal(dtype.precision, dtype.scale)
-    return (left.cast(decimal) + right.cast(decimal)).cast(decimal)
+    converted = [
+        operand.cast(pl.Decimal(t.precision, t.scale))
+        for operand, t in zip(
+            operands, cast(tuple[pa.Decimal128Type, ...], types.operands), strict=True
+        )
+    ]
+    if isinstance(node, ir.Mul):
+        # Polars keeps the larger operand scale for a product, dropping
+        # digits; with the left operand at the result's scale it is exact.
+        converted[0] = converted[0].cast(pl.Decimal(38, dtype.scale))
+    return _apply(node, converted).cast(decimal)
+
+
+for _node_type in ir.ARITHMETIC:
+    to_polars.register(_node_type, _arithmetic)
 
 
 @to_polars.register
@@ -543,22 +600,40 @@ def _failure(node: ir.Expr, bindings: _Bindings) -> pl.Expr | None:
             for child in value if isinstance(value, tuple) else (value,):
                 if isinstance(child, ir.Expr):
                     parts.append(_failure(child, bindings))
-    if isinstance(node, ir.Add) and pa.types.is_integer(
-        typecheck.addition_type(node, bindings.types)
-    ):
-        # Per row, as the sum is: an empty table has no row to fail on.
-        scalar = _is_scalar(node.left) and _is_scalar(node.right)
-        convert = _row_expression if scalar else to_polars
-        left = convert(node.left, bindings).cast(pl.Int128)
-        right = convert(node.right, bindings).cast(pl.Int128)
-        total = left + right
-        overflow = (total < _INT64_MIN) | (total > _INT64_MAX)
-        parts.append(overflow.fill_null(False))
+    if isinstance(node, ir.ARITHMETIC):
+        parts.append(_arithmetic_failure(node, bindings))
     found = [part for part in parts if part is not None]
     return functools.reduce(operator.or_, found) if found else None
 
 
 _INT64_MIN, _INT64_MAX = -(2**63), 2**63 - 1
+_EXACT_FLOAT = 2**53
+
+
+def _arithmetic_failure(node: ir.Expr, bindings: _Bindings) -> pl.Expr | None:
+    """True where the operation itself fails on the row, as the IR defines it.
+
+    Computed per row, as the result is: an empty table has no row to fail on.
+    """
+    types = typecheck.arithmetic(node, bindings.types)
+    operands = _arithmetic_operands(node, bindings)
+    parts: list[pl.Expr] = []
+    if pa.types.is_integer(types.result):
+        result = _integer_result(node, operands)
+        parts.append((result < _INT64_MIN) | (result > _INT64_MAX))
+    # Only where every operand is present: a missing one gives a missing
+    # result, never a failure.
+    present = functools.reduce(
+        operator.and_, [operand.is_not_null() for operand in operands]
+    )
+    for operand, exact in zip(operands, types.exact_float, strict=True):
+        if exact:
+            parts.append(present & (operand.cast(pl.Int128).abs() > _EXACT_FLOAT))
+    if isinstance(node, ir.Div):
+        parts.append(present & (operands[1].cast(pl.Float64) == 0))
+    if not parts:
+        return None
+    return functools.reduce(operator.or_, parts).fill_null(False)
 
 
 @to_polars.register

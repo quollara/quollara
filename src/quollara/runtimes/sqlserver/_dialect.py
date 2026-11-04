@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from typing import cast
 
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.sql import SqlParameter
-from quollara.runtimes._sql import dates, rounding
+from quollara.runtimes._sql import arithmetic, dates, rounding
 from quollara.runtimes._sql.compiler import (
     SqlAggregate,
     SqlSyntax,
@@ -72,6 +73,47 @@ _DATES = dates.DateSql(
 def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
     symbol = {"eq": "=", "ne": "<>", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[op]
     return f"({_operand(a)} {symbol} {_operand(b)})"
+
+
+_SIGN = {ir.Add: "+", ir.Sub: "-", ir.Mul: "*", ir.Div: "/"}
+
+
+def _arithmetic(
+    node: ir.Expr, texts: Sequence[str], bindings: typecheck.Bindings
+) -> SqlValue:
+    """Lowers arithmetic as the IR defines it, flagging the rows where it fails."""
+    types = typecheck.arithmetic(node, bindings)
+    dtype = types.result
+    failures = arithmetic.failures(node, types, texts, "float(53)")
+    if pa.types.is_integer(dtype):
+        # decimal(38,0) holds every exact Int64 result, products included;
+        # one that does not fit bigint converts to null and fails the row.
+        x = [f"CAST({t} AS decimal(38,0))" for t in texts]
+    elif pa.types.is_decimal(dtype):
+        x = [
+            f"CAST({text} AS decimal({t.precision},{t.scale}))"
+            for text, t in zip(texts, _decimals(types.operands), strict=True)
+        ]
+    else:
+        x = [f"CAST({t} AS float(53))" for t in texts]
+    if isinstance(node, ir.Neg):
+        computed = f"(-{x[0]})"
+    elif isinstance(node, ir.Abs):
+        computed = f"ABS({x[0]})"
+    elif isinstance(node, ir.Div):
+        # SQL Server raises on a zero divisor; the row fails there anyway.
+        computed = f"({x[0]} / NULLIF({x[1]}, 0))"
+    else:
+        computed = f"({x[0]} {_SIGN[type(node)]} {x[1]})"
+    if pa.types.is_integer(dtype):
+        value = f"TRY_CONVERT(bigint, {computed})"
+        present = " AND ".join(f"{t} IS NOT NULL" for t in texts)
+        failures.append(f"({present} AND {value} IS NULL)")
+    elif pa.types.is_decimal(dtype):
+        value = f"CAST({computed} AS decimal({dtype.precision},{dtype.scale}))"
+    else:
+        value = computed
+    return SqlValue(value, dtype, arithmetic.joined(failures))
 
 
 class SQLServerDialect(SqlSyntax):
@@ -221,26 +263,8 @@ class SQLServerDialect(SqlSyntax):
                     f"OVER (PARTITION BY {keys}) > 1 THEN 1 ELSE 0 END",
                     boolean,
                 )
-            case ir.Add():
-                dtype = typecheck.addition_type(node, bindings)
-                a, b = texts
-                if pa.types.is_integer(dtype):
-                    exact = f"CAST({a} AS decimal(20,0)) + CAST({b} AS decimal(20,0))"
-                    safe = f"TRY_CONVERT(bigint, {exact})"
-                    return SqlValue(
-                        safe,
-                        dtype,
-                        f"{a} IS NOT NULL AND {b} IS NOT NULL AND {safe} IS NULL",
-                    )
-                if pa.types.is_decimal(dtype):
-                    return SqlValue(
-                        f"CAST(({a} + {b}) AS "
-                        f"decimal({dtype.precision},{dtype.scale}))",
-                        dtype,
-                    )
-                return SqlValue(
-                    f"CAST({a} AS float(53)) + CAST({b} AS float(53))", dtype
-                )
+            case ir.Add() | ir.Sub() | ir.Mul() | ir.Div() | ir.Neg() | ir.Abs():
+                return _arithmetic(node, texts, bindings)
             case _:
                 raise UnsupportedSqlError(
                     f"sqlserver does not support IR node "
@@ -308,3 +332,8 @@ class SQLServerDialect(SqlSyntax):
         raise UnsupportedSqlError(
             f"sqlserver does not support aggregation {type(node).__name__!r}"
         )
+
+
+def _decimals(types: Sequence[pa.DataType]) -> list[pa.Decimal128Type]:
+    """The decimal operand types, as type checking computed them."""
+    return [cast(pa.Decimal128Type, t) for t in types]

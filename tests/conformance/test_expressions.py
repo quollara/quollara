@@ -859,6 +859,290 @@ class TestAdd:
         }
 
 
+_CONVERT = "an integer is too large to convert to a float exactly"
+
+
+def assert_fails(runtime: Runtime, table: pa.Table, expr: ir.Expr, cause: str) -> None:
+    """Checks that the expression fails on the table's rows, with these words."""
+    rows = table.to_pylist()
+
+    def evaluate_all() -> None:
+        for i in range(len(rows)):
+            evaluate(expr, rows, i)
+
+    with pytest.raises(ArithmeticError):
+        evaluate_all()
+    result = compute(runtime, table, Plan({"value": ir.minimum(expr)}))
+    assert not result.values
+    assert typed(result.errors) == {"value": (ErrorType.INVALID_DATA, cause)}
+
+
+class TestSub:
+    def test_integer_subtraction_is_exact_above_float_precision(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table({"a": [2**53 + 1, -(2**63) + 1, 5, None], "b": [1, 1, 7, 1]})
+        assert_expression(
+            runtime,
+            table,
+            ir.col("a") - ir.col("b"),
+            [2**53, -(2**63), -2, None],
+        )
+
+    def test_integer_underflow_never_wraps(self, runtime: Runtime) -> None:
+        table = pa.table({"a": [-(2**63)], "b": [1]})
+        assert_fails(
+            runtime,
+            table,
+            ir.col("a") - ir.col("b"),
+            "sub result does not fit signed Int64",
+        )
+
+    def test_decimal_subtraction_is_exact(self, runtime: Runtime) -> None:
+        dtype = pa.decimal128(10, 2)
+        table = pa.table(
+            {
+                "a": pa.array([Decimal("0.30"), Decimal("-5.00"), None], dtype),
+                "b": pa.array(
+                    [Decimal("0.10"), Decimal("99999999.99"), Decimal("1")], dtype
+                ),
+            }
+        )
+        assert_expression(
+            runtime,
+            table,
+            ir.col("a") - ir.col("b"),
+            [Decimal("0.20"), Decimal("-100000004.99"), None],
+        )
+
+    def test_an_integer_with_a_float_subtracts_in_float64(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table({"a": [3, 2**53, None], "b": [0.5, 1.0, 1.0]})
+        assert_expression(
+            runtime, table, ir.col("a") - ir.col("b"), [2.5, 2.0**53 - 1, None]
+        )
+
+
+class TestMul:
+    def test_integer_products_are_exact_above_float_precision(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table(
+            {"a": [2**31, -(2**31), 3, None], "b": [2**31 - 1, 2**32, -7, 2]}
+        )
+        assert_expression(
+            runtime,
+            table,
+            ir.col("a") * ir.col("b"),
+            [2**31 * (2**31 - 1), -(2**63), -21, None],
+        )
+
+    @pytest.mark.parametrize(("a", "b"), [(2**62, 2), (-(2**62), 3), (-(2**63), -1)])
+    def test_integer_overflow_never_wraps(
+        self, runtime: Runtime, a: int, b: int
+    ) -> None:
+        table = pa.table({"a": [a], "b": [b]})
+        assert_fails(
+            runtime,
+            table,
+            ir.col("a") * ir.col("b"),
+            "mul result does not fit signed Int64",
+        )
+
+    def test_decimal_products_keep_every_digit(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {
+                "a": pa.array(
+                    [Decimal("1.25"), Decimal("123456789012345678.12"), None],
+                    pa.decimal128(20, 2),
+                ),
+                "b": pa.array(
+                    [Decimal("2.5"), Decimal("1234567890123456.7"), Decimal("1")],
+                    pa.decimal128(17, 1),
+                ),
+            }
+        )
+        assert_expression(
+            runtime,
+            table,
+            ir.col("a") * ir.col("b"),
+            [
+                Decimal("3.125"),
+                Decimal("152415787532388355551288023479957.404"),
+                None,
+            ],
+        )
+
+    def test_an_integer_with_a_decimal_is_read_exactly(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {
+                "q": pa.array([3, -2, None], pa.int64()),
+                "p": pa.array(
+                    [Decimal("1.10"), Decimal("0.05"), Decimal("1")],
+                    pa.decimal128(5, 2),
+                ),
+            }
+        )
+        assert_expression(
+            runtime,
+            table,
+            ir.col("q") * ir.col("p"),
+            [Decimal("3.30"), Decimal("-0.10"), None],
+        )
+
+    def test_an_integer_with_a_float_converts_exactly(self, runtime: Runtime) -> None:
+        table = pa.table({"q": [3, 2**53, -(2**53), None], "p": [1.1, 0.5, 1.0, 2.0]})
+        assert_expression(
+            runtime,
+            table,
+            ir.col("q") * ir.col("p"),
+            [3 * 1.1, 2.0**52, -(2.0**53), None],
+        )
+
+    @pytest.mark.parametrize("q", [2**53 + 1, -(2**53) - 1, 2**62])
+    def test_an_integer_too_large_for_a_float_fails_the_row(
+        self, runtime: Runtime, q: int
+    ) -> None:
+        table = pa.table({"q": [q], "p": [1.0]})
+        assert_fails(runtime, table, ir.col("q") * ir.col("p"), _CONVERT)
+
+    def test_float_products_follow_ieee_754(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {
+                "a": pa.array([math.inf, math.nan, 1e308, 2**24, -0.0], pa.float64()),
+                "b": pa.array([0.0, 1.0, 10.0, 2**24 + 1, 5.0], pa.float64()),
+            }
+        )
+        assert_expression(
+            runtime,
+            table,
+            ir.col("a") * ir.col("b"),
+            [math.nan, math.nan, math.inf, float(2**24 * (2**24 + 1)), -0.0],
+        )
+
+    def test_market_value_is_quantity_times_price_to_the_cent(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table(
+            {
+                "q": pa.array([3, 1000000, 7, None, 4], pa.int64()),
+                "p": pa.array([1.1, 0.07, 19.99, 1.0, math.nan], pa.float64()),
+                "mv": pa.array([3.3, 70000.0, 139.94, 1.0, math.nan], pa.float64()),
+            }
+        )
+        condition = (ir.col("q") * ir.col("p")).near(ir.col("mv"), within=0.005)
+        assert_predicate(runtime, table, condition, [True, True, False, None, True])
+
+
+class TestDiv:
+    def test_integers_divide_as_float64(self, runtime: Runtime) -> None:
+        table = pa.table({"a": [7, 1, -9, None], "b": [2, 3, 4, 1]})
+        assert_expression(
+            runtime, table, ir.col("a") / ir.col("b"), [3.5, 1 / 3, -2.25, None]
+        )
+
+    @pytest.mark.parametrize(
+        ("dtype", "zero"), [(pa.int64(), 0), (pa.float64(), 0.0), (pa.float64(), -0.0)]
+    )
+    def test_a_zero_divisor_fails_the_row(
+        self, runtime: Runtime, dtype: pa.DataType, zero: object
+    ) -> None:
+        table = pa.table({"a": pa.array([1], dtype), "b": pa.array([zero], dtype)})
+        # Integers convert to floats too; a runtime names every cause it can have.
+        cause = "a divisor is zero" + (f" or {_CONVERT}" if dtype == pa.int64() else "")
+        assert_fails(runtime, table, ir.col("a") / ir.col("b"), cause)
+
+    def test_a_missing_divisor_is_missing_not_failed(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {
+                "a": pa.array([0.0, None], pa.float64()),
+                "b": pa.array([None, 0.0], pa.float64()),
+            }
+        )
+        assert_expression(runtime, table, ir.col("a") / ir.col("b"), [None, None])
+
+    def test_float_quotients_follow_ieee_754(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {
+                "a": pa.array([math.inf, math.nan, 1e308, 1.0], pa.float64()),
+                "b": pa.array([math.inf, 2.0, 1e-10, 3.0], pa.float64()),
+            }
+        )
+        assert_expression(
+            runtime,
+            table,
+            ir.col("a") / ir.col("b"),
+            [math.nan, math.nan, math.inf, 1 / 3],
+        )
+
+    def test_a_quotient_is_near_its_value_up_to_float_rounding(
+        self, runtime: Runtime
+    ) -> None:
+        table = pa.table(
+            {
+                "filled": [0.3, 1.0, 2.0],
+                "ordered": [0.1, 3.0, 4.0],
+                "share": [3.0, 0.3333333333333333, 0.6],
+            }
+        )
+        condition = (ir.col("filled") / ir.col("ordered")).near(ir.col("share"))
+        assert_predicate(runtime, table, condition, [True, True, False])
+
+
+class TestNeg:
+    def test_negates_every_number_family(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {
+                "i": pa.array([2**63 - 1, 0, None], pa.int64()),
+                "f": pa.array([0.0, math.inf, math.nan], pa.float64()),
+                "d": pa.array(
+                    [Decimal("1.50"), Decimal("-0.01"), None], pa.decimal128(5, 2)
+                ),
+            }
+        )
+        assert_expression(runtime, table, -ir.col("i"), [-(2**63) + 1, 0, None])
+        assert_expression(runtime, table, -ir.col("f"), [-0.0, -math.inf, math.nan])
+        assert_expression(
+            runtime, table, -ir.col("d"), [Decimal("-1.50"), Decimal("0.01"), None]
+        )
+
+    def test_the_smallest_integer_has_no_negation(self, runtime: Runtime) -> None:
+        table = pa.table({"i": [-(2**63)]})
+        assert_fails(
+            runtime, table, -ir.col("i"), "neg result does not fit signed Int64"
+        )
+
+
+class TestAbs:
+    def test_absolute_values_of_every_number_family(self, runtime: Runtime) -> None:
+        table = pa.table(
+            {
+                "i": pa.array([-(2**63) + 1, 7, None], pa.int64()),
+                "f": pa.array([-0.0, -math.inf, math.nan], pa.float64()),
+                "d": pa.array(
+                    [Decimal("-1.50"), Decimal("0.01"), None], pa.decimal128(5, 2)
+                ),
+            }
+        )
+        assert_expression(runtime, table, abs(ir.col("i")), [2**63 - 1, 7, None])
+        assert_expression(runtime, table, abs(ir.col("f")), [0.0, math.inf, math.nan])
+        assert_expression(
+            runtime, table, abs(ir.col("d")), [Decimal("1.50"), Decimal("0.01"), None]
+        )
+
+    def test_the_smallest_integer_has_no_absolute_value(self, runtime: Runtime) -> None:
+        table = pa.table({"i": [-(2**63)]})
+        assert_fails(
+            runtime, table, abs(ir.col("i")), "abs result does not fit signed Int64"
+        )
+
+    def test_a_distance_within_a_bound(self, runtime: Runtime) -> None:
+        table = pa.table({"end": [10, 3, None], "start": [4, 9, 1]})
+        condition = abs(ir.col("end") - ir.col("start")).le(5)
+        assert_predicate(runtime, table, condition, [False, False, None])
+
+
 class TestCountTrue:
     def test_counts_fifty_categories_and_ignores_nulls(self, runtime: Runtime) -> None:
         table = pa.table({f"c{i}": [True, i % 2 == 0, None, False] for i in range(50)})

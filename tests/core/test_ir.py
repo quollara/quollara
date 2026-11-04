@@ -160,6 +160,33 @@ class TestNodes:
         ir.validate(count)
         assert hash(count) == hash(ir.count_true(date, b.is_null()))
 
+    @pytest.mark.parametrize(
+        ("written", "built", "text"),
+        [
+            (a - b, ir.Sub(a, b), "col('a').sub(col('b'))"),
+            (2 - a, ir.Sub(ir.lit(2), a), "lit(2).sub(col('a'))"),
+            (a * b, ir.Mul(a, b), "col('a').mul(col('b'))"),
+            (2 * a, ir.Mul(ir.lit(2), a), "lit(2).mul(col('a'))"),
+            (a / b, ir.Div(a, b), "col('a').div(col('b'))"),
+            (1 / a, ir.Div(ir.lit(1), a), "lit(1).div(col('a'))"),
+            (-a, ir.Neg(a), "col('a').neg()"),
+            (abs(a), ir.Abs(a), "col('a').abs()"),
+            (
+                abs(a - b * c),
+                ir.Abs(ir.Sub(a, ir.Mul(b, c))),
+                "col('a').sub(col('b').mul(col('c'))).abs()",
+            ),
+        ],
+        ids=["sub", "rsub", "mul", "rmul", "div", "rdiv", "neg", "abs", "nested"],
+    )
+    def test_arithmetic_operators_build_nodes_that_render_as_builders(
+        self, written: ir.Expr, built: ir.Expr, text: str
+    ) -> None:
+        assert written == built
+        assert str(written) == text
+        assert eval(text, BUILDERS) == written
+        ir.validate(written)
+
     @given(metric=aggregations)
     def test_rendering_rebuilds_the_same_tree(self, metric: ir.Agg) -> None:
         assert eval(str(metric), BUILDERS) == metric
@@ -281,6 +308,22 @@ class TestNear:
         node = ir.Near(a, b, rounding=(a, b, c), unit_roundoff=2.0**-24)
 
         assert node.factor == 3 * 2.0**-24
+
+    def test_the_factor_counts_the_roundings_products_add(self) -> None:
+        node = ir.Near(a, b, rounding=(a, b), unit_roundoff=2.0**-53, steps=3)
+
+        assert node.factor == 5 * 2.0**-53
+
+    @pytest.mark.parametrize(
+        ("steps", "error"),
+        [(-1, ValueError), (1.0, TypeError), (True, TypeError)],
+        ids=["negative", "float", "bool"],
+    )
+    def test_rejects_steps_that_are_not_a_count(
+        self, steps: object, error: type[Exception]
+    ) -> None:
+        with pytest.raises(error, match="near steps must be"):
+            ir.Near(a, b, steps=steps)  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("unit_roundoff", [1e-16, -(2.0**-53), 0.5])
     def test_rejects_any_other_rounding_unit(self, unit_roundoff: float) -> None:
@@ -741,10 +784,21 @@ class TestCanFail:
             # fails() reads a failure, so it never fails itself.
             ((ir.fails(a.add(1)),), False),
             ((ir.col("x").list_all(lambda x: x.add(1).gt(0)),), True),
+            (((a / b).gt(0),), True),
+            ((abs(-a).gt(0),), True),
         ],
-        ids=["plain", "sum", "aggregation", "any of several", "fails", "list body"],
+        ids=[
+            "plain",
+            "sum",
+            "aggregation",
+            "any of several",
+            "fails",
+            "list body",
+            "quotient",
+            "absolute value",
+        ],
     )
-    def test_is_true_for_a_sum_anywhere_but_inside_fails(
+    def test_is_true_for_arithmetic_anywhere_but_inside_fails(
         self, nodes: tuple[ir.Node, ...], expected: bool
     ) -> None:
         assert ir.can_fail(*nodes) is expected

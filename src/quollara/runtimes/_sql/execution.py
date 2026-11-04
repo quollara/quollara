@@ -273,34 +273,11 @@ class _Execution:
 
     def _problem(self, node: ir.Node) -> ExecutionError:
         # Engines report a failed row expression without a usable cause, so
-        # the message names the only one an integer sum can have.
-        def integer_add(child: ir.Node, bindings: typecheck.Bindings) -> bool:
-            if isinstance(child, ir.Add) and pa.types.is_integer(
-                typecheck.addition_type(child, bindings)
-            ):
-                return True
-            if isinstance(child, (ir.ListAll, ir.ListAny)):
-                inside = bindings.inside(
-                    typecheck.list_element(child.operand, bindings)
-                )
-                return integer_add(child.operand, bindings) or integer_add(
-                    child.predicate, inside
-                )
-            children: list[ir.Node] = []
-
-            def remember(value: ir.Node) -> ir.Node:
-                children.append(value)
-                return value
-
-            ir.rebuild(child, remember)
-            return any(integer_add(value, bindings) for value in children)
-
-        # An overflow reads the same on every runtime, as the IR defines it.
-        if integer_add(node, typecheck.Bindings(self.schema)):
-            return ExecutionError(
-                "add result does not fit signed Int64",
-                error_type=ErrorType.INVALID_DATA,
-            )
+        # the message names the causes its arithmetic can have, as the IR
+        # defines them, the same on every runtime.
+        cause = typecheck.arithmetic_failure(node, typecheck.Bindings(self.schema))
+        if cause is not None:
+            return ExecutionError(cause, error_type=ErrorType.INVALID_DATA)
         return ExecutionError(
             f"{self.engine.title} cannot represent a numeric result exactly",
             error_type=ErrorType.NOT_SUPPORTED,

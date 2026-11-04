@@ -8,6 +8,7 @@ description never says less than the declaration does.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from quollara.core import ir
@@ -321,14 +322,50 @@ def _term(operand: ir.Expr, names: tuple[str, ...]) -> str | None:
 
 
 def _sum(operand: ir.Expr, names: tuple[str, ...]) -> str | None:
-    # A path, or paths added together, such as "subtotal + tax".
-    match operand:
-        case ir.Add(left, right):
-            first, second = _sum(left, names), _sum(right, names)
-            if first is not None and second is not None:
-                return f"{first} + {second}"
+    # A path, a number, or arithmetic on them, such as "quantity × price".
+    found = _arithmetic(operand, names)
+    return None if found is None else found[0]
+
+
+# How tightly words bind: an operand of looser words is parenthesized.
+_SUMS, _PRODUCTS, _SIGNED, _ATOMS = 1, 2, 3, 4
+
+
+def _arithmetic(operand: ir.Expr, names: tuple[str, ...]) -> tuple[str, int] | None:
+    def tight(node: ir.Expr, level: int) -> str | None:
+        found = _arithmetic(node, names)
+        if found is None:
             return None
-    return _path(operand, names)
+        text, binds = found
+        return text if binds >= level else f"({text})"
+
+    match operand:
+        case ir.Add(left, right) | ir.Sub(left, right):
+            sign = "+" if isinstance(operand, ir.Add) else "−"
+            first = tight(left, _SUMS)
+            second = tight(right, _SUMS if isinstance(operand, ir.Add) else _PRODUCTS)
+            if first is None or second is None:
+                return None
+            return f"{first} {sign} {second}", _SUMS
+        case ir.Mul(left, right) | ir.Div(left, right):
+            sign = "×" if isinstance(operand, ir.Mul) else "÷"
+            first = tight(left, _PRODUCTS)
+            second = tight(right, _PRODUCTS if isinstance(operand, ir.Mul) else _SIGNED)
+            if first is None or second is None:
+                return None
+            return f"{first} {sign} {second}", _PRODUCTS
+        case ir.Neg(value):
+            inner = tight(value, _ATOMS)
+            return None if inner is None else (f"−{inner}", _SIGNED)
+        case ir.Abs(value):
+            found = _arithmetic(value, names)
+            return None if found is None else (f"|{found[0]}|", _ATOMS)
+        case ir.Lit(value) if isinstance(
+            value, int | float | Decimal
+        ) and not isinstance(value, bool):
+            return written(value), _ATOMS
+    path = _path(operand, names)
+    return None if path is None else (path, _ATOMS)
 
 
 def _open(node: ir.Expr) -> bool:

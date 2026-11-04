@@ -654,11 +654,13 @@ def _check_where(where: ir.Expr) -> None:
                 "where=: is_duplicated cannot choose the rows to check, since "
                 "it compares each row with the others; use it in a check"
             )
-        if isinstance(node, ir.Add):
+        if isinstance(node, ir.ARITHMETIC):
+            name = type(node).__name__.lower()
             raise SuiteDefinitionError(
-                "where=: add cannot choose the rows to check, since a sum can "
-                "overflow, and a row whose sum fails can be neither kept nor "
-                "left out; use it in a check"
+                f"where=: {name} cannot choose the rows to check, since "
+                "arithmetic can fail on a row (an overflow, a division by "
+                "zero), and a row where it fails can be neither kept nor left "
+                "out; use it in a check"
             )
 
 

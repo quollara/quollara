@@ -12,9 +12,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pyarrow as pa
+from hypothesis import assume
 from hypothesis import strategies as st
 
-from quollara.core import ir
+from quollara.core import ir, typecheck
+from quollara.core.errors import IRTypeError
 
 DICTIONARY = pa.dictionary(pa.int32(), pa.string())
 TORONTO = ZoneInfo("America/Toronto")
@@ -225,6 +227,45 @@ def near_predicates(draw: st.DrawFn) -> ir.Expr:
 
 
 NUMERIC_COLUMNS = ["int", "float", "float32", "decimal"]
+
+
+_ARITHMETIC_LITERALS: st.SearchStrategy[ir.LiteralValue] = st.sampled_from(
+    [0, 1, -2, 2**53 + 1, 2**62, 0.5, -0.0, Decimal("1.50"), Decimal("0.01")]
+)
+
+
+@st.composite
+def arithmetic_expressions(draw: st.DrawFn) -> ir.Expr:
+    """Arithmetic over the numeric columns and literals, well typed.
+
+    Trees the type rules refuse, such as a decimal with a float, are drawn
+    again, so every case reaches the runtime.
+    """
+    leaves = st.sampled_from(NUMERIC_COLUMNS).map(ir.col) | _ARITHMETIC_LITERALS.map(
+        ir.lit
+    )
+    tree = draw(
+        st.recursive(
+            leaves,
+            lambda inner: st.one_of(
+                st.tuples(inner, inner).map(lambda p: p[0] + p[1]),
+                st.tuples(inner, inner).map(lambda p: p[0] - p[1]),
+                st.tuples(inner, inner).map(lambda p: p[0] * p[1]),
+                st.tuples(inner, inner).map(lambda p: p[0] / p[1]),
+                inner.map(lambda e: -e),
+                inner.map(abs),
+            ),
+            max_leaves=4,
+        )
+    )
+    if not isinstance(tree, ir.ARITHMETIC):
+        tree = tree + 0 if not isinstance(tree, ir.Lit) else ir.col("int") + tree
+    schema = pa.schema([(name, COLUMNS[name][0]) for name in NUMERIC_COLUMNS])
+    try:
+        typecheck.check(tree, schema)
+    except IRTypeError:
+        assume(False)
+    return tree
 
 
 @st.composite

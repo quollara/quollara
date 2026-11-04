@@ -283,13 +283,14 @@ def _compute(
         found = computed.pop(_FAILS + key, None)
         if found is not None and found.item() and key in computed:
             del computed[key]
-            # An overflow is the only failure of an expression that reads
-            # no column whose values can be invalid.
+            # Arithmetic is the only failure of an expression that reads no
+            # column whose values can be invalid.
             reads = [n for n in ir.referenced_columns(failable[key]) if n in masks]
+            cause = typecheck.arithmetic_failure(failable[key], schema)
             errors[key] = ExecutionError(
                 f"column {reads[0]!r} has an invalid value"
                 if reads
-                else "add result does not fit signed Int64",
+                else cause or "arithmetic failed on a row",
                 error_type=ErrorType.INVALID_DATA,
             )
     positions = {

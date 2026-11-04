@@ -165,6 +165,11 @@ class TestEncode:
             x.str_len(),
             x.is_valid_date(),
             x.add(1),
+            x.sub(1),
+            x.mul(2),
+            x.div(2),
+            x.neg(),
+            x.abs(),
             x.parse(pa.int64()),
             ir.Fails((x,)),
             ir.CountTrue((x.gt(0),)),
@@ -209,6 +214,11 @@ class TestEncode:
             "StrLen": "str_len",
             "IsValidDate": "is_valid_date",
             "Add": "add",
+            "Sub": "sub",
+            "Mul": "mul",
+            "Div": "div",
+            "Neg": "neg",
+            "Abs": "abs",
             "Parse": "parse",
             "Fails": "fails",
             "CountTrue": "count_true",
@@ -240,7 +250,12 @@ class TestEncode:
                 "Element": {"depth": 0, "binding": None},
                 "IsValidDate": {"format": "%Y-%m-%d"},
                 # Float rounding alone; type checking fills in the rest.
-                "Near": {"within": None, "rounding": (), "unit_roundoff": 0.0},
+                "Near": {
+                    "within": None,
+                    "rounding": (),
+                    "unit_roundoff": 0.0,
+                    "steps": 0,
+                },
                 "Parse": {"exact": False},
             }
         }[ir.REVISION]

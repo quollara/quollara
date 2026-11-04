@@ -1,14 +1,23 @@
 import pyarrow as pa
-from hypothesis import example, given
+from hypothesis import event, example, given
 from hypothesis import strategies as st
 from support.runtime import compute, holdable
 
 from quollara.core import arrow, ir, typecheck
-from quollara.core.reference import aggregate, evaluate, failing_positions, rows_where
+from quollara.core.errors import ErrorType
+from quollara.core.reference import (
+    RowFailure,
+    aggregate,
+    evaluate,
+    failing_positions,
+    rows_where,
+)
 from quollara.core.runtime import Plan, Runtime
 
 from .strategies import (
+    NUMERIC_COLUMNS,
     aggregations,
+    arithmetic_expressions,
     mean_tables,
     predicates,
     row_predicates,
@@ -195,3 +204,37 @@ class TestGeneratedPlans:
                 assert same_rows(captured, [subset[p] for p in positions]), str(
                     condition
                 )
+
+    @given(table=tables(NUMERIC_COLUMNS), expr=arithmetic_expressions())
+    def test_arithmetic_matches_the_reference_or_fails_with_its_causes(
+        self, runtime: Runtime, table: pa.Table, expr: ir.Expr
+    ) -> None:
+        plan = Plan(
+            {
+                "count": ir.count(expr),
+                "minimum": ir.minimum(expr),
+                "maximum": ir.maximum(expr),
+            }
+        )
+        table = holdable(runtime, table, plan)
+        rows = table.to_pylist()
+        resolved = typecheck.resolve(expr, table.schema)
+
+        result = compute(runtime, table, plan)
+
+        try:
+            for index in range(len(rows)):
+                evaluate(resolved, rows, index)
+        except RowFailure:
+            event("a row fails")
+            cause = typecheck.arithmetic_failure(resolved, table.schema)
+            assert result.values == {}, str(expr)
+            assert {k: (e.error_type, str(e)) for k, e in result.errors.items()} == {
+                key: (ErrorType.INVALID_DATA, cause) for key in plan.metrics
+            }, str(expr)
+            return
+        event("values")
+        assert result.errors == {}, str(expr)
+        for key, metric in plan.metrics.items():
+            expected = aggregate(typecheck.resolve(metric, table.schema), rows)
+            assert same(result.values[key], expected), (str(expr), key, expected)

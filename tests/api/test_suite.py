@@ -274,8 +274,10 @@ class TestSuite:
             (~ir.is_duplicated(ir.col("id")), "is_duplicated"),
             (ir.col("a").gt(0) & (ir.col("a") + ir.col("b")).gt(0), "add"),
             (ir.col("sizes").list_all(lambda size: (size + 1).gt(1)), "add"),
+            ((ir.col("a") / ir.col("b")).gt(1), "div"),
+            (abs(ir.col("a")).lt(5), "abs"),
         ],
-        ids=["is_duplicated", "nested add", "inside a list predicate"],
+        ids=["is_duplicated", "nested add", "inside a list predicate", "div", "abs"],
     )
     def test_a_suite_where_must_decide_each_row_alone_and_never_fail(
         self, where: ir.Expr, operation: str

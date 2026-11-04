@@ -72,6 +72,86 @@ class TestEvaluate:
             evaluate(ir.col("a") + 1, [{"a": 2**63 - 1}], 0)
 
     @pytest.mark.parametrize(
+        ("expr", "row", "expected"),
+        [
+            (ir.col("a") - ir.col("b"), {"a": 2**53 + 1, "b": 1}, 2**53),
+            (ir.col("a") * ir.col("b"), {"a": 3, "b": 0.5}, 1.5),
+            (
+                ir.col("a") * ir.col("b"),
+                {"a": Decimal("1.25"), "b": Decimal("0.5")},
+                Decimal("0.625"),
+            ),
+            (
+                ir.col("a") * ir.col("b"),
+                {"a": 3, "b": Decimal("0.25")},
+                Decimal("0.75"),
+            ),
+            (ir.col("a") / ir.col("b"), {"a": 1, "b": 4}, 0.25),
+            (-ir.col("a"), {"a": Decimal("-1.50")}, Decimal("1.50")),
+            (abs(ir.col("a")), {"a": -(2**63) + 1}, 2**63 - 1),
+            (ir.col("a") / ir.col("b"), {"a": 1, "b": None}, None),
+            (ir.col("a") / ir.col("b"), {"a": None, "b": 0}, None),
+        ],
+        ids=[
+            "integer difference exact",
+            "integer times float",
+            "decimal product exact",
+            "integer times decimal",
+            "integers divide as floats",
+            "decimal negation",
+            "absolute value of an integer",
+            "missing divisor",
+            "missing dividend before a zero divisor",
+        ],
+    )
+    def test_arithmetic_examples(
+        self, expr: ir.Expr, row: dict[str, object], expected: object
+    ) -> None:
+        actual = evaluate(expr, [row], 0)
+
+        assert actual == expected
+        assert type(actual) is type(expected)
+
+    @pytest.mark.parametrize(
+        ("expr", "row", "message"),
+        [
+            (
+                ir.col("a") * ir.col("b"),
+                {"a": 2**32, "b": 2**31},
+                "mul result does not fit signed Int64",
+            ),
+            (
+                ir.col("a") - ir.col("b"),
+                {"a": -(2**63), "b": 1},
+                "sub result does not fit signed Int64",
+            ),
+            (-ir.col("a"), {"a": -(2**63)}, "neg result does not fit signed Int64"),
+            (abs(ir.col("a")), {"a": -(2**63)}, "abs result does not fit signed Int64"),
+            (ir.col("a") / ir.col("b"), {"a": 1.0, "b": 0.0}, "div by zero"),
+            (ir.col("a") / ir.col("b"), {"a": 1.0, "b": -0.0}, "div by zero"),
+            (
+                ir.col("a") * ir.col("b"),
+                {"a": 2**53 + 1, "b": 1.0},
+                "cannot convert 9007199254740993 to a float exactly",
+            ),
+        ],
+        ids=[
+            "product overflow",
+            "difference underflow",
+            "negation of the smallest integer",
+            "absolute value of the smallest integer",
+            "zero divisor",
+            "negative zero divisor",
+            "integer too large for a float",
+        ],
+    )
+    def test_arithmetic_fails_the_row_rather_than_give_a_wrong_value(
+        self, expr: ir.Expr, row: dict[str, object], message: str
+    ) -> None:
+        with pytest.raises(RowFailure, match=message):
+            evaluate(expr, [row], 0)
+
+    @pytest.mark.parametrize(
         ("expr", "value", "expected"),
         [
             pytest.param(x.matches("A$"), "A\n", False, id="dollar_is_end_of_string"),

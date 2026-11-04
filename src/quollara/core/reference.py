@@ -162,23 +162,26 @@ def _value(
             if value is None:
                 return None
             return date_formats.is_written_as(value, node.layout)
-        case ir.Add(left, right):
+        case (
+            ir.Add(left, right)
+            | ir.Sub(left, right)
+            | ir.Mul(left, right)
+            | ir.Div(left, right)
+        ):
             a, b = (
                 _value(left, rows, index, elements),
                 _value(right, rows, index, elements),
             )
             if a is None or b is None:
                 return None
-            if isinstance(a, Decimal) and isinstance(b, Decimal):
-                # Exact independent arithmetic, unaffected by a caller's
-                # global Decimal context. Core rejects impossible precision
-                # combinations using the input schema before runtime execution.
-                with localcontext() as context:
-                    context.prec = 39
-                    return a + b
-            value = a + b
+            return _arithmetic(node, a, b)
+        case ir.Neg(operand) | ir.Abs(operand):
+            a = _value(operand, rows, index, elements)
+            if a is None:
+                return None
+            value = -a if isinstance(node, ir.Neg) else abs(a)
             if isinstance(value, int) and not -(2**63) <= value < 2**63:
-                raise RowFailure("add result does not fit signed Int64")
+                raise RowFailure(f"{_name(node)} result does not fit signed Int64")
             return value
         case ir.Parse(operand, data_type, exact):
             text = _value(operand, rows, index, elements)
@@ -363,3 +366,47 @@ def _compare(op: ir.CompareOp, a: Any, b: Any) -> bool | None:
             return x >= y
         case _:
             assert_never(op)
+
+
+def _name(node: ir.Expr) -> str:
+    return type(node).__name__.lower()
+
+
+def _arithmetic(node: ir.Expr, a: Any, b: Any) -> Any:
+    """One binary operation on two present values, as the IR defines it."""
+    name = _name(node)
+    if isinstance(node, ir.Div) or isinstance(a, float) or isinstance(b, float):
+        # Floats: an integer converts to Float64 exactly, or the row fails.
+        for value in (a, b):
+            if isinstance(value, int) and abs(value) > 2**53:
+                raise RowFailure(f"{name} cannot convert {value} to a float exactly")
+        x, y = float(a), float(b)
+        if isinstance(node, ir.Div):
+            if y == 0:
+                raise RowFailure("div by zero")
+            return x / y
+        return _apply(node, x, y)
+    if isinstance(a, Decimal) or isinstance(b, Decimal):
+        # Exact independent arithmetic, unaffected by a caller's global
+        # Decimal context. Core rejects impossible precision combinations
+        # using the input schema before runtime execution, so 80 digits
+        # hold every exact result.
+        with localcontext() as context:
+            context.prec = 80
+            return _apply(node, Decimal(a), Decimal(b))
+    value = _apply(node, a, b)
+    if not -(2**63) <= value < 2**63:
+        raise RowFailure(f"{name} result does not fit signed Int64")
+    return value
+
+
+def _apply(node: ir.Expr, a: Any, b: Any) -> Any:
+    """Adds, subtracts or multiplies, as the node says."""
+    match node:
+        case ir.Add():
+            return a + b
+        case ir.Sub():
+            return a - b
+        case ir.Mul():
+            return a * b
+    raise AssertionError(f"not a sum, difference or product: {node}")

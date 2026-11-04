@@ -347,6 +347,83 @@ class Expr(Node):
         """Returns ``lit(other).add(self)``, written ``value + expression``."""
         return Add(_as_expr(other), self)
 
+    def sub(self, other: Expr | LiteralValue) -> Sub:
+        """Subtracts numeric row values with the portable semantics of :class:`Sub`.
+
+        Args:
+            other: A numeric expression or literal.
+
+        Returns:
+            A subtraction expression, null if either operand is null.
+        """
+        return Sub(self, _as_expr(other))
+
+    def __sub__(self, other: Expr | LiteralValue) -> Sub:
+        """Returns ``self.sub(other)``, written ``a - b``."""
+        return self.sub(other)
+
+    def __rsub__(self, other: LiteralValue) -> Sub:
+        """Returns ``lit(other).sub(self)``, written ``value - expression``."""
+        return Sub(_as_expr(other), self)
+
+    def mul(self, other: Expr | LiteralValue) -> Mul:
+        """Multiplies numeric row values with the portable semantics of :class:`Mul`.
+
+        Example::
+
+            (ir.col("quantity") * ir.col("price")).near(ir.col("value"), within=0.005)
+
+        Args:
+            other: A numeric expression or literal.
+
+        Returns:
+            A multiplication expression, null if either operand is null.
+        """
+        return Mul(self, _as_expr(other))
+
+    def __mul__(self, other: Expr | LiteralValue) -> Mul:
+        """Returns ``self.mul(other)``, written ``a * b``."""
+        return self.mul(other)
+
+    def __rmul__(self, other: LiteralValue) -> Mul:
+        """Returns ``lit(other).mul(self)``, written ``value * expression``."""
+        return Mul(_as_expr(other), self)
+
+    def div(self, other: Expr | LiteralValue) -> Div:
+        """Divides numeric row values with the portable semantics of :class:`Div`.
+
+        Args:
+            other: A numeric expression or literal; a row where it is zero fails.
+
+        Returns:
+            A division expression, null if either operand is null.
+        """
+        return Div(self, _as_expr(other))
+
+    def __truediv__(self, other: Expr | LiteralValue) -> Div:
+        """Returns ``self.div(other)``, written ``a / b``."""
+        return self.div(other)
+
+    def __rtruediv__(self, other: LiteralValue) -> Div:
+        """Returns ``lit(other).div(self)``, written ``value / expression``."""
+        return Div(_as_expr(other), self)
+
+    def neg(self) -> Neg:
+        """Negates a numeric row value with the portable semantics of :class:`Neg`."""
+        return Neg(self)
+
+    def __neg__(self) -> Neg:
+        """Returns ``self.neg()``, written ``-a``."""
+        return self.neg()
+
+    def abs(self) -> Abs:
+        """The absolute value, with the portable semantics of :class:`Abs`."""
+        return Abs(self)
+
+    def __abs__(self) -> Abs:
+        """Returns ``self.abs()``, written ``abs(a)``."""
+        return self.abs()
+
 
 @dataclass(frozen=True, slots=True)
 class Col(Expr):
@@ -725,20 +802,25 @@ class Near(Expr):
     rounding can cause. Null if either operand is null. In Float64, after
     widening Float32 values, it is exactly::
 
-        sizes = ((|r[0]| + |r[1]|) + ...) + |r[k-1]|
+        sizes = ((|r[0]| + |r[1]|) + ...) + |r[n-1]|
         near  = sizes <= MAX_FLOAT64
                 and |left - right| <= within + sizes * (k * unit_roundoff)
 
-    where ``r`` are the values in :attr:`rounding`, in order, and ``k`` how
-    many there are. Every runtime computes these steps in this order, so
-    all of them decide every row alike, the boundary included.
+    where ``r`` are the values in :attr:`rounding`, in order, ``n`` how many
+    there are, and ``k`` is ``n + steps``. Every runtime computes these
+    steps in this order, so all of them decide every row alike, the
+    boundary included.
 
-    Type checking fills in :attr:`rounding` and :attr:`unit_roundoff`: the
-    values ``left`` and ``right`` add, or the operands themselves, and the
-    rounding unit of their float type (``2**-53``, or ``2**-24`` where one
-    is Float32). That allows a little more than the most that storing those
-    values and adding them can move the two sides apart. Written by a user,
-    both are left out, and the node means only its tolerance. Without
+    Type checking fills in :attr:`rounding`, :attr:`steps` and
+    :attr:`unit_roundoff`. The rounding values are the terms ``left`` and
+    ``right`` add or subtract, each as its size: a value itself, and a
+    product or quotient as the product or quotient of its operands' sizes,
+    where a sum's size is the sum of its terms' sizes. ``steps`` counts the
+    roundings that products and quotients add, and the unit is that of
+    the float type (``2**-53``, or ``2**-24`` where a value is Float32).
+    That allows a little more than the most that storing those values and
+    computing with them can move the two sides apart. Written by a user,
+    all three are left out, and the node means only its tolerance. Without
     ``within``, integers and decimals compare exactly, as ``eq``.
 
     Attributes:
@@ -749,6 +831,7 @@ class Near(Expr):
             only: integers and decimals are exact.
         rounding: The values whose sizes bound the rounding, in order.
         unit_roundoff: The rounding unit those values are stored with.
+        steps: The roundings that products and quotients add.
     """
 
     left: Expr
@@ -756,6 +839,7 @@ class Near(Expr):
     within: int | float | None = None
     rounding: tuple[Expr, ...] = ()
     unit_roundoff: float = 0.0
+    steps: int = 0
 
     def __post_init__(self) -> None:
         """Checks the tolerance and the rounding unit.
@@ -783,6 +867,10 @@ class Near(Expr):
                 raise ValueError(message)
         if self.unit_roundoff not in (0.0, FLOAT64_ROUNDOFF, FLOAT32_ROUNDOFF):
             raise ValueError("near unit_roundoff must be 0, 2**-53 or 2**-24")
+        if isinstance(self.steps, bool) or not isinstance(self.steps, int):
+            raise TypeError("near steps must be an int")
+        if self.steps < 0:
+            raise ValueError("near steps must be nonnegative")
 
     @property
     def tolerance(self) -> float:
@@ -792,7 +880,7 @@ class Near(Expr):
     @property
     def factor(self) -> float:
         """``k * unit_roundoff``, which the sizes are multiplied by; exact."""
-        return len(self.rounding) * self.unit_roundoff
+        return (len(self.rounding) + self.steps) * self.unit_roundoff
 
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
@@ -947,21 +1035,27 @@ class IsValidDate(Expr):
 
 @dataclass(frozen=True, slots=True)
 class Add(Expr):
-    """Adds two numbers of the same family; null if either operand is null.
+    """Adds two numbers; null if either operand is null.
 
-    Signed integers of up to 64 bits widen to Int64. Their exact sum must fit
-    Int64; overflow is an execution error, never a wrapped or missing value.
-    Float32 and Float64 widen to Float64 before addition, using IEEE 754
-    arithmetic (including NaN, infinities and overflow to infinity).
-    Decimal128 operands must have the same nonnegative scale. The result has
-    that scale and precision ``max(left.precision, right.precision) + 1``;
-    precision above 38 is rejected before execution. Decimal arithmetic is
-    exact, with no rounding. Integer literals must fit Int64, and decimal
-    literal precision and scale follow their exact value and written scale.
+    The rules every arithmetic node shares, which every runtime follows:
 
-    Mixed numeric families, unsigned integers, other floating types, and
-    other decimal types are rejected rather than implicitly losing precision.
-    Untyped nulls adopt the other operand's type; two untyped nulls use Int64.
+    - Signed integers of up to 64 bits widen to Int64. An exact result that
+      does not fit Int64 fails the row: never a wrapped or missing value.
+    - Float32 and Float64 widen to Float64 and follow IEEE 754 (including
+      NaN, infinities and overflow to infinity).
+    - An integer with a float is converted to Float64. That is exact for
+      integers of magnitude at most ``2**53``; a larger one fails the row.
+    - An integer with a decimal is read as a decimal of scale 0, exactly.
+    - A decimal with a float, unsigned integers, and other number types are
+      refused before the run, rather than losing exactness.
+    - Integer literals must fit Int64; a decimal literal's precision and
+      scale follow its exact value and written scale.
+    - Untyped nulls adopt the other operand's type; two use Int64.
+
+    Decimal128 sums need the same nonnegative scale on both sides (an
+    integer takes the other side's scale). The result has that scale and
+    precision ``max(left.precision, right.precision) + 1``; above 38 it is
+    refused before the run. Decimal arithmetic is exact, with no rounding.
 
     Attributes:
         left: The left numeric expression.
@@ -974,6 +1068,112 @@ class Add(Expr):
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
         return f"{_receiver(self.left)}.add({_argument(self.right)})"
+
+
+@dataclass(frozen=True, slots=True)
+class Sub(Expr):
+    """Subtracts ``right`` from ``left``; null if either operand is null.
+
+    It follows :class:`Add`'s rules, decimals included: the same scale on
+    both sides, and precision ``max(left.precision, right.precision) + 1``.
+
+    Attributes:
+        left: The numeric expression subtracted from.
+        right: The numeric expression subtracted.
+    """
+
+    left: Expr
+    right: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.left)}.sub({_argument(self.right)})"
+
+
+@dataclass(frozen=True, slots=True)
+class Mul(Expr):
+    """Multiplies two numbers; null if either operand is null.
+
+    It follows :class:`Add`'s rules for integers, floats and conversions.
+    Decimals of any nonnegative scales multiply exactly: the result has
+    scale ``left.scale + right.scale`` and precision
+    ``left.precision + right.precision + 1``; above 38 it is refused before
+    the run.
+
+    Attributes:
+        left: The left numeric expression.
+        right: The right numeric expression.
+    """
+
+    left: Expr
+    right: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.left)}.mul({_argument(self.right)})"
+
+
+@dataclass(frozen=True, slots=True)
+class Div(Expr):
+    """Divides ``left`` by ``right``, in Float64; null if either is null.
+
+    Integers and floats divide as Float64, with IEEE 754 rounding; an
+    integer converts as :class:`Add` states. A row whose divisor is zero
+    fails, so a quotient is never silently infinite or NaN from a zero
+    divisor. Decimals are refused before the run: engines disagree on a
+    decimal quotient's scale, so no portable result exists yet.
+
+    Attributes:
+        left: The dividend, a numeric expression.
+        right: The divisor, a numeric expression.
+    """
+
+    left: Expr
+    right: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.left)}.div({_argument(self.right)})"
+
+
+@dataclass(frozen=True, slots=True)
+class Neg(Expr):
+    """The negation of a number; null if the operand is null.
+
+    Integers widen to Int64; ``-2**63``, which has no Int64 negation, fails
+    the row. Floats widen to Float64; decimals keep their type. Exact.
+
+    Attributes:
+        operand: The numeric expression.
+    """
+
+    operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.operand)}.neg()"
+
+
+@dataclass(frozen=True, slots=True)
+class Abs(Expr):
+    """The absolute value of a number; null if the operand is null.
+
+    Integers widen to Int64; ``-2**63`` fails the row. Floats widen to
+    Float64 (NaN stays NaN); decimals keep their type. Exact.
+
+    Attributes:
+        operand: The numeric expression.
+    """
+
+    operand: Expr
+
+    def __str__(self) -> str:
+        """Renders the node as the builder code that creates it."""
+        return f"{_receiver(self.operand)}.abs()"
+
+
+ARITHMETIC = (Add, Sub, Mul, Div, Neg, Abs)
+"""The arithmetic nodes. Each can fail on a row, as :class:`Add` states."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1367,15 +1567,16 @@ def can_fail(*nodes: Node, columns: Collection[str] = ()) -> bool:
             one can fail, such as a file's columns read as text.
 
     Returns:
-        True if a tree holds an ``add`` or a ``parse``, or reads one of
-        ``columns``, outside :func:`fails`; a float or decimal sum never
-        fails, so this can be true for an expression that does not.
+        True if a tree holds arithmetic or a ``parse``, or reads one of
+        ``columns``, outside :func:`fails`; most float and decimal
+        arithmetic never fails, so this can be true for an expression that
+        does not.
     """
 
     def failing(node: Node) -> bool:
         if isinstance(node, Fails):
             return False
-        if isinstance(node, (Add, Parse)):
+        if isinstance(node, (*ARITHMETIC, Parse)):
             return True
         if isinstance(node, Col) and node.name in columns:
             return True

@@ -324,7 +324,13 @@ def _invalid_note(check: CheckResult, valid: dict[str, str]) -> Detail | None:
         return None
     rows = _counted(check.invalid, "row")
     if not check.invalid_columns:
-        return Detail(f"{rows} invalid: add result does not fit signed Int64", "note")
+        # The record keeps no cause; these are the ones arithmetic can have.
+        return Detail(
+            f"{rows} invalid: arithmetic fails on them (a result does not fit "
+            "signed Int64, a divisor is zero, or an integer is too large to "
+            "convert to a float exactly)",
+            "note",
+        )
     reasons = [
         f"{name} is not {valid[name]}" if name in valid else f"{name} is invalid"
         for name in check.invalid_columns

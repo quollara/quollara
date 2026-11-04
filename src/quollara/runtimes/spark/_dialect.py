@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from typing import cast
 
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.sql import SqlParameter
-from quollara.runtimes._sql import dates, rounding
+from quollara.runtimes._sql import arithmetic, dates, rounding
 from quollara.runtimes._sql.compiler import (
     SqlAggregate,
     SqlSyntax,
@@ -25,6 +26,62 @@ def _numeric(value: SqlValue) -> str:
         if pa.types.is_floating(value.type)
         else value.text
     )
+
+
+_TRY = {ir.Add: "try_add", ir.Sub: "try_subtract", ir.Mul: "try_multiply"}
+_SIGN = {ir.Add: "+", ir.Sub: "-", ir.Mul: "*", ir.Div: "/"}
+_INT64_MIN = -(2**63)
+
+
+def _arithmetic(
+    node: ir.Expr, texts: Sequence[str], bindings: typecheck.Bindings
+) -> SqlValue:
+    """Lowers arithmetic as the IR defines it, flagging the rows where it fails."""
+    types = typecheck.arithmetic(node, bindings)
+    dtype = types.result
+    failures = arithmetic.failures(node, types, texts, "DOUBLE")
+    if pa.types.is_floating(dtype):
+        values = [f"CAST({text} AS DOUBLE)" for text in texts]
+        if isinstance(node, ir.Neg):
+            value = f"(-{values[0]})"
+        elif isinstance(node, ir.Abs):
+            value = f"abs({values[0]})"
+        elif isinstance(node, ir.Div):
+            # try_divide gives null for a zero divisor, where ANSI mode would
+            # raise; the row fails there anyway.
+            value = f"try_divide({values[0]}, {values[1]})"
+        else:
+            value = f"({values[0]} {_SIGN[type(node)]} {values[1]})"
+        return SqlValue(value, dtype, arithmetic.joined(failures))
+    if pa.types.is_integer(dtype):
+        values = [f"CAST({text} AS BIGINT)" for text in texts]
+    else:
+        values = [
+            f"CAST({text} AS DECIMAL({t.precision},{t.scale}))"
+            for text, t in zip(texts, _decimals(types.operands), strict=True)
+        ]
+    if isinstance(node, ir.Neg):
+        value = f"try_subtract(CAST(0 AS {_sql_type(dtype)}), {values[0]})"
+    elif isinstance(node, ir.Abs):
+        # abs wraps -2**63 without ANSI mode; it has no Int64 absolute value.
+        value = (
+            f"CASE WHEN {values[0]} = {_INT64_MIN} THEN NULL ELSE abs({values[0]}) END"
+            if pa.types.is_integer(dtype)
+            else f"abs({values[0]})"
+        )
+    else:
+        value = f"{_TRY[type(node)]}({values[0]}, {values[1]})"
+    if pa.types.is_decimal(dtype):
+        value = f"CAST({value} AS {_sql_type(dtype)})"
+    present = " AND ".join(f"{v} IS NOT NULL" for v in values)
+    failures.append(f"({present} AND {value} IS NULL)")
+    return SqlValue(value, dtype, arithmetic.joined(failures))
+
+
+def _sql_type(dtype: pa.DataType) -> str:
+    if isinstance(dtype, pa.Decimal128Type):
+        return f"DECIMAL({dtype.precision},{dtype.scale})"
+    return "BIGINT"
 
 
 _DATES = dates.DateSql(
@@ -199,19 +256,8 @@ class SparkDialect(SqlSyntax):
                 return SqlValue(
                     f"CASE WHEN {a} IS NULL THEN NULL ELSE {written} END", boolean
                 )
-            case ir.Add():
-                dtype = typecheck.addition_type(node, bindings)
-                a, b = texts
-                if pa.types.is_floating(dtype):
-                    return SqlValue(f"CAST({a} AS DOUBLE) + CAST({b} AS DOUBLE)", dtype)
-                if pa.types.is_integer(dtype):
-                    a, b = f"CAST({a} AS BIGINT)", f"CAST({b} AS BIGINT)"
-                value = f"try_add({a}, {b})"
-                return SqlValue(
-                    value,
-                    dtype,
-                    f"{a} IS NOT NULL AND {b} IS NOT NULL AND {value} IS NULL",
-                )
+            case ir.Add() | ir.Sub() | ir.Mul() | ir.Div() | ir.Neg() | ir.Abs():
+                return _arithmetic(node, texts, bindings)
             case ir.CountTrue():
                 value = " + ".join(f"IF({text}, 1L, 0L)" for text in texts) or "0L"
                 return SqlValue(value, integer)
@@ -296,3 +342,8 @@ class SparkDialect(SqlSyntax):
         raise UnsupportedSqlError(
             f"spark does not support aggregation {type(node).__name__!r}"
         )
+
+
+def _decimals(types: Sequence[pa.DataType]) -> list[pa.Decimal128Type]:
+    """The decimal operand types, as type checking computed them."""
+    return [cast(pa.Decimal128Type, t) for t in types]

@@ -9,7 +9,7 @@ import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.sql import SqlParameter
-from quollara.runtimes._sql import dates, rounding
+from quollara.runtimes._sql import arithmetic, dates, rounding
 from quollara.runtimes._sql.compiler import (
     SqlAggregate,
     SqlSyntax,
@@ -63,6 +63,13 @@ def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
         f"WHEN {nan_a} THEN {nan_result} WHEN {nan_b} THEN {right_nan} "
         f"ELSE {left} {symbol} {right} END"
     )
+
+
+_SAFE = {
+    ir.Add: "SAFE_ADD",
+    ir.Sub: "SAFE_SUBTRACT",
+    ir.Mul: "SAFE_MULTIPLY",
+}
 
 
 class BigQueryDialect(SqlSyntax):
@@ -185,8 +192,8 @@ class BigQueryDialect(SqlSyntax):
                 return SqlValue(
                     f"CASE WHEN {a} IS NULL THEN NULL ELSE {written} END", boolean
                 )
-            case ir.Add():
-                return self._add(node, operands, bindings)
+            case ir.Add() | ir.Sub() | ir.Mul() | ir.Div() | ir.Neg() | ir.Abs():
+                return self._arithmetic(node, operands, bindings)
             case ir.CountTrue():
                 count = " + ".join(f"IF({text}, 1, 0)" for text in texts) or "0"
                 return SqlValue(count, integer)
@@ -212,28 +219,64 @@ class BigQueryDialect(SqlSyntax):
             f"bigquery does not support IR node {type(node).__name__!r}"
         )
 
-    def _add(
-        self, node: ir.Add, values: Sequence[SqlValue], bindings: typecheck.Bindings
+    def _arithmetic(
+        self, node: ir.Expr, values: Sequence[SqlValue], bindings: typecheck.Bindings
     ) -> SqlValue:
-        dtype = typecheck.addition_type(node, bindings)
-        a, b = (v.text for v in values)
+        types = typecheck.arithmetic(node, bindings)
+        dtype = types.result
+        texts = [v.text for v in values]
+        failures = arithmetic.failures(node, types, texts, "FLOAT64")
         if pa.types.is_floating(dtype):
-            safe = f"SAFE_ADD(CAST({a} AS FLOAT64), CAST({b} AS FLOAT64))"
-            return SqlValue(
-                f"CASE WHEN {a} IS NULL OR {b} IS NULL THEN NULL "
-                f"WHEN {safe} IS NULL THEN IF({a} > 0, CAST('inf' AS FLOAT64), "
-                f"CAST('-inf' AS FLOAT64)) ELSE {safe} END",
-                dtype,
+            x = [f"CAST({t} AS FLOAT64)" for t in texts]
+            if isinstance(node, ir.Neg):
+                return SqlValue(f"(-{x[0]})", dtype, arithmetic.joined(failures))
+            if isinstance(node, ir.Abs):
+                return SqlValue(f"ABS({x[0]})", dtype, arithmetic.joined(failures))
+            if isinstance(node, ir.Div):
+                # SAFE_DIVIDE is null for a zero divisor, where the row fails.
+                safe = f"SAFE_DIVIDE({x[0]}, {x[1]})"
+            else:
+                safe = f"{_SAFE[type(node)]}({x[0]}, {x[1]})"
+            # BigQuery reports Float64 overflow as an error; IEEE 754 gives
+            # an infinity, with the sign the exact result would have.
+            if isinstance(node, (ir.Add, ir.Sub)):
+                positive = (
+                    f"{x[0]} > 0" if isinstance(node, ir.Add) else f"{x[0]} > {x[1]}"
+                )
+            else:
+                positive = f"({x[0]} > 0) = ({x[1]} > 0)"
+            overflow = (
+                f"IF({positive}, CAST('inf' AS FLOAT64), CAST('-inf' AS FLOAT64))"
             )
+            zero = f"{x[1]} = 0" if isinstance(node, ir.Div) else "FALSE"
+            value = (
+                f"CASE WHEN {texts[0]} IS NULL OR {texts[-1]} IS NULL THEN NULL "
+                f"WHEN {zero} THEN NULL "
+                f"WHEN {safe} IS NULL THEN {overflow} ELSE {safe} END"
+            )
+            return SqlValue(value, dtype, arithmetic.joined(failures))
         if pa.types.is_integer(dtype):
-            safe = f"SAFE_ADD({a}, {b})"
+            x = list(texts)
+            cast_to = "INT64"
         else:
             # BIGNUMERIC holds every permitted decimal128 result exactly,
             # including scales beyond NUMERIC's nine fractional digits.
-            safe = f"SAFE_ADD(CAST({a} AS BIGNUMERIC), CAST({b} AS BIGNUMERIC))"
-        return SqlValue(
-            safe, dtype, f"{a} IS NOT NULL AND {b} IS NOT NULL AND {safe} IS NULL"
-        )
+            x = [f"CAST({t} AS BIGNUMERIC)" for t in texts]
+            cast_to = None
+        if isinstance(node, ir.Neg):
+            safe = f"SAFE_NEGATE({x[0]})"
+        elif isinstance(node, ir.Abs):
+            # ABS raises on the one Int64 with no absolute value.
+            safe = (
+                f"IF({x[0]} = {-(2**63)}, NULL, ABS({x[0]}))"
+                if cast_to
+                else f"ABS({x[0]})"
+            )
+        else:
+            safe = f"{_SAFE[type(node)]}({x[0]}, {x[1]})"
+        present = " AND ".join(f"{t} IS NOT NULL" for t in texts)
+        failures.append(f"({present} AND {safe} IS NULL)")
+        return SqlValue(safe, dtype, arithmetic.joined(failures))
 
     def prepare(
         self, node: ir.Agg, value: SqlValue

@@ -441,53 +441,208 @@ def resolve[N: ir.Node](node: N, bindings: pa.Schema | Bindings) -> N:
     return resolved
 
 
-def addition_type(node: ir.Add, bindings: pa.Schema | Bindings) -> pa.DataType:
-    """Returns the exact Arrow type an addition computes in, as Add defines it.
+@dataclass(frozen=True)
+class Arithmetic:
+    """The exact types an arithmetic node computes in, as the IR defines them.
+
+    Attributes:
+        result: The result's type: Int64, Float64, or a Decimal128.
+        operands: The type each operand is converted to before the operation.
+        exact_float: For each operand, whether it is an integer converted to
+            Float64, which fails the row where its magnitude exceeds 2**53.
+    """
+
+    result: pa.DataType
+    operands: tuple[pa.DataType, ...]
+    exact_float: tuple[bool, ...]
+
+
+_OPERATOR = {
+    ir.Add: "add",
+    ir.Sub: "sub",
+    ir.Mul: "mul",
+    ir.Div: "div",
+    ir.Neg: "neg",
+    ir.Abs: "abs",
+}
+
+
+def arithmetic(node: ir.Expr, bindings: pa.Schema | Bindings) -> Arithmetic:
+    """Returns the exact types an arithmetic node computes in.
 
     Args:
-        node: The addition expression.
+        node: An ``ir.Add``, ``Sub``, ``Mul``, ``Div``, ``Neg`` or ``Abs``.
         bindings: The Arrow schema of its input columns, or, inside a list
             predicate, the bindings there.
 
     Returns:
-        Int64, Float64, or Decimal128 with the precision and scale specified
-        by :class:`quollara.core.ir.Add`.
+        The result type, each operand's converted type, and which operands
+        are integers converted to Float64.
 
     Raises:
-        IRTypeError: If the operands cannot be added without an unsupported
-            conversion, or the decimal result could exceed precision 38.
+        IRTypeError: If the operands cannot be combined without losing
+            exactness, a decimal result could exceed precision 38, or the
+            operation is a decimal division.
     """
     bound = _bound(bindings)
-    a = _addition_operand_type(node.left, bound)
-    b = _addition_operand_type(node.right, bound)
+    name = _OPERATOR[type(node)]
+    if isinstance(node, (ir.Neg, ir.Abs)):
+        raw = _arithmetic_operand_type(node.operand, name, bound)
+        if pa.types.is_null(raw) or raw == pa.int64():
+            return Arithmetic(pa.int64(), (pa.int64(),), (False,))
+        if raw == pa.float64() or pa.types.is_decimal128(raw):
+            return Arithmetic(raw, (raw,), (False,))
+        raise IRTypeError(
+            f"{name} requires a number: a signed integer, Float32/Float64 or "
+            f"decimal128, but got {raw}"
+        )
+    assert isinstance(node, (ir.Add, ir.Sub, ir.Mul, ir.Div))
+    a = _arithmetic_operand_type(node.left, name, bound)
+    b = _arithmetic_operand_type(node.right, name, bound)
     if pa.types.is_null(a):
         a = b
     if pa.types.is_null(b):
         b = a
     if pa.types.is_null(a):
-        return pa.int64()
-    if pa.types.is_signed_integer(a) and pa.types.is_signed_integer(b):
-        return pa.int64()
-    if a in (pa.float32(), pa.float64()) and b in (pa.float32(), pa.float64()):
-        return pa.float64()
-    if pa.types.is_decimal128(a) and pa.types.is_decimal128(b):
+        a = b = pa.int64()
+
+    # Operands are widened already: Int64, Float64, or another type as is.
+    def integer(t: pa.DataType) -> bool:
+        return t == pa.int64()
+
+    def floating(t: pa.DataType) -> bool:
+        return t == pa.float64()
+
+    decimal = pa.types.is_decimal128
+    for operand in (a, b):
+        if not (integer(operand) or floating(operand) or decimal(operand)):
+            raise IRTypeError(
+                f"{name} requires numbers: signed integers, Float32/Float64 or "
+                f"decimal128, but got {a} and {b}"
+            )
+    if decimal(a) or decimal(b):
+        if isinstance(node, ir.Div):
+            raise IRTypeError(
+                f"div cannot divide decimals ({a} by {b}): engines disagree on "
+                "a decimal quotient's scale, so it has no portable result"
+            )
+        if floating(a) or floating(b):
+            raise IRTypeError(
+                f"{name} cannot combine a decimal with a float ({a} and {b}): "
+                "decimals are exact and floats are not; declare one number "
+                "type for both, such as with schema="
+            )
+        left = _as_decimal(node.left, a, b, node)
+        right = _as_decimal(node.right, b, a, node)
+        result = _decimal_result(node, left, right)
+        return Arithmetic(result, (left, right), (False, False))
+    if integer(a) and integer(b) and not isinstance(node, ir.Div):
+        return Arithmetic(pa.int64(), (pa.int64(), pa.int64()), (False, False))
+    if (integer(a) or floating(a)) and (integer(b) or floating(b)):
+        return Arithmetic(
+            pa.float64(), (pa.float64(), pa.float64()), (integer(a), integer(b))
+        )
+    raise IRTypeError(
+        f"{name} requires numbers: signed integers, Float32/Float64 or "
+        f"decimal128, but got {a} and {b}"
+    )
+
+
+def _as_decimal(
+    node: ir.Expr, own: pa.DataType, other: pa.DataType, parent: ir.Expr
+) -> pa.DataType:
+    """An operand's decimal type; an integer reads as a decimal exactly."""
+    if pa.types.is_decimal128(own):
+        return own
+    scale = 0 if isinstance(parent, ir.Mul) else cast(pa.Decimal128Type, other).scale
+    if isinstance(node, ir.Lit) and isinstance(node.value, int):
+        digits = max(1, len(str(abs(node.value))))
+    else:
+        digits = 19
+    if digits + scale > 38:
+        raise IRTypeError(
+            f"{_OPERATOR[type(parent)]} would read an integer as a decimal of "
+            f"precision {digits + scale}, exceeding the portable maximum 38"
+        )
+    return pa.decimal128(digits + scale, scale)
+
+
+def _decimal_result(node: ir.Expr, a: pa.DataType, b: pa.DataType) -> pa.Decimal128Type:
+    a, b = cast(pa.Decimal128Type, a), cast(pa.Decimal128Type, b)
+    name = _OPERATOR[type(node)]
+    if isinstance(node, ir.Mul):
+        if a.scale < 0 or b.scale < 0:
+            raise IRTypeError(
+                f"mul requires decimal128 operands with a nonnegative scale, "
+                f"but got {a} and {b}"
+            )
+        precision, scale = a.precision + b.precision + 1, a.scale + b.scale
+    else:
         if a.scale != b.scale or a.scale < 0:
             raise IRTypeError(
-                f"add requires decimal128 operands with the same nonnegative "
+                f"{name} requires decimal128 operands with the same nonnegative "
                 f"scale, but got {a} and {b}"
             )
-        precision = max(a.precision, b.precision) + 1
-        if precision > 38:
-            raise IRTypeError(
-                f"add requires decimal precision {precision}, exceeding the "
-                "portable maximum 38"
-            )
-        return pa.decimal128(precision, a.scale)
-    raise IRTypeError(
-        f"add requires two signed integers, two Float32/Float64 values, or two "
-        f"same-scale decimal128 values, but got {a} and {b}; implicit mixed "
-        "numeric conversions are not supported"
-    )
+        precision, scale = max(a.precision, b.precision) + 1, a.scale
+    if precision > 38:
+        raise IRTypeError(
+            f"{name} requires decimal precision {precision}, exceeding the "
+            "portable maximum 38"
+        )
+    return pa.decimal128(precision, scale)
+
+
+def arithmetic_failure(node: ir.Node, bindings: pa.Schema | Bindings) -> str | None:
+    """Words for how arithmetic in a tree can fail on a row, as the IR defines.
+
+    Runtimes report a failed row without its cause; these words name every
+    cause the tree's arithmetic can have, the same on every runtime.
+
+    Args:
+        node: A type-checked tree.
+        bindings: The Arrow schema of its input columns.
+
+    Returns:
+        Such as ``"add result does not fit signed Int64"``, or None if the
+        tree holds no arithmetic that can fail.
+    """
+    overflow: list[str] = []
+    zero = convert = False
+
+    def visit(child: ir.Node, bound: Bindings) -> None:
+        nonlocal zero, convert
+        if isinstance(child, (ir.ListAll, ir.ListAny)):
+            visit(child.operand, bound)
+            visit(child.predicate, bound.inside(list_element(child.operand, bound)))
+            return
+        if isinstance(child, ir.ARITHMETIC):
+            types = arithmetic(child, bound)
+            if pa.types.is_integer(types.result):
+                name = _OPERATOR[type(child)]
+                if name not in overflow:
+                    overflow.append(name)
+            zero = zero or isinstance(child, ir.Div)
+            convert = convert or any(types.exact_float)
+        children: list[ir.Node] = []
+
+        def remember(value: ir.Node) -> ir.Node:
+            children.append(value)
+            return value
+
+        ir.rebuild(child, remember)
+        for value in children:
+            visit(value, bound)
+
+    visit(node, _bound(bindings))
+    causes = []
+    if overflow:
+        named = overflow[0] if len(overflow) == 1 else "an arithmetic"
+        causes.append(f"{named} result does not fit signed Int64")
+    if zero:
+        causes.append("a divisor is zero")
+    if convert:
+        causes.append("an integer is too large to convert to a float exactly")
+    return " or ".join(causes) or None
 
 
 def has_rule(node_type: type[ir.Node]) -> bool:
@@ -707,9 +862,14 @@ def _(node: ir.CountTrue, bindings: Bindings) -> TypeFamily:
     return TypeFamily.INTEGER
 
 
-@_infer.register
-def _(node: ir.Add, bindings: Bindings) -> TypeFamily:
-    return family_of(addition_type(node, bindings))
+@_infer.register(ir.Add)
+@_infer.register(ir.Sub)
+@_infer.register(ir.Mul)
+@_infer.register(ir.Div)
+@_infer.register(ir.Neg)
+@_infer.register(ir.Abs)
+def _(node: ir.Expr, bindings: Bindings) -> TypeFamily:
+    return family_of(arithmetic(node, bindings).result)
 
 
 @_infer.register
@@ -810,31 +970,42 @@ def _type_error[N: ir.Node](
     return None
 
 
-def _addition_operand_type(node: ir.Expr, bindings: Bindings) -> pa.DataType:
-    family = _expect(node, _NUMERIC, "a number", "add", bindings)
+def _arithmetic_operand_type(
+    node: ir.Expr, operator: str, bindings: Bindings
+) -> pa.DataType:
+    family = _expect(node, _NUMERIC, "a number", operator, bindings)
     if family is TypeFamily.NULL:
         return pa.null()
     if isinstance(node, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
-        return arrow.value_type(access_field(node, bindings).type)
+        value = arrow.value_type(access_field(node, bindings).type)
+        if pa.types.is_signed_integer(value):
+            return pa.int64()
+        if pa.types.is_floating(value) and value in (pa.float32(), pa.float64()):
+            return pa.float64()
+        return value
     if isinstance(node, ir.Lit):
         if isinstance(node.value, int):
             if not -(2**63) <= node.value < 2**63:
-                raise IRTypeError("add integer literals must fit signed Int64")
+                raise IRTypeError(f"{operator} integer literals must fit signed Int64")
             return pa.int64()
         if isinstance(node.value, float):
             return pa.float64()
         if isinstance(node.value, Decimal):
             decimal = arrow.decimal_type(node.value)
             if decimal is None:
-                raise IRTypeError("add decimal literals must fit decimal128")
+                raise IRTypeError(f"{operator} decimal literals must fit decimal128")
             return decimal
-    if isinstance(node, ir.Add):
-        return addition_type(node, bindings)
+    if isinstance(node, ir.ARITHMETIC):
+        return arithmetic(node, bindings).result
     if isinstance(node, ir.Parse):
+        if pa.types.is_signed_integer(node.data_type):
+            return pa.int64()
+        if pa.types.is_floating(node.data_type):
+            return pa.float64()
         return node.data_type
     if isinstance(node, (ir.StrLen, ir.CountTrue, ir.ListLen)):
         return pa.int64()
-    raise IRTypeError(f"add cannot determine the exact numeric type of {node}")
+    raise IRTypeError(f"{operator} cannot determine the exact numeric type of {node}")
 
 
 def _expect_boolean(operand: ir.Expr, operator: str, bindings: Bindings) -> None:
@@ -935,29 +1106,101 @@ def _near_operands(node: ir.Near, bindings: Bindings) -> tuple[ir.Expr, ir.Expr]
 def _near(node: ir.Near, bindings: Bindings) -> ir.Expr:
     """Returns a near comparison as runtimes compute it.
 
-    Exact numbers compare as ``eq``. Floats get the values whose sizes bound
-    their rounding, and the rounding unit of their type.
+    Exact numbers compare as ``eq``. Floats get the sizes of the terms that
+    bound their rounding, the roundings products and quotients add, and the
+    rounding unit of their type.
     """
     left, right = _near_operands(node, bindings)
     families = {_infer(operand, bindings) for operand in (left, right)}
     if node.within is None and TypeFamily.FLOATING not in families:
         return ir.Compare(ir.CompareOp.EQ, left, right)
-    rounding = (*_added(left), *_added(right))
-    float32 = any(_is_float32(value, bindings) for value in rounding)
+    terms = (*_terms(left), *_terms(right))
+    rounding = tuple(_size(term, bindings, top=True) for term in terms)
+    errors = [_error(term, bindings) for term in terms]
+    computed = any(
+        isinstance(n, (ir.Mul, ir.Div)) for term in terms for n in ir.walk(term)
+    )
+    steps = max(errors) - 1 + (1 if computed else 0)
+    values = [v for term in terms for v in _values(term)]
+    float32 = any(_is_float32(value, bindings) for value in values)
     return replace(
         node,
         left=left,
         right=right,
         rounding=rounding,
+        steps=steps,
         unit_roundoff=ir.FLOAT32_ROUNDOFF if float32 else ir.FLOAT64_ROUNDOFF,
     )
 
 
-def _added(node: ir.Expr) -> tuple[ir.Expr, ...]:
-    """The values a sum adds, left to right; any other operand is one value."""
-    if isinstance(node, ir.Add):
-        return (*_added(node.left), *_added(node.right))
+def _terms(node: ir.Expr) -> tuple[ir.Expr, ...]:
+    """The terms a sum or difference combines, left to right; else the value."""
+    if isinstance(node, (ir.Add, ir.Sub)):
+        return (*_terms(node.left), *_terms(node.right))
+    if isinstance(node, ir.Neg):
+        return _terms(node.operand)
     return (node,)
+
+
+def _size(node: ir.Expr, bindings: Bindings, *, top: bool = False) -> ir.Expr:
+    """A term's size, which bounds its rounding: products of sizes, sums of sizes.
+
+    A value is its own size; runtimes take the absolute value of each
+    rounding value, so a top-level value needs no ``abs``.
+    """
+    match node:
+        case ir.Add(left, right) | ir.Sub(left, right):
+            return ir.Add(_size(left, bindings), _size(right, bindings))
+        case ir.Mul(left, right):
+            return ir.Mul(_size(left, bindings), _size(right, bindings))
+        case ir.Div(left, right):
+            return ir.Div(_size(left, bindings), _size(right, bindings))
+        case ir.Neg(operand) | ir.Abs(operand):
+            return _size(operand, bindings, top=top)
+    return node if top else ir.Abs(node)
+
+
+def _error(node: ir.Expr, bindings: Bindings) -> int:
+    """How many roundings, at most, a term's value carries, relative to its size.
+
+    A stored value carries one. A product or quotient carries its operands'
+    and one of its own; a sum inside one carries its terms' most, and one
+    per addition. A divisor must be a value: the rounding of a computed
+    divisor has no bound relative to its size.
+    """
+    match node:
+        case ir.Add() | ir.Sub():
+            parts = _terms(node)
+            return max(_error(part, bindings) for part in parts) + len(parts) - 1
+        case ir.Mul(left, right):
+            return _error(left, bindings) + _error(right, bindings) + 1
+        case ir.Div(left, right):
+            divisor = right.operand if isinstance(right, (ir.Neg, ir.Abs)) else right
+            if not isinstance(
+                divisor, (ir.Col, ir.Field, ir.ListGet, ir.Element, ir.Lit)
+            ):
+                raise IRTypeError(
+                    "near cannot bound float rounding where a divisor is "
+                    f"computed ({right}); divide by a column or a number"
+                )
+            return _error(left, bindings) + 1 + 1
+        case ir.Neg(operand) | ir.Abs(operand):
+            return _error(operand, bindings)
+    return 1
+
+
+def _values(node: ir.Expr) -> tuple[ir.Expr, ...]:
+    """The stored values a term computes from."""
+    if isinstance(node, ir.ARITHMETIC):
+        return tuple(v for child in _children(node) for v in _values(child))
+    return (node,)
+
+
+def _children(node: ir.Expr) -> tuple[ir.Expr, ...]:
+    if isinstance(node, (ir.Neg, ir.Abs)):
+        return (node.operand,)
+    assert isinstance(node, (ir.Add, ir.Sub, ir.Mul, ir.Div))
+    return (node.left, node.right)
 
 
 def _is_float32(node: ir.Expr, bindings: Bindings) -> bool:

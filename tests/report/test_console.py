@@ -565,16 +565,20 @@ class TestToText:
     def test_a_note_says_how_many_rows_a_check_skipped_and_why(
         self, result: CheckResult, note: str
     ) -> None:
-        lines = qa.report.to_text(run_result(result)).splitlines()
+        text = " ".join(
+            line.strip() for line in qa.report.to_text(run_result(result)).splitlines()
+        )
 
-        assert f"         {note}" in lines
+        assert note in text
 
     @pytest.mark.parametrize(
         ("result", "note"),
         [
             (
                 check("satisfies", Status.FAILED, observed=0.5, invalid=2),
-                "2 rows invalid: add result does not fit signed Int64",
+                "2 rows invalid: arithmetic fails on them (a result does not fit "
+                "signed Int64, a divisor is zero, or an integer is too large to "
+                "convert to a float exactly)",
             ),
             (
                 check("not_null:a", Status.FAILED, invalid=1, invalid_columns=("a",)),
@@ -586,9 +590,11 @@ class TestToText:
     def test_a_note_says_how_many_rows_were_invalid_and_why(
         self, result: CheckResult, note: str
     ) -> None:
-        lines = qa.report.to_text(run_result(result)).splitlines()
+        text = " ".join(
+            line.strip() for line in qa.report.to_text(run_result(result)).splitlines()
+        )
 
-        assert f"         {note}" in lines
+        assert note in text
 
     @pytest.mark.parametrize(
         "result",

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, time
+from typing import cast
 
 import pyarrow as pa
 
 from quollara.core import ir, typecheck
 from quollara.core.sql import SqlParameter
-from quollara.runtimes._sql import dates, rounding
+from quollara.runtimes._sql import arithmetic, dates, rounding
 from quollara.runtimes._sql.compiler import (
     SqlAggregate,
     SqlSyntax,
@@ -66,6 +67,44 @@ def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
         f"WHEN {nan_a} THEN {nan_result} WHEN {nan_b} THEN {right_nan} "
         f"ELSE {left} {symbol} {right} END"
     )
+
+
+_SIGN = {ir.Add: "+", ir.Sub: "-", ir.Mul: "*", ir.Div: "/"}
+
+
+def _arithmetic(
+    node: ir.Expr, texts: Sequence[str], bindings: typecheck.Bindings
+) -> SqlValue:
+    """Lowers arithmetic as the IR defines it, flagging the rows where it fails."""
+    types = typecheck.arithmetic(node, bindings)
+    dtype = types.result
+    failures = arithmetic.failures(node, types, texts, "DOUBLE")
+    if pa.types.is_floating(dtype):
+        values = [f"CAST({text} AS DOUBLE)" for text in texts]
+    elif pa.types.is_integer(dtype):
+        values = [f"CAST({text} AS BIGINT)" for text in texts]
+    else:
+        values = [
+            f"CAST({text} AS DECIMAL({t.precision},{t.scale}))"
+            for text, t in zip(texts, _decimals(types.operands), strict=True)
+        ]
+    if isinstance(node, ir.Neg):
+        computed = f"(-{values[0]})"
+    elif isinstance(node, ir.Abs):
+        computed = f"abs({values[0]})"
+    elif isinstance(node, ir.Div):
+        # A zero divisor fails the row; NULLIF keeps the engine from raising.
+        computed = f"({values[0]} / NULLIF({values[1]}, 0))"
+    else:
+        computed = f"({values[0]} {_SIGN[type(node)]} {values[1]})"
+    if pa.types.is_floating(dtype):
+        return SqlValue(computed, dtype, arithmetic.joined(failures))
+    value = f"TRY({computed})"
+    if pa.types.is_decimal(dtype):
+        value = f"CAST({value} AS DECIMAL({dtype.precision},{dtype.scale}))"
+    present = " AND ".join(f"{v} IS NOT NULL" for v in values)
+    failures.append(f"({present} AND {value} IS NULL)")
+    return SqlValue(value, dtype, arithmetic.joined(failures))
 
 
 class TrinoDialect(SqlSyntax):
@@ -238,19 +277,8 @@ class TrinoDialect(SqlSyntax):
                 return SqlValue(
                     f"CASE WHEN {a} IS NULL THEN NULL ELSE {written} END", boolean
                 )
-            case ir.Add():
-                dtype = typecheck.addition_type(node, bindings)
-                a, b = texts
-                if pa.types.is_floating(dtype):
-                    return SqlValue(f"CAST({a} AS DOUBLE) + CAST({b} AS DOUBLE)", dtype)
-                if pa.types.is_integer(dtype):
-                    a, b = f"CAST({a} AS BIGINT)", f"CAST({b} AS BIGINT)"
-                value = f"TRY({a} + {b})"
-                return SqlValue(
-                    value,
-                    dtype,
-                    f"{a} IS NOT NULL AND {b} IS NOT NULL AND {value} IS NULL",
-                )
+            case ir.Add() | ir.Sub() | ir.Mul() | ir.Div() | ir.Neg() | ir.Abs():
+                return _arithmetic(node, texts, bindings)
             case ir.CountTrue():
                 value = (
                     " + ".join(f"IF({text}, BIGINT '1', BIGINT '0')" for text in texts)
@@ -350,3 +378,8 @@ class TrinoDialect(SqlSyntax):
         raise UnsupportedSqlError(
             f"trino does not support aggregation {type(node).__name__!r}"
         )
+
+
+def _decimals(types: Sequence[pa.DataType]) -> list[pa.Decimal128Type]:
+    """The decimal operand types, as type checking computed them."""
+    return [cast(pa.Decimal128Type, t) for t in types]

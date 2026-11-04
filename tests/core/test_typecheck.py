@@ -91,8 +91,8 @@ class TestBindings:
 
         bindings = typecheck.Bindings(schema)
 
-        assert typecheck.addition_type(node, schema) == pa.int64()
-        assert typecheck.addition_type(node, bindings) == pa.int64()
+        assert typecheck.arithmetic(node, schema).result == pa.int64()
+        assert typecheck.arithmetic(node, bindings).result == pa.int64()
 
 
 class TestAccessField:
@@ -128,9 +128,9 @@ class TestAccessField:
         field = typecheck.access_field(selected, schema)
         assert field.type == pa.decimal128(10, 2)
         assert field.nullable is True
-        assert typecheck.addition_type(selected + selected, schema) == pa.decimal128(
-            11, 2
-        )
+        assert typecheck.arithmetic(
+            selected + selected, schema
+        ).result == pa.decimal128(11, 2)
 
     @pytest.mark.parametrize(
         ("node", "schema", "message", "error_type"),
@@ -733,7 +733,9 @@ class TestCheckPlan:
 
         assert typecheck.check(parsed, schema) is typecheck.TypeFamily.INTEGER
         # It adds as the type it reads.
-        assert typecheck.addition_type(parsed.add(ir.col("n")), schema) == pa.int64()
+        assert (
+            typecheck.arithmetic(parsed.add(ir.col("n")), schema).result == pa.int64()
+        )
         with pytest.raises(IRTypeError, match="parse expects a string"):
             typecheck.check(ir.col("n").parse(pa.int64()), schema)
 
@@ -888,6 +890,45 @@ class TestResolve:
         assert resolved == ir.Near(
             a + b + a, b, rounding=(a, b, a, b), unit_roundoff=unit_roundoff
         )
+
+    def test_near_of_a_product_bounds_it_by_its_operands_sizes(self) -> None:
+        q, p, v = ir.col("q"), ir.col("p"), ir.col("v")
+        floating: pa.DataType = pa.float64()
+        schema = pa.schema([("q", pa.int64()), ("p", floating), ("v", floating)])
+
+        resolved = typecheck.resolve((q * p).near(v, within=0.005), schema)
+
+        # q and p are each stored with one rounding, their product adds one,
+        # and so does comparing it: three steps beyond the two values.
+        assert resolved == ir.Near(
+            q * p,
+            v,
+            0.005,
+            rounding=(abs(q) * abs(p), v),
+            unit_roundoff=2.0**-53,
+            steps=3,
+        )
+
+    def test_near_of_a_difference_counts_its_terms_as_a_sum(self) -> None:
+        a, b, c = ir.col("a"), ir.col("b"), ir.col("c")
+        schema = pa.schema(
+            [("a", pa.float64()), ("b", pa.float64()), ("c", pa.float64())]
+        )
+
+        resolved = typecheck.resolve((a - b).near(-c), schema)
+
+        assert resolved == ir.Near(
+            a - b, -c, rounding=(a, b, c), unit_roundoff=2.0**-53, steps=0
+        )
+
+    def test_near_refuses_a_computed_divisor(self) -> None:
+        a, b, c = ir.col("a"), ir.col("b"), ir.col("c")
+        schema = pa.schema(
+            [("a", pa.float64()), ("b", pa.float64()), ("c", pa.float64())]
+        )
+
+        with pytest.raises(IRTypeError, match="divisor is computed"):
+            typecheck.resolve((a / (b + c)).near(a, within=0.1), schema)
 
     @pytest.mark.parametrize(
         "dtype", [pa.int64(), pa.decimal128(7, 2)], ids=["int", "decimal"]
@@ -1077,7 +1118,7 @@ class TestResolve:
         assert typecheck.resolve(node, schema) == node
 
 
-class TestAdditionType:
+class TestArithmetic:
     @pytest.mark.parametrize(
         ("a", "b", "expected"),
         [
@@ -1087,6 +1128,10 @@ class TestAdditionType:
             (pa.float32(), pa.float64(), pa.float64()),
             (pa.decimal128(10, 2), pa.decimal128(8, 2), pa.decimal128(11, 2)),
             (pa.null(), pa.decimal128(5, 2), pa.decimal128(6, 2)),
+            (pa.int64(), pa.float64(), pa.float64()),
+            (pa.int32(), pa.float32(), pa.float64()),
+            (pa.int64(), pa.decimal128(10, 0), pa.decimal128(20, 0)),
+            (pa.int16(), pa.decimal128(10, 2), pa.decimal128(22, 2)),
         ],
     )
     def test_addition_has_a_portable_physical_type(
@@ -1094,14 +1139,13 @@ class TestAdditionType:
     ) -> None:
         schema = pa.schema([("a", a), ("b", b)])
         expr = ir.col("a") + ir.col("b")
-        assert typecheck.addition_type(expr, schema) == expected
+        assert typecheck.arithmetic(expr, schema).result == expected
         assert typecheck.check(expr, schema) is typecheck.family_of(expected)
 
     @pytest.mark.parametrize(
         ("a", "b", "message"),
         [
-            (pa.int64(), pa.float64(), "implicit mixed"),
-            (pa.int64(), pa.decimal128(10, 0), "implicit mixed"),
+            (pa.float64(), pa.decimal128(10, 0), "decimal with a float"),
             (pa.uint64(), pa.uint64(), "signed integers"),
             (pa.float16(), pa.float32(), "Float32/Float64"),
             (pa.decimal256(20, 2), pa.decimal128(20, 2), "decimal128"),
@@ -1120,7 +1164,7 @@ class TestAdditionType:
     def test_nested_decimal_additions_reserve_a_carry_digit_at_each_step(self) -> None:
         a = ir.col("a")
         schema = pa.schema([("a", pa.decimal128(36, 2))])
-        assert typecheck.addition_type((a + a) + a, schema) == pa.decimal128(38, 2)
+        assert typecheck.arithmetic((a + a) + a, schema).result == pa.decimal128(38, 2)
         with pytest.raises(IRTypeError, match="precision 39"):
             typecheck.check(((a + a) + a) + a, schema)
 
@@ -1128,6 +1172,198 @@ class TestAdditionType:
     def test_out_of_range_literals_are_rejected(self, literal: int | Decimal) -> None:
         with pytest.raises(IRTypeError, match="literals must fit"):
             typecheck.check(ir.lit(literal) + literal, pa.schema([]))
+
+    @pytest.mark.parametrize(
+        ("expr", "a", "b", "expected"),
+        [
+            (
+                ir.col("a") - ir.col("b"),
+                pa.decimal128(10, 2),
+                pa.decimal128(8, 2),
+                pa.decimal128(11, 2),
+            ),
+            (ir.col("a") * ir.col("b"), pa.int8(), pa.int32(), pa.int64()),
+            (ir.col("a") * ir.col("b"), pa.int64(), pa.float32(), pa.float64()),
+            (
+                ir.col("a") * ir.col("b"),
+                pa.decimal128(10, 2),
+                pa.decimal128(8, 3),
+                pa.decimal128(19, 5),
+            ),
+            (
+                ir.col("a") * ir.col("b"),
+                pa.int64(),
+                pa.decimal128(10, 2),
+                pa.decimal128(30, 2),
+            ),
+            (ir.col("a") / ir.col("b"), pa.int64(), pa.int64(), pa.float64()),
+            (ir.col("a") / ir.col("b"), pa.float32(), pa.int16(), pa.float64()),
+            (-ir.col("a"), pa.int8(), pa.null(), pa.int64()),
+            (-ir.col("a"), pa.float32(), pa.null(), pa.float64()),
+            (abs(ir.col("a")), pa.decimal128(5, 2), pa.null(), pa.decimal128(5, 2)),
+            (ir.col("a") + 5, pa.decimal128(10, 2), pa.null(), pa.decimal128(11, 2)),
+        ],
+        ids=[
+            "decimal difference",
+            "integer product",
+            "integer times float",
+            "decimal product adds scales",
+            "integer times decimal",
+            "integer quotient",
+            "float quotient",
+            "integer negation",
+            "float negation",
+            "decimal absolute value",
+            "integer literal with a decimal",
+        ],
+    )
+    def test_each_operation_has_a_portable_physical_type(
+        self, expr: ir.Expr, a: pa.DataType, b: pa.DataType, expected: pa.DataType
+    ) -> None:
+        schema = pa.schema([("a", a), ("b", b)])
+        assert typecheck.arithmetic(expr, schema).result == expected
+        assert typecheck.check(expr, schema) is typecheck.family_of(expected)
+
+    def test_an_integer_with_a_float_is_marked_for_exact_conversion(self) -> None:
+        integer: pa.DataType = pa.int32()
+        schema = pa.schema([("q", integer), ("p", pa.float64())])
+
+        types = typecheck.arithmetic(ir.col("q") * ir.col("p"), schema)
+
+        assert types.operands == (pa.float64(), pa.float64())
+        assert types.exact_float == (True, False)
+
+    @pytest.mark.parametrize(
+        ("expr", "a", "b", "message"),
+        [
+            (
+                ir.col("a") / ir.col("b"),
+                pa.decimal128(10, 2),
+                pa.decimal128(10, 2),
+                "engines disagree on a decimal quotient's scale",
+            ),
+            (
+                ir.col("a") / ir.col("b"),
+                pa.int64(),
+                pa.decimal128(10, 2),
+                "div cannot divide decimals",
+            ),
+            (
+                ir.col("a") * ir.col("b"),
+                pa.decimal128(10, 2),
+                pa.float64(),
+                "mul cannot combine a decimal with a float",
+            ),
+            (
+                ir.col("a") - ir.col("b"),
+                pa.decimal128(10, 1),
+                pa.decimal128(10, 2),
+                "sub requires decimal128 operands with the same nonnegative scale",
+            ),
+            (
+                ir.col("a") * ir.col("b"),
+                pa.decimal128(20, 2),
+                pa.decimal128(18, 2),
+                "mul requires decimal precision 39",
+            ),
+            (
+                ir.col("a") * ir.col("b"),
+                pa.int64(),
+                pa.decimal128(30, 2),
+                "mul requires decimal precision 50",
+            ),
+            (
+                ir.col("a") + ir.col("b"),
+                pa.int64(),
+                pa.decimal128(10, 20),
+                "precision 39, exceeding",
+            ),
+            (-ir.col("a"), pa.uint8(), pa.null(), "neg requires a number"),
+            (abs(ir.col("a")), pa.string(), pa.null(), "abs expects a number"),
+        ],
+        ids=[
+            "decimal quotient",
+            "integer by decimal",
+            "decimal with float",
+            "difference of scales",
+            "product too precise",
+            "integer read as decimal too precise",
+            "integer at a large scale",
+            "unsigned negation",
+            "text",
+        ],
+    )
+    def test_what_cannot_be_exact_or_portable_is_refused_before_the_run(
+        self, expr: ir.Expr, a: pa.DataType, b: pa.DataType, message: str
+    ) -> None:
+        with pytest.raises(IRTypeError, match=message):
+            typecheck.check(expr, pa.schema([("a", a), ("b", b)]))
+
+
+class TestArithmeticFailure:
+    @pytest.mark.parametrize(
+        ("expr", "a", "b", "expected"),
+        [
+            (
+                ir.col("a") + ir.col("b"),
+                pa.int64(),
+                pa.int8(),
+                "add result does not fit signed Int64",
+            ),
+            (
+                (ir.col("a") + ir.col("b")) * ir.col("a"),
+                pa.int64(),
+                pa.int64(),
+                "an arithmetic result does not fit signed Int64",
+            ),
+            (
+                ir.col("a") / ir.col("b"),
+                pa.float64(),
+                pa.float64(),
+                "a divisor is zero",
+            ),
+            (
+                ir.col("a") * ir.col("b"),
+                pa.int64(),
+                pa.float64(),
+                "an integer is too large to convert to a float exactly",
+            ),
+            (
+                (ir.col("a") / ir.col("b")).gt(0),
+                pa.int64(),
+                pa.int64(),
+                "a divisor is zero or an integer is too large to convert to a "
+                "float exactly",
+            ),
+            (ir.col("a") + ir.col("b"), pa.float64(), pa.float32(), None),
+            (ir.col("a") * ir.col("b"), pa.decimal128(5, 2), pa.decimal128(5, 2), None),
+            (ir.col("a").gt(ir.col("b")), pa.int64(), pa.int64(), None),
+        ],
+        ids=[
+            "integer sum",
+            "two integer operations",
+            "quotient",
+            "integer converted",
+            "in a condition, every cause",
+            "floats never fail",
+            "decimals never fail",
+            "no arithmetic",
+        ],
+    )
+    def test_names_every_cause_the_arithmetic_can_have(
+        self, expr: ir.Expr, a: pa.DataType, b: pa.DataType, expected: str | None
+    ) -> None:
+        schema = pa.schema([("a", a), ("b", b)])
+
+        assert typecheck.arithmetic_failure(expr, schema) == expected
+
+    def test_looks_inside_list_predicates(self) -> None:
+        schema = pa.schema([("xs", pa.list_(pa.int64()))])
+        expr = ir.col("xs").list_all(lambda x: (x * 2).gt(0))
+
+        assert typecheck.arithmetic_failure(expr, schema) == (
+            "mul result does not fit signed Int64"
+        )
 
 
 class TestListPredicates:

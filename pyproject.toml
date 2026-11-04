@@ -72,6 +72,8 @@ dev = [
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PT", "D"]
+# Words use the signs people write: quantity × price, end − start.
+allowed-confusables = ["×", "−"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
