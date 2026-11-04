@@ -57,9 +57,11 @@ only `applies_to` and `invalid`, and decides on the valid rows. A check that
 errored or did not run counts nothing.
 
 Invalid rows count against a check. They never pass, so a check that requires
-100% fails when a row is invalid. Reports say how many, such as `1 row
-invalid: add result does not fit signed Int64`, and the failing-row view
-gives them.
+100% fails when a row is invalid. Reports say how many and why, such as
+`1 row invalid: amount is invalid`, and the failing-row view gives them.
+The record keeps no cause for a row where arithmetic failed, so the report
+names every cause arithmetic can have: a result that does not fit, a zero
+divisor, or an integer too large to convert to a float exactly.
 
 Each check also keeps `check_version`, the full hash of its definition, even
 when it did not run, and `definition`, the definition itself, which

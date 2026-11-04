@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Arithmetic in conditions: `-`, `*` and `/` (`.sub()`, `.mul()`,
+  `.div()`), `-x` (`.neg()`) and `abs(x)` (`.abs()`) join `+`, so
+  `(ir.col("quantity") * ir.col("price")).near(ir.col("market_value"),
+  within=0.005)` checks a market value to the cent. Every operation gives
+  the same result on every runtime, or fails the row: an integer result
+  that does not fit 64 bits, a zero divisor, and an integer too large to
+  convert to a float exactly each make the row invalid, never a wrong,
+  infinite or missing value. An integer with a float, once refused, now
+  converts to a 64-bit float, and an integer with a decimal reads as a
+  decimal exactly. A decimal with a float stays refused, and so does
+  dividing decimals, with a message that says why. Decimal products keep
+  every digit. Division gives a 64-bit float. `.near()` allows for the
+  rounding of products and quotients by the sizes of their operands, as
+  `ir.Near` states; it refuses a computed divisor, whose rounding has no
+  bound. Sentences write `quantity × price`, `end − start`, `a ÷ b` and
+  `|delta|`. A suite's `where=` refuses arithmetic, as it refused `+`.
 - The README is short and user-facing: what Quollara is for, install, a
   quick start, the story of one team's checks from writing them to
   comparing runs over time, and how it works. The reference moves to a user

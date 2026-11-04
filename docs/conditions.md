@@ -174,8 +174,10 @@ Every runtime checks the same way, and none parses the format itself.
 
 ## Arithmetic
 
-`+`, or `.add()`, adds columns within the condition, so a row can be
-reconciled without adding a column to the source:
+`+`, `-`, `*` and `/`, or `.add()`, `.sub()`, `.mul()` and `.div()`, compute
+with columns within the condition, so a row can be reconciled without adding a
+column to the source. `-x`, or `.neg()`, negates a value, and `abs(x)`, or
+`.abs()`, is its absolute value.
 
 ```python
 scores = qa.sources.InMemory(
@@ -192,17 +194,58 @@ print(check.failing)
 1
 ```
 
-Addition takes integers, floats or decimals of the same family; mixing
-families is refused. Integer addition is checked for overflow of a signed
-64-bit integer. Decimals must have the same scale, and enough precision for one
-more digit. Floats widen to 64 bits and follow the usual floating-point
-arithmetic. A missing operand gives a missing sum.
+A position's market value is its quantity times its price, kept to the cent.
+The check's sentence writes the arithmetic with the signs people use:
 
-A row whose sum overflows is invalid for the checks that compute it. The check
-counts it as `invalid`, judges the other rows, and counts the invalid row
-against what it requires, as it would a failing row. The overflow is never
-decided away by the other side of `&` or `|`. `ir.fails(expression)` is true
-where an expression fails on the row.
+```python
+positions = qa.sources.InMemory(
+    {
+        "quantity": [100, 250, 40],
+        "price": [12.5, 3.2, 7.25],
+        "market_value": [1250.0, 800.0, 291.0],
+    }
+)
+priced = qa.rules.Satisfies(
+    (ir.col("quantity") * ir.col("price")).near(ir.col("market_value"), within=0.005)
+)
+print(priced.describe())
+check = qa.run(qa.Suite("positions", dataset=positions, checks=[priced])).check(priced)
+print(check.failing)
+```
+
+```text
+quantity × price is within 0.005 of market_value
+1
+```
+
+Arithmetic takes integers, floats and decimals, and gives the same result on
+every engine. Integers compute in 64 bits, and a result that does not fit is
+never wrapped around. An integer with a float is converted to a 64-bit float,
+which is exact for integers up to 2⁵³ in size; a larger one fails its row. An
+integer with a decimal is read as a decimal, exactly. A decimal with a float is
+refused before the run, since decimals are exact and floats are not; declare
+one number type for both.
+
+Decimals add and subtract at the same scale, with enough precision for one more
+digit. A product of decimals keeps every digit: its scale is the sum of the two
+scales. A decimal result that could need more than 38 digits is refused before
+the run. Floats widen to 64 bits and follow the usual floating-point
+arithmetic.
+
+Division always gives a 64-bit float. Integers and floats divide, and a row
+whose divisor is zero fails, so a quotient is never silently infinite. Decimals
+do not divide yet: engines disagree on the scale of a decimal quotient, so it
+has no result that means the same everywhere. A missing operand, in any
+operation, gives a missing result, and the check skips the row.
+
+A row where arithmetic fails, because a result does not fit, a divisor is zero,
+or an integer is too large to convert to a float exactly, is invalid for the
+checks that compute it. The check counts it as `invalid`, judges the other
+rows, and counts the invalid row against what it requires, as it would a
+failing row. The failure is never decided away by the other side of `&` or
+`|`. `ir.fails(expression)` is true where an expression fails on the row.  A suite's
+`where=` cannot compute arithmetic, since a row where it fails could be
+neither kept nor left out of the run.
 
 `.parse(pa.int64())` reads text as a type, by the same rules as a file's
 declared columns; a value that does not fit fails on its row.
@@ -235,6 +278,12 @@ step by step, and every runtime computes it in the same order, so all of them
 decide every row alike. `within=` adds a tolerance of your own, for data that
 rounds too, such as a total kept to the cent: `1.01` is within `0.01` of
 `1.0`.
+
+Products and quotients round too, once more each, and `.near()` allows for
+that by the sizes of the values they multiply or divide: the market value
+above holds to half a cent at any size. Where a divisor is itself computed,
+such as `a / (b + c)`, its rounding has no bound, so `.near()` refuses it;
+divide by a column or a number.
 
 `.near()` compares integers and decimals exactly, as `.eq()` does, and refuses
 `within=` for them. `.eq()` on floats compares the stored values exactly.
