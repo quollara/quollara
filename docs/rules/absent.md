@@ -45,6 +45,10 @@ its reason is not judged.
 column is missing, and fails when it holds any value, an empty string
 included.
 
+A floating-point NaN counts as present by default. With
+`Absent("price", nan_is_missing=True)`, rows with null or NaN prices pass.
+Zero, infinities and text values still fail.
+
 ## Options
 
 `where=` limits the check to the rows where the value must be missing, as in

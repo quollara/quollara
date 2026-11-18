@@ -146,6 +146,16 @@ class TestRecord:
         assert record(Between("quantity", 1, 100)).to_dict() == between_definition()
         assert record(NotNull("quantity")).to_dict() == not_null_definition()
 
+    @pytest.mark.parametrize("kind", [Absent, NotNull])
+    def test_only_enabling_nan_as_missing_changes_the_version(
+        self, kind: type[Absent] | type[NotNull]
+    ) -> None:
+        original = kind("price")
+        opted_in = kind("price", nan_is_missing=True)
+        assert opted_in.check_id == original.check_id
+        assert version(original) == version(kind("price", nan_is_missing=False))
+        assert version(opted_in) != version(original)
+
     @pytest.mark.parametrize(
         "kwargs",
         [
@@ -384,6 +394,8 @@ class TestRecord:
                 expected.update(within=None)
             if kind is DateFormat:
                 expected["format"] = "%Y-%m-%d"
+            if kind in (NotNull, Absent):
+                expected["nan_is_missing"] = False
             assert defaults == {1: expected}[kind.revision]
             assert type(defaults["mostly"]) is float
 

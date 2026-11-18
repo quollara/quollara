@@ -84,6 +84,11 @@ class TestNodes:
         [
             (ir.col("Licence No."), "col('Licence No.')"),
             (a.is_null(), "col('a').is_null()"),
+            (a.is_null(nan_is_missing=True), "col('a').is_null(nan_is_missing=True)"),
+            (
+                a.is_not_null(nan_is_missing=True),
+                "col('a').is_not_null(nan_is_missing=True)",
+            ),
             (a.is_not_null(), "col('a').is_not_null()"),
             (~a, "~col('a')"),
             (~~a, "~~col('a')"),
@@ -140,7 +145,9 @@ class TestNodes:
         assert eval(text, BUILDERS) == node
 
     def test_repr_keeps_the_dataclass_form(self) -> None:
-        assert repr(a.is_null()) == "IsNull(operand=Col(name='a'))"
+        assert (
+            repr(a.is_null()) == "IsNull(operand=Col(name='a'), nan_is_missing=False)"
+        )
 
     def test_builders_render_walk_validate_and_hash(self) -> None:
         a, b = ir.col("a"), ir.col("b")
@@ -193,6 +200,10 @@ class TestNodes:
 
 
 class TestExpr:
+    def test_presence_predicates_require_a_boolean_nan_policy(self) -> None:
+        with pytest.raises(TypeError, match="nan_is_missing must be a bool"):
+            a.is_not_null(nan_is_missing="false")  # type: ignore[arg-type]
+
     def test_null_tests_build_expected_trees(self) -> None:
         a = ir.col("a")
 

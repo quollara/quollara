@@ -196,6 +196,7 @@ class SQLServerDialect(SqlSyntax):
         predicate: str
         match node:
             case ir.IsNull():
+                # SQL Server's float and real types cannot store NaN.
                 predicate = f"{texts[0]} IS NULL"
             case ir.Not():
                 predicate = f"NOT ({self.predicate(texts[0])})"

@@ -207,6 +207,10 @@ class SparkDialect(SqlSyntax):
                     typecheck.access_field(node, bindings).type,
                 )
             case ir.IsNull():
+                if node.nan_is_missing and pa.types.is_floating(operands[0].type):
+                    return SqlValue(
+                        f"(({texts[0]}) IS NULL OR isnan({texts[0]}))", boolean
+                    )
                 return SqlValue(f"({texts[0]}) IS NULL", boolean)
             case ir.Not():
                 return SqlValue(f"NOT ({texts[0]})", boolean)

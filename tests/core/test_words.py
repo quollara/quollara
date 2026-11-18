@@ -46,6 +46,14 @@ class TestInWords:
             (c("quantity").between(1, 100), "quantity is between 1 and 100"),
             (c("sku").matches("^[A-Z]{3}$"), "sku matches '^[A-Z]{3}$'"),
             (c("amount").is_null(), "amount is missing"),
+            (
+                c("amount").is_null(nan_is_missing=True),
+                "amount is missing (including NaN)",
+            ),
+            (
+                c("amount").is_not_null(nan_is_missing=True),
+                "amount is present (excluding NaN)",
+            ),
             (c("amount").is_not_null(), "amount is present"),
             ((c("subtotal") + c("tax")).eq(c("total")), "subtotal + tax = total"),
             (c("total").ne(c("subtotal") + c("tax")), "total ≠ subtotal + tax"),

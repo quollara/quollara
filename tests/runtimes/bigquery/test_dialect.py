@@ -11,6 +11,21 @@ from quollara.runtimes.bigquery._dialect import BigQueryDialect
 
 
 class TestBigQueryDialect:
+    @pytest.mark.parametrize(
+        ("dtype", "uses_is_nan"), [(pa.float64(), True), (pa.string(), False)]
+    )
+    def test_nan_policy_uses_is_nan_only_for_float_operands(
+        self, dtype: pa.DataType, uses_is_nan: bool
+    ) -> None:
+        compiler = SqlCompiler(
+            BigQueryDialect(), pa.schema([("x", dtype)]), SqlQuery("`t`"), ("id",)
+        )
+        query = compiler.metric(
+            ir.count_where(ir.col("x").is_null(nan_is_missing=True))
+        )
+        assert "IS NULL" in query.text
+        assert ("IS_NAN(" in query.text) is uses_is_nan
+
     def test_time_offsets_are_not_silently_discarded(self) -> None:
         with pytest.raises(UnsupportedSqlError, match="UTC offset"):
             BigQueryDialect().literal(

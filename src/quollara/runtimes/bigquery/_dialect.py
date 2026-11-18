@@ -141,6 +141,10 @@ class BigQueryDialect(SqlSyntax):
                 dtype = typecheck.access_field(node, bindings).type
                 return SqlValue(f"{texts[0]}[SAFE_OFFSET({offset})]", dtype)
             case ir.IsNull():
+                if node.nan_is_missing and pa.types.is_floating(operands[0].type):
+                    return SqlValue(
+                        f"(({texts[0]}) IS NULL OR IS_NAN({texts[0]}))", boolean
+                    )
                 return SqlValue(f"{texts[0]} IS NULL", boolean)
             case ir.Not():
                 return SqlValue(f"NOT {texts[0]}", boolean)

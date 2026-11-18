@@ -9,6 +9,10 @@ from quollara.rules import NotNull
 
 
 class TestNotNull:
+    def test_nan_policy_requires_a_boolean(self) -> None:
+        with pytest.raises(TypeError, match="nan_is_missing must be a bool"):
+            NotNull("price", nan_is_missing=1)  # type: ignore[arg-type]
+
     def test_metrics_count_rows_and_missing_values(self) -> None:
         assert NotNull("Ward").metrics() == {
             "rows": ir.row_count(),
@@ -73,6 +77,10 @@ class TestNotNull:
         ("rule", "description"),
         [
             (NotNull("Licence No."), "Licence No. has no missing values"),
+            (
+                NotNull("price", nan_is_missing=True),
+                "price has no missing values. NaN counts as missing.",
+            ),
             (NotNull("Ward", mostly=0.5), "Ward is present in at least 50% of rows"),
             (
                 NotNull("Ward", mostly=0.985),

@@ -1,11 +1,28 @@
 import pytest
 
+import quollara as qa
 from quollara.core import ir
 from quollara.core.rule import Outcome
 from quollara.rules import Absent
 
 
 class TestAbsent:
+    def test_nan_can_count_as_absent(self) -> None:
+        rule = Absent("price", mostly=0.5, nan_is_missing=True)
+        preview = qa.testing.evaluate(
+            rule, [{"price": p} for p in (None, float("nan"), 0.0, float("inf"))]
+        )
+        assert preview.verdicts == ("passes", "passes", "fails", "fails")
+        assert (preview.outcome.observed, preview.outcome.skipped) == (0.5, 0)
+        assert (
+            rule.describe()
+            == "price is missing in at least 50% of rows. NaN counts as missing."
+        )
+
+    def test_nan_policy_requires_a_boolean(self) -> None:
+        with pytest.raises(TypeError, match="nan_is_missing must be a bool"):
+            Absent("price", nan_is_missing="false")  # type: ignore[arg-type]
+
     def test_a_row_fails_where_the_column_has_a_value(self) -> None:
         rule = Absent("cancel_reason")
 

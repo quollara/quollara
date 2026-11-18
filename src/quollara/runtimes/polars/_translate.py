@@ -282,7 +282,14 @@ def _(node: ir.ListAll | ir.ListAny, bindings: _Bindings) -> pl.Expr:
 
 @to_polars.register
 def _(node: ir.IsNull, bindings: _Bindings) -> pl.Expr:
-    return to_polars(node.operand, bindings).is_null()
+    value = to_polars(node.operand, bindings)
+    if (
+        node.nan_is_missing
+        and typecheck.check(node.operand, bindings.types)
+        is typecheck.TypeFamily.FLOATING
+    ):
+        return value.is_null() | value.is_nan()
+    return value.is_null()
 
 
 def to_predicate(

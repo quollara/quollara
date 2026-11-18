@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `NotNull`, `Absent`, and the expression methods `is_null()` and
+  `is_not_null()` accept `nan_is_missing=True` to count floating-point NaN
+  as missing for that check. The default continues to count only nulls.
+
 - A rule's `describe()` includes its `where=` condition. Built-in rules say
   how they handle missing values. The preview and run record show the same
   generated statement, and reports still honor the author's `description=`.

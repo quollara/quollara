@@ -92,7 +92,8 @@ def _value(
                 return decisive
             return None if None in results else not decisive
         case ir.IsNull(operand):
-            return _value(operand, rows, index, elements) is None
+            value = _value(operand, rows, index, elements)
+            return value is None or (node.nan_is_missing and _is_nan(value))
         case ir.Not(operand):
             value = _value(operand, rows, index, elements)
             return None if value is None else not value

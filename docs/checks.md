@@ -110,9 +110,9 @@ print(check.applies_to, check.passing, check.failing, check.skipped)
 
 To require a value, add `NotNull`, the rule whose promise is that the value is
 there. `Absent` and `AllOrNone` judge missing values too, so these three rules
-skip nothing. Only a value that is really missing counts as missing: in a CSV
-file that is an empty field, unless you list other markers (see
-[files](sources/files.md)).
+skip nothing. For `NotNull` and `Absent`, set `nan_is_missing=True` when a
+floating-point NaN should also count as missing for that check. A CSV reader
+can interpret text markers as missing for all checks (see [files](sources/files.md)).
 
 ## Numbers in checks
 

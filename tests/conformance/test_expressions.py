@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 import operator
 from datetime import UTC, datetime, timedelta, timezone
@@ -102,6 +104,31 @@ def assert_expression(
     )
     assert result.errors == {}
     assert all(same(result.values[str(i)], v) for i, v in enumerate(expected))
+
+
+class TestIsNull:
+    @pytest.mark.parametrize(
+        ("values", "expected"),
+        [
+            (
+                pa.array([None, math.nan, 0.0, math.inf, -math.inf], pa.float32()),
+                [True, True, False, False, False],
+            ),
+            (pa.array([None, 0.0, 1.5], pa.float64()), [True, False, False]),
+            (pa.array([None, "NaN", ""]), [True, False, False]),
+            (pa.array([None, 0, -999]), [True, False, False]),
+        ],
+        ids=["float32", "finite_float64", "text", "integer"],
+    )
+    def test_nan_policy_depends_on_the_operand_type(
+        self, runtime: Runtime, values: pa.Array[Any], expected: list[bool | None]
+    ) -> None:
+        assert_predicate(
+            runtime,
+            pa.table({"x": values}),
+            ir.col("x").is_null(nan_is_missing=True),
+            expected,
+        )
 
 
 class TestComparisons:

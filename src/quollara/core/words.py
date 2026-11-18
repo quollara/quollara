@@ -182,7 +182,11 @@ def _condition(node: ir.Expr, names: tuple[str, ...]) -> str | None:
         case ir.IsValidDate(operand) if (path := _path(operand, names)) is not None:
             return f"{path} is a date written {node.layout.written}"
         case ir.IsNull(operand) if (path := _path(operand, names)) is not None:
-            return f"{path} is missing"
+            return (
+                f"{path} is missing (including NaN)"
+                if node.nan_is_missing
+                else f"{path} is missing"
+            )
         case ir.Near(left, right, within):
             term = _sum(left, names)
             other = (
@@ -256,7 +260,11 @@ def _negated(operand: ir.Expr, names: tuple[str, ...]) -> str | None:
     # "~" in words: the negative of a simple condition, or "not (...)".
     match operand:
         case ir.IsNull(value) if (path := _path(value, names)) is not None:
-            return f"{path} is present"
+            return (
+                f"{path} is present (excluding NaN)"
+                if operand.nan_is_missing
+                else f"{path} is present"
+            )
         case ir.Compare(op, left, right) if op in _NEGATED:
             return _compared(_NEGATED[op], left, right, names)
         case ir.IsIn(value, values) if (term := _term(value, names)) is not None:

@@ -95,13 +95,22 @@ class Expr(Node):
         """Returns ``NOT self``, written ``~a``."""
         return Not(self)
 
-    def is_null(self) -> IsNull:
-        """Returns an expression that is true where this expression is null."""
-        return IsNull(self)
+    def is_null(self, *, nan_is_missing: bool = False) -> IsNull:
+        """Tests for null, optionally also matching floating-point NaN.
 
-    def is_not_null(self) -> Not:
-        """Returns an expression that is true where this expression is not null."""
-        return Not(IsNull(self))
+        Args:
+            nan_is_missing: Whether a floating-point NaN counts as missing.
+                For every other type only null matches.
+        """
+        return IsNull(self, nan_is_missing=nan_is_missing)
+
+    def is_not_null(self, *, nan_is_missing: bool = False) -> Not:
+        """Tests for a present value using the same policy as ``is_null()``.
+
+        Args:
+            nan_is_missing: Whether a floating-point NaN counts as missing.
+        """
+        return Not(self.is_null(nan_is_missing=nan_is_missing))
 
     def field(self, name: str) -> Field:
         """Selects a named struct field, preserving null parents.
@@ -649,17 +658,28 @@ def _quantifier_text(node: ListAll | ListAny, names: tuple[str, ...]) -> str:
 
 @dataclass(frozen=True, slots=True)
 class IsNull(Expr):
-    """True where the operand is null, false otherwise; never null itself.
+    """Tests whether the operand is missing. The result is always boolean.
 
     Attributes:
         operand: The expression to test.
+        nan_is_missing: Whether a floating-point NaN also counts as missing.
     """
 
     operand: Expr
+    nan_is_missing: bool = dataclass_field(default=False, kw_only=True)
+
+    def __post_init__(self) -> None:
+        """Raises TypeError if the policy is not a boolean."""
+        if not isinstance(self.nan_is_missing, bool):
+            raise TypeError("nan_is_missing must be a bool")
 
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
-        return f"{_receiver(self.operand)}.is_null()"
+        return self._call("is_null")
+
+    def _call(self, method: str) -> str:
+        option = "nan_is_missing=True" if self.nan_is_missing else ""
+        return f"{_receiver(self.operand)}.{method}({option})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -675,7 +695,7 @@ class Not(Expr):
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
         if isinstance(self.operand, IsNull):
-            return f"{_receiver(self.operand.operand)}.is_not_null()"
+            return self.operand._call("is_not_null")
         return f"~{_operand(self.operand)}"
 
 

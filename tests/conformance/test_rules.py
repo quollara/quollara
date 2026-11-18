@@ -1,4 +1,5 @@
 import dataclasses
+import math
 
 import pyarrow as pa
 from hypothesis import given
@@ -71,7 +72,11 @@ def row_rules(draw: st.DrawFn) -> RowRule:
         )
     )
     if kind == "not_null":
-        return NotNull(draw(st.sampled_from(list(COLUMNS))), mostly=mostly)
+        return NotNull(
+            draw(st.sampled_from(list(COLUMNS))),
+            mostly=mostly,
+            nan_is_missing=draw(st.booleans()),
+        )
     if kind == "unique":
         names = draw(
             st.lists(
@@ -169,7 +174,11 @@ def column_rules(draw: st.DrawFn) -> RowRule:
         )
         return AllOrNone(names, mostly=mostly)
     if kind == "absent":
-        return Absent(draw(st.sampled_from(list(COLUMNS))), mostly=mostly)
+        return Absent(
+            draw(st.sampled_from(list(COLUMNS))),
+            mostly=mostly,
+            nan_is_missing=draw(st.booleans()),
+        )
     (first, first_values), (second, second_values) = draw(
         st.lists(st.sampled_from(GROUPS), min_size=2, max_size=2)
     )
@@ -187,6 +196,36 @@ _any_rules = st.lists(row_rules() | column_rules(), min_size=1, max_size=3)
 
 
 class TestBuiltInRules:
+    def test_price_completeness_counts_and_exports_the_selected_missing_prices(
+        self, runtime: Runtime
+    ) -> None:
+        prices = [None, math.nan, math.nan, 0.0, math.inf, -math.inf] + [12.5] * 994
+        table = pa.table({"id": range(1000), "price": prices})
+        strict_null = NotNull("price", mostly=0.995, name="null_only")
+        valid_price = NotNull("price", mostly=0.995, nan_is_missing=True)
+        failures = qa.FailingRows()
+        suite = qa.Suite(
+            "prices",
+            dataset=qa.sources.InMemory(table),
+            checks=[strict_null, valid_price],
+        )
+        result = qa.run(suite, runtime=runtime, failing_rows=failures)
+
+        for rule, ids, share in (
+            (strict_null, [0], 0.999),
+            (valid_price, [0, 1, 2], 0.997),
+        ):
+            check = result.check(rule)
+            assert check.status is qa.Status.PASSED
+            assert (check.failing, check.skipped, check.invalid, check.observed) == (
+                len(ids),
+                0,
+                0,
+                share,
+            )
+            assert failures.for_check(rule).column("id").to_pylist() == ids
+            assert qa.testing.evaluate(rule, table).failing == tuple(ids)
+
     @given(table=tables(), rules=_any_rules)
     def test_rules_capture_their_failing_rows_and_pass_by_mostly(
         self, runtime: Runtime, table: pa.Table, rules: list[RowRule]

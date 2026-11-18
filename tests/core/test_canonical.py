@@ -147,6 +147,15 @@ class TestEncode:
         with pytest.raises(SuiteDefinitionError, match=r"Use zoneinfo\.ZoneInfo"):
             encode(time(1, tzinfo=CustomZone()), "x")
 
+    def test_old_null_predicates_keep_their_encoding_when_nan_is_optional(self) -> None:
+        price = ir.col("price")
+        original = {"node": "is_null", "operand": {"node": "col", "name": "price"}}
+        assert encode(price.is_null(), "x") == original
+        assert encode(price.is_null(nan_is_missing=True), "x") == {
+            **original,
+            "nan_is_missing": True,
+        }
+
     def test_names_every_ir_node_and_pins_its_defaults(self) -> None:
         x = ir.col("x")
         roots = [
@@ -248,6 +257,7 @@ class TestEncode:
         assert {kind: fields for kind, fields in defaults.items() if fields} == {
             1: {
                 "Element": {"depth": 0, "binding": None},
+                "IsNull": {"nan_is_missing": False},
                 "IsValidDate": {"format": "%Y-%m-%d"},
                 # Float rounding alone; type checking fills in the rest.
                 "Near": {

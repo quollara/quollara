@@ -255,6 +255,9 @@ declared columns; a value that does not fit fails on its row.
 Integers and decimals are exact within their ranges. Floats follow IEEE 754
 arithmetic, so `0.1 + 0.2` is not `0.3`. Comparisons use the stored values,
 with no hidden tolerance; NaN equals NaN, and sorts above every other number.
+Use `ir.col("price").is_null(nan_is_missing=True)` to select both null and
+floating-point NaN prices. Its inverse, `.is_not_null(nan_is_missing=True)`,
+selects the present values, including zero and infinities.
 Only a mean is approximate: its allowed error grows with the number of values
 and their average size, as `ir.Mean` defines. The error usually stays in the
 last few digits, but large positive and negative values can cancel and lose a
