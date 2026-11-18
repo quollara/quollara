@@ -29,11 +29,11 @@ qa.report.show(qa.run(suite))
 Status   Check                                                         Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 FAILED   length_between:sku                                              66.67%       100%         1
-         sku has exactly 8 characters
+         sku has exactly 8 characters. Rows missing sku are skipped.
          1 of 3 values do not have 8 characters; lengths range from
          7 to 8
 FAILED   length_between:name                                             66.67%       100%         1
-         name has 1 to 20 characters
+         name has 1 to 20 characters. Rows missing name are skipped.
          1 of 3 values do not have 1 to 20 characters; lengths range
          from 0 to 10
 ```

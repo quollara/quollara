@@ -22,7 +22,7 @@ print(tried)
 ```
 
 ```text
-amount > 0, where status is 'paid'
+For rows where status is 'paid', amount > 0. Rows are skipped if a missing value leaves the condition undecided.
 
 row  status  amount  verdict
 0    'paid'  0.0     fails

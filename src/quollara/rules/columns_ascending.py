@@ -81,4 +81,7 @@ class ColumnsAscending(Rule):
         columns = tuple(self.columns)
         sign = " < " if self.strict else " ≤ "
         suffix = mostly_suffix(self.mostly, of="rows")
-        return f"{sign.join(columns)}, {_pairs.which(columns)}{suffix}"
+        return (
+            f"{sign.join(columns)}, {_pairs.which(columns)}{suffix}. "
+            "Rows with fewer than two present values are skipped."
+        )

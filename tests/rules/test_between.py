@@ -99,11 +99,18 @@ class TestBetween:
     @pytest.mark.parametrize(
         ("rule", "description"),
         [
-            (Between("Ward", 1, 25), "Ward is between 1 and 25"),
-            (Between("Issued", low=date(2000, 1, 1)), "Issued is at least 2000-01-01"),
+            (
+                Between("Ward", 1, 25),
+                "Ward is between 1 and 25. Rows missing Ward are skipped.",
+            ),
+            (
+                Between("Issued", low=date(2000, 1, 1)),
+                "Issued is at least 2000-01-01. Rows missing Issued are skipped.",
+            ),
             (
                 Between("Fee", high=100, mostly=0.9),
-                "Fee is at most 100 in at least 90% of present values",
+                "Fee is at most 100 in at least 90% of present values. "
+                "Rows missing Fee are skipped.",
             ),
         ],
     )
@@ -160,22 +167,22 @@ class TestBetween:
         [
             (
                 Between("Fee", low=0, include_low=False),
-                "Fee is greater than 0",
+                "Fee is greater than 0. Rows missing Fee are skipped.",
                 "1 of 4 values are not greater than 0",
             ),
             (
                 Between("Fee", high=10, include_high=False),
-                "Fee is less than 10",
+                "Fee is less than 10. Rows missing Fee are skipped.",
                 "1 of 4 values are not less than 10",
             ),
             (
                 Between("Fee", 0, 10, include_high=False),
-                "Fee is at least 0 and less than 10",
+                "Fee is at least 0 and less than 10. Rows missing Fee are skipped.",
                 "1 of 4 values are outside [0, 10)",
             ),
             (
                 Between("Fee", 0, 10, include_low=False, include_high=False),
-                "Fee is greater than 0 and less than 10",
+                "Fee is greater than 0 and less than 10. Rows missing Fee are skipped.",
                 "1 of 4 values are outside (0, 10)",
             ),
         ],

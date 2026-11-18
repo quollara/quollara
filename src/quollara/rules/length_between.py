@@ -9,7 +9,12 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
-from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
+from quollara.rules._validity import (
+    check_mostly,
+    mostly_suffix,
+    share_outcome,
+    skips_missing,
+)
 
 
 @dataclass(frozen=True)
@@ -125,7 +130,10 @@ class LengthBetween(Rule):
         else:
             assert high is not None  # __post_init__ requires a bound
             length = f"at most {_characters(high)}"
-        return f"{self.column} has {length}{mostly_suffix(self.mostly)}"
+        return (
+            f"{self.column} has {length}{mostly_suffix(self.mostly)}. "
+            f"{skips_missing(self.column)}"
+        )
 
     def _other(self) -> str:
         low, high = self.low, self.high

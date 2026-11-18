@@ -82,7 +82,7 @@ class TestLengthBetween:
             {"rows": 4, "values": 4, "failing": 0, "shortest": 1, "longest": 1}
         )
 
-        assert rule.describe() == description
+        assert rule.describe() == f"{description}. Rows missing sku are skipped."
         assert outcome.message == message
 
     def test_no_present_values_passes_vacuously_skipping_every_row(self) -> None:

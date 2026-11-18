@@ -382,7 +382,10 @@ class TestRulesOnNumbersAndDates:
 
         assert failures.for_check(exact)["shipped_kg"].to_pylist() == [3.25]
         assert result.check(rounded).status is qa.Status.PASSED
-        assert result.check(exact).statement == "item_kg + box_kg = shipped_kg"
+        assert (
+            result.check(exact).statement == "item_kg + box_kg = shipped_kg. "
+            "Rows missing any of these values are skipped."
+        )
 
     def test_date_format_captures_the_values_not_written_so(self) -> None:
         data = qa.sources.InMemory(

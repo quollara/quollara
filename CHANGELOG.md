@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A rule's `describe()` includes its `where=` condition. Built-in rules say
+  how they handle missing values. The preview and run record show the same
+  generated statement, and reports still honor the author's `description=`.
+
 - Arithmetic in conditions: `-`, `*` and `/` (`.sub()`, `.mul()`,
   `.div()`), `-x` (`.neg()`) and `abs(x)` (`.abs()`) join `+`, so
   `(ir.col("quantity") * ir.col("price")).near(ir.col("market_value"),

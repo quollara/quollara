@@ -8,13 +8,17 @@ decision logic therefore live in one place and work on every runtime.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import MAX_EMAX, MIN_EMIN, Decimal, localcontext
+from functools import wraps
+from inspect import getattr_static
+from types import MethodType
 from typing import Any, ClassVar, Self, assert_never
 
 from quollara.core import ir
 from quollara.core.result import Requirement, Scalar, Severity, Unit
+from quollara.core.words import in_words
 
 __all__ = ["Outcome", "Requirement", "Rule", "Unit"]
 
@@ -293,6 +297,32 @@ def _near_ends(
     return float(low), float(high)
 
 
+class _ScopedDescription:
+    """Adds scope to an author's description while preserving method binding."""
+
+    def __init__(self, method: Any) -> None:
+        self.method = method
+
+        @wraps(method)
+        def scoped(rule: Rule) -> str:
+            body: str = method.__get__(rule, type(rule))()
+            # An override may build on super().describe(). Only the outer
+            # method adds the scope, after the whole description is written.
+            if rule.where is None or getattr_static(type(rule), "describe") is not self:
+                return body
+            return f"For rows where {in_words(rule.where)}, {body}"
+
+        self.scoped = scoped
+
+    def __get__(self, rule: Rule | None, owner: type[Rule]) -> Callable[..., str]:
+        if rule is None:
+            # Static and class methods also work without a rule instance.
+            if isinstance(self.method, staticmethod | classmethod):
+                return self.method.__get__(None, owner)
+            return self.scoped
+        return MethodType(self.scoped, rule)
+
+
 @dataclass(frozen=True, kw_only=True)
 class Rule(ABC):
     """Base class of every data-quality rule.
@@ -349,6 +379,15 @@ class Rule(ABC):
     description: str | None = None
     where: ir.Expr | None = None
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Includes the rule's scope when its public description is read."""
+        super().__init_subclass__(**kwargs)
+        describe = getattr_static(cls, "describe")
+        if not isinstance(describe, _ScopedDescription) and not getattr(
+            describe, "__isabstractmethod__", False
+        ):
+            cls.describe = _ScopedDescription(describe)  # type: ignore[method-assign,assignment]
+
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         """Refuses to create a rule whose class does not declare ``rule_type``.
 
@@ -382,7 +421,11 @@ class Rule(ABC):
 
     @abstractmethod
     def describe(self) -> str:
-        """Returns a human-readable statement of the rule, used in reports."""
+        """Describes the check, including its scope, as shown in run records.
+
+        Implementations supply the check in words, including how it handles
+        missing values. The base class adds the rule's ``where=`` automatically.
+        """
 
     def failing_rows(self) -> ir.Expr | None:
         """Returns the condition that is true for this rule's failing rows.

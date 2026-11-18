@@ -8,7 +8,12 @@ from typing import Any, ClassVar
 
 from quollara.core import date_formats, ir
 from quollara.core.rule import Outcome, Rule
-from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
+from quollara.rules._validity import (
+    check_mostly,
+    mostly_suffix,
+    share_outcome,
+    skips_missing,
+)
 
 
 @dataclass(frozen=True)
@@ -84,4 +89,7 @@ class DateFormat(Rule):
     def describe(self) -> str:
         """Returns the rule as a sentence, for reports."""
         written = date_formats.layout(self.format).written
-        return f"{self.column} is a date written {written}{mostly_suffix(self.mostly)}"
+        return (
+            f"{self.column} is a date written {written}{mostly_suffix(self.mostly)}. "
+            f"{skips_missing(self.column)}"
+        )

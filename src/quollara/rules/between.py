@@ -10,7 +10,12 @@ from typing import Any, ClassVar
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
 from quollara.core.words import written
-from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
+from quollara.rules._validity import (
+    check_mostly,
+    mostly_suffix,
+    share_outcome,
+    skips_missing,
+)
 
 
 @dataclass(frozen=True)
@@ -121,7 +126,10 @@ class Between(Rule):
                 at = "at most" if self.include_high else "less than"
                 ends.append(f"{at} {written(high)}")
             bounds = " and ".join(ends)
-        return f"{self.column} is {bounds}{mostly_suffix(self.mostly)}"
+        return (
+            f"{self.column} is {bounds}{mostly_suffix(self.mostly)}. "
+            f"{skips_missing(self.column)}"
+        )
 
     def _within(self) -> ir.Expr:
         c, low, high = ir.col(self.column), self.low, self.high

@@ -33,7 +33,7 @@ class TestAbsent:
             (Absent("cancel_reason"), "cancel_reason is missing"),
             (
                 Absent("cancel_reason", where=ir.col("status").ne("cancelled")),
-                "cancel_reason is missing",
+                "For rows where status is not 'cancelled', cancel_reason is missing",
             ),
             (Absent("note", mostly=0.9), "note is missing in at least 90% of rows"),
         ],

@@ -26,10 +26,11 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                                                       Observed   Required   Failing
-──────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   absent:cancel_reason                                             50%       100%         1
-         cancel_reason is missing, where status is not 'cancelled'
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   absent:cancel_reason                                               50%       100%         1
+         For rows where status is not 'cancelled', cancel_reason is
+         missing
          1 of 2 rows have cancel_reason
          applies to 2 of 3 rows
 ```

@@ -57,14 +57,19 @@ class TestInSet:
     @pytest.mark.parametrize(
         ("rule", "description"),
         [
-            (InSet("c", ["A", "B"]), "c is one of 'A', 'B'"),
+            (
+                InSet("c", ["A", "B"]),
+                "c is one of 'A', 'B'. Rows missing c are skipped.",
+            ),
             (
                 InSet("c", list("ABCDEFG")),
-                "c is one of 'A', 'B', 'C', 'D', 'E' and 2 more",
+                "c is one of 'A', 'B', 'C', 'D', 'E' and 2 more. "
+                "Rows missing c are skipped.",
             ),
             (
                 InSet("w", [1, 2], mostly=0.5),
-                "w is one of 1, 2 in at least 50% of present values",
+                "w is one of 1, 2 in at least 50% of present values. "
+                "Rows missing w are skipped.",
             ),
         ],
     )
@@ -93,8 +98,14 @@ class TestInSet:
         assert InSet("Category", CATEGORIES).check_id == "in_set:Category"
 
     def test_the_description_shows_values_as_written(self) -> None:
-        assert InSet("folder", [r"C:\data"]).describe() == r"folder is one of 'C:\data'"
-        assert InSet("day", [date(2026, 1, 1)]).describe() == "day is one of 2026-01-01"
+        assert (
+            InSet("folder", [r"C:\data"]).describe()
+            == r"folder is one of 'C:\data'. Rows missing folder are skipped."
+        )
+        assert (
+            InSet("day", [date(2026, 1, 1)]).describe()
+            == "day is one of 2026-01-01. Rows missing day are skipped."
+        )
 
 
 PAIRS = [("CA", "CAD"), ("US", "USD")]
@@ -142,7 +153,8 @@ class TestInSetOverColumns:
 
     def test_describe_lists_the_combinations(self) -> None:
         assert InSet(["country", "currency"], PAIRS).describe() == (
-            "(country, currency) is one of ('CA', 'CAD'), ('US', 'USD')"
+            "(country, currency) is one of ('CA', 'CAD'), ('US', 'USD'). "
+            "Rows missing any of these values are skipped."
         )
 
     def test_the_order_of_combinations_keeps_the_check_id(self) -> None:

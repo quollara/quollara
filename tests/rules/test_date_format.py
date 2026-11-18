@@ -25,7 +25,10 @@ class TestDateFormat:
         rule = DateFormat("order_date", "%d/%m/%Y")
         outcome = rule.evaluate({"rows": 12, "values": 10, "failing": 2})
 
-        assert rule.describe() == "order_date is a date written DD/MM/YYYY"
+        assert (
+            rule.describe() == "order_date is a date written DD/MM/YYYY. "
+            "Rows missing order_date are skipped."
+        )
         assert outcome.message == "2 of 10 values are not dates written DD/MM/YYYY"
         assert (outcome.skipped, outcome.missing_columns) == (2, ("order_date",))
 

@@ -69,10 +69,24 @@ class TestUnique:
     @pytest.mark.parametrize(
         ("rule", "description"),
         [
-            (Unique("Licence No."), "Licence No. is unique"),
-            (Unique(["a", "b"]), "the combination of a and b is unique"),
-            (Unique(["a", "b", "c"]), "the combination of a, b and c is unique"),
-            (Unique("k", mostly=0.99), "k is unique in at least 99% of rows"),
+            (
+                Unique("Licence No."),
+                "Licence No. is unique. Rows missing Licence No. are skipped.",
+            ),
+            (
+                Unique(["a", "b"]),
+                "the combination of a and b is unique. "
+                "Rows missing any of these values are skipped.",
+            ),
+            (
+                Unique(["a", "b", "c"]),
+                "the combination of a, b and c is unique. "
+                "Rows missing any of these values are skipped.",
+            ),
+            (
+                Unique("k", mostly=0.99),
+                "k is unique in at least 99% of rows. Rows missing k are skipped.",
+            ),
         ],
     )
     def test_describe_states_the_key(self, rule: Unique, description: str) -> None:

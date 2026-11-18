@@ -42,7 +42,7 @@ class Positive(Rule):
         )
 
     def describe(self) -> str:
-        return f"{self.column} is greater than zero"
+        return f"{self.column} is greater than zero. Rows missing {self.column} are skipped."
 
 
 orders = qa.sources.InMemory({"quantity": [5, 0, None]}, name="orders")
@@ -55,6 +55,10 @@ positive:quantity failed 1 1
 ```
 
 ## Deciding
+
+In `describe()`, say what your rule requires and how it handles a missing
+value. Quollara adds the check's `where=` condition when someone calls this
+method, previews the rule, or reads its statement in a run record.
 
 `Outcome.within()` decides by a range, so reports show the range beside the
 observed value, here `≤ 0`. `Outcome.passed_if()` takes any other condition.

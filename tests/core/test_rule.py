@@ -492,6 +492,34 @@ class TestRule:
     def test_a_rule_has_no_description_unless_given(self) -> None:
         assert NoNulls("a").description is None
 
+    def test_custom_rule_can_extend_its_parents_description_with_one_scope(
+        self,
+    ) -> None:
+        class Required(NoNulls):
+            def describe(self) -> str:
+                return f"required: {super().describe()}"
+
+        scoped = Required("quantity", where=ir.col("status").eq("paid"))
+
+        assert (
+            scoped.describe()
+            == "For rows where status is 'paid', required: quantity has no null values"
+        )
+
+    def test_inherited_class_description_uses_the_concrete_rule(self) -> None:
+        class Named(NoNulls):
+            @classmethod
+            def describe(cls) -> str:
+                return cls.__name__
+
+        class Required(Named):
+            pass
+
+        rule = Required("quantity", where=ir.col("status").eq("paid"))
+
+        assert Required.describe() == "Required"
+        assert rule.describe() == "For rows where status is 'paid', Required"
+
     @pytest.mark.parametrize(
         "rule",
         [

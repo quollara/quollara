@@ -115,7 +115,10 @@ class SumEquals(Rule):
         total = self.total if isinstance(self.total, str) else written(self.total)
         within = "" if self.within is None else f", within {written(self.within)}"
         suffix = mostly_suffix(self.mostly, of="rows")
-        return f"{' + '.join(self.columns)} = {total}{within}{suffix}"
+        return (
+            f"{' + '.join(self.columns)} = {total}{within}{suffix}. "
+            "Rows missing any of these values are skipped."
+        )
 
     def _condition(self) -> ir.Expr:
         first, *others = self.columns

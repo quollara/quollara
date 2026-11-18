@@ -87,11 +87,13 @@ FAILED   not_null:order_id                                                  75% 
          order_id has no missing values
          1 of 4 rows are missing order_id
 FAILED   between:quantity                                                   75%       100%         1
-         quantity is between 1 and 100
+         quantity is between 1 and 100. Rows missing quantity are
+         skipped.
          1 of 4 values are outside [1, 100]; values range from 1 to
          250
 FAILED   in_set:status                                                      75%       100%         1
-         status is one of 'new', 'paid', 'shipped'
+         status is one of 'new', 'paid', 'shipped'. Rows missing
+         status are skipped.
          1 of 4 values are not in the set
 
 Run
@@ -134,8 +136,8 @@ for check in suite.checks:
 
 ```text
 not_null:order_id: order_id has no missing values
-between:quantity: quantity is between 1 and 100
-in_set:status: status is one of 'new', 'paid', 'shipped'
+between:quantity: quantity is between 1 and 100. Rows missing quantity are skipped.
+in_set:status: status is one of 'new', 'paid', 'shipped'. Rows missing status are skipped.
 ```
 
 ### Try a check on a few rows
@@ -152,7 +154,7 @@ print(qa.testing.evaluate(
 ```
 
 ```text
-quantity is between 1 and 100
+quantity is between 1 and 100. Rows missing quantity are skipped.
 
 row  quantity  verdict
 0    5         passes

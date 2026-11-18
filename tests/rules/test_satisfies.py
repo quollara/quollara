@@ -86,7 +86,10 @@ class TestSatisfies:
     def test_describe_says_the_condition_in_words(
         self, rule: Satisfies, description: str
     ) -> None:
-        assert rule.describe() == description
+        assert (
+            rule.describe() == f"{description}. "
+            "Rows are skipped if a missing value leaves the condition undecided."
+        )
 
     def test_the_check_id_lists_the_condition_s_columns(self) -> None:
         assert Satisfies(SHIPPED_AFTER).check_id == "satisfies:shipped_at,created_at"

@@ -94,7 +94,10 @@ class Satisfies(Rule):
 
     def describe(self) -> str:
         """Returns the condition in words, for reports."""
-        return f"{in_words(self.condition)}{mostly_suffix(self.mostly, of='rows')}"
+        return (
+            f"{in_words(self.condition)}{mostly_suffix(self.mostly, of='rows')}. "
+            "Rows are skipped if a missing value leaves the condition undecided."
+        )
 
     def _columns(self) -> tuple[str, ...]:
         return tuple(

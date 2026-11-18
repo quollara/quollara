@@ -71,7 +71,7 @@ class TestMatches:
         ],
     )
     def test_describe_states_the_rule(self, rule: Matches, description: str) -> None:
-        assert rule.describe() == description
+        assert rule.describe() == f"{description}. Rows missing p are skipped."
 
     @pytest.mark.parametrize(
         ("pattern", "mostly", "message"),
@@ -104,4 +104,7 @@ class TestMatches:
     ) -> None:
         # Regression: descriptions showed repr(), doubling every backslash, so a
         # pattern copied from a report was a different pattern.
-        assert Matches("phone", pattern).describe() == description
+        assert (
+            Matches("phone", pattern).describe()
+            == f"{description}. Rows missing phone are skipped."
+        )

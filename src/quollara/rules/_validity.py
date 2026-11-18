@@ -80,6 +80,15 @@ def mostly_suffix(mostly: float, of: str = "present values") -> str:
     return "" if mostly == 1 else f" in at least {mostly * 100:g}% of {of}"
 
 
+def skips_missing(columns: str | Sequence[str]) -> str:
+    """Describes rules that skip a row if any of the given columns is missing."""
+    if isinstance(columns, str):
+        columns = (columns,)
+    if len(columns) == 1:
+        return f"Rows missing {columns[0]} are skipped."
+    return "Rows missing any of these values are skipped."
+
+
 def listed(values: Sequence[Any], write: Callable[[Any], str] = written) -> str:
     """Returns up to five values as written, then how many more there are.
 

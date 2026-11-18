@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
 from quollara.rules import _sets
-from quollara.rules._validity import check_mostly, mostly_suffix
+from quollara.rules._validity import check_mostly, mostly_suffix, skips_missing
 
 
 @dataclass(frozen=True)
@@ -88,7 +88,10 @@ class InSet(Rule):
         """Returns the rule as a sentence, listing up to five allowed values."""
         values = _sets.written_values(self._column, tuple(self.values))
         suffix = mostly_suffix(self.mostly, of=self._of)
-        return f"{_sets.subject(self._column)} is one of {values}{suffix}"
+        return (
+            f"{_sets.subject(self._column)} is one of {values}{suffix}. "
+            f"{skips_missing(self._column)}"
+        )
 
     @property
     def _column(self) -> str | tuple[str, ...]:

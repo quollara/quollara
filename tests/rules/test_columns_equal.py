@@ -39,7 +39,10 @@ class TestColumnsEqual:
     def test_describe_states_the_equality(
         self, rule: ColumnsEqual, description: str
     ) -> None:
-        assert rule.describe() == description
+        assert (
+            rule.describe()
+            == f"{description}. Rows with fewer than two present values are skipped."
+        )
 
     def test_one_column_is_refused(self) -> None:
         with pytest.raises(ValueError, match="at least two columns"):

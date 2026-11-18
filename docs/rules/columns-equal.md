@@ -24,10 +24,11 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                                                        Observed   Required   Failing
-───────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   columns_equal:billing_country,shipping_country                    50%       100%         1
-         billing_country = shipping_country, where both are present
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   columns_equal:billing_country,shipping_country                     50%       100%         1
+         billing_country = shipping_country, where both are present.
+         Rows with fewer than two present values are skipped.
          1 of 2 rows have different values
          1 row skipped: shipping_country is missing
 ```

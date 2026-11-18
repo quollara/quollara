@@ -69,15 +69,20 @@ class TestNotInSet:
     @pytest.mark.parametrize(
         ("rule", "description"),
         [
-            (NotInSet("c", ["A"]), "c is not 'A'"),
-            (NotInSet("c", ["A", "B"]), "c is none of 'A', 'B'"),
+            (NotInSet("c", ["A"]), "c is not 'A'. Rows missing c are skipped."),
+            (
+                NotInSet("c", ["A", "B"]),
+                "c is none of 'A', 'B'. Rows missing c are skipped.",
+            ),
             (
                 NotInSet("c", list("ABCDEFG")),
-                "c is none of 'A', 'B', 'C', 'D', 'E' and 2 more",
+                "c is none of 'A', 'B', 'C', 'D', 'E' and 2 more. "
+                "Rows missing c are skipped.",
             ),
             (
                 NotInSet("w", [0], mostly=0.5),
-                "w is not 0 in at least 50% of present values",
+                "w is not 0 in at least 50% of present values. "
+                "Rows missing w are skipped.",
             ),
         ],
     )
@@ -126,8 +131,16 @@ class TestNotInSetOverColumns:
     @pytest.mark.parametrize(
         ("values", "description"),
         [
-            ([(0, 0)], "(lat, lon) is not (0, 0)"),
-            ([(0, 0), (1, 1)], "(lat, lon) is none of (0, 0), (1, 1)"),
+            (
+                [(0, 0)],
+                "(lat, lon) is not (0, 0). "
+                "Rows missing any of these values are skipped.",
+            ),
+            (
+                [(0, 0), (1, 1)],
+                "(lat, lon) is none of (0, 0), (1, 1). "
+                "Rows missing any of these values are skipped.",
+            ),
         ],
     )
     def test_describe_states_the_combinations(

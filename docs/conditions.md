@@ -29,13 +29,13 @@ print(check.failing, check.skipped)
 ```
 
 ```text
-shipped_at ≥ created_at
+shipped_at ≥ created_at. Rows are skipped if a missing value leaves the condition undecided.
 1 1
 ```
 
 Order 2 shipped before it was made, so it fails. Order 3 has not shipped, so
-the condition cannot decide it, and the check skips it, as every rule skips a
-row whose value is missing. The report names the column that was missing.
+the condition cannot decide it, and the check skips it. The report names the
+column that was missing.
 `where=` and `mostly=` work as for every rule.
 
 Conditions compare with methods: `.eq()`, `.ne()`, `.lt()`, `.le()`, `.gt()`,
@@ -63,8 +63,8 @@ for condition in [
 ```
 
 ```text
-sku does not match '^X'
-subtotal ≤ total
+sku does not match '^X'. Rows are skipped if a missing value leaves the condition undecided.
+subtotal ≤ total. Rows are skipped if a missing value leaves the condition undecided.
 ```
 
 `ir.count_true(first, second, ...)` counts the conditions that are true on
@@ -214,7 +214,7 @@ print(check.failing)
 ```
 
 ```text
-quantity × price is within 0.005 of market_value
+quantity × price is within 0.005 of market_value. Rows are skipped if a missing value leaves the condition undecided.
 1
 ```
 

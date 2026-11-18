@@ -71,7 +71,10 @@ class TestColumnsAscending:
     def test_describe_states_the_order(
         self, rule: ColumnsAscending, description: str
     ) -> None:
-        assert rule.describe() == description
+        assert (
+            rule.describe()
+            == f"{description}. Rows with fewer than two present values are skipped."
+        )
 
     @pytest.mark.parametrize(
         ("columns", "error", "message"),

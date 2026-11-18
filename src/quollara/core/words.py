@@ -106,9 +106,7 @@ def in_words(condition: ir.Expr) -> str:
 def statement(rule: Rule) -> str:
     """Returns a rule's statement, with the rows it is limited to.
 
-    This is the rule's ``describe()``, followed by its ``where=`` condition
-    in words, such as ``"amount > 0, where status is 'paid'"``. Results keep
-    it as the check's statement.
+    Equivalent to calling the rule's public ``describe()`` method.
 
     Args:
         rule: The rule to state.
@@ -116,10 +114,7 @@ def statement(rule: Rule) -> str:
     Returns:
         The statement.
     """
-    statement = rule.describe()
-    if rule.where is None:
-        return statement
-    return f"{statement}, where {in_words(rule.where)}"
+    return rule.describe()
 
 
 # The nodes that are conditions, whatever their operands' types.

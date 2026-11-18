@@ -22,10 +22,11 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                                            Observed   Required   Failing
-───────────────────────────────────────────────────────────────────────────────────────
-FAILED   date_format:order_date                                25%       100%         3
-         order_date is a date written DD/MM/YYYY
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   date_format:order_date                                             25%       100%         3
+         order_date is a date written DD/MM/YYYY. Rows missing
+         order_date are skipped.
          3 of 4 values are not dates written DD/MM/YYYY
          1 row skipped: order_date is missing
 ```

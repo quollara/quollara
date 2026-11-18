@@ -28,13 +28,15 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                                                        Observed   Required   Failing
-───────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   in_set:status                                                     75%       100%         1
-         status is one of 'new', 'paid', 'shipped'
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   in_set:status                                                      75%       100%         1
+         status is one of 'new', 'paid', 'shipped'. Rows missing
+         status are skipped.
          1 of 4 values are not in the set
-FAILED   in_set:country,currency                                           75%       100%         1
-         (country, currency) is one of ('CA', 'CAD'), ('US', 'USD')
+FAILED   in_set:country,currency                                            75%       100%         1
+         (country, currency) is one of ('CA', 'CAD'), ('US', 'USD').
+         Rows missing any of these values are skipped.
          1 of 4 rows are not allowed combinations
 ```
 

@@ -69,4 +69,7 @@ class ColumnsEqual(Rule):
         """Returns the rule as a sentence, for reports."""
         columns = tuple(self.columns)
         suffix = mostly_suffix(self.mostly, of="rows")
-        return f"{' = '.join(columns)}, {_pairs.which(columns)}{suffix}"
+        return (
+            f"{' = '.join(columns)}, {_pairs.which(columns)}{suffix}. "
+            "Rows with fewer than two present values are skipped."
+        )

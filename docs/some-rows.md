@@ -39,12 +39,10 @@ print(check.status.value, check.applies_to)
 passed 2
 ```
 
-The check passed, because the quantity of 250 belongs to a lost order, which
-the condition leaves out. The check applies to 2 rows, the paid orders, and
-reports say so: its sentence ends with the condition in words, "quantity is
-between 1 and 100, where status is 'paid'", and a note says "applies to 2 of 4
-rows". A check that compares rows, such as `Unique`, compares only the rows in
-scope.
+The check passed because the quantity of 250 belongs to a lost order.
+Its description begins with "For rows where status is 'paid'" and the report
+says "applies to 2 of 4 rows". A check that compares rows, such as `Unique`,
+compares only the rows in scope.
 
 A row the condition cannot decide, because a value it needs is missing, is
 left out, as with any filter. If that value is required, add a `NotNull`

@@ -133,6 +133,45 @@ class DecidesWithABool(Rule):
 
 
 class TestEvaluate:
+    def test_scoped_currency_check_reads_the_same_before_and_after_a_run(self) -> None:
+        rows: list[dict[str, str | None]] = [
+            {"status": "active", "currency": "USD"},
+            {"status": "active", "currency": "CAD"},
+            {"status": "active", "currency": None},
+            {"status": "closed", "currency": None},
+        ]
+        rule = qa.rules.InSet(
+            "currency",
+            ["USD", "EUR"],
+            where=c("status").eq("active"),
+            description="Check the trading currency",
+        )
+        expected = (
+            "For rows where status is 'active', currency is one of 'USD', 'EUR'. "
+            "Rows missing currency are skipped."
+        )
+        preview = qa.testing.evaluate(rule, rows)
+        dataset = qa.sources.InMemory(pa.Table.from_pylist(rows), name="positions")
+        run = qa.run(qa.Suite("positions", dataset=dataset, checks=[rule]))
+        record = run.to_dict()["checks"][0]
+
+        assert rule.describe() == expected
+        assert str(preview).splitlines()[0] == expected
+        assert record["statement"] == expected
+        assert record["description"] == "Check the trading currency"
+        assert preview.verdicts == (
+            "passes",
+            "fails",
+            "skipped: currency is missing",
+            "out of scope",
+        )
+        assert (
+            record["applies_to"],
+            record["passing"],
+            record["failing"],
+            record["skipped"],
+        ) == (3, 1, 1, 1)
+
     @pytest.mark.parametrize("where", [None, PAID], ids=["all rows", "where"])
     @pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.check_id)
     def test_agrees_with_a_run_on_the_same_rows(
@@ -304,7 +343,8 @@ class TestEvaluate:
         )
 
         assert str(tried) == (
-            "amount > 0, where status is 'paid'\n"
+            "For rows where status is 'paid', amount > 0. "
+            "Rows are skipped if a missing value leaves the condition undecided.\n"
             "\n"
             "row  status  amount  verdict\n"
             "0    'paid'  0.0     fails\n"
@@ -337,7 +377,10 @@ class TestEvaluate:
         assert "<th>row</th><th>sku</th><th>verdict</th>" in shown
         assert "<td>0</td><td>&#x27;&lt;B&gt;&#x27;</td><td>fails</td>" in shown
         assert "<td>1</td><td>—</td><td>skipped: sku is missing</td>" in shown
-        assert "<strong>sku is one of &#x27;&lt;A&gt;&#x27;</strong>" in shown
+        assert (
+            "<strong>sku is one of &#x27;&lt;A&gt;&#x27;. "
+            "Rows missing sku are skipped.</strong>" in shown
+        )
         assert (
             "<p>The check fails on these rows: 1 of 1 values are not in the set</p>"
             in (shown)

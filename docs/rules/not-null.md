@@ -1,8 +1,8 @@
 # NotNull
 
-`NotNull(column)` checks that a column has a value in every row. It is the
-rule that requires a value: every other rule skips the rows where its column
-is missing, so add `NotNull` wherever a value must be there.
+`NotNull(column)` checks that a column has a value in every row. A row
+fails this check when the column is missing. Use it alongside a rule such
+as `InSet` when the value must be both present and allowed.
 
 ## Example
 
@@ -62,7 +62,7 @@ print(checked.check(reason).failing)
 ```
 
 ```text
-cancel_reason has no missing values, where status is 'cancelled'
+For rows where status is 'cancelled', cancel_reason has no missing values
 1
 ```
 

@@ -30,10 +30,11 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                                                       Observed   Required   Failing
-──────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   columns_ascending:created_at,paid_at,shipped_at               33.33%       100%         2
-         created_at ≤ paid_at ≤ shipped_at, for the values present
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   columns_ascending:created_at,paid_at,shipped_at                 33.33%       100%         2
+         created_at ≤ paid_at ≤ shipped_at, for the values present.
+         Rows with fewer than two present values are skipped.
          2 of 3 rows are out of order
          1 row skipped: paid_at or shipped_at is missing
 ```

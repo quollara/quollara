@@ -221,4 +221,7 @@ class TestReports:
         assert pattern not in text
         assert pattern not in html
         assert check["description"] == "sku is a catalog code"
-        assert check["statement"] == f"sku matches '{pattern}'"
+        assert (
+            check["statement"]
+            == f"sku matches '{pattern}'. Rows missing sku are skipped."
+        )

@@ -26,13 +26,15 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                                     Observed   Required   Failing
-────────────────────────────────────────────────────────────────────────────────
-FAILED   not_in_set:email                            66.67%       100%         1
-         email is not 'none@example.org'
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   not_in_set:email                                                66.67%       100%         1
+         email is not 'none@example.org'. Rows missing email are
+         skipped.
          1 of 3 values are forbidden
-FAILED   not_in_set:latitude,longitude               66.67%       100%         1
-         (latitude, longitude) is not (0.0, 0.0)
+FAILED   not_in_set:latitude,longitude                                   66.67%       100%         1
+         (latitude, longitude) is not (0.0, 0.0). Rows missing any
+         of these values are skipped.
          1 of 3 rows are forbidden combinations
 ```
 

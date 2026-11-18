@@ -1,8 +1,7 @@
 # What every check shares
 
-Every built-in rule takes the same options and follows the same policy for
-missing values, numbers and patterns. This page explains them once; each
-[rule's page](rules/README.md) explains only what is particular to it.
+Every built-in rule takes the same options. Each [rule's page](rules/README.md)
+explains how that rule judges a row, including what happens to missing values.
 
 The examples on this page check this table:
 
@@ -65,11 +64,11 @@ Two checks of the same rule on the same column would share an ID, so give one
 of them a name with `name=`, as the tolerance example above does. The ID names
 the question a check asks; results, reports and records use it.
 
-Each check also describes itself in a sentence, such as "quantity is between 1
-and 100", which reports show beside its result. When that sentence is hard to
-read, for example because it holds a long pattern, say what the check means in
-your own words with `description=`. Reports then show your description, and
-the record keeps both.
+Call `describe()` to read the generated statement before running a check.
+It includes the check's `where=` condition and, for built-in rules, says how
+the check treats missing values. The preview and run record use the same
+statement. To put a long pattern into your own words, give a `description=`.
+Reports then show your description, and the record keeps both.
 
 ```python
 sku_check = qa.rules.Matches(
@@ -80,7 +79,7 @@ print(sku_check.description)    # the words reports show instead
 ```
 
 ```text
-sku matches '^[A-Z]{2}-[0-9]+$'
+sku matches '^[A-Z]{2}-[0-9]+$'. Rows missing sku are skipped.
 sku is a catalog code
 ```
 

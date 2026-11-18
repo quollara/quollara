@@ -28,13 +28,14 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                                                     Observed   Required   Failing
-────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   unique:order_id                                                50%       100%         2
-         order_id is unique
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   unique:order_id                                                    50%       100%         2
+         order_id is unique. Rows missing order_id are skipped.
          2 of 4 rows have a duplicate
-FAILED   unique:customer_id,order_date                                  50%       100%         2
-         the combination of customer_id and order_date is unique
+FAILED   unique:customer_id,order_date                                      50%       100%         2
+         the combination of customer_id and order_date is unique.
+         Rows missing any of these values are skipped.
          2 of 4 rows have a duplicate
 ```
 

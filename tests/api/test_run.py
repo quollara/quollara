@@ -1917,9 +1917,13 @@ class TestRun:
 
         first, second = run_on_orders(plain, described).checks
 
-        assert first.description == "amount is at least 0.01, where status is 'paid'"
+        expected = (
+            "For rows where status is 'paid', amount is at least 0.01. "
+            "Rows missing amount are skipped."
+        )
+        assert first.description == expected
         assert second.description == "a paid order costs something"
-        assert second.statement == "amount is at least 0.01, where status is 'paid'"
+        assert second.statement == expected
 
     def test_the_filter_does_not_change_the_check_id_or_its_columns(self) -> None:
         check = run_on_orders(qa.rules.NotNull("amount", where=PAID)).checks[0]

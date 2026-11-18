@@ -10,7 +10,12 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
-from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
+from quollara.rules._validity import (
+    check_mostly,
+    mostly_suffix,
+    share_outcome,
+    skips_missing,
+)
 
 
 @dataclass(frozen=True)
@@ -101,7 +106,10 @@ class Unique(Rule):
             subject = columns[0]
         else:
             subject = f"the combination of {', '.join(columns[:-1])} and {columns[-1]}"
-        return f"{subject} is unique{mostly_suffix(self.mostly, of='rows')}"
+        return (
+            f"{subject} is unique{mostly_suffix(self.mostly, of='rows')}. "
+            f"{skips_missing(columns)}"
+        )
 
     def _keys(self) -> tuple[ir.Col, ...]:
         return tuple(ir.col(name) for name in self.columns)

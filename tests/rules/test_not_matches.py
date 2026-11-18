@@ -65,7 +65,7 @@ class TestNotMatches:
     def test_describe_shows_the_pattern_as_written(
         self, rule: NotMatches, description: str
     ) -> None:
-        assert rule.describe() == description
+        assert rule.describe() == f"{description}. Rows missing c are skipped."
 
     @pytest.mark.parametrize(
         ("pattern", "message"),

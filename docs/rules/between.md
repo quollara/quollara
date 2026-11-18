@@ -31,12 +31,13 @@ qa.report.show(qa.run(suite))
 Status   Check                                                         Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 FAILED   between:quantity                                                66.67%       100%         1
-         quantity is between 1 and 100
+         quantity is between 1 and 100. Rows missing quantity are
+         skipped.
          1 of 3 values are outside [1, 100]; values range from 2 to
          250
          1 row skipped: quantity is missing
 FAILED   between:amount                                                     75%       100%         1
-         amount is greater than 0
+         amount is greater than 0. Rows missing amount are skipped.
          1 of 4 values are not greater than 0; values range from
          0.00 to 10.00
 ```
@@ -58,7 +59,7 @@ print(year.describe())
 ```
 
 ```text
-day is at least 2025-01-01 and less than 2026-01-01
+day is at least 2025-01-01 and less than 2026-01-01. Rows missing day are skipped.
 ```
 
 Values are compared as they are stored, with no tolerance. A bound is read as

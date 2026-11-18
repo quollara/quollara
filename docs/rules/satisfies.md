@@ -31,14 +31,16 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                                Observed   Required   Failing
-───────────────────────────────────────────────────────────────────────────
-FAILED   paid_amount                            66.67%       100%         1
-         amount > 0, where status is 'paid'
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   paid_amount                                                     66.67%       100%         1
+         For rows where status is 'paid', amount > 0. Rows are
+         skipped if a missing value leaves the condition undecided.
          1 of 3 rows do not satisfy it
          applies to 3 of 4 rows
-FAILED   discount                                  75%       100%         1
-         discount ≤ amount
+FAILED   discount                                                           75%       100%         1
+         discount ≤ amount. Rows are skipped if a missing value
+         leaves the condition undecided.
          1 of 4 rows do not satisfy it
 ```
 

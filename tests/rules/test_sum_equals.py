@@ -74,7 +74,10 @@ class TestSumEquals:
         ],
     )
     def test_describe_states_the_sum(self, rule: SumEquals, description: str) -> None:
-        assert rule.describe() == description
+        assert (
+            rule.describe()
+            == f"{description}. Rows missing any of these values are skipped."
+        )
 
     @pytest.mark.parametrize(
         ("kwargs", "error", "message"),

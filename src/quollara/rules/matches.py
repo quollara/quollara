@@ -9,7 +9,12 @@ from typing import Any, ClassVar
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
 from quollara.core.words import written
-from quollara.rules._validity import check_mostly, mostly_suffix, share_outcome
+from quollara.rules._validity import (
+    check_mostly,
+    mostly_suffix,
+    share_outcome,
+    skips_missing,
+)
 
 
 @dataclass(frozen=True)
@@ -81,4 +86,7 @@ class Matches(Rule):
     def describe(self) -> str:
         """Returns the rule as a sentence, for reports."""
         pattern = written(self.pattern)
-        return f"{self.column} matches {pattern}{mostly_suffix(self.mostly)}"
+        return (
+            f"{self.column} matches {pattern}{mostly_suffix(self.mostly)}. "
+            f"{skips_missing(self.column)}"
+        )

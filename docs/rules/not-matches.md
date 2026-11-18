@@ -22,10 +22,11 @@ qa.report.show(qa.run(suite))
 
 <!-- excerpt -->
 ```text
-Status   Check                              Observed   Required   Failing
-─────────────────────────────────────────────────────────────────────────
-FAILED   not_matches:coupon                   66.67%       100%         1
-         coupon does not match '^TEST-'
+Status   Check                                                         Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+FAILED   not_matches:coupon                                              66.67%       100%         1
+         coupon does not match '^TEST-'. Rows missing coupon are
+         skipped.
          1 of 3 values match '^TEST-'
          1 row skipped: coupon is missing
 ```
