@@ -19,6 +19,7 @@ from trino.transaction import IsolationLevel
 
 from quollara.core import engine_jobs
 from quollara.core.errors import (
+    DatasetNotFoundError,
     ErrorType,
     ExecutionError,
     SourceError,
@@ -48,6 +49,7 @@ def mock_connection() -> Any:
     connection.changed = False
     connection.lossy = False
     connection.query_error = None
+    connection.describe_error = None
     connection.drop_error = None
     connection.create_error = None
     connection.calls = []
@@ -71,6 +73,8 @@ def mock_connection() -> Any:
         if sql == "SELECT version()":
             columns, rows = [("version", "varchar")], [["484"]]
         elif sql.startswith("SELECT *"):
+            if connection.describe_error and "_quollara_read_" not in sql:
+                raise connection.describe_error
             columns = list(connection.columns)
             if "_quollara_read_" in sql:
                 if connection.lossy:
@@ -108,6 +112,30 @@ def _source(connection: Any) -> Trino:
 
 
 class TestOpenTable:
+    @pytest.mark.parametrize(
+        ("name", "missing"),
+        [
+            ("TABLE_NOT_FOUND", True),
+            ("SCHEMA_NOT_FOUND", True),
+            ("CATALOG_NOT_FOUND", True),
+            ("PERMISSION_DENIED", False),
+        ],
+    )
+    def test_a_table_not_there_is_told_from_other_failures(
+        self, mock_connection: Any, name: str, missing: bool
+    ) -> None:
+        mock_connection.describe_error = TrinoUserError(
+            {"errorName": name, "errorType": "USER_ERROR", "message": "secret"}
+        )
+        source = _source(mock_connection).table("x", catalog="c", schema="s")
+
+        with pytest.raises(SourceError) as excinfo, source.open_sql():
+            pytest.fail("acquisition must fail")
+
+        assert isinstance(excinfo.value, DatasetNotFoundError) is missing
+        assert str(excinfo.value) == f"Trino reported {name}"
+        assert "secret" not in str(excinfo.value)
+
     def test_holds_declared_schema_and_releases_only_its_working_table(
         self, mock_connection: Any
     ) -> None:

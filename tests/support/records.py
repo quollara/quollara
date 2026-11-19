@@ -37,6 +37,7 @@ def document() -> dict[str, Any]:
             "source_details": {"format": "csv", "encoding": "utf-8"},
             "error": None,
         },
+        "delivery": None,
         "checks": [
             {
                 "run_id": "run-1",

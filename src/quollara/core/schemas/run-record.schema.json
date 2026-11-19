@@ -229,6 +229,300 @@
       ],
       "additionalProperties": false
     },
+    "delivery": {
+      "description": "What the run found about the delivery, decided in order before any check; null for a suite without delivery=.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run"
+          ]
+        },
+        "version": {
+          "description": "The full hash of the declaration, without this run's values.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "looked_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "availability": {
+          "description": "Whether the delivery is there, as its adapter decides.",
+          "type": "object",
+          "properties": {
+            "adapter": {
+              "description": "How the delivery was looked for, such as file_partition.",
+              "type": "string",
+              "minLength": 1
+            },
+            "adapter_version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "statement": {
+              "description": "What the delivery is expected to be, in words.",
+              "type": "string",
+              "minLength": 1
+            },
+            "parameters": {
+              "description": "The values this run looked for, as exact text, by name.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "parameter_types": {
+              "description": "The type of each parameter, by name.",
+              "type": "object",
+              "additionalProperties": {
+                "enum": [
+                  "boolean",
+                  "integer",
+                  "float",
+                  "decimal",
+                  "string",
+                  "date",
+                  "datetime",
+                  "time",
+                  "duration"
+                ]
+              }
+            },
+            "status": {
+              "enum": [
+                "passed",
+                "failed",
+                "not_run"
+              ]
+            },
+            "message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "found": {
+              "description": "What was found where the delivery should be, such as each file.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "size": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "modified_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "location",
+                  "size",
+                  "modified_at"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "adapter",
+            "adapter_version",
+            "statement",
+            "parameters",
+            "parameter_types",
+            "status",
+            "message",
+            "found"
+          ],
+          "additionalProperties": false
+        },
+        "readable": {
+          "description": "Whether the delivery could be read.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "passed",
+                "failed",
+                "not_run"
+              ]
+            },
+            "message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "expected_schema": {
+          "description": "Whether the delivery's columns are as agreed; null if no schema was agreed.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "passed",
+                "failed",
+                "not_run"
+              ]
+            },
+            "message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "order": {
+              "enum": [
+                "exact",
+                "any"
+              ]
+            },
+            "extra": {
+              "enum": [
+                "fail",
+                "allow"
+              ]
+            },
+            "columns": {
+              "description": "The agreed columns, in order.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "differences": {
+              "description": "Every difference found, in words; empty unless it failed.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "message",
+            "order",
+            "extra",
+            "columns",
+            "differences"
+          ],
+          "additionalProperties": false
+        },
+        "observed_schema": {
+          "description": "The columns read, in order, as the checks see them; null if nothing was read.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "rows": {
+          "description": "Whether the delivery holds at least min_rows rows.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "passed",
+                "failed",
+                "not_run"
+              ]
+            },
+            "message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "min_rows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "observed": {
+              "description": "The rows it holds; null if not counted.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          },
+          "required": [
+            "status",
+            "message",
+            "min_rows",
+            "observed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "version",
+        "looked_at",
+        "availability",
+        "readable",
+        "expected_schema",
+        "observed_schema",
+        "rows"
+      ]
+    },
     "checks": {
       "type": "array",
       "items": {
@@ -696,6 +990,7 @@
   "required": [
     "schema_version",
     "run",
+    "delivery",
     "checks",
     "warnings",
     "engine_jobs",

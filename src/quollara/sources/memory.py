@@ -9,6 +9,7 @@ from typing import Any, Protocol
 import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
+from quollara.core.delivery import DeliveryKind
 from quollara.core.errors import ErrorType, SourceError
 from quollara.core.result import Consistency, SnapshotInfo, SourceKind
 
@@ -75,6 +76,11 @@ class InMemory:
     def name(self) -> str:
         """Dataset name, used in results and reports."""
         return self._name
+
+    @property
+    def delivery_kind(self) -> DeliveryKind:
+        """A table: ``qa.delivery.Table()`` or ``TablePartition()`` finds it."""
+        return "table"
 
     def snapshot(self) -> Snapshot:
         """Converts the object, as it is now, to an Arrow table.

@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import logging
+import os
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
@@ -22,9 +23,10 @@ from support.text_report import section
 import quollara as qa
 from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
 from quollara import __version__ as version
-from quollara.core import engine_jobs, ir, typecheck
+from quollara.core import engine_jobs, ir, record, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
 from quollara.core.errors import (
+    DatasetNotFoundError,
     ErrorType,
     ExecutionError,
     QuollaraError,
@@ -2182,3 +2184,299 @@ class TestRun:
 
         assert len(first.engine_jobs) == len(second.engine_jobs) == 3
         assert engine_jobs.run_id() is None
+
+    # A delivery is decided before any check: there, readable, as agreed,
+    # enough rows. A finding about it fails the run; failing to look errors.
+
+    def test_a_delivery_not_there_fails_the_run_and_no_check_runs(
+        self, tmp_path: Path
+    ) -> None:
+        missing = tmp_path / "prices_20261112.csv"
+        suite = qa.Suite(
+            "prices",
+            dataset=qa.sources.File(missing),
+            delivery=qa.Delivery(availability=qa.delivery.File()),
+            checks=[NotNull("price")],
+        )
+
+        result = qa.run(suite)
+
+        assert result.status is Status.FAILED
+        assert result.error is None
+        assert result.delivery is not None
+        assert result.delivery.availability.message == f"no file {missing}"
+        assert result.snapshot is None
+        assert [(c.status, c.message) for c in result.checks] == [
+            (Status.NOT_RUN, "the delivery is not there")
+        ]
+        assert record.read(result.to_dict()) == result
+
+    def test_a_delivery_that_cannot_be_read_is_a_finding_about_it(
+        self, tmp_path: Path
+    ) -> None:
+        short = tmp_path / "positions.csv"
+        short.write_text("account,quantity\nA1,5\nA2\n")
+        dataset = qa.sources.File(short)
+        checks = [NotNull("account")]
+
+        delivered = qa.run(
+            qa.Suite(
+                "positions",
+                dataset=dataset,
+                delivery=qa.Delivery(availability=qa.delivery.File()),
+                checks=checks,
+            )
+        )
+        undeclared = qa.run(qa.Suite("positions", dataset=dataset, checks=checks))
+
+        assert delivered.status is Status.FAILED
+        assert delivered.delivery is not None
+        assert delivered.delivery.availability.status is Status.PASSED
+        assert delivered.delivery.found[0].size == short.stat().st_size
+        assert delivered.delivery.readable.message == (
+            "could not read the CSV: 1 row does not have the header's 2 fields: "
+            "row 3 has 1 (the header is row 1)"
+        )
+        assert undeclared.status is Status.ERROR
+        assert undeclared.error is not None
+        assert undeclared.error.type is ErrorType.INVALID_DATA
+
+    @pytest.mark.parametrize(
+        ("min_rows", "status"), [(1, Status.FAILED), (0, Status.PASSED)]
+    )
+    def test_an_empty_delivery_fails_unless_its_rows_allow_none(
+        self, tmp_path: Path, min_rows: int, status: Status
+    ) -> None:
+        header_only = tmp_path / "positions.csv"
+        header_only.write_text("account,quantity\n")
+        suite = qa.Suite(
+            "positions",
+            dataset=qa.sources.File(header_only),
+            delivery=qa.Delivery(availability=qa.delivery.File(), min_rows=min_rows),
+            checks=[NotNull("account")],
+        )
+
+        result = qa.run(suite)
+
+        assert result.status is status
+        assert result.delivery is not None
+        least = "1 row" if min_rows == 1 else f"{min_rows} rows"
+        assert result.delivery.rows.message == f"holds 0 rows; at least {least} agreed"
+        assert result.row_count == 0
+
+    def test_the_agreed_schema_reads_text_as_its_types(self, tmp_path: Path) -> None:
+        path = tmp_path / "positions.csv"
+        path.write_text("account,quantity\nA1,5\nA2,250\n")
+        agreed = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
+        suite = qa.Suite(
+            "positions",
+            dataset=qa.sources.File(path),
+            delivery=qa.Delivery(
+                availability=qa.delivery.File(), expected_schema=agreed
+            ),
+            checks=[Between("quantity", 1, 100)],
+        )
+
+        result = qa.run(suite)
+
+        assert result.status is Status.FAILED
+        assert result.delivery is not None
+        assert result.delivery.status is Status.PASSED
+        assert result.checks[0].failing == 1
+        assert result.delivery.observed_schema is not None
+        assert [c.type for c in result.delivery.observed_schema] == ["string", "int64"]
+
+    def test_values_that_do_not_read_as_the_agreed_type_fail_the_schema(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "positions.csv"
+        path.write_text('account,quantity\nA1,"1,234"\nA2,5\n')
+        agreed = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
+        suite = qa.Suite(
+            "positions",
+            dataset=qa.sources.File(path),
+            delivery=qa.Delivery(
+                availability=qa.delivery.File(), expected_schema=agreed
+            ),
+            checks=[NotNull("account")],
+        )
+
+        result = qa.run(suite)
+
+        assert result.delivery is not None
+        assert result.delivery.expected_schema is not None
+        assert result.delivery.expected_schema.differences == (
+            "quantity: 1 of 2 values is not a valid int64",
+        )
+        assert result.checks[0].status is Status.NOT_RUN
+        assert result.warnings == ()
+
+    def test_every_schema_difference_is_found_at_once(self, tmp_path: Path) -> None:
+        path = tmp_path / "positions.csv"
+        path.write_text("quantity,account,note\n5,A1,x\n")
+        agreed = qa.Schema(
+            [
+                ("account", pa.string()),
+                ("quantity", pa.int64()),
+                ("currency", pa.string()),
+            ]
+        )
+        suite = qa.Suite(
+            "positions",
+            dataset=qa.sources.File(path),
+            delivery=qa.Delivery(
+                availability=qa.delivery.File(), expected_schema=agreed
+            ),
+            checks=[],
+        )
+
+        result = qa.run(suite)
+
+        assert result.delivery is not None
+        assert result.delivery.expected_schema is not None
+        assert result.delivery.expected_schema.differences == (
+            "missing column currency",
+            "extra column note",
+            "columns in the order quantity, account, not account, quantity",
+        )
+
+    def test_a_table_partition_checks_only_its_rows(self) -> None:
+        trades = InMemory(
+            {
+                "file_date": [
+                    date(2026, 11, 11),
+                    date(2026, 11, 12),
+                    date(2026, 11, 12),
+                ],
+                "quantity": [-1, 5, 7],
+            },
+            name="trades",
+        )
+        suite = qa.Suite(
+            "trades",
+            dataset=trades,
+            delivery=qa.Delivery(
+                availability=qa.delivery.TablePartition(file_date=date(2026, 11, 12))
+            ),
+            checks=[Between("quantity", 0, None)],
+        )
+
+        result = qa.run(suite)
+
+        assert result.status is Status.PASSED
+        assert result.row_count == 2
+        assert result.where == "file_date is 2026-11-12"
+        assert result.slice == {"file_date": date(2026, 11, 12)}
+        assert result.delivery is not None
+        assert result.delivery.parameters == {"file_date": date(2026, 11, 12)}
+
+    def test_a_table_partition_without_rows_is_not_there(self) -> None:
+        trades = SQLiteDataset(pa.table({"file_date": ["2026-11-11"], "quantity": [5]}))
+        suite = qa.Suite(
+            "trades",
+            dataset=trades,
+            delivery=qa.Delivery(
+                availability=qa.delivery.TablePartition(file_date="2026-11-12")
+            ),
+            checks=[NotNull("quantity")],
+        )
+
+        result = qa.run(suite, runtime=SQLiteRuntime())
+
+        assert trades.condition is not None
+        assert result.status is Status.FAILED
+        assert result.delivery is not None
+        assert result.delivery.availability.message == (
+            "no rows where file_date is '2026-11-12'"
+        )
+        assert result.row_count == 0
+        assert result.checks[0].message == "the delivery is not there"
+
+    def test_a_table_not_there_is_a_finding_and_other_read_failures_errors(
+        self,
+    ) -> None:
+        class Opening:
+            name = "trades"
+            dialect = "sqlite"
+            delivery_kind = "table"
+
+            def __init__(self, error: Exception) -> None:
+                self.error = error
+
+            def open_sql(self, where: object = None) -> AbstractContextManager[Any]:
+                raise self.error
+
+        delivery = qa.Delivery(availability=qa.delivery.Table())
+
+        def outcome(error: Exception) -> RunResult:
+            suite = qa.Suite(
+                "trades", dataset=Opening(error), delivery=delivery, checks=[]
+            )
+            return qa.run(suite, runtime=SQLiteRuntime())
+
+        missing = outcome(DatasetNotFoundError("table not found"))
+        denied = outcome(SourceError("no", error_type=ErrorType.PERMISSION_DENIED))
+
+        assert missing.status is Status.FAILED
+        assert missing.delivery is not None
+        assert missing.delivery.availability.message == "table not found"
+        assert denied.status is Status.ERROR
+        assert denied.delivery is not None
+        assert denied.delivery.status is Status.NOT_RUN
+        assert record.read(denied.to_dict()) == denied
+
+    def test_could_not_look_is_an_error_not_a_finding(self) -> None:
+        class Unlookable:
+            name = "prices.csv"
+            delivery_kind = "file"
+
+            def look(self) -> None:
+                raise SourceError("denied", error_type=ErrorType.PERMISSION_DENIED)
+
+            def snapshot(self) -> Snapshot:
+                raise AssertionError("never read")
+
+        suite = qa.Suite(
+            "prices",
+            dataset=Unlookable(),
+            delivery=qa.Delivery(availability=qa.delivery.File()),
+            checks=[NotNull("price")],
+        )
+
+        result = qa.run(suite)
+
+        assert result.status is Status.ERROR
+        assert result.error is not None
+        assert result.error.type is ErrorType.PERMISSION_DENIED
+        assert result.delivery is not None
+        assert [e.status for e in result.delivery.expectations] == [Status.NOT_RUN] * 3
+
+    def test_a_file_written_before_the_time_is_not_read(self, tmp_path: Path) -> None:
+        path = tmp_path / "securities.csv"
+        path.write_text("isin\nXS1\n")
+        written = datetime(2026, 11, 12, 5, 0, tzinfo=UTC)
+        os.utime(path, (written.timestamp(), written.timestamp()))
+        since = datetime(2026, 11, 12, 6, 0, tzinfo=UTC)
+
+        def outcome(since: datetime) -> RunResult:
+            return qa.run(
+                qa.Suite(
+                    "securities",
+                    dataset=qa.sources.File(path),
+                    delivery=qa.Delivery(
+                        availability=qa.delivery.FileChangedSince(since)
+                    ),
+                    checks=[NotNull("isin")],
+                )
+            )
+
+        late = outcome(since)
+        on_time = outcome(written)
+
+        assert late.status is Status.FAILED
+        assert late.snapshot is None
+        assert late.delivery is not None
+        assert late.delivery.found[0].modified_at == written
+        assert on_time.status is Status.PASSED
+        assert on_time.delivery is not None
+        assert on_time.delivery.parameters == {"since": written}

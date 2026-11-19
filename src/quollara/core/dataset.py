@@ -30,20 +30,30 @@ class Snapshot:
             its values are read as. A run checks them as that type, as
             :class:`~quollara.core.ir.Parse` reads them. Copied into an
             immutable mapping.
+        untyped: The text columns that have no type of their own, as every
+            column of a CSV file the reader was not told the type of. An
+            agreed schema can say their types. Never a declared column.
     """
 
     table: pa.Table
     info: SnapshotInfo
     declared: Mapping[str, Declared] = field(default_factory=dict)
+    untyped: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        """Copies ``declared``.
+        """Copies ``declared``, and leaves declared columns out of ``untyped``.
 
         Raises:
             TypeError: If a declared column is not a text column of the table.
+            ValueError: If an untyped column is not a column of the table.
         """
         declared = check_declared(self.table.schema, self.declared)
         object.__setattr__(self, "declared", MappingProxyType(declared))
+        untyped = frozenset(self.untyped) - declared.keys()
+        unknown = untyped - set(self.table.column_names)
+        if unknown:
+            raise ValueError(f"untyped columns not in the table: {sorted(unknown)}")
+        object.__setattr__(self, "untyped", untyped)
 
     @property
     def schema(self) -> pa.Schema:

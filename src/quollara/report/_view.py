@@ -18,6 +18,8 @@ from quollara.core.result import (
     CheckResult,
     Consistency,
     ErrorInfo,
+    Expectation,
+    Found,
     RunResult,
     Status,
     Step,
@@ -83,8 +85,8 @@ class ReportView:
     Attributes:
         suite: The suite's name, shown with ``status`` as the headline.
         status: The run's status.
-        sections: Labeled facts shown under the headline: the summary, then
-            the data checked.
+        sections: Labeled facts shown under the headline: the summary, the
+            delivery if the suite has one, then the data checked.
         checks_note: Said once above the checks: why they did not run, or an
             error every check has.
         rows: The checks, in suite order.
@@ -115,7 +117,7 @@ def view(result: RecordInput) -> ReportView:
     return ReportView(
         suite=result.suite,
         status=result.status,
-        sections=(_summary(result), _data(result)),
+        sections=(_summary(result), *_delivery(result), _data(result)),
         checks_note=checks_note,
         rows=tuple(rows),
         run=_run(result),
@@ -143,12 +145,56 @@ def link_target(location: str) -> str | None:
 
 def _summary(result: RunResult) -> Section:
     rows = "unknown" if result.row_count is None else str(result.row_count)
-    fields = (
-        Field("Checks", _checks_summary(result)),
+    fields = [Field("Checks", _checks_summary(result))]
+    if (delivery := result.delivery) is not None:
+        fields.append(Field("Delivery", _outcome(delivery.status, delivery.problem)))
+    fields += [
         Field("Rows read", rows),
         Field("Suite version", shown_version(result.suite_version)),
-    )
-    return Section("Summary", fields)
+    ]
+    return Section("Summary", tuple(fields))
+
+
+_SHOWN_FILES = 5
+
+
+def _delivery(result: RunResult) -> tuple[Section, ...]:
+    delivery = result.delivery
+    if delivery is None:
+        return ()
+    fields = [
+        Field("Expected", delivery.statement),
+        Field("Looked at", _moment(delivery.looked_at)),
+        _expectation("Availability", delivery.availability),
+    ]
+    fields += [Field("Found", _found(item)) for item in delivery.found[:_SHOWN_FILES]]
+    if len(delivery.found) > _SHOWN_FILES:
+        more = len(delivery.found) - _SHOWN_FILES
+        fields.append(Field("Found", f"and {_counted(more, 'more file')}"))
+    fields.append(_expectation("Readable", delivery.readable))
+    if (agreed := delivery.expected_schema) is not None:
+        fields.append(_expectation("Expected schema", agreed.outcome))
+    fields.append(_expectation("Rows", delivery.rows))
+    fields.append(Field("Delivery version", shown_version(delivery.version)))
+    return (Section("Delivery", tuple(fields)),)
+
+
+def _expectation(label: str, outcome: Expectation) -> Field:
+    return Field(label, _outcome(outcome.status, outcome.message))
+
+
+def _outcome(status: Status, message: str | None) -> str:
+    shown = status_label(status)
+    return shown if message is None else f"{shown}: {message}"
+
+
+def _found(item: Found) -> str:
+    parts = [item.location]
+    if item.size is not None:
+        parts.append(_counted(item.size, "byte"))
+    if item.modified_at is not None:
+        parts.append(f"modified {_moment(item.modified_at)}")
+    return ", ".join(parts)
 
 
 def _data(result: RunResult) -> Section:
@@ -250,6 +296,8 @@ def _checks_note(result: RunResult) -> Detail | None:
 
 
 def _not_run_cause(result: RunResult) -> str:
+    if result.delivery is not None and (problem := result.delivery.problem):
+        return f"{problem} (see Delivery)"
     if result.error is not None and result.error.step is Step.READ:
         return "the data could not be read (see Data)"
     return "the checks could not be computed (see Run)"

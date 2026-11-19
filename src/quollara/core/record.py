@@ -20,11 +20,16 @@ from quollara.core.errors import ErrorType
 from quollara.core.result import (
     SCHEMA_VERSION,
     CheckResult,
+    Column,
+    DeliveryResult,
     EngineJob,
     ErrorInfo,
+    Expectation,
+    Found,
     Requirement,
     RunResult,
     Scalar,
+    SchemaResult,
     Severity,
     SnapshotInfo,
     Status,
@@ -168,6 +173,7 @@ def read(value: RecordInput) -> RunResult:
         _identity(row, run, position, f"engine_jobs/{position}")
         jobs.append(EngineJob(Step(row["step"]), row["job_id"]))
     selected = _slice(run)
+    delivery = _delivery(document["delivery"])
     with _fields("run", "inconsistent timestamps, lifecycle, error, or slice"):
         restored = RunResult(
             run_id=run["run_id"],
@@ -186,6 +192,7 @@ def read(value: RecordInput) -> RunResult:
             slice=selected,
             labels=run["labels"],
             engine_jobs=tuple(jobs),
+            delivery=delivery,
         )
     if restored.status.value != run["status"]:
         _invalid("run/status", "disagrees with the checks and run error")
@@ -284,6 +291,71 @@ def _slice(run: Mapping[str, Any]) -> dict[str, Scalar] | None:
                 raise ValueError
         selected[column] = value
     return selected
+
+
+def _delivery(row: Mapping[str, Any] | None) -> DeliveryResult | None:
+    if row is None:
+        return None
+    available = row["availability"]
+    values, kinds = available["parameters"], available["parameter_types"]
+    if values.keys() != kinds.keys():
+        _invalid("delivery/availability/parameter_types", "must name the parameters")
+    parameters = {}
+    for name, text in values.items():
+        with _fields("delivery/availability/parameters", "invalid scalar encoding"):
+            value = _decode(text, kinds[name])
+            if _text(value) != text:
+                raise ValueError
+        parameters[name] = value
+    _integers(row["rows"], ("min_rows", "observed"), "delivery/rows")
+    for position, item in enumerate(available["found"]):
+        _integers(item, ("size",), f"delivery/availability/found/{position}")
+    agreed = row["expected_schema"]
+    observed = row["observed_schema"]
+    with _fields("delivery", "inconsistent outcomes, order or counts"):
+        schema = None
+        if agreed is not None:
+            schema = SchemaResult(
+                _outcome(agreed),
+                tuple(Column(c["name"], c["type"]) for c in agreed["columns"]),
+                agreed["order"],
+                agreed["extra"],
+                tuple(agreed["differences"]),
+            )
+        delivery = DeliveryResult(
+            adapter=available["adapter"],
+            adapter_version=available["adapter_version"],
+            version=row["version"],
+            statement=available["statement"],
+            parameters=parameters,
+            looked_at=datetime.fromisoformat(row["looked_at"]),
+            availability=_outcome(available),
+            found=tuple(
+                Found(
+                    item["location"],
+                    item["size"],
+                    None
+                    if item["modified_at"] is None
+                    else datetime.fromisoformat(item["modified_at"]),
+                )
+                for item in available["found"]
+            ),
+            readable=_outcome(row["readable"]),
+            expected_schema=schema,
+            observed_schema=None
+            if observed is None
+            else tuple(Column(c["name"], c["type"]) for c in observed),
+            min_rows=row["rows"]["min_rows"],
+            rows=_outcome(row["rows"]),
+            observed_rows=row["rows"]["observed"],
+        )
+    if delivery.status.value != row["status"]:
+        _invalid("delivery/status", "disagrees with its expectations")
+    return delivery
+
+
+def _outcome(row: Mapping[str, Any]) -> Expectation:
+    return Expectation(Status(row["status"]), row["message"])
 
 
 def _snapshot(run: Mapping[str, Any]) -> SnapshotInfo | None:

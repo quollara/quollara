@@ -20,6 +20,7 @@ from google.cloud import bigquery
 
 from quollara.core import engine_jobs
 from quollara.core.errors import (
+    DatasetNotFoundError,
     ErrorType,
     ExecutionError,
     SourceError,
@@ -225,6 +226,10 @@ class TestOpenTable:
             pytest.fail("a failed lookup must not open the read")
         assert str(excinfo.value) == message
         assert excinfo.value.error_type == error_type
+        # Only a table that is not there is told apart, for a delivery.
+        assert isinstance(excinfo.value, DatasetNotFoundError) is (
+            error_type is ErrorType.NOT_FOUND
+        )
 
     @pytest.mark.parametrize(
         ("partitioning", "message", "error_type"),

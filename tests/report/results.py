@@ -7,6 +7,7 @@ from support.definitions import result_definition
 from quollara.core.errors import ErrorType
 from quollara.core.result import (
     CheckResult,
+    DeliveryResult,
     ErrorInfo,
     Requirement,
     RunResult,
@@ -129,6 +130,7 @@ def run_result(
     snapshot: SnapshotInfo | None = None,
     error: ErrorInfo | None = None,
     warnings: tuple[ErrorInfo, ...] = (),
+    delivery: DeliveryResult | None = None,
 ) -> RunResult:
     return RunResult(
         run_id=RUN_ID,
@@ -143,6 +145,7 @@ def run_result(
         snapshot=snapshot,
         error=error,
         warnings=warnings,
+        delivery=delivery,
     )
 
 

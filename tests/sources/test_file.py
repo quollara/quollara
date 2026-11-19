@@ -16,12 +16,13 @@ from support.archives import GZIPPED_CSV, GzipCsv
 from support.datasets import typed
 from support.web import LocalWebServer, Response
 
-from quollara.core.errors import ErrorType, SourceError
+from quollara.core.errors import DatasetNotFoundError, ErrorType, SourceError
 from quollara.core.format import ReadResult
 from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
+    Found,
     SourceKind,
 )
 from quollara.formats import Csv
@@ -56,7 +57,7 @@ class TestFile:
     def test_creating_a_file_reads_nothing(self, tmp_path: Path) -> None:
         dataset = File(tmp_path / "not-yet-written.csv")
 
-        with pytest.raises(SourceError, match="No such file"):
+        with pytest.raises(DatasetNotFoundError, match="no file"):
             dataset.snapshot()
 
     def test_an_explicit_format_overrides_the_extension(self, tmp_path: Path) -> None:
@@ -373,8 +374,10 @@ class TestFile:
     def test_a_missing_file_fails_naming_it(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.csv"
 
-        with pytest.raises(SourceError, match=f"{path}: No such file or directory"):
+        with pytest.raises(DatasetNotFoundError) as missing:
             File(path).snapshot()
+
+        assert str(missing.value) == f"no file {path}"
 
     def test_a_directory_fails(self, tmp_path: Path) -> None:
         (tmp_path / "orders.csv").mkdir()
@@ -529,7 +532,13 @@ class TestFile:
             File(url).snapshot()
 
         error = failure.value
-        assert str(error) == f"{url}: HTTP {status} {reason}"
+        shown = f"{url}: HTTP {status} {reason}"
+        if status in (404, 410):
+            # Not there: the file itself is missing, which a delivery tells
+            # from a file it cannot read.
+            assert isinstance(error, DatasetNotFoundError)
+            shown = f"no file {url} (HTTP {status})"
+        assert str(error) == shown
         assert (error.error_type, error.details) == (
             error_type,
             {"http_status": status},
@@ -616,6 +625,19 @@ class TestFile:
         assert info.source == served.replace("http://", "http://reader:***@")
         assert "s3cret" not in repr(dataset)
 
+    def test_a_query_such_as_a_signature_is_never_recorded(
+        self, web_server: LocalWebServer
+    ) -> None:
+        served = web_server.serve("/orders.csv", Response(CSV))
+        dataset = File(f"{served}?X-Amz-Signature=s3cret#part")
+
+        info = dataset.snapshot().info
+        looked = dataset.look()
+
+        assert info.source == served
+        assert looked.looked_in == served
+        assert "s3cret" not in repr(dataset)
+
     def test_a_password_never_appears_in_errors(
         self, web_server: LocalWebServer
     ) -> None:
@@ -685,3 +707,67 @@ class TestFile:
 
         assert str(failure.value) == "the file is not valid cp1252"
         assert failure.value.error_type == ErrorType.INVALID_DATA
+
+
+class TestFileLook:
+    def test_finds_a_local_file_with_its_size_and_time_without_reading_it(
+        self, tmp_path: Path
+    ) -> None:
+        path = write(tmp_path / "orders.csv", CSV)
+
+        looked = File(path).look()
+
+        assert looked.there
+        assert looked.found == (Found(str(path), len(CSV), MODIFIED),)
+
+    def test_a_missing_local_file_is_not_there(self, tmp_path: Path) -> None:
+        path = tmp_path / "orders.csv"
+
+        looked = File(path).look()
+
+        assert not looked.there
+        assert looked.missing == f"no file {path}"
+
+    def test_a_folder_is_not_a_file(self, tmp_path: Path) -> None:
+        (tmp_path / "orders.csv").mkdir()
+
+        looked = File(tmp_path / "orders.csv").look()
+
+        assert looked.missing == f"{tmp_path / 'orders.csv'} is not a file"
+
+    def test_looks_at_a_url_with_head_only(self, web_server: LocalWebServer) -> None:
+        url = web_server.serve(
+            "/orders.csv", Response(CSV, headers={"Last-Modified": LAST_MODIFIED})
+        )
+
+        looked = File(url).look()
+
+        assert looked.found == (Found(url, len(CSV), MODIFIED),)
+        assert web_server.requests == ["HEAD /orders.csv"]
+
+    @pytest.mark.parametrize("status", [404, 410])
+    def test_a_url_answering_not_found_or_gone_is_not_there(
+        self, web_server: LocalWebServer, status: int
+    ) -> None:
+        url = web_server.serve("/orders.csv", Response(b"", status=status))
+
+        assert File(url).look().missing == f"no file {url} (HTTP {status})"
+
+    @pytest.mark.parametrize("status", [405, 501])
+    def test_a_server_without_head_leaves_it_to_the_read(
+        self, web_server: LocalWebServer, status: int
+    ) -> None:
+        url = web_server.serve("/orders.csv", Response(CSV, head_status=status))
+
+        assert File(url).look().found == (Found(url),)
+
+    def test_a_refusal_to_look_is_an_error(self, web_server: LocalWebServer) -> None:
+        url = web_server.serve("/orders.csv", Response(b"", status=403))
+
+        with pytest.raises(SourceError) as refused:
+            File(url).look()
+
+        assert refused.value.error_type is ErrorType.PERMISSION_DENIED
+
+    def test_says_it_holds_a_file(self, tmp_path: Path) -> None:
+        assert File(tmp_path / "a.csv").delivery_kind == "file"

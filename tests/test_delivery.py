@@ -1,0 +1,199 @@
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta, timezone
+
+import pyarrow as pa
+import pytest
+
+from quollara.core import ir
+from quollara.core.dataset import Dataset
+from quollara.core.delivery import Looked
+from quollara.core.errors import ErrorType, SourceError, SuiteDefinitionError
+from quollara.core.result import Found, Scalar
+from quollara.delivery import (
+    File,
+    FileChangedSince,
+    FilePartition,
+    Folder,
+    Table,
+    TablePartition,
+)
+
+SINCE = datetime(2026, 11, 12, 6, 0, tzinfo=UTC)
+DAY = date(2026, 11, 12)
+
+
+def looked(*modified: datetime | None) -> Looked:
+    return Looked("/landing/securities.csv", tuple(Found("/x", 1, m) for m in modified))
+
+
+class FakeFolder:
+    name = "holdings"
+    delivery_kind = "folder"
+
+    def __init__(self) -> None:
+        self.asked: list[Mapping[str, Scalar]] = []
+
+    @property
+    def partition_columns(self) -> Mapping[str, pa.DataType]:
+        return {"file_date": pa.date32()}
+
+    def partition(self, values: Mapping[str, Scalar]) -> Dataset:
+        self.asked.append(values)
+        return self
+
+
+class FakeTable:
+    name = "trades"
+    delivery_kind = "table"
+
+
+class TestFile:
+    def test_is_there_when_the_file_is(self) -> None:
+        assert File().judge(looked(SINCE)) is None
+        assert File().judge(Looked("/a", missing="no file /a")) == "no file /a"
+
+    def test_applies_to_a_file_only(self) -> None:
+        with pytest.raises(SuiteDefinitionError, match="applies to a file"):
+            File().check(FakeTable())
+
+    def test_says_what_it_expects(self) -> None:
+        assert File().statement("prices.csv") == "prices.csv is there"
+        assert (File().kind, File().version) == ("file", "1")
+
+
+class TestFileChangedSince:
+    @pytest.mark.parametrize(
+        ("modified", "reason"),
+        [
+            (SINCE, None),
+            (SINCE + timedelta(seconds=1), None),
+            (
+                SINCE - timedelta(seconds=1),
+                "last written 2026-11-12T05:59:59+00:00, before "
+                "2026-11-12T06:00:00+00:00",
+            ),
+        ],
+    )
+    def test_is_there_when_written_at_or_after_the_time(
+        self, modified: datetime, reason: str | None
+    ) -> None:
+        assert FileChangedSince(SINCE).judge(looked(modified)) == reason
+
+    def test_compares_instants_across_time_zones(self) -> None:
+        london_winter = timezone(timedelta(hours=0))
+        tokyo = timezone(timedelta(hours=9))
+        since = datetime(2026, 11, 12, 15, 0, tzinfo=tokyo)  # 06:00 UTC
+
+        assert (
+            FileChangedSince(since).judge(
+                looked(datetime(2026, 11, 12, 6, 0, tzinfo=london_winter))
+            )
+            is None
+        )
+
+    def test_not_there_is_not_there(self) -> None:
+        assert FileChangedSince(SINCE).judge(Looked("/a", missing="no file /a")) == (
+            "no file /a"
+        )
+
+    def test_cannot_decide_without_the_time_the_file_was_written(self) -> None:
+        with pytest.raises(SourceError) as refused:
+            FileChangedSince(SINCE).judge(looked(None))
+
+        assert refused.value.error_type is ErrorType.NOT_SUPPORTED
+        assert "does not say when it was last written" in str(refused.value)
+
+    def test_needs_an_aware_time(self) -> None:
+        with pytest.raises(ValueError, match="timezone-aware"):
+            FileChangedSince(datetime(2026, 11, 12, 6, 0))
+        with pytest.raises(TypeError, match="must be a datetime"):
+            FileChangedSince(DAY)  # type: ignore[arg-type]
+
+    def test_records_the_time_as_its_parameter(self) -> None:
+        adapter = FileChangedSince(SINCE)
+
+        assert adapter.parameters() == {"since": SINCE}
+        assert adapter.statement("securities.csv") == (
+            "securities.csv was last written at or after 2026-11-12T06:00:00+00:00"
+        )
+        assert adapter == FileChangedSince(SINCE)
+        assert adapter != FileChangedSince(SINCE + timedelta(hours=1))
+
+
+class TestFolder:
+    def test_applies_to_a_folder_only(self) -> None:
+        Folder().check(FakeFolder())
+        with pytest.raises(SuiteDefinitionError, match="applies to a folder of files"):
+            Folder().check(FakeTable())
+
+    def test_says_what_it_expects(self) -> None:
+        assert Folder().statement("holdings") == "holdings has files"
+
+
+class TestFilePartition:
+    def test_reads_only_the_part_named_for_its_values(self) -> None:
+        folder = FakeFolder()
+        adapter = FilePartition(file_date=DAY)
+
+        adapter.source(folder)
+
+        assert folder.asked == [{"file_date": DAY}]
+        assert ir.slice_of(adapter.selection()) == {"file_date": DAY}
+
+    def test_refuses_values_the_layout_does_not_have(self) -> None:
+        with pytest.raises(SuiteDefinitionError) as refused:
+            FilePartition(day=DAY).check(FakeFolder())
+
+        assert str(refused.value) == (
+            "delivery: FilePartition names day, which the layout of 'holdings' "
+            "does not have; its columns: file_date"
+        )
+
+    def test_refuses_a_value_of_another_type(self) -> None:
+        with pytest.raises(
+            SuiteDefinitionError, match="not a value of file_date's type"
+        ):
+            FilePartition(file_date="yesterday").check(FakeFolder())
+
+    def test_refuses_a_table(self) -> None:
+        with pytest.raises(SuiteDefinitionError, match="'trades' is a table"):
+            FilePartition(file_date=DAY).check(FakeTable())
+
+    def test_says_what_it_expects(self) -> None:
+        assert FilePartition(file_date=DAY).statement("holdings") == (
+            "holdings has files where file_date is 2026-11-12"
+        )
+
+
+class TestTable:
+    def test_is_found_by_reading(self) -> None:
+        assert Table().look(FakeTable()) is None
+        assert Table().judge_rows(0) is None
+
+    def test_says_what_it_expects(self) -> None:
+        assert Table().statement("trades") == "trades is there"
+
+
+class TestTablePartition:
+    def test_is_there_when_a_row_has_its_values(self) -> None:
+        adapter = TablePartition(file_date=DAY, desk="rates")
+
+        assert adapter.judge_rows(1) is None
+        assert adapter.judge_rows(0) == (
+            "no rows where desk is 'rates' and file_date is 2026-11-12"
+        )
+
+    def test_selects_its_rows(self) -> None:
+        assert ir.slice_of(TablePartition(file_date=DAY).selection()) == {
+            "file_date": DAY
+        }
+
+    def test_needs_values(self) -> None:
+        with pytest.raises(TypeError, match=r"TablePartition\(file_date=run_date\)"):
+            TablePartition()
+
+    def test_equal_for_equal_values(self) -> None:
+        assert TablePartition(a=1, b=2) == TablePartition(b=2, a=1)
+        assert TablePartition(a=1) != FilePartition(a=1)
+        assert hash(TablePartition(a=1)) == hash(TablePartition(a=1))
+        assert repr(TablePartition(b=2, a=1)) == "TablePartition(a=1, b=2)"

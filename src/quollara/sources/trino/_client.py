@@ -14,6 +14,7 @@ import pyarrow as pa
 
 from quollara.core import engine_jobs
 from quollara.core.errors import (
+    DatasetNotFoundError,
     Detail,
     ErrorType,
     ExecutionError,
@@ -86,6 +87,9 @@ _NAMES: dict[str | None, Meaning] = {
     "SERVER_SHUTTING_DOWN": Meaning(ErrorType.UNAVAILABLE),
 }
 _RESOURCES = Meaning(ErrorType.LIMIT_EXCEEDED)
+
+# Names that say the table itself is not there.
+_MISSING = {"TABLE_NOT_FOUND", "SCHEMA_NOT_FOUND", "CATALOG_NOT_FOUND"}
 
 # Names that fail every query of the run, not one expression.
 _RUN_FAILURES: set[str | None] = {
@@ -323,7 +327,18 @@ def open_table(
                 SqlQuery(f"SET SESSION query_max_run_time = '{source.timeout}s'"),
             )
             _, version_rows = _execute(connection, SqlQuery("SELECT version()"))
-            before = _describe(connection, dataset.path)
+            try:
+                before = _describe(connection, dataset.path)
+            except QuollaraError as exc:
+                # No such catalog, schema or table: the table is not there.
+                if exc.engine_code in _MISSING:
+                    raise DatasetNotFoundError(
+                        str(exc),
+                        error_type=exc.error_type,
+                        engine_code=exc.engine_code,
+                        details=exc.details,
+                    ) from exc
+                raise
             schema = declared_schema(before)
             unknown = set(dataset.order_by) - set(schema.names)
             if unknown:

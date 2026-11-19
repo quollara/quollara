@@ -11,6 +11,7 @@ import pyarrow as pa
 
 from quollara.core import engine_jobs
 from quollara.core.errors import (
+    DatasetNotFoundError,
     Detail,
     ErrorType,
     ExecutionError,
@@ -303,7 +304,13 @@ def open_table(
     try:
         if owned:
             client = bigquery.Client(project=source.project, location=source.location)
-        before = client.get_table(dataset.table_id, timeout=source.timeout)
+        try:
+            before = client.get_table(dataset.table_id, timeout=source.timeout)
+        except Exception as exc:
+            # No such project, dataset or table: the table is not there.
+            if _reason(exc) == "notFound":
+                raise _failure(exc, DatasetNotFoundError) from exc
+            raise
         if (
             before.table_type != "TABLE"
             or before.external_data_configuration is not None

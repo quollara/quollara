@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
+from quollara.core.delivery import DeliveryKind
 from quollara.core.sql import SqlRelation, SqlWhere
 from quollara.sources._extras import require
 
@@ -106,6 +107,11 @@ class SQLServerTable:
     table_name: str
     name: str
     order_by: tuple[str, ...] = ()
+
+    @property
+    def delivery_kind(self) -> DeliveryKind:
+        """A table: ``qa.delivery.Table()`` or ``TablePartition()`` finds it."""
+        return "table"
 
     @property
     def dialect(self) -> str:

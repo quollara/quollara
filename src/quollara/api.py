@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import UTC, datetime
 from types import FrameType
@@ -20,9 +20,11 @@ from quollara._version import __version__
 from quollara.core import engine_jobs, ir, typecheck
 from quollara.core._declaration import record as record_definition
 from quollara.core.capture import FailingRows as CapturedFailingRows
-from quollara.core.dataset import Dataset
+from quollara.core.dataset import Dataset, SnapshotDataset
 from quollara.core.definition import CheckDefinition
+from quollara.core.delivery import Deciding, Delivery, ExpectedRead
 from quollara.core.errors import (
+    DatasetNotFoundError,
     ErrorType,
     QuollaraError,
     SourceError,
@@ -54,7 +56,13 @@ from quollara.core.result import (
     checked_labels,
 )
 from quollara.core.rule import Outcome, Rule, validate_ir
-from quollara.core.runtime import ComputeResult, Execution, InvalidValues, Runtime
+from quollara.core.runtime import (
+    ComputeResult,
+    Execution,
+    InvalidValues,
+    Plan,
+    Runtime,
+)
 from quollara.core.words import in_words, statement
 
 
@@ -83,6 +91,21 @@ class Suite:
             checks=[qa.rules.Unique("event_id")],
         )
 
+    To check a delivery, such as a day's files, before its rows, give the
+    suite a ``delivery=``. The run first decides whether the delivery is
+    there, can be read, has the agreed columns and enough rows; if not, the
+    run fails and no check runs::
+
+        qa.Suite(
+            "holdings_daily",
+            dataset=holdings,
+            delivery=qa.Delivery(
+                availability=qa.delivery.FilePartition(file_date=run_date),
+                expected_schema=HOLDINGS,
+            ),
+            checks=[qa.rules.NotNull("account_id")],
+        )
+
     Attributes:
         name: Suite name, used in results and reports.
         dataset: The dataset to check.
@@ -93,6 +116,9 @@ class Suite:
             out. A check's own ``where=`` applies within those rows. It
             decides each row from that row alone, so it cannot use
             ``is_duplicated``, and it cannot use ``add``, which can fail.
+        delivery: What the delivery the suite checks is expected to be, or
+            None to check the rows alone. With a delivery, its adapter
+            chooses the rows, so ``where=`` is refused.
     """
 
     name: str
@@ -100,6 +126,7 @@ class Suite:
     dataset: Dataset
     checks: Sequence[Rule]
     where: ir.Expr | None = None
+    delivery: Delivery | None = None
     _declared_checks: tuple[CheckResult, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -112,12 +139,26 @@ class Suite:
                 description, its metrics or failing-row condition are not
                 IR, its ``description=`` is not non-empty text, or two
                 checks have the same ID; if ``where`` is not a valid condition;
-                or if a revision or declaration cannot be recorded.
+                if a revision or declaration cannot be recorded; or if the
+                delivery's adapter does not apply to the dataset, or comes
+                with a ``where``.
+            TypeError: If ``delivery`` is not a ``qa.Delivery``.
         """
         if not self.name:
             raise ValueError("suite name must be a non-empty string")
         if self.where is not None:
             _check_where(self.where)
+        if self.delivery is not None:
+            if not isinstance(self.delivery, Delivery):
+                given = type(self.delivery).__name__
+                raise TypeError(f"delivery must be a qa.Delivery, got {given}")
+            if self.where is not None:
+                raise SuiteDefinitionError(
+                    "a suite with a delivery= takes its rows from the delivery's "
+                    "availability, so it cannot also have where=; use "
+                    "qa.delivery.TablePartition(...) to choose the rows"
+                )
+            self.delivery.availability.check(self.dataset)
         checks = tuple(self.checks)
         object.__setattr__(self, "checks", checks)
 
@@ -368,6 +409,10 @@ def _run(
 ) -> RunResult:
     """Runs a suite, telling the log which step the run is in."""
     started_at = _utc_now()
+    delivery = suite.delivery
+    # With a delivery, its adapter chooses the rows; without, where= does.
+    selection = suite.where if delivery is None else delivery.availability.selection()
+    deciding: Deciding | None = None
 
     def result_of(
         checks: tuple[CheckResult, ...],
@@ -389,10 +434,20 @@ def _run(
             checks=checks,
             snapshot=snapshot,
             error=error,
-            where=None if suite.where is None else in_words(suite.where),
-            slice=ir.slice_of(suite.where),
+            where=None if selection is None else in_words(selection),
+            slice=ir.slice_of(selection),
             labels=labels,
+            delivery=None if deciding is None else deciding.result(),
         )
+
+    def undelivered(snapshot: SnapshotInfo | None, rows: int | None) -> RunResult:
+        # No check runs on a delivery that is not as expected; each says why.
+        assert deciding is not None
+        problem = deciding.result().problem
+        checks = tuple(
+            replace(check, message=problem) for check in suite._declared_checks
+        )
+        return result_of(checks, snapshot, rows)
 
     def stopped(step: Step, exc: Exception) -> ErrorInfo:
         return _error_info(step, exc, suite.dataset, runtime)
@@ -406,10 +461,40 @@ def _run(
     try:
         suite._validate_unchanged()
         step = Step.READ
-        # bind() reads nothing; entering its context reads the data.
-        with _bound(runtime, suite, log) as execution:
+        dataset = suite.dataset
+        if delivery is not None:
+            deciding = Deciding(delivery, suite.dataset.name, _utc_now())
+            dataset = delivery.availability.source(dataset)
+            # Looked for before reading, where the source can, so a delivery
+            # not there is never read, and what is found is kept even when it
+            # cannot be read.
+            looked = delivery.availability.look(dataset)
+            if looked is not None:
+                deciding.found(looked.found)
+                if (reason := delivery.availability.judge(looked)) is not None:
+                    deciding.not_there(reason)
+                    return undelivered(None, None)
+            if delivery.expected_schema is not None and isinstance(
+                dataset, SnapshotDataset
+            ):
+                dataset = ExpectedRead(dataset, delivery.expected_schema)
+        with ExitStack() as held:
+            try:
+                # bind() reads nothing; entering its context reads the data.
+                execution = held.enter_context(_bound(runtime, dataset, selection, log))
+            except SourceError as exc:
+                if deciding is None or not _delivery_problem(deciding, exc):
+                    raise
+                return undelivered(None, None)
             snapshot = execution.snapshot
             step = Step.COMPUTE
+            if deciding is not None:
+                held_rows, invalid = _counted(execution)
+                deciding.read(execution.schema, held_rows, invalid)
+                if deciding.failed:
+                    completed = undelivered(snapshot, held_rows)
+                    step = Step.CLEAN_UP
+                    return completed
             invalid_values = execution.invalid_values
             # Planned once the read says which columns can hold invalid
             # values, since those make rows invalid.
@@ -418,7 +503,7 @@ def _run(
                 failing_rows=failing_rows is not None,
                 limit=failing_rows.limit if failing_rows is not None else None,
                 failable=tuple(invalid_values),
-                where=suite.where,
+                where=selection,
             )
             # Type errors are found once, here, so they read the same on
             # every runtime; the runtime is handed only well-typed keys.
@@ -428,7 +513,7 @@ def _run(
                 computed, execution.schema, invalid_values, suite.dataset
             )
             checks = tuple(
-                _check_result(index, check, computed, suite, runtime)
+                _check_result(index, check, computed, suite, runtime, selection)
                 for index, check in enumerate(suite.checks)
             )
             result = result_of(checks, snapshot, computed.row_count)
@@ -467,7 +552,10 @@ def _run(
 
 @contextmanager
 def _bound(
-    runtime: Runtime, suite: Suite, log: engine_jobs.Log
+    runtime: Runtime,
+    dataset: Dataset,
+    where: ir.Expr | None,
+    log: engine_jobs.Log,
 ) -> Generator[Execution]:
     """Reads the suite's data, telling the log where the run is.
 
@@ -475,12 +563,59 @@ def _bound(
     leaving, whether or not the checks fail.
     """
     log.step = Step.READ
-    with runtime.bind(suite.dataset, where=suite.where) as execution:
+    with runtime.bind(dataset, where=where) as execution:
         log.step = Step.COMPUTE
         try:
             yield execution
         finally:
             log.step = Step.CLEAN_UP
+
+
+def _delivery_problem(deciding: Deciding, error: SourceError) -> bool:
+    """Decides a delivery from a read that failed, if the delivery is why.
+
+    Not there, or there and not readable, is a finding about the delivery.
+    Any other failure, such as a permission or a timeout, is not: the run
+    could not look, and stops with the error.
+    """
+    reason = str(error).strip().rstrip(".") or type(error).__name__
+    if isinstance(error, DatasetNotFoundError):
+        deciding.not_there(reason)
+    elif error_type_of(error) is ErrorType.INVALID_DATA:
+        deciding.unreadable(reason)
+    else:
+        return False
+    if cause_of(error) is not None:
+        _logger.warning("Delivery: %s", reason, exc_info=error)
+    return True
+
+
+def _counted(execution: Execution) -> tuple[int, dict[str, tuple[int, int, str]]]:
+    """Counts the delivery's rows, and the invalid values of each text column.
+
+    Raises:
+        QuollaraError: If the runtime cannot count them.
+    """
+    invalid_values = execution.invalid_values
+    plan = Plan(
+        metrics={
+            invalid_values_key(name): ir.count_where(ir.fails(ir.col(name)))
+            for name in invalid_values
+        }
+    )
+    checked = typecheck.check_plan(plan, execution.schema)
+    computed = checked.completed(execution.compute(checked.plan))
+    if computed.errors:
+        raise next(iter(computed.errors.values()))
+    invalid = {
+        name: (
+            int(computed.values[invalid_values_key(name)]),
+            computed.row_count,
+            values.expected,
+        )
+        for name, values in invalid_values.items()
+    }
+    return computed.row_count, invalid
 
 
 _logger = logging.getLogger(__name__)
@@ -720,6 +855,7 @@ def _check_result(
     computed: ComputeResult,
     suite: Suite,
     runtime: Runtime,
+    selection: ir.Expr | None,
 ) -> CheckResult:
     initial = suite._declared_checks[index]
     keys = CheckKeys(index)
@@ -750,7 +886,7 @@ def _check_result(
     invalid_columns = tuple(
         name
         for name in ir.referenced_columns(
-            *row_expressions(check), *_where_of(check), *_where_of(suite.where)
+            *row_expressions(check), *_where_of(check), *_where_of(selection)
         )
         if computed.values.get(keys.invalid_column(name))
         or computed.values.get(keys.invalid_where_column(name))

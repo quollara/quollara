@@ -18,10 +18,11 @@ Example::
     failures.all()  # every failing row once, with the checks it failed
 """
 
-from quollara import formats, records, report, rules, sources, testing
+from quollara import delivery, formats, records, report, rules, sources, testing
 from quollara._version import __version__
 from quollara.api import FailingRows, Suite, run
 from quollara.core.definition import CheckDefinition
+from quollara.core.delivery import Delivery, Schema
 from quollara.core.errors import (
     ChecksFailedError,
     ErrorType,
@@ -31,12 +32,17 @@ from quollara.core.errors import (
 )
 from quollara.core.result import (
     CheckResult,
+    Column,
     Consistency,
+    DeliveryResult,
     EngineJob,
     ErrorInfo,
+    Expectation,
     FingerprintCovers,
     FingerprintKind,
+    Found,
     RunResult,
+    SchemaResult,
     Severity,
     SnapshotInfo,
     SourceKind,
@@ -48,16 +54,23 @@ __all__ = [
     "CheckDefinition",
     "CheckResult",
     "ChecksFailedError",
+    "Column",
     "Consistency",
+    "Delivery",
+    "DeliveryResult",
     "EngineJob",
     "ErrorInfo",
     "ErrorType",
+    "Expectation",
     "FailingRows",
     "FingerprintCovers",
     "FingerprintKind",
+    "Found",
     "MissingDependencyError",
     "QuollaraError",
     "RunResult",
+    "Schema",
+    "SchemaResult",
     "Severity",
     "SnapshotInfo",
     "SourceKind",
@@ -66,6 +79,7 @@ __all__ = [
     "Suite",
     "SuiteDefinitionError",
     "__version__",
+    "delivery",
     "formats",
     "records",
     "report",

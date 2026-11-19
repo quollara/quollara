@@ -12,6 +12,7 @@ from support.definitions import (
     SUITE_VERSION,
     between_definition,
 )
+from support.deliveries import delivered, not_there
 from support.records import document
 
 from quollara.core.record import read, schema
@@ -29,7 +30,7 @@ class TestSchema:
         # same change. After the first release, it also raises the version.
         assert published["properties"]["schema_version"]["const"] == 1
         assert digest == (
-            "e1409611a095105fc77ef4b74e7ccbe2ed4462535eef5a2a2584fcc4fb9ae896"
+            "a87ce06e7c8ff837e28a2d885e14eab6df1ac6ea906ce4c80981490451ecfa9d"
         )
 
     def test_callers_cannot_change_the_packaged_contract(self) -> None:
@@ -474,3 +475,49 @@ class TestRead:
         with pytest.raises(ValueError, match="warnings/0/details") as caught:
             read(saved)
         assert "PRIVATE" not in str(caught.value)
+
+
+class TestReadDelivery:
+    def test_reads_back_the_delivery_as_recorded(self) -> None:
+        saved = document()
+        saved["delivery"] = delivered().to_dict()
+
+        restored = read(saved)
+
+        assert restored.delivery == delivered()
+        assert restored.to_dict() == saved
+
+    def test_a_check_that_ran_on_a_failed_delivery_is_refused(self) -> None:
+        saved = document()
+        saved["delivery"] = not_there().to_dict()
+        saved["run"]["status"] = "failed"
+
+        with pytest.raises(ValueError, match="Invalid run record at run"):
+            read(saved)
+
+    @pytest.mark.parametrize(
+        ("path", "change"),
+        [
+            ("delivery/status", lambda d: d.update(status="failed")),
+            (
+                "delivery/availability/parameter_types",
+                lambda d: d["availability"].update(parameter_types={}),
+            ),
+            (
+                "delivery/availability/parameters",
+                lambda d: d["availability"].update(parameters={"file_date": "12/11"}),
+            ),
+            ("delivery", lambda d: d["rows"].update(observed=0)),
+            ("delivery/rows/observed", lambda d: d["rows"].update(observed=1.0)),
+            ("delivery", lambda d: d.update(version="b" * 63)),
+        ],
+    )
+    def test_rejects_a_delivery_that_contradicts_itself(
+        self, path: str, change: Any
+    ) -> None:
+        saved = document()
+        saved["delivery"] = delivered().to_dict()
+        change(saved["delivery"])
+
+        with pytest.raises(ValueError, match=f"Invalid run record at {path}"):
+            read(saved)

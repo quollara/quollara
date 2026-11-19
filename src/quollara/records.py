@@ -1,8 +1,8 @@
 """Validate run documents and turn them into tables, without storing them.
 
-``to_tables([result.to_dict()])`` returns ``runs``, ``check_results``,
-``warnings`` and ``engine_jobs``, plus deduplicated ``check_definitions``, as
-Arrow tables.
+``to_tables([result.to_dict()])`` returns ``runs``, ``deliveries``,
+``check_results``, ``warnings`` and ``engine_jobs``, plus deduplicated
+``check_definitions``, as Arrow tables.
 Their schemas are fixed, including when empty.
 The SDK does not write these tables or access the checked data again.
 """
@@ -43,14 +43,17 @@ def validate(document: Mapping[str, Any]) -> None:
 
 
 def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
-    """Returns five declared Arrow tables for results and check definitions.
+    """Returns six declared Arrow tables for results and check definitions.
 
     Counts stay integers; observed and required measurements are exact text
     with types. A run's ``slice`` and ``slice_types`` are JSON text with
     sorted keys, so one part of the data is one value to group by, and so
     are its ``labels``, so ``json_extract(labels, '$.pipeline')`` reads one.
     Each engine job is a row of ``engine_jobs``, so a query finds the run of
-    an engine's job by its ``job_id``.
+    an engine's job by its ``job_id``. Each run with a delivery is a row of
+    ``deliveries``: one column per outcome's status and message, the
+    parameters as JSON text with sorted keys, so a day's delivery is one
+    value to group by, and what was found and the schemas as JSON text.
     Instants become UTC timestamps with microsecond precision.
     Errors are structs; only their arbitrary ``details`` maps become JSON
     text. Source details remain string-to-string maps. Every table carries
@@ -63,8 +66,8 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
         documents: An iterable of decoded current-version run documents.
 
     Returns:
-        Five Arrow tables keyed by ``runs``, ``check_results``, ``warnings``,
-        ``engine_jobs`` and ``check_definitions``. Definitions are
+        Six Arrow tables keyed by ``runs``, ``deliveries``, ``check_results``,
+        ``warnings``, ``engine_jobs`` and ``check_definitions``. Definitions are
         deduplicated by full version within this batch, and each
         ``definition`` is the record's ``definition`` object as JSON text.
 
@@ -90,6 +93,8 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
             continue
         seen[run_id] = encoded
         rows["runs"].append(_physical(document["run"]))
+        if document["delivery"] is not None:
+            rows["deliveries"].append(_delivery_row(run_id, document["delivery"]))
         rows["check_results"].extend(_physical(row) for row in document["checks"])
         rows["warnings"].extend(_physical(row) for row in document["warnings"])
         rows["engine_jobs"].extend(_physical(row) for row in document["engine_jobs"])
@@ -119,13 +124,16 @@ def _schemas() -> dict[str, pa.Schema]:
         ]
     )
     properties = document["properties"]
-    return {
+    metadata: dict[bytes | str, bytes | str] = {
+        b"quollara.schema_version": str(SCHEMA_VERSION).encode()
+    }
+    tables = {
         table: pa.schema(
             [
                 pa.field(key, error) if key == "error" else _field(key, value)
                 for key, value in row["properties"].items()
             ],
-            metadata={b"quollara.schema_version": str(SCHEMA_VERSION).encode()},
+            metadata=metadata,
         )
         for table, row in (
             ("runs", properties["run"]),
@@ -134,6 +142,73 @@ def _schemas() -> dict[str, pa.Schema]:
             ("engine_jobs", properties["engine_jobs"]["items"]),
             ("check_definitions", properties["definitions"]["items"]),
         )
+    }
+    deliveries = pa.schema(_DELIVERY_FIELDS, metadata=metadata)
+    return {"runs": tables["runs"], "deliveries": deliveries, **tables}
+
+
+def _outcome_fields(name: str) -> list[pa.Field[pa.DataType]]:
+    return [
+        pa.field(f"{name}_status", pa.string(), nullable=False),
+        pa.field(f"{name}_message", pa.string()),
+    ]
+
+
+_DELIVERY_FIELDS: list[pa.Field[pa.DataType]] = [
+    pa.field("run_id", pa.string(), nullable=False),
+    pa.field("status", pa.string(), nullable=False),
+    pa.field("version", pa.string(), nullable=False),
+    pa.field("looked_at", pa.timestamp("us", tz="UTC"), nullable=False),
+    pa.field("adapter", pa.string(), nullable=False),
+    pa.field("adapter_version", pa.string(), nullable=False),
+    pa.field("statement", pa.string(), nullable=False),
+    pa.field("parameters", pa.string(), nullable=False),
+    pa.field("parameter_types", pa.string(), nullable=False),
+    *_outcome_fields("availability"),
+    pa.field("found", pa.string(), nullable=False),
+    *_outcome_fields("readable"),
+    pa.field("expected_schema", pa.string()),
+    pa.field("schema_status", pa.string()),
+    pa.field("schema_message", pa.string()),
+    pa.field(
+        "schema_differences", pa.list_(pa.field("element", pa.string(), nullable=False))
+    ),
+    pa.field("observed_schema", pa.string()),
+    pa.field("min_rows", pa.int64(), nullable=False),
+    *_outcome_fields("rows"),
+    pa.field("observed_rows", pa.int64()),
+]
+
+
+def _delivery_row(run_id: str, delivery: Mapping[str, Any]) -> dict[str, Any]:
+    available, agreed = delivery["availability"], delivery["expected_schema"]
+    observed = delivery["observed_schema"]
+    return {
+        "run_id": run_id,
+        "status": delivery["status"],
+        "version": delivery["version"],
+        "looked_at": datetime.fromisoformat(delivery["looked_at"]).astimezone(UTC),
+        "adapter": available["adapter"],
+        "adapter_version": available["adapter_version"],
+        "statement": available["statement"],
+        "parameters": canonical_json(available["parameters"]),
+        "parameter_types": canonical_json(available["parameter_types"]),
+        "availability_status": available["status"],
+        "availability_message": available["message"],
+        "found": compact_json(available["found"]),
+        "readable_status": delivery["readable"]["status"],
+        "readable_message": delivery["readable"]["message"],
+        "expected_schema": None
+        if agreed is None
+        else compact_json({key: agreed[key] for key in ("columns", "order", "extra")}),
+        "schema_status": None if agreed is None else agreed["status"],
+        "schema_message": None if agreed is None else agreed["message"],
+        "schema_differences": None if agreed is None else list(agreed["differences"]),
+        "observed_schema": None if observed is None else compact_json(observed),
+        "min_rows": delivery["rows"]["min_rows"],
+        "rows_status": delivery["rows"]["status"],
+        "rows_message": delivery["rows"]["message"],
+        "observed_rows": delivery["rows"]["observed"],
     }
 
 

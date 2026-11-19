@@ -13,18 +13,30 @@ from support.definitions import (
     suite_version_of,
     version_of,
 )
+from support.deliveries import (
+    COLUMNS,
+    FOUND,
+    LOOKED_AT,
+    PASSED,
+    delivered,
+    not_there,
+)
 
 from quollara.core.definition import CheckDefinition
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 from quollara.core.result import (
     CheckResult,
     Consistency,
+    DeliveryResult,
     EngineJob,
     ErrorInfo,
+    Expectation,
     FingerprintCovers,
     FingerprintKind,
+    Found,
     Requirement,
     RunResult,
+    SchemaResult,
     Severity,
     SnapshotInfo,
     SourceKind,
@@ -79,6 +91,7 @@ def run_result(
     finished_at: datetime = FINISHED,
     error: ErrorInfo | None = None,
     warnings: tuple[ErrorInfo, ...] = (),
+    delivery: DeliveryResult | None = None,
 ) -> RunResult:
     return RunResult(
         run_id="run-1",
@@ -92,6 +105,7 @@ def run_result(
         checks=checks,
         error=error,
         warnings=warnings,
+        delivery=delivery,
     )
 
 
@@ -962,6 +976,7 @@ class TestRunResult:
         assert list(data) == [
             "schema_version",
             "run",
+            "delivery",
             "checks",
             "warnings",
             "engine_jobs",
@@ -1005,6 +1020,7 @@ class TestRunResult:
                 "status": "failed",
                 "error": None,
             },
+            "delivery": None,
             "warnings": [],
             "engine_jobs": [
                 {"run_id": "run-1", "position": 0, "step": "compute", "job_id": "job-1"}
@@ -1257,3 +1273,218 @@ class TestErrorInfo:
         assert error.details == {"job_id": "j1"}
         with pytest.raises(TypeError):
             error.details["job_id"] = "j3"  # type: ignore[index]
+
+
+class TestFound:
+    def test_records_what_was_found(self) -> None:
+        found = Found("/a.csv", 10, LOOKED_AT)
+
+        assert found.to_dict() == {
+            "location": "/a.csv",
+            "size": 10,
+            "modified_at": "2026-11-12T06:00:04+00:00",
+        }
+
+    @pytest.mark.parametrize(
+        ("location", "size", "modified_at", "message"),
+        [
+            ("", None, None, "must not be empty"),
+            ("/a", -1, None, "must not be negative"),
+            ("/a", None, datetime(2026, 11, 12), "timezone-aware"),
+        ],
+    )
+    def test_refuses_impossible_facts(
+        self,
+        location: str,
+        size: int | None,
+        modified_at: datetime | None,
+        message: str,
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            Found(location, size, modified_at)
+
+
+class TestExpectation:
+    @pytest.mark.parametrize("status", [Status.WARNED, Status.ERROR])
+    def test_is_passed_failed_or_not_run(self, status: Status) -> None:
+        with pytest.raises(ValueError, match="passed, failed or not run"):
+            Expectation(status)
+
+
+class TestSchemaResult:
+    def test_a_failed_schema_has_its_differences_and_only_it(self) -> None:
+        with pytest.raises(ValueError, match="has its differences"):
+            SchemaResult(Expectation(Status.FAILED, "x"), COLUMNS)
+        with pytest.raises(ValueError, match="has its differences"):
+            SchemaResult(PASSED, COLUMNS, differences=("missing column a",))
+
+    def test_records_the_agreement_and_the_outcome(self) -> None:
+        result = SchemaResult(
+            Expectation(Status.FAILED, "missing column quantity"),
+            COLUMNS,
+            "any",
+            "allow",
+            ("missing column quantity",),
+        )
+
+        assert result.to_dict() == {
+            "status": "failed",
+            "message": "missing column quantity",
+            "order": "any",
+            "extra": "allow",
+            "columns": [
+                {"name": "account_id", "type": "string"},
+                {"name": "quantity", "type": "int64"},
+            ],
+            "differences": ["missing column quantity"],
+        }
+
+
+class TestDeliveryResult:
+    def test_passes_when_every_expectation_passed(self) -> None:
+        result = delivered()
+
+        assert result.status is Status.PASSED
+        assert result.problem is None
+
+    def test_fails_when_one_failed_and_says_which(self) -> None:
+        result = not_there()
+
+        assert result.status is Status.FAILED
+        assert result.problem == "the delivery is not there"
+
+    @pytest.mark.parametrize(
+        ("failed", "problem"),
+        [
+            ("readable", "the delivery cannot be read"),
+            ("expected_schema", "the delivery is not as agreed"),
+            ("rows", "the delivery has fewer than 1 row"),
+        ],
+    )
+    def test_problem_names_the_first_expectation_that_failed(
+        self, failed: str, problem: str
+    ) -> None:
+        later = Expectation(Status.NOT_RUN, "after")
+        failure = Expectation(Status.FAILED, "x")
+        base = delivered()
+        changes: dict[str, Any] = {"rows": later, "observed_rows": None}
+        if failed == "readable":
+            changes |= {
+                "readable": failure,
+                "expected_schema": SchemaResult(later, COLUMNS),
+            }
+        elif failed == "expected_schema":
+            changes["expected_schema"] = SchemaResult(
+                failure, COLUMNS, differences=("x",)
+            )
+        else:
+            changes = {"rows": failure, "observed_rows": 0}
+
+        assert replace(base, **changes).problem == problem
+
+    def test_is_decided_in_order(self) -> None:
+        with pytest.raises(ValueError, match="decided in order"):
+            replace(
+                delivered(),
+                availability=Expectation(Status.FAILED, "no file"),
+            )
+
+    @pytest.mark.parametrize(("observed", "min_rows"), [(0, 1), (None, 1)])
+    def test_rows_outcome_follows_from_the_counts(
+        self, observed: int | None, min_rows: int
+    ) -> None:
+        with pytest.raises(ValueError, match="follow from the counts"):
+            replace(delivered(), observed_rows=observed, min_rows=min_rows)
+
+    def test_refuses_parameters_that_are_not_scalars(self) -> None:
+        with pytest.raises(TypeError, match="must be scalars"):
+            replace(delivered(), parameters={"day": [1]})  # type: ignore[dict-item]
+
+    def test_records_the_delivery_as_declared_and_found(self) -> None:
+        assert delivered(rows=3).to_dict() == {
+            "status": "passed",
+            "version": "a" * 64,
+            "looked_at": "2026-11-12T06:00:04+00:00",
+            "availability": {
+                "adapter": "file_partition",
+                "adapter_version": "1",
+                "statement": "holdings has files where file_date is 2026-11-12",
+                "parameters": {"file_date": "2026-11-12"},
+                "parameter_types": {"file_date": "date"},
+                "status": "passed",
+                "message": None,
+                "found": [
+                    {
+                        "location": FOUND.location,
+                        "size": 1204,
+                        "modified_at": "2026-11-12T05:41:09+00:00",
+                    }
+                ],
+            },
+            "readable": {"status": "passed", "message": None},
+            "expected_schema": {
+                "status": "passed",
+                "message": None,
+                "order": "exact",
+                "extra": "fail",
+                "columns": [
+                    {"name": "account_id", "type": "string"},
+                    {"name": "quantity", "type": "int64"},
+                ],
+                "differences": [],
+            },
+            "observed_schema": [
+                {"name": "account_id", "type": "string"},
+                {"name": "quantity", "type": "int64"},
+            ],
+            "rows": {
+                "status": "passed",
+                "message": "holds 3 rows; at least 1 row agreed",
+                "min_rows": 1,
+                "observed": 3,
+            },
+        }
+
+
+class TestRunResultDelivery:
+    def test_a_failed_delivery_fails_the_run_with_no_check_run(self) -> None:
+        result = run_result(check(Status.NOT_RUN), delivery=not_there())
+
+        assert result.status is Status.FAILED
+        assert not result.passed
+        with pytest.raises(
+            ChecksFailedError, match="the delivery is not there; 1 of 1"
+        ):
+            result.raise_for_failures()
+        assert result.to_dict()["delivery"]["status"] == "failed"
+
+    def test_no_check_runs_on_a_delivery_that_failed(self) -> None:
+        with pytest.raises(ValueError, match="a check ran on a delivery that failed"):
+            run_result(check(Status.PASSED), delivery=not_there())
+
+    def test_every_check_runs_on_a_delivery_that_passed(self) -> None:
+        result = run_result(check(Status.PASSED), delivery=delivered())
+
+        assert result.status is Status.PASSED
+        with pytest.raises(ValueError, match="did not run, but the run did not stop"):
+            run_result(check(Status.NOT_RUN), delivery=delivered())
+
+    def test_checks_never_run_on_a_delivery_not_decided(self) -> None:
+        undecided = replace(
+            delivered(),
+            availability=Expectation(Status.NOT_RUN),
+            readable=Expectation(Status.NOT_RUN),
+            expected_schema=SchemaResult(Expectation(Status.NOT_RUN), COLUMNS),
+            rows=Expectation(Status.NOT_RUN),
+            observed_rows=None,
+        )
+
+        with pytest.raises(ValueError, match="delivery that was not decided"):
+            run_result(check(Status.PASSED), delivery=undecided)
+        stopped = run_result(
+            check(Status.NOT_RUN), delivery=undecided, error=problem(Step.READ)
+        )
+        assert stopped.status is Status.ERROR
+
+    def test_without_a_delivery_the_record_says_none(self) -> None:
+        assert run_result().to_dict()["delivery"] is None

@@ -13,6 +13,9 @@ names, descriptions, missing values, numbers and patterns.
 
 [Checks on some of the rows](some-rows.md) limits a check, or a whole run, to
 the rows a condition selects, such as one day of a growing table.
+[Checks on the delivery](delivery.md) decides, before any check, whether a
+day's file or partition is there, can be read, has the agreed columns and
+enough rows.
 [Conditions](conditions.md) explains how to write a condition of your own for
 `Satisfies`, across columns, inside nested values, and with dates and
 arithmetic.

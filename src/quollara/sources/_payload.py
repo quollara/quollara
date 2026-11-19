@@ -52,6 +52,7 @@ def read_file(path: Path, name: str, reading: Reading) -> ReadResult:
             result.table,
             {**result.details, **payload.details},
             result.declared,
+            result.untyped,
         )
 
 

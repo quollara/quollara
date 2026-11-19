@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
+from quollara.core.delivery import DeliveryKind
 from quollara.core.sql import SqlRelation, SqlWhere
 from quollara.sources._extras import require
 
@@ -62,6 +63,11 @@ class SparkDataFrame:
         self.name = name
         self.order_by = order
         self.fingerprint_rows = fingerprint_rows
+
+    @property
+    def delivery_kind(self) -> DeliveryKind:
+        """A table: ``qa.delivery.Table()`` or ``TablePartition()`` finds it."""
+        return "table"
 
     @property
     def dialect(self) -> str:

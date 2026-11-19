@@ -526,6 +526,297 @@ class SnapshotInfo:
         return record
 
 
+@dataclass(frozen=True, slots=True)
+class Found:
+    """One thing a run found when it looked for a delivery, such as a file.
+
+    Attributes:
+        location: Where it is: a path, a URL without its query, or a table.
+        size: Its size in bytes, or None if the place does not say.
+        modified_at: When the place says it was last written, or None if it
+            does not say. Must be timezone-aware.
+    """
+
+    location: str
+    size: int | None = None
+    modified_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Validates the fields.
+
+        Raises:
+            ValueError: If the location is empty, the size negative, or the
+                time naive.
+        """
+        if not self.location:
+            raise ValueError("a found location must not be empty")
+        if self.size is not None and self.size < 0:
+            raise ValueError("a found size must not be negative")
+        if self.modified_at is not None:
+            _require_aware("modified_at", self.modified_at)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns what was found as a JSON-compatible dictionary."""
+        modified_at = self.modified_at
+        return {
+            "location": self.location,
+            "size": self.size,
+            "modified_at": None if modified_at is None else modified_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    """A column's name and type, as a schema in a record holds it.
+
+    Attributes:
+        name: The column's name.
+        type: Its type as text, such as ``"int64"`` or ``"timestamp[us, tz=UTC]"``.
+    """
+
+    name: str
+    type: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Returns the column as a JSON-compatible dictionary."""
+        return {"name": self.name, "type": self.type}
+
+
+@dataclass(frozen=True, slots=True)
+class Expectation:
+    """The outcome of one thing a delivery is expected to be.
+
+    Attributes:
+        status: ``PASSED`` or ``FAILED`` once decided; ``NOT_RUN`` if it was
+            not decided, because an earlier expectation failed or the run
+            stopped before it.
+        message: What was found, in words, or why it was not decided; None
+            when there is nothing to add.
+    """
+
+    status: Status
+    message: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validates the status.
+
+        Raises:
+            ValueError: If the status is ``WARNED`` or ``ERROR``, which a
+                delivery's expectations never have.
+        """
+        object.__setattr__(self, "status", Status(self.status))
+        if self.status not in (Status.PASSED, Status.FAILED, Status.NOT_RUN):
+            raise ValueError("an expectation is passed, failed or not run")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the outcome as a JSON-compatible dictionary."""
+        return {"status": self.status.value, "message": self.message}
+
+
+@dataclass(frozen=True, slots=True)
+class SchemaResult:
+    """The outcome of a delivery's expected schema.
+
+    Attributes:
+        outcome: Whether the delivery's columns are as agreed.
+        columns: The agreed columns, in order.
+        order: ``"exact"`` if their order is agreed, ``"any"`` if not.
+        extra: ``"fail"`` if other columns fail the schema, ``"allow"`` if not.
+        differences: Every difference found, in words, such as
+            ``"missing column currency"``; empty unless it failed.
+    """
+
+    outcome: Expectation
+    columns: tuple[Column, ...]
+    order: Literal["exact", "any"] = "exact"
+    extra: Literal["fail", "allow"] = "fail"
+    differences: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Validates the fields.
+
+        Raises:
+            ValueError: If ``order`` or ``extra`` is unknown, or differences
+                are given for a schema that did not fail, or none for one
+                that did.
+        """
+        if self.order not in ("exact", "any"):
+            raise ValueError("order is 'exact' or 'any'")
+        if self.extra not in ("fail", "allow"):
+            raise ValueError("extra is 'fail' or 'allow'")
+        object.__setattr__(self, "columns", tuple(self.columns))
+        object.__setattr__(self, "differences", tuple(self.differences))
+        if (self.outcome.status is Status.FAILED) != bool(self.differences):
+            raise ValueError("a failed schema has its differences, and only it")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the outcome as a JSON-compatible dictionary."""
+        return {
+            **self.outcome.to_dict(),
+            "order": self.order,
+            "extra": self.extra,
+            "columns": [column.to_dict() for column in self.columns],
+            "differences": list(self.differences),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryResult:
+    """What a run found about the delivery it checked, before any row check.
+
+    A delivery is decided in order: is it there, can it be read, are its
+    columns as agreed, does it hold enough rows. Once one fails, the later
+    ones are ``NOT_RUN``, and so is every row check.
+
+    Attributes:
+        adapter: How the delivery was looked for, such as
+            ``"file_partition"``.
+        adapter_version: The version of that adapter's meaning.
+        version: The full hash of the declaration: the adapter and its
+            version, the expected schema, and ``min_rows``, without the
+            values of this run, such as the day.
+        statement: What the delivery is expected to be, in words, such as
+            ``"holdings has files for file_date 2026-11-12"``.
+        parameters: The values this run looked for, by name, such as
+            ``{"file_date": date(2026, 11, 12)}``.
+        looked_at: When the run looked. Must be timezone-aware.
+        availability: Whether the delivery is there.
+        found: What was found, such as each file; empty for a table.
+        readable: Whether the delivery could be read.
+        expected_schema: Whether its columns are as agreed; None if no
+            schema was agreed.
+        observed_schema: The columns read, in order, as the checks see them;
+            None if nothing was read.
+        min_rows: The fewest rows the delivery must hold.
+        rows: Whether it holds that many.
+        observed_rows: How many rows it holds; None if not counted.
+    """
+
+    adapter: str
+    adapter_version: str
+    version: str
+    statement: str
+    parameters: Mapping[str, Scalar]
+    looked_at: datetime
+    availability: Expectation
+    readable: Expectation
+    rows: Expectation
+    min_rows: int
+    found: tuple[Found, ...] = ()
+    expected_schema: SchemaResult | None = None
+    observed_schema: tuple[Column, ...] | None = None
+    observed_rows: int | None = None
+
+    def __post_init__(self) -> None:
+        """Validates the fields, and that they were decided in order.
+
+        Raises:
+            ValueError: If a text field is empty, the time is naive,
+                ``min_rows`` or the observed rows are negative, an
+                expectation passed or failed after one that did not pass, or
+                the rows' outcome disagrees with the counts.
+            TypeError: If a parameter's name is not text or its value not a
+                scalar.
+        """
+        for name in ("adapter", "adapter_version", "version", "statement"):
+            if not getattr(self, name):
+                raise ValueError(f"a delivery's {name} must not be empty")
+        _require_aware("looked_at", self.looked_at)
+        if self.min_rows < 0:
+            raise ValueError("min_rows must not be negative")
+        if self.observed_rows is not None and self.observed_rows < 0:
+            raise ValueError("observed rows must not be negative")
+        for name, value in self.parameters.items():
+            if type(name) is not str or not name:
+                raise TypeError("a delivery's parameters are named by text")
+            if not isinstance(value, _SCALARS):
+                raise TypeError("a delivery's parameters must be scalars")
+        object.__setattr__(self, "parameters", MappingProxyType(dict(self.parameters)))
+        object.__setattr__(self, "found", tuple(self.found))
+        if self.observed_schema is not None:
+            object.__setattr__(self, "observed_schema", tuple(self.observed_schema))
+        previous = Status.PASSED
+        for outcome in self.expectations:
+            if outcome.status is not Status.NOT_RUN and previous is not Status.PASSED:
+                raise ValueError("a delivery is decided in order: there, readable, ...")
+            previous = outcome.status
+        passed = self.rows.status is Status.PASSED
+        if self.rows.status is not Status.NOT_RUN and (
+            self.observed_rows is None
+            or (self.observed_rows >= self.min_rows) != passed
+        ):
+            raise ValueError("the rows' outcome must follow from the counts")
+
+    @property
+    def expectations(self) -> tuple[Expectation, ...]:
+        """Each expectation's outcome, in the order they are decided."""
+        schema = () if self.expected_schema is None else (self.expected_schema.outcome,)
+        return (self.availability, self.readable, *schema, self.rows)
+
+    @property
+    def status(self) -> Status:
+        """``FAILED`` if one failed, ``PASSED`` if all passed, else ``NOT_RUN``."""
+        return Status.worst(outcome.status for outcome in self.expectations)
+
+    @property
+    def problem(self) -> str | None:
+        """Why the delivery is not as expected, in a few words; None if it is.
+
+        Such as ``"the delivery is not there"``, for reports and for row
+        checks that did not run.
+        """
+        reasons = ["is not there", "cannot be read"]
+        if self.expected_schema is not None:
+            reasons.append("is not as agreed")
+        reasons.append(f"has fewer than {_rows(self.min_rows)}")
+        for outcome, reason in zip(self.expectations, reasons, strict=True):
+            if outcome.status is Status.FAILED:
+                return f"the delivery {reason}"
+        return None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns the delivery as a JSON-compatible dictionary.
+
+        Parameters are exact text, with their types beside them, as a run's
+        ``slice`` is.
+        """
+        observed = self.observed_schema
+        return {
+            "status": self.status.value,
+            "version": self.version,
+            "looked_at": self.looked_at.isoformat(),
+            "availability": {
+                "adapter": self.adapter,
+                "adapter_version": self.adapter_version,
+                "statement": self.statement,
+                "parameters": {
+                    name: _text(value) for name, value in self.parameters.items()
+                },
+                "parameter_types": {
+                    name: _type_of(value) for name, value in self.parameters.items()
+                },
+                **self.availability.to_dict(),
+                "found": [item.to_dict() for item in self.found],
+            },
+            "readable": self.readable.to_dict(),
+            "expected_schema": None
+            if self.expected_schema is None
+            else self.expected_schema.to_dict(),
+            "observed_schema": None
+            if observed is None
+            else [column.to_dict() for column in observed],
+            "rows": {
+                **self.rows.to_dict(),
+                "min_rows": self.min_rows,
+                "observed": self.observed_rows,
+            },
+        }
+
+
+def _rows(count: int) -> str:
+    return "1 row" if count == 1 else f"{count} rows"
+
+
 class Step(StrEnum):
     """Where a run, or one check, stopped.
 
@@ -680,6 +971,9 @@ class RunResult:
         engine_jobs: The work the engine ran for the run, in the order it
             was sent, by the engine's own IDs, including the work of a read
             that failed. Empty for a runtime whose engine gives no IDs.
+        delivery: What the run found about the delivery, for a suite with
+            a ``delivery=``; None otherwise. A delivery that is not as
+            expected fails the run, and no check runs.
         suite_version: The full hash of check IDs and versions, including for
             empty suites. Check order and suite where do not affect it.
         check_definitions: Unique immutable definitions, sorted by full version.
@@ -701,6 +995,7 @@ class RunResult:
     slice: Mapping[str, Scalar] | None = None
     labels: Mapping[str, str] = field(default_factory=dict)
     engine_jobs: tuple[EngineJob, ...] = ()
+    delivery: DeliveryResult | None = None
 
     @property
     def suite_version(self) -> str:
@@ -724,9 +1019,11 @@ class RunResult:
             ValueError: If a timestamp is naive, or the run finished before it
                 started; its error or a warning stopped at ``decide``, where
                 only a check stops; a check did not run although the run
-                did not stop before the checks, or one ran although it did;
-                or the slice does not fit ``where``: values without it, or
-                ``{}`` with it; or a label's name is empty.
+                did not stop before the checks, or one ran although it did
+                (no check runs on a delivery that failed, and every check
+                runs on one that passed); or the slice does not fit
+                ``where``: values without it, or ``{}`` with it; or a
+                label's name is empty.
             TypeError: If a slice's column is not text or a value not a
                 scalar, a label's name or value is not text, or an engine
                 job is not an ``EngineJob``.
@@ -739,9 +1036,15 @@ class RunResult:
             if problem is not None and problem.step is Step.DECIDE:
                 raise ValueError("only a check stops at decide")
         not_run = [check.status is Status.NOT_RUN for check in self.checks]
-        if self.error is None or self.error.step.checks_ran:
+        delivery = self.delivery
+        if delivery is not None and delivery.status is Status.FAILED:
+            if not all(not_run):
+                raise ValueError("a check ran on a delivery that failed")
+        elif self.error is None or self.error.step.checks_ran:
             if any(not_run):
                 raise ValueError("a check did not run, but the run did not stop")
+            if delivery is not None and delivery.status is not Status.PASSED:
+                raise ValueError("the checks ran on a delivery that was not decided")
         elif not all(not_run):
             raise ValueError("the run stopped before its checks, but a check ran")
         if self.where is None and self.slice:
@@ -772,12 +1075,15 @@ class RunResult:
         """The run's status, ranked ERROR > FAILED > NOT_RUN > WARNED > PASSED.
 
         An error makes the run ERROR whatever its checks' statuses; warnings
-        do not. Otherwise this is the worst check status; a run with no checks
-        has passed.
+        do not. Otherwise this is the worst status of its checks and its
+        delivery; a run with no checks has passed.
         """
         if self.error is not None:
             return Status.ERROR
-        return Status.worst(check.status for check in self.checks)
+        statuses = [check.status for check in self.checks]
+        if self.delivery is not None:
+            statuses.append(self.delivery.status)
+        return Status.worst(statuses)
 
     @property
     def duration(self) -> timedelta:
@@ -830,6 +1136,8 @@ class RunResult:
         not_passing = [c for c in self.checks if not c.status.is_passing]
         details = ", ".join(f"{c.check_id} ({c.status.value})" for c in not_passing)
         reasons = []
+        if self.delivery is not None and (problem := self.delivery.problem):
+            reasons.append(problem)
         if not_passing:
             reasons.append(
                 f"{len(not_passing)} of {len(self.checks)} checks did not pass: "
@@ -843,9 +1151,9 @@ class RunResult:
     def to_dict(self) -> dict[str, Any]:
         """Returns the result as a JSON-compatible dictionary.
 
-        One document holds ``schema_version``, ``run``, ``checks``,
-        ``warnings``, ``engine_jobs`` and ``definitions``: each check's
-        definition once,
+        One document holds ``schema_version``, ``run``, ``delivery`` (None
+        without a ``delivery=``), ``checks``, ``warnings``, ``engine_jobs``
+        and ``definitions``: each check's definition once,
         which its ``check_version`` names. Every field is declared by the
         packaged JSON Schema; any change to it, including an added field,
         increments the version.
@@ -898,6 +1206,7 @@ class RunResult:
         return {
             "schema_version": SCHEMA_VERSION,
             "run": run,
+            "delivery": None if self.delivery is None else self.delivery.to_dict(),
             "checks": [
                 {"run_id": self.run_id, "position": position, **check.to_dict()}
                 for position, check in enumerate(self.checks)

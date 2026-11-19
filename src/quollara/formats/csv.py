@@ -127,7 +127,9 @@ class Csv:
             for name, kind in self.schema.items()
             if not _is_text(kind)
         }
-        return ReadResult(table, details, declared)
+        # A column the reader was not told the type of has none of its own.
+        untyped = frozenset(table.column_names) - self.schema.keys()
+        return ReadResult(table, details, declared, untyped)
 
     def _table(self, path: Path) -> pa.Table:
         reject_gzip_content(path)

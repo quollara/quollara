@@ -12,6 +12,7 @@ from typing import Any
 import pyarrow as pa
 
 from quollara.core.errors import (
+    DatasetNotFoundError,
     ErrorType,
     ExecutionError,
     QuollaraError,
@@ -331,10 +332,8 @@ def open_table(
             )
             before = _execute(connection, metadata)
             if not before:
-                raise SourceError(
-                    "table not found, not visible, or not a supported native disk "
-                    "table",
-                    error_type=ErrorType.NOT_FOUND,
+                raise DatasetNotFoundError(
+                    "table not found, not visible, or not a supported native disk table"
                 )
             schema = declared_schema(before)
             unknown = set(dataset.order_by) - set(schema.names)

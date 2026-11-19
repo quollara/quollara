@@ -82,7 +82,8 @@ class CkanDatastore:
             if name in table.column_names
         }
         details = {**parsed.details, "reader": "ckan_datastore"}
-        return ReadResult(table, details, declared)
+        untyped = (parsed.untyped & set(table.column_names)) - declared.keys()
+        return ReadResult(table, details, declared, untyped)
 
 
 _NUMERIC = (

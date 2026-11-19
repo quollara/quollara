@@ -66,7 +66,9 @@ it checked, where the data came from, and the run's error. The part checked is
 `where`, in words, and `slice`, as values: each column's exact text, such as
 `{"day": "2026-10-27"}`, with its type in `slice_types`, `{"day": "date"}`
 (see [checks on some of the rows](some-rows.md#the-record-of-the-rows-asked-for)).
-Its `labels` are those you gave `run()`, or `{}`.
+Its `labels` are those you gave `run()`, or `{}`. Its `delivery` is what the
+run found about the delivery, for a suite with a `delivery=`, and `null`
+otherwise (see [checks on the delivery](delivery.md#the-record-of-a-delivery)).
 
 `checks` has one entry per check, with its counts, what it observed and
 required, its words and its error. `warnings` has one entry per warning, and
@@ -100,8 +102,10 @@ never its value. Nothing is read from the source again.
 
 ## Records as tables
 
-`qa.records.to_tables()` turns many saved documents into five Arrow tables:
-`runs`, `check_results`, `warnings`, `engine_jobs` and `check_definitions`.
+`qa.records.to_tables()` turns many saved documents into six Arrow tables:
+`runs`, `deliveries`, `check_results`, `warnings`, `engine_jobs` and
+`check_definitions`. A run whose suite has no delivery has no row in
+`deliveries`.
 
 ```python
 tables = qa.records.to_tables([saved])
@@ -111,6 +115,7 @@ for name, table in tables.items():
 
 ```text
 runs: 1 rows
+deliveries: 0 rows
 check_results: 3 rows
 warnings: 0 rows
 engine_jobs: 0 rows

@@ -7,6 +7,7 @@ from html import escape
 from typing import Any
 
 import pytest
+from support.deliveries import FOUND, delivered, not_there
 from support.records import document
 from support.text_report import section
 
@@ -19,6 +20,7 @@ from quollara.core.result import (
     Status,
     Step,
 )
+from quollara.report._view import view
 
 from .html_tree import parse
 from .results import (
@@ -403,3 +405,59 @@ class TestView:
         run = section(qa.report.to_text(run_result(check())), "Run")
 
         assert not any(name.startswith("Label") for name in run)
+
+
+class TestDeliveryView:
+    def test_a_delivery_not_there_is_said_once_and_the_checks_say_why(self) -> None:
+        result = run_result(not_run(), row_count=None, delivery=not_there())
+
+        text = qa.report.to_text(result, width=200)
+
+        assert section(text, "Summary")["Delivery"] == (
+            "FAILED: the delivery is not there"
+        )
+        assert section(text, "Delivery") == {
+            "Expected": "holdings has files where file_date is 2026-11-12",
+            "Looked at": "2026-11-12T06:00:04+00:00",
+            "Availability": (
+                "FAILED: no folder /landing/holdings/file_date=2026-11-12/"
+            ),
+            "Readable": "NOT RUN: the delivery is not there",
+            "Expected schema": "NOT RUN: the delivery is not there",
+            "Rows": "NOT RUN: the delivery is not there",
+            "Delivery version": "aaaaaaaaaaaa",
+        }
+        assert "Not run: the delivery is not there (see Delivery)." in text
+
+    def test_what_was_found_is_shown_file_by_file(self) -> None:
+        result = run_result(check(), delivery=delivered())
+
+        shown = section(qa.report.to_text(result, width=200), "Delivery")
+
+        assert shown["Found"] == (
+            f"{FOUND.location}, 1204 bytes, modified 2026-11-12T05:41:09+00:00"
+        )
+        assert shown["Rows"] == "PASSED: holds 2000 rows; at least 1 row agreed"
+
+    def test_many_files_are_counted_after_the_first_few(self) -> None:
+        many = replace(
+            delivered(),
+            found=tuple(replace(FOUND, location=f"/f/{i}.parquet") for i in range(7)),
+        )
+
+        page = view(run_result(check(), delivery=many))
+
+        delivery = next(s for s in page.sections if s.title == "Delivery")
+        found = [f.value for f in delivery.fields if f.label == "Found"]
+        assert found[-1] == "and 2 more files"
+        assert len(found) == 6
+
+    def test_a_run_without_a_delivery_has_no_delivery_section(self) -> None:
+        page = view(run_result(check()))
+
+        assert [s.title for s in page.sections] == ["Summary", "Data"]
+
+    def test_the_html_report_shows_the_delivery(self) -> None:
+        page = qa.report.to_html(run_result(not_run(), delivery=not_there()))
+
+        assert "no folder /landing/holdings/file_date=2026-11-12/" in page

@@ -9,6 +9,7 @@ from mssql_python.exceptions import sqlstate_to_exception
 
 from quollara.core import ir
 from quollara.core.errors import (
+    DatasetNotFoundError,
     ErrorType,
     ExecutionError,
     SourceError,
@@ -221,6 +222,8 @@ class TestOpenTable:
             pytest.fail("acquisition must fail")
         mock_connection.close.assert_called_once()
         assert excinfo.value.error_type == error_type
+        # Only a table that is not there is told apart, for a delivery.
+        assert isinstance(excinfo.value, DatasetNotFoundError) is (change == "missing")
         if change == "isolation":
             assert excinfo.value.helps == (
                 "Enable ALLOW_SNAPSHOT_ISOLATION on the database."

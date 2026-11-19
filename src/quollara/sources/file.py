@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import pyarrow as pa
 
 from quollara.core.dataset import Snapshot
+from quollara.core.delivery import DeliveryKind, Looked
 from quollara.core.format import Format
 from quollara.core.result import (
     Consistency,
@@ -17,7 +18,7 @@ from quollara.core.result import (
     SnapshotInfo,
     SourceKind,
 )
-from quollara.sources._fetch import described, fetched, file_name, location_of
+from quollara.sources._fetch import described, fetched, file_name, location_of, look
 from quollara.sources._payload import read_file
 from quollara.sources._reading import FormatName, Reading
 
@@ -107,6 +108,24 @@ class File:
         """Dataset name, used in results and reports."""
         return self._name
 
+    @property
+    def delivery_kind(self) -> DeliveryKind:
+        """A file: ``qa.delivery.File()`` or ``FileChangedSince()`` finds it."""
+        return "file"
+
+    def look(self) -> Looked:
+        """Looks for the file without reading it: ``stat``, or an HTTP ``HEAD``.
+
+        Returns:
+            The file with its size and modification time, or why it is not
+            there.
+
+        Raises:
+            SourceError: If it could not look, such as for a permission or a
+                network failure.
+        """
+        return look(self._location)
+
     def snapshot(self) -> Snapshot:
         """Copies the file, verifies the copy, and parses it.
 
@@ -136,7 +155,7 @@ class File:
             consistency=Consistency.COPY,
             details=parsed.details,
         )
-        return Snapshot(parsed.table, info, parsed.declared)
+        return Snapshot(parsed.table, info, parsed.declared, parsed.untyped)
 
     def __repr__(self) -> str:
         """Returns the file's location and format."""

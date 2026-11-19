@@ -22,6 +22,8 @@ class Response:
             connection, as a server failing mid-download would.
         chunked: Send the body in chunked encoding, without its length, as a
             server streaming it would.
+        head_status: The status a ``HEAD`` request gets instead of
+            ``status``, as for a server that does not answer ``HEAD``.
     """
 
     body: bytes = b""
@@ -29,6 +31,7 @@ class Response:
     headers: Mapping[str, str] = field(default_factory=dict)
     cut_after: int | None = None
     chunked: bool = False
+    head_status: int | None = None
 
 
 type Route = Response | Callable[[str], Response]
@@ -66,15 +69,24 @@ class LocalWebServer:
         site = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                site.requests.append(self.path)
+            def _response(self) -> Response:
                 route = site.routes.get(self.path.partition("?")[0])
                 if route is None:
-                    response = Response(b"not found", status=404)
-                elif isinstance(route, Response):
-                    response = route
-                else:
-                    response = route(self.path)
+                    return Response(b"not found", status=404)
+                return route if isinstance(route, Response) else route(self.path)
+
+            def do_HEAD(self) -> None:
+                site.requests.append(f"HEAD {self.path}")
+                response = self._response()
+                self.send_response(response.head_status or response.status)
+                self.send_header("Content-Length", str(len(response.body)))
+                for name, value in response.headers.items():
+                    self.send_header(name, value)
+                self.end_headers()
+
+            def do_GET(self) -> None:
+                site.requests.append(self.path)
+                response = self._response()
                 self.send_response(response.status)
                 if response.chunked:
                     self.send_header("Transfer-Encoding", "chunked")

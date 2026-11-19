@@ -25,7 +25,9 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 import httpx
 
 from quollara._version import __version__
-from quollara.core.errors import ErrorType, SourceError
+from quollara.core.delivery import Looked
+from quollara.core.errors import DatasetNotFoundError, ErrorType, SourceError
+from quollara.core.result import Found
 
 type Location = Path | str
 """An absolute local path, or an ``http://`` or ``https://`` URL."""
@@ -92,18 +94,71 @@ def fetched(location: Location) -> Generator[Fetched]:
 
 
 def described(location: Location) -> str:
-    """Returns a location as results record it: a path, or a URL without a password.
+    """Returns a location as results record it: a path, or a URL without secrets.
+
+    A URL's password is masked, and its query and fragment are left out: a
+    presigned URL's signature is in its query, and records are kept and
+    shared.
 
     Args:
         location: An absolute local path, or an http(s) URL.
     """
     if isinstance(location, Path):
         return str(location)
-    parts = urlsplit(location)
-    if parts.password is None:
-        return location
-    host = parts.netloc.rpartition("@")[2]
-    return urlunsplit(parts._replace(netloc=f"{parts.username}:***@{host}"))
+    parts = urlsplit(location)._replace(query="", fragment="")
+    if parts.password is not None:
+        host = parts.netloc.rpartition("@")[2]
+        parts = parts._replace(netloc=f"{parts.username}:***@{host}")
+    return urlunsplit(parts)
+
+
+def look(location: Location) -> Looked:
+    """Looks for a file without reading its contents.
+
+    A local file is looked for with ``stat``; a URL with a ``HEAD`` request.
+    A server that does not answer ``HEAD`` is taken to have the file: the
+    read then decides.
+
+    Args:
+        location: An absolute local path, or an http(s) URL.
+
+    Returns:
+        The file with its size and modification time, or why it is not there.
+
+    Raises:
+        SourceError: If it could not look, such as for a permission or a
+            network failure.
+    """
+    shown = described(location)
+    if isinstance(location, Path):
+        try:
+            stat = _stat(location)
+        except FileNotFoundError:
+            return Looked(shown, missing=f"no file {shown}")
+        except OSError as exc:
+            raise SourceError(f"{shown}: {exc.strerror or type(exc).__name__}") from exc
+        if not location.is_file():
+            return Looked(shown, missing=f"{shown} is not a file")
+        modified_at = datetime.fromtimestamp(stat.st_mtime_ns / 1e9, UTC)
+        return Looked(shown, (Found(shown, stat.st_size, modified_at),))
+    try:
+        response = httpx.head(
+            location, headers=_HEADERS, follow_redirects=True, timeout=_TIMEOUT
+        )
+    except httpx.HTTPError as exc:
+        raise _unreachable(f"{shown}: could not reach the server", exc) from exc
+    if response.status_code in (404, 410):
+        return Looked(shown, missing=f"no file {shown} (HTTP {response.status_code})")
+    if response.status_code in (405, 501):
+        return Looked(shown, (Found(shown),))
+    if not response.is_success:
+        raise http_error(
+            f"{shown}: HTTP {response.status_code} {response.reason_phrase}",
+            response.status_code,
+        )
+    length = response.headers.get("Content-Length", "")
+    size = int(length) if length.isdigit() else None
+    return Looked(shown, (Found(shown, size, _last_modified(response)),))
 
 
 def file_name(location: Location) -> str:
@@ -151,6 +206,8 @@ def _copy_local(source: Path, target: Path) -> Fetched:
             chunks = iter(partial(reader.read, _CHUNK_SIZE), b"")
             digest, copied = _store(chunks, target)
         after = _stat(source)
+    except FileNotFoundError as exc:
+        raise DatasetNotFoundError(f"no file {source}") from exc
     except OSError as exc:
         raise SourceError(f"{source}: {exc.strerror or type(exc).__name__}") from exc
     # A file being written while it is copied would give a torn snapshot.
@@ -171,6 +228,11 @@ def _download(url: str, target: Path) -> Fetched:
         with httpx.stream(
             "GET", url, headers=_HEADERS, follow_redirects=True, timeout=_TIMEOUT
         ) as response:
+            if response.status_code in (404, 410):
+                raise DatasetNotFoundError(
+                    f"no file {shown} (HTTP {response.status_code})",
+                    details={"http_status": response.status_code},
+                )
             if not response.is_success:
                 raise http_error(
                     f"{shown}: HTTP {response.status_code} {response.reason_phrase}",

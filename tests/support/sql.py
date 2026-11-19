@@ -194,6 +194,7 @@ class SQLiteDataset:
 
     name = "sqlite table"
     dialect = "sqlite"
+    delivery_kind = "table"
 
     def __init__(self, data: pa.Table) -> None:
         self.relation = SQLiteRelation(data)

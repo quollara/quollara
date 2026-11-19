@@ -1,0 +1,239 @@
+# Checks on the delivery
+
+A row-level check judges the rows it is given. When a day's file never
+arrives, or arrives with only a header, there are no rows to judge, and
+every check passes with nothing to check. A suite with a `delivery=` first
+decides the delivery itself: whether it is there, whether it can be read,
+whether its columns are as agreed, and whether it holds enough rows. Only
+then do the checks run. If the delivery is not as expected, the run fails
+and says why, and no check runs.
+
+## A file that arrives every day
+
+A vendor drops a price file every morning, named for the day, such as
+`prices_20261112.csv`. The scheduler that starts the run, such as cron or
+Airflow, knows which day it is, so the suite is built for that day.
+
+```python
+from datetime import date
+
+import pyarrow as pa
+
+import quollara as qa
+
+PRICES = qa.Schema(
+    [("isin", pa.string()), ("price", pa.float64()), ("currency", pa.string())]
+)
+
+
+def prices_suite(run_date: date) -> qa.Suite:
+    return qa.Suite(
+        "prices_daily",
+        dataset=qa.sources.File(f"prices_{run_date:%Y%m%d}.csv"),
+        delivery=qa.Delivery(
+            availability=qa.delivery.File(),
+            expected_schema=PRICES,
+        ),
+        checks=[qa.rules.NotNull("price"), qa.rules.Between("price", 0, None)],
+    )
+
+
+result = qa.run(prices_suite(date(2026, 11, 12)))
+qa.report.show(result)
+```
+
+The file is not there yet, so the run fails. The report says what was
+expected, when the run looked, and why the checks did not run:
+
+<!-- excerpt -->
+```text
+prices_daily: FAILED
+  Delivery          FAILED: the delivery is not there
+Delivery
+  Expected          prices_20261112.csv is there
+  Readable          NOT RUN: the delivery is not there
+  Expected schema   NOT RUN: the delivery is not there
+  Rows              NOT RUN: the delivery is not there
+Not run: the delivery is not there (see Delivery).
+```
+
+Quollara keeps no deadlines and reads no calendar. The scheduler decides
+when the delivery is due and starts the run then; the run looks when it is
+started, and records when it looked. A delivery that arrives late shows as a
+failed run followed by a passing run for the same day.
+
+Once the file arrives, the same suite passes:
+
+```python
+from pathlib import Path
+
+Path("prices_20261112.csv").write_text(
+    "isin,price,currency\nXS0001,101.25,EUR\nXS0002,99.80,EUR\n"
+)
+result = qa.run(prices_suite(date(2026, 11, 12)))
+print(result.status, result.delivery.status, result.row_count)
+```
+
+```text
+passed passed 2
+```
+
+## What is decided, in order
+
+A delivery is decided in four steps, each after the one before passed:
+
+1. **There.** The delivery's `availability` adapter decides whether it is
+   there. A file is looked for without reading it, so a file that is not
+   there is never downloaded.
+2. **Readable.** The delivery is read. A file that is cut short, a CSV row
+   with too few fields, or a file that is not valid Parquet fails here, with
+   the reason.
+3. **As agreed.** If the delivery has an `expected_schema`, its columns are
+   compared with it, and every difference is named at once.
+4. **Enough rows.** It holds at least `min_rows` rows. The default is 1, so
+   an empty delivery fails; `min_rows=0` allows one.
+
+Each step that fails is a finding about the delivery, and the run is
+`FAILED`. A run that could not look at all, because it was not allowed to or
+the network failed, is `ERROR`, as any run that could not read its data is:
+it says nothing about the delivery.
+
+## The agreed columns
+
+`qa.Schema` lists the columns a delivery is agreed to have, in order, with
+their types. Names are exact. Types are compared by what they hold, not by
+how they are stored, so `string` and `large_string` are the same, while
+`int32` and `int64` are not. By default the columns must be in this order,
+and no other column may be there; `order="any"` and `extra="allow"` relax
+that.
+
+A CSV file has no types of its own, so its columns are read as the agreed
+types. A value that cannot be read as its column's type fails the schema.
+Here the next day's file has its columns in another order, and one price
+that is not a number:
+
+```python
+Path("prices_20261113.csv").write_text(
+    "isin,currency,price\nXS0001,EUR,101.25\nXS0002,EUR,n/a\n"
+)
+result = qa.run(prices_suite(date(2026, 11, 13)))
+print(result.delivery.expected_schema.outcome.message)
+```
+
+```text
+price: 1 of 2 values is not a valid double; columns in the order isin, currency, price, not isin, price, currency
+```
+
+## A table that grows by day
+
+Many deliveries are rows added to a table, with a column saying which
+delivery they came in, such as `file_date`. `TablePartition` finds the
+delivery by its values: it is there when at least one row has them. The run
+then reads only those rows, where the engine can, and every check sees only
+them, so the suite needs no `where=`.
+
+```python
+trades = qa.sources.InMemory(
+    {
+        "file_date": [date(2026, 11, 11), date(2026, 11, 12), date(2026, 11, 12)],
+        "quantity": [10, 5, 7],
+    },
+    name="trades",
+)
+
+for day in (date(2026, 11, 12), date(2026, 11, 13)):
+    suite = qa.Suite(
+        "trades_daily",
+        dataset=trades,
+        delivery=qa.Delivery(availability=qa.delivery.TablePartition(file_date=day)),
+        checks=[qa.rules.Between("quantity", 1, None)],
+    )
+    result = qa.run(suite)
+    print(day, result.status, result.row_count, result.delivery.availability.message)
+```
+
+```text
+2026-11-12 passed 2 None
+2026-11-13 failed 0 no rows where file_date is 2026-11-13
+```
+
+The same suite works on a table in BigQuery, SQL Server or Trino, and on a
+Spark DataFrame, and decides the same way on each. `Table()` checks only that
+the table is there.
+
+## A file overwritten in place
+
+Some deliveries replace the same file every day. `FileChangedSince` is there
+when the file was last written at or after a time the scheduler gives, by
+the time the file's place keeps:
+
+```python
+import os
+from datetime import UTC, datetime
+
+Path("securities.csv").write_text("isin,name\nXS0001,Alpha\n")
+written = datetime(2026, 11, 12, 5, 41, tzinfo=UTC).timestamp()
+os.utime("securities.csv", (written, written))
+
+for since in (
+    datetime(2026, 11, 12, 5, 0, tzinfo=UTC),
+    datetime(2026, 11, 12, 6, 0, tzinfo=UTC),
+):
+    suite = qa.Suite(
+        "securities_daily",
+        dataset=qa.sources.File("securities.csv"),
+        delivery=qa.Delivery(availability=qa.delivery.FileChangedSince(since)),
+        checks=[qa.rules.NotNull("isin")],
+    )
+    result = qa.run(suite)
+    print(result.status, result.delivery.availability.message)
+```
+
+```text
+passed None
+failed last written 2026-11-12T05:41:00+00:00, before 2026-11-12T06:00:00+00:00
+```
+
+A newer time shows that the file was written, not that its content changed:
+copying the same file again gives it a new time too. Each run's record keeps
+the file's fingerprint, so a copy of the same bytes can be told from new
+content when the records are compared.
+
+Tables have no such time that every engine keeps with one meaning, so there
+is no adapter that asks when a table changed. A table refreshed in place
+that has a load time column can be checked with a rule on that column.
+
+## Which adapter applies
+
+Each adapter applies to one kind of source, and a suite refuses one that
+does not apply, before anything is read, naming those that do.
+
+| Adapter | Applies to | There when |
+| --- | --- | --- |
+| `qa.delivery.File()` | a file | the file exists |
+| `qa.delivery.FileChangedSince(t)` | a file | it was last written at or after `t` |
+| `qa.delivery.Table()` | a table, a DataFrame, data in memory | the table exists |
+| `qa.delivery.TablePartition(**values)` | a table, a DataFrame, data in memory | at least one row has the values |
+
+## The record of a delivery
+
+The run's record keeps the delivery under `delivery`: how it was looked for
+and the values of this run, such as the day, when the run looked, what was
+found, such as each file with its size and modified time, each step's status
+and message, the agreed and the observed columns, and the rows counted. Its
+`version` names the declaration without this run's values, so the runs of
+every day share it.
+
+```python
+saved = result.to_dict()
+print(saved["delivery"]["availability"]["adapter"], saved["delivery"]["status"])
+```
+
+```text
+file_changed_since failed
+```
+
+`qa.records.to_tables()` gives each run with a delivery one row of the
+`deliveries` table, with a status and a message for each step, so the
+deliveries that were late, unreadable or not as agreed can be counted over a
+quarter.

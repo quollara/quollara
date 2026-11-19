@@ -114,6 +114,17 @@ class SourceError(QuollaraError):
     """A dataset could not be read."""
 
 
+class DatasetNotFoundError(SourceError):
+    """The dataset itself is not there: no such file, folder or table.
+
+    Sources raise it only when the dataset as a whole is missing, never for
+    a missing column, so that a run checking a delivery can tell a delivery
+    that is not there from one that cannot be read.
+    """
+
+    error_type = ErrorType.NOT_FOUND
+
+
 class UnsupportedDatasetError(QuollaraError):
     """A runtime cannot read a dataset in any way the dataset offers.
 

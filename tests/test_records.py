@@ -8,6 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from support.definitions import BETWEEN_VERSION, between_definition, suite_version_of
+from support.deliveries import delivered
 from support.records import document
 
 from quollara.records import schema, to_tables, validate
@@ -19,6 +20,7 @@ class TestSchema:
         assert schema()["required"] == [
             "schema_version",
             "run",
+            "delivery",
             "checks",
             "warnings",
             "engine_jobs",
@@ -95,6 +97,7 @@ class TestToTables:
 
         assert set(tables) == {
             "runs",
+            "deliveries",
             "check_results",
             "warnings",
             "engine_jobs",
@@ -143,6 +146,7 @@ class TestToTables:
         tables = to_tables([] if empty else [document()])
         assert {name: table.num_columns for name, table in tables.items()} == {
             "runs": 26,
+            "deliveries": 23,
             "check_results": 26,
             "warnings": 9,
             "engine_jobs": 4,
@@ -258,6 +262,7 @@ class TestToTables:
         tables = to_tables([saved, deepcopy(saved)])
         assert {name: table.num_rows for name, table in tables.items()} == {
             "runs": 1,
+            "deliveries": 0,
             "check_results": 1,
             "warnings": 1,
             "engine_jobs": 1,
@@ -288,3 +293,44 @@ class TestToTables:
         with pytest.raises(ValueError, match="strict JSON") as caught:
             to_tables([saved])
         assert "PRIVATE_VALUE" not in str(caught.value)
+
+
+class TestToTablesDeliveries:
+    def test_a_delivery_is_one_row_with_its_outcomes_by_column(self) -> None:
+        saved = document()
+        saved["delivery"] = delivered(rows=26).to_dict()
+
+        (row,) = to_tables([saved])["deliveries"].to_pylist()
+
+        assert row["run_id"] == saved["run"]["run_id"]
+        assert row["adapter"] == "file_partition"
+        assert json.loads(row["parameters"]) == {"file_date": "2026-11-12"}
+        assert row["looked_at"] == datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC)
+        assert (row["availability_status"], row["readable_status"]) == (
+            "passed",
+            "passed",
+        )
+        assert (row["schema_status"], row["schema_differences"]) == ("passed", [])
+        assert (row["rows_status"], row["observed_rows"], row["min_rows"]) == (
+            "passed",
+            26,
+            1,
+        )
+        assert json.loads(row["found"])[0]["size"] == 1204
+        assert json.loads(row["observed_schema"]) == [
+            {"name": "account_id", "type": "string"},
+            {"name": "quantity", "type": "int64"},
+        ]
+
+    def test_parameters_are_one_value_to_group_by(self) -> None:
+        saved = document()
+        saved["delivery"] = delivered().to_dict()
+        saved["delivery"]["availability"]["parameters"] = {"b": "2", "a": "1"}
+        saved["delivery"]["availability"]["parameter_types"] = {
+            "b": "integer",
+            "a": "integer",
+        }
+
+        (row,) = to_tables([saved])["deliveries"].to_pylist()
+
+        assert row["parameters"] == '{"a":"1","b":"2"}'
