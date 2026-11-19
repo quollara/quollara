@@ -17,8 +17,10 @@
   apply to its source, naming those that do. `TablePartition` chooses the
   rows, so a suite with a delivery has no `where=`. An agreed schema
   compares names exactly and types by what they hold, names every
-  difference at once, and reads a CSV file's columns as the agreed types:
-  a value that cannot be read as its type fails it. The record's new
+  difference at once. It only checks: a CSV file's types are still given
+  by `qa.formats.Csv(schema=...)`, a file without a column the format
+  types cannot be read (invalid data, no longer not found), and a value
+  that cannot be read as its declared type fails the schema. The record's new
   `delivery` object holds what was looked for, when, what was found (each
   file with its size and modified time), each step's outcome, and the
   observed columns; `to_tables()` adds a `deliveries` table, and reports a

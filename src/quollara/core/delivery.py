@@ -21,10 +21,9 @@ from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 import pyarrow as pa
 
 from quollara.core import ir
-from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
+from quollara.core.dataset import Dataset
 from quollara.core.definition import canonical_json
 from quollara.core.errors import SuiteDefinitionError
-from quollara.core.parse import Declared, can_parse
 from quollara.core.result import (
     Column,
     DeliveryResult,
@@ -369,24 +368,6 @@ class Schema:
                 )
         return tuple(problems)
 
-    def read_as(self, snapshot: Snapshot) -> Snapshot:
-        """Reads the snapshot's untyped text columns as their agreed types.
-
-        A column the source left as text with no type of its own, as in a
-        CSV file, and that the schema types other than as text, is read as
-        that type: a value it cannot hold is invalid.
-        """
-        declared = dict(snapshot.declared)
-        for name, data_type in self.columns:
-            if (
-                name in snapshot.untyped
-                and name not in declared
-                and not _is_text(data_type)
-                and can_parse(data_type)
-            ):
-                declared[name] = Declared(data_type)
-        return Snapshot(snapshot.table, snapshot.info, declared, snapshot.untyped)
-
 
 def same_type(observed: pa.DataType, agreed: pa.DataType) -> bool:
     """Reports whether two types hold the same values, however they are stored.
@@ -528,32 +509,6 @@ class Delivery:
 
 def _counted(rows: int) -> str:
     return "1 row" if rows == 1 else f"{rows} rows"
-
-
-class ExpectedRead:
-    """A dataset read with its untyped text columns as their agreed types.
-
-    The run reads a file source through it when the delivery agrees a
-    schema, so that CSV columns are read as the agreed types.
-    """
-
-    def __init__(self, dataset: SnapshotDataset, schema: Schema) -> None:
-        """Wraps a dataset, reading nothing."""
-        self._dataset = dataset
-        self._schema = schema
-
-    @property
-    def name(self) -> str:
-        """The wrapped dataset's name."""
-        return self._dataset.name
-
-    def snapshot(self) -> Snapshot:
-        """Takes the wrapped dataset's snapshot, reading text as agreed.
-
-        Raises:
-            QuollaraError: As :func:`~quollara.core.dataset.take_snapshot`.
-        """
-        return self._schema.read_as(take_snapshot(self._dataset))
 
 
 def partition_condition(values: Mapping[str, Scalar]) -> ir.Expr:

@@ -238,7 +238,7 @@ class TestFile:
         ) as failure:
             File(path, format=Csv(schema={"Quantity": pa.int64()})).snapshot()
 
-        assert failure.value.error_type == ErrorType.NOT_FOUND
+        assert failure.value.error_type == ErrorType.INVALID_DATA
 
     def test_another_delimiter(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.csv", "code;quantity\nA;5\n")

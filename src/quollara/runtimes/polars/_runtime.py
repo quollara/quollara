@@ -127,7 +127,7 @@ def _selected(snapshot: Snapshot, where: ir.Expr) -> Snapshot:
     # exact schema for every type, where filter has no view types.
     positions = selected.with_row_index("_position").filter(pl.col(keep))
     kept = arrow.take(table, positions["_position"].to_arrow())
-    return Snapshot(kept, snapshot.info, snapshot.declared, snapshot.untyped)
+    return Snapshot(kept, snapshot.info, snapshot.declared)
 
 
 class _SnapshotExecution:

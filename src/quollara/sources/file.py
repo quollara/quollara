@@ -35,8 +35,9 @@ class File:
 
     How the bytes are read is the format's alone: ``qa.formats.Csv(...)``
     holds every CSV setting, and Parquet files carry their own types. CSV
-    columns are text unless the format, or a delivery's agreed schema, says
-    their types, so values stay as written: ``01234`` stays ``01234``. A ZIP
+    columns are text unless the format says their types, so values stay as
+    written: ``01234`` stays ``01234``. A delivery's agreed schema checks
+    the columns and never changes how they are read. A ZIP
     archive is read as its only file, or the one ``member=`` names.
 
     Object storage is reached with the platform's own credentials: the AWS
@@ -157,7 +158,7 @@ class File:
             consistency=Consistency.COPY,
             details=parsed.details,
         )
-        return Snapshot(parsed.table, info, parsed.declared, parsed.untyped)
+        return Snapshot(parsed.table, info, parsed.declared)
 
     def __repr__(self) -> str:
         """Returns the file's location and format."""

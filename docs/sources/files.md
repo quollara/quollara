@@ -36,9 +36,10 @@ A CSV file's columns are read as text, exactly as written, unless you declare
 their types in the reader's `schema=`, so `01234` stays `01234`. A range
 check on a text column is an `ERROR` that names the column and its type, such
 as `between cannot compare col('quantity') (string) with 1 (integer)`;
-declare the column's type to compare numbers. A suite that checks a
-[delivery](../delivery.md) with an agreed schema reads the columns as the
-agreed types, so the types are written once.
+declare the column's type to compare numbers. A
+[delivery's](../delivery.md) agreed schema checks the columns as read and
+never changes their types, so a column it agrees as a number is declared
+here too.
 
 The declared types are integers, floats, `decimal128`, `bool`, `date32`,
 timestamps with or without a time zone, times, and text. Any other type is

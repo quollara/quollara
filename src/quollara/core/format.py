@@ -25,16 +25,11 @@ class ReadResult:
             values are read as, as :mod:`quollara.core.parse` defines. A
             run reads them as that type; a value that does not fit makes
             only its row invalid. Copied into an immutable mapping.
-        untyped: The text columns with no type of their own, as a CSV
-            file's columns are unless the reader was told their types; a
-            delivery's agreed schema then says how they are read. Empty for
-            a format with types, as Parquet.
     """
 
     table: pa.Table
     details: Mapping[str, str] = field(default_factory=dict)
     declared: Mapping[str, Declared] = field(default_factory=dict)
-    untyped: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         """Validates and copies interpretation details.
@@ -53,10 +48,6 @@ class ReadResult:
         object.__setattr__(self, "details", MappingProxyType(details))
         declared = check_declared(self.table.schema, self.declared)
         object.__setattr__(self, "declared", MappingProxyType(declared))
-        untyped = frozenset(self.untyped)
-        if untyped - set(self.table.column_names) or untyped & declared.keys():
-            raise ValueError("untyped columns are undeclared columns of the table")
-        object.__setattr__(self, "untyped", untyped)
 
 
 def check_declared(

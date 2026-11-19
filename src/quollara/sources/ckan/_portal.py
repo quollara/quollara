@@ -352,7 +352,7 @@ class CkanResource:
             consistency=Consistency.ROW_COUNT_CHECKED,
             details=parsed.details,
         )
-        return Snapshot(parsed.table, info, parsed.declared, parsed.untyped)
+        return Snapshot(parsed.table, info, parsed.declared)
 
     def _file_snapshot(self, metadata: Mapping[str, Any]) -> Snapshot:
         url = str(metadata.get("url") or "")
@@ -385,7 +385,7 @@ class CkanResource:
             consistency=Consistency.COPY,
             details=parsed.details,
         )
-        return Snapshot(parsed.table, info, parsed.declared, parsed.untyped)
+        return Snapshot(parsed.table, info, parsed.declared)
 
 
 def _error_code(body: object) -> str | None:

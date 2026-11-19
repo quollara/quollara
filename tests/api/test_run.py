@@ -2266,27 +2266,67 @@ class TestRun:
         assert result.delivery.rows.message == f"holds 0 rows; at least {least} agreed"
         assert result.row_count == 0
 
-    def test_the_agreed_schema_reads_text_as_its_types(self, tmp_path: Path) -> None:
+    def test_the_agreed_schema_checks_and_never_changes_how_columns_are_read(
+        self, tmp_path: Path
+    ) -> None:
         path = tmp_path / "positions.csv"
         path.write_text("account,quantity\nA1,5\nA2,250\n")
         agreed = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
+
+        def suite(dataset: qa.sources.File) -> qa.Suite:
+            return qa.Suite(
+                "positions",
+                dataset=dataset,
+                delivery=qa.Delivery(
+                    availability=qa.delivery.File(), expected_schema=agreed
+                ),
+                checks=[Between("quantity", 1, 100)],
+            )
+
+        as_text = qa.run(suite(qa.sources.File(path)))
+        typed = qa.run(
+            suite(
+                qa.sources.File(
+                    path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+                )
+            )
+        )
+
+        assert as_text.delivery is not None
+        assert as_text.delivery.expected_schema is not None
+        assert as_text.delivery.expected_schema.differences == (
+            "quantity is string, not int64",
+        )
+        assert as_text.checks[0].status is Status.NOT_RUN
+        assert typed.delivery is not None
+        assert typed.delivery.status is Status.PASSED
+        assert typed.checks[0].failing == 1
+        assert typed.delivery.observed_schema is not None
+        assert [c.type for c in typed.delivery.observed_schema] == ["string", "int64"]
+
+    def test_a_delivery_without_a_column_its_format_types_is_unreadable(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "positions.csv"
+        path.write_text("account,qty\nA1,5\n")
         suite = qa.Suite(
             "positions",
-            dataset=qa.sources.File(path),
-            delivery=qa.Delivery(
-                availability=qa.delivery.File(), expected_schema=agreed
+            dataset=qa.sources.File(
+                path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
             ),
-            checks=[Between("quantity", 1, 100)],
+            delivery=qa.Delivery(availability=qa.delivery.File()),
+            checks=[NotNull("account")],
         )
 
         result = qa.run(suite)
 
         assert result.status is Status.FAILED
+        assert result.error is None
         assert result.delivery is not None
-        assert result.delivery.status is Status.PASSED
-        assert result.checks[0].failing == 1
-        assert result.delivery.observed_schema is not None
-        assert [c.type for c in result.delivery.observed_schema] == ["string", "int64"]
+        assert result.delivery.readable.message == (
+            "schema names column 'quantity', which the file does not have; "
+            "its columns: account, qty"
+        )
 
     def test_values_that_do_not_read_as_the_agreed_type_fail_the_schema(
         self, tmp_path: Path
@@ -2296,7 +2336,9 @@ class TestRun:
         agreed = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
         suite = qa.Suite(
             "positions",
-            dataset=qa.sources.File(path),
+            dataset=qa.sources.File(
+                path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+            ),
             delivery=qa.Delivery(
                 availability=qa.delivery.File(), expected_schema=agreed
             ),
@@ -2325,7 +2367,9 @@ class TestRun:
         )
         suite = qa.Suite(
             "positions",
-            dataset=qa.sources.File(path),
+            dataset=qa.sources.File(
+                path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+            ),
             delivery=qa.Delivery(
                 availability=qa.delivery.File(), expected_schema=agreed
             ),

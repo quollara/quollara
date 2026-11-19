@@ -159,7 +159,6 @@ class TestFolder:
 
         assert snapshot.table.column_names == ["isin", "price", "file_date"]
         assert snapshot.declared["price"].type == pa.float64()
-        assert snapshot.untyped == {"isin"}
 
     def test_a_part_is_only_the_files_for_its_values(self, tmp_path: Path) -> None:
         holdings(tmp_path, "2026-11-11", rows=3)

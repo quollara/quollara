@@ -20,9 +20,9 @@ from quollara._version import __version__
 from quollara.core import engine_jobs, ir, typecheck
 from quollara.core._declaration import record as record_definition
 from quollara.core.capture import FailingRows as CapturedFailingRows
-from quollara.core.dataset import Dataset, SnapshotDataset
+from quollara.core.dataset import Dataset
 from quollara.core.definition import CheckDefinition
-from quollara.core.delivery import Deciding, Delivery, ExpectedRead, Partitioned
+from quollara.core.delivery import Deciding, Delivery, Partitioned
 from quollara.core.errors import (
     DatasetNotFoundError,
     ErrorType,
@@ -474,10 +474,6 @@ def _run(
                 if (reason := delivery.availability.judge(looked)) is not None:
                     deciding.not_there(reason)
                     return undelivered(None, None)
-            if delivery.expected_schema is not None and isinstance(
-                dataset, SnapshotDataset
-            ):
-                dataset = ExpectedRead(dataset, delivery.expected_schema)
         with ExitStack() as held:
             try:
                 # bind() reads nothing; entering its context reads the data.

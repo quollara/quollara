@@ -29,7 +29,10 @@ PRICES = qa.Schema(
 def prices_suite(run_date: date) -> qa.Suite:
     return qa.Suite(
         "prices_daily",
-        dataset=qa.sources.File(f"prices_{run_date:%Y%m%d}.csv"),
+        dataset=qa.sources.File(
+            f"prices_{run_date:%Y%m%d}.csv",
+            format=qa.formats.Csv(schema={"price": pa.float64()}),
+        ),
         delivery=qa.Delivery(
             availability=qa.delivery.File(),
             expected_schema=PRICES,
@@ -107,10 +110,13 @@ how they are stored, so `string` and `large_string` are the same, while
 and no other column may be there; `order="any"` and `extra="allow"` relax
 that.
 
-A CSV file has no types of its own, so its columns are read as the agreed
-types. A value that cannot be read as its column's type fails the schema.
-Here the next day's file has its columns in another order, and one price
-that is not a number:
+The agreed schema only checks: it never changes how the delivery is read,
+so the checks see the same columns with or without it. A CSV file has no
+types of its own, and its columns are text unless its format says their
+types, as the price's above. A column agreed as a number and read as text
+is a difference, such as `price is string, not double`. A value that cannot
+be read as its declared type also fails the schema. Here the next day's
+file has its columns in another order, and one price that is not a number:
 
 ```python
 Path("prices_20261113.csv").write_text(

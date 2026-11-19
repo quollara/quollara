@@ -5,11 +5,9 @@ import pyarrow as pa
 import pytest
 
 from quollara.core import ir
-from quollara.core.dataset import Snapshot
 from quollara.core.delivery import (
     Deciding,
     Delivery,
-    ExpectedRead,
     Looked,
     Schema,
     partition_condition,
@@ -17,7 +15,7 @@ from quollara.core.delivery import (
     same_type,
 )
 from quollara.core.errors import SuiteDefinitionError
-from quollara.core.result import Found, SnapshotInfo, Status
+from quollara.core.result import Found, Status
 from quollara.delivery import File, Table, TablePartition
 
 LOOKED_AT = datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC)
@@ -44,19 +42,6 @@ class FakeFile:
 
     def look(self) -> Looked:
         return self._looked
-
-
-class TextSource:
-    """A snapshot dataset whose columns are all untyped text, like a CSV file."""
-
-    name = "positions.csv"
-
-    def __init__(self, table: pa.Table) -> None:
-        self._table = table
-
-    def snapshot(self) -> Snapshot:
-        info = SnapshotInfo("positions.csv", taken_at=LOOKED_AT)
-        return Snapshot(self._table, info, untyped=frozenset(self._table.column_names))
 
 
 class TestSchema:
@@ -167,25 +152,6 @@ class TestSchema:
         assert relaxed.statement() == (
             "has the columns a (int64), in any order, and maybe others"
         )
-
-    def test_reads_untyped_text_as_the_agreed_types(self) -> None:
-        table = pa.table({"account_id": ["A1"], "quantity": ["5"], "note": ["x"]})
-
-        read = ExpectedRead(TextSource(table), AGREED).snapshot()
-
-        assert set(read.declared) == {"quantity"}
-        assert read.declared["quantity"].type == pa.int64()
-        assert read.schema.field("quantity").type == pa.int64()
-        assert read.untyped == {"account_id", "note"}
-
-    def test_leaves_typed_columns_as_they_are(self) -> None:
-        table = pa.table({"account_id": ["A1"], "quantity": ["5"]})
-        info = SnapshotInfo("positions.parquet", taken_at=LOOKED_AT)
-
-        read = AGREED.read_as(Snapshot(table, info))
-
-        assert read.declared == {}
-        assert read.schema.field("quantity").type == pa.string()
 
 
 class TestSameType:

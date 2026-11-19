@@ -308,7 +308,7 @@ class Folder:
             consistency=Consistency.COPY,
             details={**read.details, "files": str(len(entries))},
         )
-        return Snapshot(pa.concat_tables(tables), info, read.declared, read.untyped)
+        return Snapshot(pa.concat_tables(tables), info, read.declared)
 
 
 class _Part:

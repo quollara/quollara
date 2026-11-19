@@ -127,9 +127,7 @@ class Csv:
             for name, kind in self.schema.items()
             if not _is_text(kind)
         }
-        # A column the reader was not told the type of has none of its own.
-        untyped = frozenset(table.column_names) - self.schema.keys()
-        return ReadResult(table, details, declared, untyped)
+        return ReadResult(table, details, declared)
 
     def _table(self, path: Path) -> pa.Table:
         reject_gzip_content(path)
@@ -139,10 +137,13 @@ class Csv:
         names = _column_names(path, parse, read)
         missing = [column for column in self.schema if column not in names]
         if missing:
+            # The file was read; it is the file that lacks the column, so a
+            # delivery reads as not readable, not as a run that could not look.
             raise SourceError(
                 f"schema names {_columns(missing)}, which the file does not have; "
                 f"its columns: {', '.join(names)}",
-                error_type=ErrorType.NOT_FOUND,
+                error_type=ErrorType.INVALID_DATA,
+                helps="Fix the file, or the column's name in schema=.",
             )
         # Every column is text, so that no value is lost on the way; a run
         # reads the declared types, value by value.
