@@ -134,7 +134,7 @@ name = "Source connectors are independent of each other"
 # They share only the sources package's private modules: fetching, reading,
 # and the check that a driver is installed.
 type = "independence"
-modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver", "quollara.sources.trino"]
+modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.folder", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver", "quollara.sources.trino"]
 
 [[tool.importlinter.contracts]]
 name = "Runtimes are independent of each other"

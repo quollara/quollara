@@ -375,6 +375,7 @@ class FingerprintCovers(StrEnum):
     """What a fingerprint identifies; different scopes are not comparable."""
 
     FILE = "file"
+    FILES = "files"
     TABLE = "table"
     TABLE_METADATA = "table_metadata"
     ROWS_READ = "rows_read"

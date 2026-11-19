@@ -327,6 +327,7 @@ class Schema:
         observed: pa.Schema,
         *,
         invalid: Mapping[str, tuple[int, int, str]] | None = None,
+        ignored: frozenset[str] = frozenset(),
     ) -> tuple[str, ...]:
         """Returns every way the observed columns differ from the agreed ones.
 
@@ -335,6 +336,8 @@ class Schema:
                 see.
             invalid: For a column read from text, its invalid values: how
                 many, of how many, and what a valid value is.
+            ignored: Columns the source adds, such as those a folder's
+                layout reads from names; compared only if agreed.
 
         Returns:
             Each difference in words, in the order: missing columns, extra
@@ -342,7 +345,7 @@ class Schema:
         """
         invalid = invalid or {}
         agreed = dict(self.columns)
-        names = observed.names
+        names = [n for n in observed.names if n not in ignored or n in agreed]
         found = [name for name, _ in self.columns if name in names]
         problems = [f"missing column {name}" for name in agreed if name not in names]
         if self.extra == "fail":
@@ -631,6 +634,7 @@ class Deciding:
         schema: pa.Schema,
         rows: int,
         invalid: Mapping[str, tuple[int, int, str]],
+        ignored: frozenset[str] = frozenset(),
     ) -> None:
         """Decides the rest from what was read.
 
@@ -639,6 +643,8 @@ class Deciding:
             rows: How many rows the delivery holds.
             invalid: For each column read from text, its invalid values: how
                 many, of how many, and what a valid value is.
+            ignored: Columns the source adds, which the agreed schema need
+                not list, such as a folder's layout columns.
         """
         self._observed = tuple(Column(f.name, str(f.type)) for f in schema)
         reason = self._delivery.availability.judge_rows(rows)
@@ -647,7 +653,9 @@ class Deciding:
             return
         self._outcomes = [(Status.PASSED, None), (Status.PASSED, None)]
         if (agreed := self._delivery.expected_schema) is not None:
-            self._differences = agreed.differences(schema, invalid=invalid)
+            self._differences = agreed.differences(
+                schema, invalid=invalid, ignored=ignored
+            )
             if self._differences:
                 self._outcomes.append((Status.FAILED, "; ".join(self._differences)))
                 return

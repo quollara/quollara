@@ -18,7 +18,16 @@ Example::
     failures.all()  # every failing row once, with the checks it failed
 """
 
-from quollara import delivery, formats, records, report, rules, sources, testing
+from quollara import (
+    delivery,
+    formats,
+    layouts,
+    records,
+    report,
+    rules,
+    sources,
+    testing,
+)
 from quollara._version import __version__
 from quollara.api import FailingRows, Suite, run
 from quollara.core.definition import CheckDefinition
@@ -81,6 +90,7 @@ __all__ = [
     "__version__",
     "delivery",
     "formats",
+    "layouts",
     "records",
     "report",
     "rules",

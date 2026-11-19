@@ -36,6 +36,7 @@ class TestPublicApi:
             "__version__",
             "delivery",
             "formats",
+            "layouts",
             "records",
             "report",
             "rules",

@@ -161,6 +161,65 @@ The same suite works on a table in BigQuery, SQL Server or Trino, and on a
 Spark DataFrame, and decides the same way on each. `Table()` checks only that
 the table is there.
 
+## A folder for each day
+
+Files often land in a folder per day, as in a data lake's
+`holdings/file_date=2026-11-12/`. A [folder source](sources/folders.md)
+reads such a folder, and its layout turns the folder names into a column.
+`FilePartition` then finds one day's files, and the run lists and reads only
+them:
+
+```python
+import pyarrow.parquet as pq
+
+day = Path("holdings/file_date=2026-11-12")
+day.mkdir(parents=True)
+pq.write_table(
+    pa.table({"account_id": ["A1", "A2"], "quantity": [100, 250]}),
+    day / "part-0.parquet",
+)
+
+holdings = qa.sources.Folder(
+    "holdings",
+    format=qa.formats.Parquet(),
+    layout=qa.layouts.Hive(file_date=pa.date32()),
+)
+HOLDINGS = qa.Schema([("account_id", pa.string()), ("quantity", pa.int64())])
+
+
+def holdings_suite(run_date: date) -> qa.Suite:
+    return qa.Suite(
+        "holdings_daily",
+        dataset=holdings,
+        delivery=qa.Delivery(
+            availability=qa.delivery.FilePartition(file_date=run_date),
+            expected_schema=HOLDINGS,
+        ),
+        checks=[qa.rules.NotNull("account_id"), qa.rules.Between("quantity", 0, None)],
+    )
+
+
+for run_date in (date(2026, 11, 12), date(2026, 11, 13)):
+    result = qa.run(holdings_suite(run_date))
+    message = result.delivery.availability.message or ""
+    # The message names the full path; shown here from this folder.
+    print(run_date, result.status, message.replace(str(Path.cwd()), "."))
+```
+
+```text
+2026-11-12 passed
+2026-11-13 failed no folder ./holdings/file_date=2026-11-13/
+```
+
+The layout's `file_date` column is not one of the files' own columns, so
+the agreed schema need not list it. The same suite reads a lake in object
+storage: only the folder's location changes, to `s3://lake/raw/holdings/`.
+
+A folder of dated files works the same way, with
+`qa.layouts.Names("prices_{file_date:%Y%m%d}.csv")`: the delivery is there
+when the file the values name is, and the message names that file when it
+is not.
+
 ## A file overwritten in place
 
 Some deliveries replace the same file every day. `FileChangedSince` is there
@@ -212,6 +271,8 @@ does not apply, before anything is read, naming those that do.
 | --- | --- | --- |
 | `qa.delivery.File()` | a file | the file exists |
 | `qa.delivery.FileChangedSince(t)` | a file | it was last written at or after `t` |
+| `qa.delivery.Folder()` | a folder of files | the folder holds files |
+| `qa.delivery.FilePartition(**values)` | a folder of files | there are files for the values |
 | `qa.delivery.Table()` | a table, a DataFrame, data in memory | the table exists |
 | `qa.delivery.TablePartition(**values)` | a table, a DataFrame, data in memory | at least one row has the values |
 

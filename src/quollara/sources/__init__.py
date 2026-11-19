@@ -7,6 +7,7 @@
 from quollara.sources.bigquery import BigQuery, BigQueryTable
 from quollara.sources.ckan import Ckan, CkanResource
 from quollara.sources.file import File
+from quollara.sources.folder import Folder
 from quollara.sources.memory import InMemory
 from quollara.sources.spark import SparkDataFrame
 from quollara.sources.sqlserver import SQLServer, SQLServerTable
@@ -18,6 +19,7 @@ __all__ = [
     "Ckan",
     "CkanResource",
     "File",
+    "Folder",
     "InMemory",
     "SQLServer",
     "SQLServerTable",

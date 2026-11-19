@@ -152,6 +152,7 @@
         "fingerprint_covers": {
           "enum": [
             "file",
+            "files",
             "table",
             "table_metadata",
             "rows_read",

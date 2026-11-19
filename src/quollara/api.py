@@ -22,7 +22,7 @@ from quollara.core._declaration import record as record_definition
 from quollara.core.capture import FailingRows as CapturedFailingRows
 from quollara.core.dataset import Dataset, SnapshotDataset
 from quollara.core.definition import CheckDefinition
-from quollara.core.delivery import Deciding, Delivery, ExpectedRead
+from quollara.core.delivery import Deciding, Delivery, ExpectedRead, Partitioned
 from quollara.core.errors import (
     DatasetNotFoundError,
     ErrorType,
@@ -490,7 +490,13 @@ def _run(
             step = Step.COMPUTE
             if deciding is not None:
                 held_rows, invalid = _counted(execution)
-                deciding.read(execution.schema, held_rows, invalid)
+                # A folder's layout columns come from names, not the files.
+                added = (
+                    frozenset(suite.dataset.partition_columns)
+                    if isinstance(suite.dataset, Partitioned)
+                    else frozenset()
+                )
+                deciding.read(execution.schema, held_rows, invalid, added)
                 if deciding.failed:
                     completed = undelivered(snapshot, held_rows)
                     step = Step.CLEAN_UP
