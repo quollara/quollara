@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- BigQuery: a timestamp literal without a time zone before the year 1000,
+  such as `datetime(1, 1, 1)`, made its check an `ERROR`: the BigQuery
+  client library wrote the year with fewer than four digits. It is now
+  sent as ISO text. The engine contract found it.
 - PostgreSQL: `qa.sources.PostgreSQL` and `PostgreSQLRuntime`
   (`quollara[postgres]`, PostgreSQL 16 or newer) check tables and views
   inside the database. Each run reads in one read-only `REPEATABLE READ`

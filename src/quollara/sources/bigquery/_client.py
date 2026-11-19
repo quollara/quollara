@@ -62,9 +62,12 @@ def _parameter(parameter: SqlParameter) -> Any:
         kind = "TIME"
     else:
         kind = "STRING"
-    return bigquery.ScalarQueryParameter(
-        parameter.name, kind, cast(Any, parameter.value)
-    )
+    value = parameter.value
+    if kind == "DATETIME" and isinstance(value, datetime):
+        # The client library writes the year with strftime, which gives
+        # year 1 as "1", and BigQuery refuses it; ISO text keeps four digits.
+        value = value.isoformat(timespec="microseconds")
+    return bigquery.ScalarQueryParameter(parameter.name, kind, cast(Any, value))
 
 
 # What BigQuery's error reasons mean, as its troubleshooting page documents

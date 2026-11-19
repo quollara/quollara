@@ -590,5 +590,20 @@ class TestParameter:
     ) -> None:
         parameter = _parameter(SqlParameter("p0", value, dtype))
         assert parameter.type_ == kind
-        assert parameter.value == value
+        # A DATETIME is sent as ISO text; see the test below.
+        sent = value.isoformat(timespec="microseconds") if kind == "DATETIME" else value
+        assert parameter.value == sent
         assert "parameterValue" in parameter.to_api_repr()
+
+    @pytest.mark.parametrize(
+        "value", [datetime(1, 1, 1), datetime(999, 12, 31, 23, 59, 59, 999999)]
+    )
+    def test_a_datetime_before_year_1000_keeps_four_year_digits(
+        self, value: datetime
+    ) -> None:
+        sent = _parameter(SqlParameter("p0", value, pa.timestamp("us")))
+
+        assert sent.to_api_repr()["parameterValue"]["value"] == (
+            value.isoformat(timespec="microseconds")
+        )
+        assert sent.to_api_repr()["parameterValue"]["value"].startswith("0")
