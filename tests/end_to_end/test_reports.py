@@ -29,7 +29,9 @@ class TestReports:
             source.write_text(f"quantity\n{quantity}\n")
             suite = qa.Suite(
                 "orders",
-                dataset=qa.sources.File(source, schema={"quantity": pa.int64()}),
+                dataset=qa.sources.File(
+                    source, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+                ),
                 checks=[qa.rules.Between("quantity", 1, high, description=description)],
             )
             path = tmp_path / f"{label}.json"
@@ -99,7 +101,9 @@ class TestReports:
         source.write_text('quantity\n5\n250\n""\nPRIVATE_BAD_VALUE\nN/A\n')
         suite = qa.Suite(
             "orders",
-            dataset=qa.sources.File(source, schema={"quantity": pa.int64()}),
+            dataset=qa.sources.File(
+                source, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+            ),
             checks=[qa.rules.Between("quantity", 1, 100)],
         )
         result = qa.run(suite)

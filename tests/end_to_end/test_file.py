@@ -61,7 +61,7 @@ class TestFileSource:
         }
         suite = qa.Suite(
             "orders",
-            dataset=qa.sources.File(path, schema=schema),
+            dataset=qa.sources.File(path, format=qa.formats.Csv(schema=schema)),
             checks=[
                 qa.rules.NotNull("quantity"),
                 qa.rules.Between("quantity", 1, 100),
@@ -129,7 +129,8 @@ class TestFileSource:
         path = tmp_path / "orders.csv"
         path.write_text(ORDERS)
         source = qa.sources.File(
-            path, schema={"quantity": pa.int64()}, null_values=["N/A"]
+            path,
+            format=qa.formats.Csv(schema={"quantity": pa.int64()}, null_values=["N/A"]),
         )
         suite = qa.Suite(
             "orders", dataset=source, checks=[qa.rules.Between("quantity", 1, 100)]
@@ -150,7 +151,9 @@ class TestFileSource:
         path.write_bytes(
             b"order_id,postal_code,quantity\n1,01234,5\n2,00501,250\n3,,7\n"
         )
-        orders = qa.sources.File(path, schema={"quantity": pa.int64()})
+        orders = qa.sources.File(
+            path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+        )
         suite = qa.Suite(
             "orders",
             dataset=orders,
@@ -194,7 +197,9 @@ class TestFileSource:
         as_missing = qa.run(
             qa.Suite(
                 "s",
-                dataset=qa.sources.File(path, null_values=["None"]),
+                dataset=qa.sources.File(
+                    path, format=qa.formats.Csv(null_values=["None"])
+                ),
                 checks=[rule],
             )
         )

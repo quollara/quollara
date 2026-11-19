@@ -14,6 +14,7 @@ from support.datasets import typed
 from support.web import LocalWebServer, Response
 
 from quollara.core.dataset import Snapshot, SnapshotDataset
+from quollara.formats import Csv
 from quollara.sources import Ckan, File, InMemory
 
 TABLE = pa.table(
@@ -62,7 +63,7 @@ def parquet_bytes() -> bytes:
 def csv_file(places: Places) -> DatasetCase:
     path = places.directory / "licences.csv"
     path.write_bytes(csv_bytes())
-    return DatasetCase(File(path, schema={"Ward": pa.int64()}), ROWS)
+    return DatasetCase(File(path, format=Csv(schema={"Ward": pa.int64()})), ROWS)
 
 
 def parquet_file(places: Places) -> DatasetCase:
@@ -73,7 +74,7 @@ def parquet_file(places: Places) -> DatasetCase:
 
 def csv_url(places: Places) -> DatasetCase:
     url = places.web.serve("/licences.csv", Response(csv_bytes()))
-    return DatasetCase(File(url, schema={"Ward": pa.int64()}), ROWS)
+    return DatasetCase(File(url, format=Csv(schema={"Ward": pa.int64()})), ROWS)
 
 
 def parquet_url(places: Places) -> DatasetCase:

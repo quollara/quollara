@@ -1,7 +1,9 @@
 # Files
 
-`qa.sources.File` reads a CSV or Parquet file from a local path or an http(s)
-URL. The format comes from the file's extension, or from `format=`.
+`qa.sources.File` reads one CSV or Parquet file from a local path, an http(s)
+URL, or object storage at an `s3://` or `gs://` URI. The format comes from
+the file's extension, or from `format=`, which also holds every reading
+setting.
 
 ```python
 from pathlib import Path
@@ -14,7 +16,8 @@ Path("orders.csv").write_text(
     "order_id,quantity,status\n1,5,new\n2,NA,paid\n3,ten,paid\n", encoding="utf-8"
 )
 orders = qa.sources.File(
-    "orders.csv", schema={"quantity": pa.int64()}, null_values=["NA"]
+    "orders.csv",
+    format=qa.formats.Csv(schema={"quantity": pa.int64()}, null_values=["NA"]),
 )
 result = qa.run(qa.Suite("orders", dataset=orders, checks=[qa.rules.Between("quantity", 1, 100)]))
 check = result.check("between:quantity")
@@ -30,10 +33,12 @@ print(result.warnings[0].message)
 ## Columns are text unless you declare them
 
 A CSV file's columns are read as text, exactly as written, unless you declare
-their types in `schema=`, so `01234` stays `01234`. A range check on a text
-column is an `ERROR` that names the column and its type, such as `between
-cannot compare col('quantity') (string) with 1 (integer)`; declare the
-column's type in `schema=` to compare numbers.
+their types in the reader's `schema=`, so `01234` stays `01234`. A range
+check on a text column is an `ERROR` that names the column and its type, such
+as `between cannot compare col('quantity') (string) with 1 (integer)`;
+declare the column's type to compare numbers. A suite that checks a
+[delivery](../delivery.md) with an agreed schema reads the columns as the
+agreed types, so the types are written once.
 
 The declared types are integers, floats, `decimal128`, `bool`, `date32`,
 timestamps with or without a time zone, times, and text. Any other type is
@@ -61,8 +66,8 @@ what counts as missing is your decision, never Quollara's guess.
 
 ## Format readers
 
-The same settings can be packaged in a reusable reader, which file and CKAN
-sources share:
+How a file's bytes are read is its reader's alone. A reader is made once and
+can be shared by every file and CKAN source:
 
 ```python
 csv = qa.formats.Csv(schema={"quantity": pa.int64()}, null_values=["NA"])
@@ -70,17 +75,14 @@ orders = qa.sources.File("orders.csv", format=csv)
 parquet = qa.sources.File("orders.parquet", format=qa.formats.Parquet())
 ```
 
-The CSV options on `File` are shorthand for a reader. When you pass a reader
-object, put every parsing setting on it: mixing it with `schema`,
-`null_values`, `delimiter` or `encoding` on the source raises an error.
-
 A reader of your own implements `quollara.core.format.Format`: it receives
 the bytes a source acquired and returns a `ReadResult`, which holds the parsed
 table and details of how it was read.
 
-Use `delimiter=";"` for another separator, and `encoding="cp1252"` for a file
-in that encoding. UTF-8 is the default, and a value that cannot be decoded is
-reported, never replaced with a guessed character.
+Use `qa.formats.Csv(delimiter=";")` for another separator, and
+`encoding="cp1252"` for a file in that encoding. UTF-8 is the default, and a
+value that cannot be decoded is reported, never replaced with a guessed
+character.
 
 ## ZIP archives
 
@@ -88,21 +90,54 @@ reported, never replaced with a guessed character.
 one file needs no `member=`; one that holds several needs it.
 
 ```python
-archived = qa.sources.File("requests.zip", member="requests.csv", encoding="cp1252")
+archived = qa.sources.File(
+    "requests.zip", member="requests.csv", format=qa.formats.Csv(encoding="cp1252")
+)
 ```
 
 Quollara's own readers read no other compression. A custom reader given as
 `format=` receives compressed bytes as they are.
 
+## Files in object storage
+
+A file at an `s3://` or `gs://` URI is read through the platform's own
+credentials: the AWS chain for S3 (environment variables, profiles, and
+instance or pod roles), and Google Application Default Credentials for Cloud
+Storage. Quollara takes no keys or passwords of its own, and records none.
+Creating the source connects to nothing.
+
+<!-- skip: needs an S3 bucket and credentials -->
+```python
+prices = qa.sources.File("s3://landing/prices/prices_20261112.csv")
+```
+
+For a second account in the same run, or a store that needs settings of its
+own, give the source a `pyarrow.fs` filesystem you configured. Its
+credentials stay with it:
+
+<!-- skip: needs an S3-compatible store -->
+```python
+import pyarrow.fs as pafs
+
+store = pafs.S3FileSystem(endpoint_override="https://minio.internal:9000")
+prices = qa.sources.File("s3://landing/prices.csv", filesystem=store)
+```
+
+An S3-compatible store can also be reached without one, through the
+`AWS_ENDPOINT_URL` environment variable that the AWS chain reads.
+
 ## What a run records
 
-Each run copies the file and checks that the copy is complete; a local file is
-also checked for changes in size and modification time while it is copied. The
+Each run copies the file and checks that the copy is complete; a local or
+stored file is also checked for changes in size and modification time while
+it is copied. The
 record holds the file's location, its modification time, when the copy
 completed, and its SHA-256. For a ZIP archive, the fingerprint is the
 archive's SHA-256, and the record's details keep the member's fingerprint and
 the reading options used. A complete download over HTTP cannot tell whether
-the publisher changed the file while it was written.
+the publisher changed the file while it was written. A URL's password and
+query are never recorded, so a presigned URL's signature stays out of every
+record and report.
 
 ## Files that cannot be read
 

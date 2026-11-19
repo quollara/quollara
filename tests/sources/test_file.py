@@ -10,12 +10,15 @@ from unittest.mock import patch
 
 import httpx
 import pyarrow as pa
+import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
 from support.archives import GZIPPED_CSV, GzipCsv
 from support.datasets import typed
+from support.s3 import LocalS3
 from support.web import LocalWebServer, Response
 
+import quollara as qa
 from quollara.core.errors import DatasetNotFoundError, ErrorType, SourceError
 from quollara.core.format import ReadResult
 from quollara.core.result import (
@@ -84,36 +87,31 @@ class TestFile:
             File("orders.xlsx", format="xlsx")  # type: ignore[arg-type]
 
     @pytest.mark.parametrize(
-        "options",
-        [{"schema": {"a": pa.int64()}}, {"null_values": ["NA"]}, {"delimiter": ";"}],
-        ids=["schema", "null_values", "delimiter"],
+        "option", ["schema", "null_values", "delimiter", "encoding"]
     )
-    def test_csv_options_are_rejected_for_parquet(
-        self, options: dict[str, Any]
-    ) -> None:
-        with pytest.raises(ValueError, match="apply to CSV files only"):
-            File("orders.parquet", **options)
+    def test_reading_options_belong_to_the_format(self, option: str) -> None:
+        with pytest.raises(TypeError, match=option):
+            File("orders.csv", **{option: None})
 
-    def test_the_delimiter_is_one_character(self) -> None:
-        with pytest.raises(ValueError, match="single character"):
-            File("orders.csv", delimiter=";;")
-
-    def test_null_values_are_a_sequence_not_a_string(self) -> None:
-        with pytest.raises(TypeError, match="such as \\['NA'\\]"):
-            File("orders.csv", null_values="NA")
-
-    def test_schema_types_are_pyarrow_types(self) -> None:
-        with pytest.raises(TypeError, match=r"schema\['quantity'\] is a type"):
-            File("orders.csv", schema={"quantity": int})  # type: ignore[dict-item]
-
-    @pytest.mark.parametrize(
-        "location", ["sftp://host/orders.csv", "s3://bucket/a.csv"]
-    )
-    def test_only_local_paths_and_http_urls_are_read(self, location: str) -> None:
+    @pytest.mark.parametrize("location", ["sftp://host/orders.csv", "ftp://h/a.csv"])
+    def test_other_schemes_are_refused(self, location: str) -> None:
         scheme = location.split(":")[0]
 
         with pytest.raises(ValueError, match=f"cannot read {scheme}:// locations"):
             File(location)
+
+    @pytest.mark.parametrize("location", ["s3://bucket", "gs://bucket/", "s3:///a.csv"])
+    def test_a_stored_file_needs_a_bucket_and_a_path(self, location: str) -> None:
+        with pytest.raises(ValueError, match="needs a bucket and a path"):
+            File(location, format="csv")
+
+    def test_a_filesystem_is_only_for_a_stored_file(self, tmp_path: Path) -> None:
+        local = pafs.LocalFileSystem()
+
+        with pytest.raises(ValueError, match="filesystem= is for s3:// and gs://"):
+            File(tmp_path / "a.csv", filesystem=local)
+        with pytest.raises(TypeError, match=r"pyarrow\.fs\.FileSystem"):
+            File("s3://bucket/a.csv", filesystem="local")  # type: ignore[arg-type]
 
     def test_the_name_defaults_to_the_file_name(self, tmp_path: Path) -> None:
         assert File(tmp_path / "orders.csv").name == "orders.csv"
@@ -186,7 +184,7 @@ class TestFile:
     def test_null_values_add_markers_for_missing_values(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.csv", "a,b,c\nNA,-,x\n")
 
-        assert rows(File(path, null_values=["NA", "-"])) == [
+        assert rows(File(path, format=Csv(null_values=["NA", "-"]))) == [
             {"a": None, "b": None, "c": "x"}
         ]
 
@@ -201,7 +199,7 @@ class TestFile:
             "paid": pa.bool_(),
         }
 
-        snapshot = File(path, schema=schema).snapshot()
+        snapshot = File(path, format=Csv(schema=schema)).snapshot()
         table = typed(snapshot)
 
         # The file is read as text; a run reads the declared types.
@@ -224,7 +222,7 @@ class TestFile:
     ) -> None:
         path = write(tmp_path / "orders.csv", "code,quantity\nA,5\nB,12A\n")
 
-        snapshot = File(path, schema={"quantity": pa.int64()}).snapshot()
+        snapshot = File(path, format=Csv(schema={"quantity": pa.int64()})).snapshot()
 
         assert snapshot.declared["quantity"].type == pa.int64()
         assert snapshot.table.column("quantity").to_pylist() == ["5", "12A"]
@@ -238,14 +236,16 @@ class TestFile:
             match="schema names column 'Quantity', which the file does not have; "
             "its columns: code, quantity",
         ) as failure:
-            File(path, schema={"Quantity": pa.int64()}).snapshot()
+            File(path, format=Csv(schema={"Quantity": pa.int64()})).snapshot()
 
         assert failure.value.error_type == ErrorType.NOT_FOUND
 
     def test_another_delimiter(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.csv", "code;quantity\nA;5\n")
 
-        assert rows(File(path, delimiter=";")) == [{"code": "A", "quantity": "5"}]
+        assert rows(File(path, format=Csv(delimiter=";"))) == [
+            {"code": "A", "quantity": "5"}
+        ]
 
     def test_quoted_fields_keep_delimiters_and_newlines(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.csv", 'address,note\n"1 King St, #2","a\nb"\n')
@@ -421,7 +421,7 @@ class TestFile:
     ) -> None:
         url = web_server.serve("/exports/orders.csv", Response(CSV))
 
-        dataset = File(url, schema={"quantity": pa.int64()})
+        dataset = File(url, format=Csv(schema={"quantity": pa.int64()}))
 
         assert typed(dataset.snapshot()).to_pylist() == [
             {"code": "01234", "quantity": 5}
@@ -657,7 +657,8 @@ class TestFile:
         path.write_bytes("numéro;name;qty\n001;café;2\n".encode(encoding))
 
         snapshot = File(
-            path, encoding=encoding, delimiter=";", schema={"qty": pa.int64()}
+            path,
+            format=Csv(encoding=encoding, delimiter=";", schema={"qty": pa.int64()}),
         ).snapshot()
 
         assert typed(snapshot).to_pylist() == [
@@ -687,14 +688,10 @@ class TestFile:
             "If the file is in another encoding, give it with encoding=.",
         )
 
-    @pytest.mark.parametrize("encoding", ["not-an-encoding", "base64_codec", "rot_13"])
-    def test_encoding_is_validated_before_io(self, encoding: str) -> None:
-        with pytest.raises(ValueError, match="not a text encoding"):
-            File("absent.csv", encoding=encoding)
+    def test_a_csv_format_reads_a_file_named_otherwise(self, tmp_path: Path) -> None:
+        path = write(tmp_path / "orders.parquet", "id\n1\n")
 
-    def test_encoding_cannot_be_supplied_for_parquet(self) -> None:
-        with pytest.raises(ValueError, match="apply to CSV files only"):
-            File("absent.parquet", encoding="cp1252")
+        assert rows(File(path, format=Csv(encoding="cp1252"))) == [{"id": "1"}]
 
     def test_explicit_encoding_never_replaces_undecodable_bytes(
         self, tmp_path: Path
@@ -703,7 +700,7 @@ class TestFile:
         path.write_bytes(b"id\n\x81\n")
 
         with pytest.raises(SourceError) as failure:
-            File(path, encoding="cp1252").snapshot()
+            File(path, format=Csv(encoding="cp1252")).snapshot()
 
         assert str(failure.value) == "the file is not valid cp1252"
         assert failure.value.error_type == ErrorType.INVALID_DATA
@@ -771,3 +768,109 @@ class TestFileLook:
 
     def test_says_it_holds_a_file(self, tmp_path: Path) -> None:
         assert File(tmp_path / "a.csv").delivery_kind == "file"
+
+
+def put(s3: LocalS3, bucket: str, key: str, body: bytes) -> str:
+    with s3.filesystem.open_output_stream(f"{bucket}/{key}") as stream:
+        stream.write(body)
+    return f"s3://{bucket}/{key}"
+
+
+class TestStoredFile:
+    def test_creating_a_stored_file_connects_to_nothing(self) -> None:
+        # No server, no credentials: nothing is reached until it is read.
+        dataset = File("s3://no-such-bucket/prices.csv")
+
+        assert dataset.name == "prices.csv"
+        assert dataset.delivery_kind == "file"
+        assert "s3://no-such-bucket/prices.csv" in repr(dataset)
+
+    def test_reads_a_file_in_s3_with_the_platforms_credentials(
+        self, s3: LocalS3
+    ) -> None:
+        uri = put(s3, s3.new_bucket(), "landing/prices.csv", CSV)
+
+        snapshot = File(uri).snapshot()
+
+        assert snapshot.table.to_pylist() == [{"code": "01234", "quantity": "5"}]
+        assert snapshot.info.source == uri
+        assert snapshot.info.fingerprint == hashlib.sha256(CSV).hexdigest()
+        assert snapshot.info.modified_at is not None
+        assert snapshot.info.modified_at.tzinfo is not None
+
+    def test_reads_through_a_filesystem_the_caller_configured(
+        self, s3_server: LocalS3
+    ) -> None:
+        # No environment points s3:// at the server: only the filesystem does.
+        uri = put(s3_server, s3_server.new_bucket(), "prices.csv", CSV)
+
+        dataset = File(uri, filesystem=s3_server.filesystem)
+
+        assert rows(dataset) == [{"code": "01234", "quantity": "5"}]
+        assert dataset.look().found[0].size == len(CSV)
+
+    def test_looks_without_reading(self, s3: LocalS3) -> None:
+        bucket = s3.new_bucket()
+        uri = put(s3, bucket, "prices.csv", CSV)
+
+        found = File(uri).look()
+        missing = File(f"s3://{bucket}/other.csv").look()
+
+        assert [(f.location, f.size) for f in found.found] == [(uri, len(CSV))]
+        assert missing.missing == f"no file s3://{bucket}/other.csv"
+
+    def test_a_stored_file_not_there_is_told_apart(self, s3: LocalS3) -> None:
+        uri = f"s3://{s3.new_bucket()}/prices.csv"
+
+        with pytest.raises(DatasetNotFoundError, match=f"no file {uri}"):
+            File(uri).snapshot()
+
+    def test_a_folder_is_not_a_file(self, s3: LocalS3) -> None:
+        bucket = s3.new_bucket()
+        put(s3, bucket, "day/prices.csv", CSV)
+
+        assert File(f"s3://{bucket}/day", format="csv").look().missing == (
+            f"s3://{bucket}/day is not a file"
+        )
+
+    def test_a_store_that_cannot_be_reached_is_unavailable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        unreachable = pafs.S3FileSystem(
+            access_key="k",
+            secret_key="s",
+            region="us-east-1",
+            scheme="http",
+            endpoint_override="127.0.0.1:9",
+            connect_timeout=0.2,
+            request_timeout=0.2,
+            retry_strategy=pafs.AwsStandardS3RetryStrategy(max_attempts=1),
+        )
+
+        with pytest.raises(SourceError) as failure:
+            File("s3://bucket/prices.csv", filesystem=unreachable).look()
+
+        assert failure.value.error_type is ErrorType.UNAVAILABLE
+        assert str(failure.value) == (
+            "s3://bucket/prices.csv: could not look (OSError)"
+        )
+
+    def test_a_delivery_in_s3_is_decided_before_it_is_read(self, s3: LocalS3) -> None:
+        bucket = s3.new_bucket()
+        suite = qa.Suite(
+            "prices",
+            dataset=File(f"s3://{bucket}/prices_20261112.csv"),
+            delivery=qa.Delivery(availability=qa.delivery.File()),
+            checks=[qa.rules.NotNull("code")],
+        )
+
+        before = qa.run(suite)
+        put(s3, bucket, "prices_20261112.csv", CSV)
+        after = qa.run(suite)
+
+        assert before.status is qa.Status.FAILED
+        assert before.delivery is not None
+        assert before.delivery.availability.message == (
+            f"no file s3://{bucket}/prices_20261112.csv"
+        )
+        assert after.status is qa.Status.PASSED

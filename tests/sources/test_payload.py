@@ -26,7 +26,9 @@ class TestReadFile:
         path = tmp_path / "orders.zip"
         path.write_bytes(body)
 
-        snapshot = File(path, member="nested/orders.csv", encoding="cp1252").snapshot()
+        snapshot = File(
+            path, format=Csv(encoding="cp1252"), member="nested/orders.csv"
+        ).snapshot()
 
         assert snapshot.table.to_pylist() == [{"code": "001", "name": "café"}]
         assert snapshot.info.source == str(path)
@@ -289,7 +291,9 @@ class TestReadFile:
         body = archive_bytes({"records.csv": payload, "readme.txt": b"read me"})
         url = web_server.serve("/orders.zip", Response(body))
 
-        snapshot = File(url, member="records.csv", encoding="cp1252").snapshot()
+        snapshot = File(
+            url, format=Csv(encoding="cp1252"), member="records.csv"
+        ).snapshot()
 
         assert snapshot.table.to_pylist() == [{"name": "café"}]
         assert snapshot.info.source == url

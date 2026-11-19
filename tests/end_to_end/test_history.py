@@ -50,7 +50,7 @@ def run(
         "orders_daily",
         dataset=qa.sources.File(
             path,
-            schema={"day": pa.date32(), "quantity": pa.int64()},
+            format=qa.formats.Csv(schema={"day": pa.date32(), "quantity": pa.int64()}),
             name="orders",
         ),
         checks=[

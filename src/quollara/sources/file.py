@@ -1,12 +1,11 @@
-"""Files, local or at an http(s) URL, read as CSV or Parquet."""
+"""Files, local, at an http(s) URL, or in object storage, read by a format."""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
-import pyarrow as pa
+import pyarrow.fs as pafs
 
 from quollara.core.dataset import Snapshot
 from quollara.core.delivery import DeliveryKind, Looked
@@ -24,23 +23,35 @@ from quollara.sources._reading import FormatName, Reading
 
 
 class File:
-    """A file, local or at a URL, read as CSV or Parquet; each run reads it anew.
+    """One file, read by a format; each run reads it anew.
 
-    Each run copies the file, checks that the copy is complete and that the
-    file did not change while it was read, and parses the copy. The run
-    records where the file is, when it last changed, and the SHA-256 of the
-    bytes checked. A file that cannot be read makes every check ``ERROR``,
-    with the reason.
+    The file can be local, at an ``http://`` or ``https://`` URL, or in
+    object storage, at an ``s3://`` or ``gs://`` URI. Each run copies the
+    file, checks that the copy is complete and that the file did not change
+    while it was read, and parses the copy with the format. The run records
+    where the file is, when it last changed, and the SHA-256 of the bytes
+    checked. A file that cannot be read makes every check ``NOT_RUN``, with
+    the reason.
 
-    CSV columns are text unless ``schema`` declares their types, so values
-    stay as written: ``01234`` stays ``01234``. Parquet files carry their own
-    types. A ZIP archive is read as its only file, or the one ``member=``
-    names. Creating a ``File`` reads nothing.
+    How the bytes are read is the format's alone: ``qa.formats.Csv(...)``
+    holds every CSV setting, and Parquet files carry their own types. CSV
+    columns are text unless the format, or a delivery's agreed schema, says
+    their types, so values stay as written: ``01234`` stays ``01234``. A ZIP
+    archive is read as its only file, or the one ``member=`` names.
+
+    Object storage is reached with the platform's own credentials: the AWS
+    chain (environment, profiles, instance and pod roles) for ``s3://``,
+    Google Application Default Credentials for ``gs://``. Quollara takes no
+    keys of its own, and records none. Creating a ``File`` reads nothing and
+    connects to nothing.
 
     Example::
 
-        orders = qa.sources.File("orders.csv", schema={"quantity": pa.int64()})
+        orders = qa.sources.File(
+            "orders.csv", format=qa.formats.Csv(schema={"quantity": pa.int64()})
+        )
         events = qa.sources.File("https://example.org/exports/events.parquet")
+        prices = qa.sources.File("s3://landing/prices/prices_20261112.csv")
     """
 
     def __init__(
@@ -48,56 +59,44 @@ class File:
         location: str | os.PathLike[str],
         *,
         format: FormatName | Format | None = None,
-        schema: Mapping[str, pa.DataType] | None = None,
-        null_values: Sequence[str] | None = None,
-        delimiter: str | None = None,
-        encoding: str | None = None,
         member: str | None = None,
         name: str | None = None,
+        filesystem: pafs.FileSystem | None = None,
     ) -> None:
         """Describes a file to read, without reading it.
 
         Args:
-            location: A local path, or an ``http://`` or ``https://`` URL. A
-                password in the URL is never recorded.
+            location: A local path, an ``http://`` or ``https://`` URL, or an
+                ``s3://`` or ``gs://`` URI. A URL's password and query, such
+                as a presigned URL's signature, are never recorded.
             format: ``"csv"``, ``"parquet"``, or a format reader such as
-                ``qa.formats.Csv(encoding="cp1252")``, which then holds every
-                CSV setting. By default, the file's extension decides. A
-                custom reader gets the file's bytes as they are, even
-                compressed ones or a ZIP file such as a workbook, unless the
-                name ends in ``.zip`` or ``member=`` is given.
-            schema: CSV only: the types of some columns, such as
-                ``{"quantity": pa.int64()}``. Other columns are text.
-            null_values: CSV only: text that means a missing value, besides
-                an empty field, such as ``["NA"]``.
-            delimiter: CSV only: the character between fields; a comma by
-                default.
-            encoding: CSV only: the text encoding; UTF-8 by default. Bytes
-                that do not decode fail the read.
+                ``qa.formats.Csv(delimiter=";")``, which holds every reading
+                setting. By default, the file's extension decides, with the
+                default settings. A custom reader gets the file's bytes as
+                they are, even compressed ones or a ZIP file such as a
+                workbook, unless the name ends in ``.zip`` or ``member=`` is
+                given.
             member: The ZIP member to read; required when the archive holds
                 more than one file. Its name decides the format.
             name: The dataset's name in results and reports; the file name
                 by default.
+            filesystem: For an ``s3://`` or ``gs://`` URI, a
+                ``pyarrow.fs.FileSystem`` you configured, such as for a
+                second account or an S3-compatible store. Without it, the
+                store is reached through the URI with the platform's
+                credentials.
 
         Raises:
-            ValueError: If the location is not a local path or an http(s)
-                URL, the name has a compression extension such as ``.gz``
-                and no custom reader is given, the format is unknown or
-                cannot be told, CSV options are given for Parquet, or another
-                option is invalid.
-            TypeError: If a ``schema`` value is not a pyarrow type, or
-                ``null_values`` is a single string.
+            ValueError: If the location's scheme is not one of these, a
+                filesystem is given for a location not in object storage,
+                the name has a compression extension such as ``.gz`` and no
+                custom reader is given, or the format is unknown or cannot
+                be told.
+            TypeError: If ``filesystem`` is not a ``pyarrow.fs.FileSystem``.
         """
-        self._location = location_of(location)
+        self._location = location_of(location, filesystem)
         base_name = file_name(self._location)
-        self._reading = Reading.of(
-            format,
-            schema=schema,
-            null_values=null_values,
-            delimiter=delimiter,
-            encoding=encoding,
-            member=member,
-        )
+        self._reading = Reading.of(format, member=member)
         self._reader = self._reading.known_reader(base_name)
         self._name = name if name is not None else base_name
         if not self._name:
@@ -114,7 +113,10 @@ class File:
         return "file"
 
     def look(self) -> Looked:
-        """Looks for the file without reading it: ``stat``, or an HTTP ``HEAD``.
+        """Looks for the file without reading it.
+
+        A local file is looked for with ``stat``, a URL with an HTTP
+        ``HEAD``, a stored file by asking its store.
 
         Returns:
             The file with its size and modification time, or why it is not

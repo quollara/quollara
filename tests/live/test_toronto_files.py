@@ -1,5 +1,6 @@
 import pyarrow as pa
 
+from quollara.formats import Csv
 from quollara.sources import File
 
 # The business licences CSV export, regenerated after each daily refresh.
@@ -12,7 +13,7 @@ BUSINESS_LICENCES_CSV = (
 
 class TestFile:
     def test_the_export_is_complete_and_declares_the_types_checks_use(self) -> None:
-        dataset = File(BUSINESS_LICENCES_CSV, schema={"Ward": pa.int64()})
+        dataset = File(BUSINESS_LICENCES_CSV, format=Csv(schema={"Ward": pa.int64()}))
 
         snapshot = dataset.snapshot()
 

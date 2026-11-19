@@ -1882,7 +1882,9 @@ class TestRun:
     ) -> None:
         path = tmp_path / "orders.csv"
         path.write_text("quantity,status\n1,paid\nx,lost\n", encoding="utf-8")
-        orders = qa.sources.File(path, schema={"quantity": pa.int64()})
+        orders = qa.sources.File(
+            path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+        )
         paid = ir.col("status").eq("paid")
 
         result = qa.run(

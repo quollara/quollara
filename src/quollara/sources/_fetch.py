@@ -1,11 +1,17 @@
 """Fetching a file's bytes into a verified, fingerprinted local copy.
 
-Every file a source reads, local or remote, is first copied into a temporary
-directory. The bytes are hashed while they are copied, and the copy is
-checked for completeness; local files are also checked for a change in size
+Every file a source reads, local, at an http(s) URL, or in object storage
+(``s3://``, ``gs://``), is first copied into a temporary directory. The
+bytes are hashed while they are copied, and the copy is checked for
+completeness; local and stored files are also checked for a change in size
 or modification time. Formats then parse the copy, which nothing else can
 change, and the copy is deleted afterwards. A complete HTTP download does
 not establish the publisher's transaction boundary.
+
+Object storage is reached through ``pyarrow.fs``. Credentials come from the
+platform's own chain (the AWS chain, Google Application Default
+Credentials), or from a filesystem the caller configured; Quollara takes no
+keys of its own, and records none.
 """
 
 from __future__ import annotations
@@ -20,37 +26,82 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
+from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 import httpx
+import pyarrow.fs as pafs
 
 from quollara._version import __version__
 from quollara.core.delivery import Looked
 from quollara.core.errors import DatasetNotFoundError, ErrorType, SourceError
 from quollara.core.result import Found
 
-type Location = Path | str
-"""An absolute local path, or an ``http://`` or ``https://`` URL."""
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Stored:
+    """A file in object storage, such as ``s3://bucket/key``.
+
+    Attributes:
+        uri: The file's URI, as given.
+        filesystem: The filesystem the caller configured, or None to reach
+            the store through its URI, with the platform's credentials.
+    """
+
+    uri: str
+    filesystem: pafs.FileSystem | None = None
+
+
+type Location = Path | str | Stored
+"""An absolute local path, an ``http://`` or ``https://`` URL, or a file in
+object storage."""
+
+_STORES = ("s3", "gs", "gcs")
 
 _CHUNK_SIZE = 1024 * 1024
 _TIMEOUT = httpx.Timeout(30.0)
 _HEADERS = {"User-Agent": f"quollara/{__version__}"}
 
 
-def location_of(location: str | os.PathLike[str]) -> Location:
-    """Normalizes a file source's path or HTTP URL without reading it.
+def location_of(
+    location: str | os.PathLike[str], filesystem: pafs.FileSystem | None = None
+) -> Location:
+    """Normalizes a file source's location without reading it or connecting.
+
+    Args:
+        location: A local path, an http(s) URL, or an ``s3://`` or ``gs://``
+            URI.
+        filesystem: A ``pyarrow.fs.FileSystem`` the caller configured, for an
+            ``s3://`` or ``gs://`` URI only.
 
     Raises:
-        ValueError: If the URL uses an unsupported scheme.
+        ValueError: If the URL uses an unsupported scheme, or a filesystem is
+            given for a location that is not in object storage.
+        TypeError: If ``filesystem`` is not a ``pyarrow.fs.FileSystem``.
     """
     text = os.fspath(location)
-    if "://" not in text:
+    if filesystem is not None and not isinstance(filesystem, pafs.FileSystem):
+        raise TypeError(
+            f"filesystem must be a pyarrow.fs.FileSystem, got "
+            f"{type(filesystem).__name__}"
+        )
+    scheme = text.split("://", 1)[0].lower() if "://" in text else None
+    if scheme in _STORES:
+        parts = urlsplit(text)
+        if not parts.netloc or parts.path in ("", "/"):
+            raise ValueError(
+                f"{scheme}:// needs a bucket and a path, as {scheme}://bucket/key"
+            )
+        return Stored(text, filesystem)
+    if filesystem is not None:
+        raise ValueError("filesystem= is for s3:// and gs:// locations only")
+    if scheme is None:
         return Path(text).expanduser().absolute()
-    scheme = text.split("://", 1)[0]
-    if scheme.lower() in ("http", "https"):
+    if scheme in ("http", "https"):
         return text
     raise ValueError(
-        f"cannot read {scheme}:// locations; use a local path or an http(s) URL"
+        f"cannot read {scheme}:// locations; use a local path, an http(s) URL, "
+        "or an s3:// or gs:// URI"
     )
 
 
@@ -89,6 +140,8 @@ def fetched(location: Location) -> Generator[Fetched]:
         target = Path(directory) / (file_name(location) or "data")
         if isinstance(location, Path):
             yield _copy_local(location, target)
+        elif isinstance(location, Stored):
+            yield _copy_stored(location, target)
         else:
             yield _download(location, target)
 
@@ -105,6 +158,8 @@ def described(location: Location) -> str:
     """
     if isinstance(location, Path):
         return str(location)
+    if isinstance(location, Stored):
+        location = location.uri
     parts = urlsplit(location)._replace(query="", fragment="")
     if parts.password is not None:
         host = parts.netloc.rpartition("@")[2]
@@ -130,6 +185,8 @@ def look(location: Location) -> Looked:
             network failure.
     """
     shown = described(location)
+    if isinstance(location, Stored):
+        return _look_stored(location)
     if isinstance(location, Path):
         try:
             stat = _stat(location)
@@ -169,7 +226,111 @@ def file_name(location: Location) -> str:
     """
     if isinstance(location, Path):
         return location.name
+    if isinstance(location, Stored):
+        location = location.uri
     return PurePosixPath(unquote(urlsplit(location).path)).name
+
+
+def store_of(location: Stored) -> tuple[pafs.FileSystem, str]:
+    """Returns the filesystem that holds a stored file, and its path there.
+
+    With no filesystem from the caller, the store is reached through the URI,
+    with the platform's credentials; this can connect, as to find a bucket's
+    region.
+
+    Raises:
+        SourceError: If the store cannot be reached.
+    """
+    if location.filesystem is not None:
+        parts = urlsplit(location.uri)
+        return location.filesystem, f"{parts.netloc}{unquote(parts.path)}"
+    try:
+        filesystem, path = pafs.FileSystem.from_uri(location.uri)
+    except (OSError, ValueError) as exc:
+        raise store_error(
+            f"{described(location)}: could not reach the store", exc
+        ) from exc
+    return filesystem, path
+
+
+def store_error(failed: str, error: BaseException) -> SourceError:
+    """Returns the error for a store's failure, typed by what it says.
+
+    The store's message can name buckets and keys, so only its class is
+    said; the run logs the error itself.
+    """
+    said = str(error).upper()
+    error_type = ErrorType.UNKNOWN
+    for words, meaning in _STORE_MEANINGS:
+        if any(word in said for word in words):
+            error_type = meaning
+            break
+    return SourceError(f"{failed} ({type(error).__name__})", error_type=error_type)
+
+
+_STORE_MEANINGS = (
+    (
+        ("ACCESS_DENIED", "PERMISSION_DENIED", "FORBIDDEN", "UNAUTHENTICATED"),
+        ErrorType.PERMISSION_DENIED,
+    ),
+    (("TIMEOUT", "TIMED OUT", "DEADLINE_EXCEEDED"), ErrorType.TIMED_OUT),
+    (
+        ("NETWORK_CONNECTION", "COULD NOT CONNECT", "UNAVAILABLE", "CONNECTION"),
+        ErrorType.UNAVAILABLE,
+    ),
+    (("NO_SUCH_BUCKET", "NOT_FOUND", "NOT FOUND"), ErrorType.NOT_FOUND),
+    (("SLOW_DOWN", "THROTTL", "RESOURCE_EXHAUSTED"), ErrorType.LIMIT_EXCEEDED),
+)
+
+
+def stored_found(location: str, info: Any) -> Found:
+    """Returns what a store says about one of its files."""
+    mtime = info.mtime
+    modified_at = None if mtime is None else mtime.astimezone(UTC)
+    return Found(location, info.size, modified_at)
+
+
+def _look_stored(location: Stored) -> Looked:
+    shown = described(location)
+    filesystem, path = store_of(location)
+    try:
+        info = filesystem.get_file_info(path)
+    except OSError as exc:
+        raise store_error(f"{shown}: could not look", exc) from exc
+    if info.type == pafs.FileType.NotFound:
+        return Looked(shown, missing=f"no file {shown}")
+    if info.type != pafs.FileType.File:
+        return Looked(shown, missing=f"{shown} is not a file")
+    return Looked(shown, (stored_found(shown, info),))
+
+
+def _copy_stored(location: Stored, target: Path) -> Fetched:
+    shown = described(location)
+    filesystem, path = store_of(location)
+    try:
+        before = filesystem.get_file_info(path)
+        if before.type == pafs.FileType.NotFound:
+            raise DatasetNotFoundError(f"no file {shown}")
+        if before.type != pafs.FileType.File:
+            raise SourceError(f"{shown} is not a file", error_type=ErrorType.NOT_FOUND)
+        with filesystem.open_input_stream(path) as reader:
+            chunks = iter(partial(reader.read, _CHUNK_SIZE), b"")
+            digest, copied = _store(chunks, target)
+        after = filesystem.get_file_info(path)
+    except OSError as exc:
+        raise store_error(f"{shown}: could not read", exc) from exc
+    # A file replaced while it is copied would give a torn snapshot.
+    if (before.size, before.mtime) != (
+        after.size,
+        after.mtime,
+    ) or copied != before.size:
+        raise SourceError(
+            f"{shown}: the file changed while it was read",
+            error_type=ErrorType.UNAVAILABLE,
+            helps="Run again once it is complete.",
+        )
+    found = stored_found(shown, before)
+    return Fetched(target, digest, found.modified_at, datetime.now(UTC))
 
 
 def get(url: str, params: Mapping[str, str]) -> httpx.Response:

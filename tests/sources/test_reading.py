@@ -8,7 +8,7 @@ import pytest
 import quollara as qa
 from quollara.core.errors import ErrorType
 from quollara.core.format import ReadResult
-from quollara.sources._reading import ReadingError
+from quollara.sources._reading import Reading, ReadingError
 
 
 class WholeText:
@@ -33,7 +33,7 @@ class TestReading:
         options: dict[str, Any],
     ) -> None:
         with pytest.raises(ValueError, match=r"put.*on the format reader"):
-            qa.sources.File("absent.csv", format=qa.formats.Csv(), **options)
+            Reading.of(qa.formats.Csv(), **options)
 
     @pytest.mark.parametrize("invalid", [object(), qa.formats.Csv, 42])
     def test_file_requires_a_reader_instance_or_format_name(self, invalid: Any) -> None:

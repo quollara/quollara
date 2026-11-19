@@ -18,8 +18,9 @@ pip install quollara        # or: uv add quollara
 ```
 
 Quollara needs Python 3.12 or newer. The base install checks data in memory,
-files on disk or at an http(s) URL, and CKAN open-data portals, and computes
-the checks in your Python process with Polars.
+files on disk, at an http(s) URL or in S3 or Cloud Storage, and CKAN
+open-data portals, and computes the checks in your Python process with
+Polars.
 
 To check data where it lives, add the extra named after its engine. Each
 extra brings that engine's source and runtime, so the checks run inside the
