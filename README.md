@@ -33,6 +33,7 @@ engine and the data stays there.
 | `quollara[sqlserver]` | SQL Server tables, inside SQL Server |
 | `quollara[trino]` | Trino tables and views, inside Trino |
 | `quollara[postgres]` | PostgreSQL tables and views, inside PostgreSQL |
+| `quollara[mysql]` | MySQL tables and views, inside MySQL |
 
 You can combine extras, as in `quollara[bigquery,trino]`. Where a platform
 already supplies Spark, install `quollara` alone, and the Spark source uses the
@@ -364,8 +365,9 @@ session by default. Trino and SQL Server join the live tests when
 Where each query costs money or time, an engine runs the engine contract
 instead: each test table is loaded once and all its cases are computed in one
 query, compared with the Polars runtime. BigQuery runs it when
-`QUOLLARA_BIGQUERY_PROJECT` is set, and PostgreSQL when
-`QUOLLARA_POSTGRES_CONNINFO` is set.
+`QUOLLARA_BIGQUERY_PROJECT` is set, PostgreSQL when
+`QUOLLARA_POSTGRES_CONNINFO` is set, and MySQL when `QUOLLARA_MYSQL_URL` is
+set.
 
 ## License
 

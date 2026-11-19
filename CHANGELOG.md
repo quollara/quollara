@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- MySQL: `qa.sources.MySQL` and `MySQLRuntime` (`quollara[mysql]`, MySQL
+  8.0.17 or newer, 8.4 tested) check InnoDB tables and views inside the
+  database, in one read-only consistent-snapshot transaction whose metadata
+  lock keeps the table from changing under the run. It connects with a
+  `mysql://` URL and `~/.my.cnf`, or through `connect=`. Text compares by
+  code point whatever the collation; single-precision `FLOAT` values are
+  widened in MySQL before transfer, which otherwise rounds them to six
+  digits. MySQL's floats hold no infinity, so a result past the largest
+  float is an `ERROR`. Regular expressions and MariaDB are not supported.
+- The SQL runtimes return the smallest and largest of a condition as a
+  boolean on every engine; an engine without a boolean type gave 1 or 0.
 - BigQuery: a timestamp literal without a time zone before the year 1000,
   such as `datetime(1, 1, 1)`, made its check an `ERROR`: the BigQuery
   client library wrote the year with fewer than four digits. It is now

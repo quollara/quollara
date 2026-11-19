@@ -14,6 +14,7 @@ costs money or time: BigQuery, PostgreSQL, MySQL and Snowflake.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
@@ -24,6 +25,8 @@ import pyarrow as pa
 import pytest
 from support.bigquery import bigquery_dataset as bigquery_dataset
 from support.bigquery import bigquery_loader, bigquery_storage
+from support.mysql import held_by_mysql, mysql_loader, mysql_storage
+from support.mysql import mysql_url as mysql_url
 from support.postgres import postgres_conninfo as postgres_conninfo
 from support.postgres import postgres_loader, postgres_storage, without_nul
 from support.runtime import NativeRuntime, compute
@@ -33,6 +36,7 @@ from quollara.core.dataset import SnapshotDataset
 from quollara.core.reference import evaluate
 from quollara.core.runtime import Plan
 from quollara.runtimes.bigquery import BigQueryRuntime
+from quollara.runtimes.mysql import MySQLRuntime
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.runtimes.postgres import PostgreSQLRuntime
 
@@ -42,12 +46,44 @@ from .values import same, same_rows, within_mean_accuracy
 ENGINES = [
     pytest.param("postgres", marks=[pytest.mark.postgres, pytest.mark.live]),
     pytest.param("bigquery", marks=[pytest.mark.bigquery, pytest.mark.live]),
+    pytest.param("mysql", marks=[pytest.mark.mysql, pytest.mark.live]),
 ]
 
-# Where an engine is known to differ from Polars, by engine and case: the
-# engine reports an error instead of the value. Strict: a fix fails the run
-# until its entry is removed.
-KNOWN: dict[tuple[str, str], str] = {}
+
+@dataclass(frozen=True)
+class Known:
+    """Where an engine reports an error instead of Polars' value, and why.
+
+    Attributes:
+        cases: A pattern of the case IDs it applies to.
+        error: Words the engine's error has.
+        reason: Why the engine cannot give the value.
+    """
+
+    cases: str
+    error: str
+    reason: str
+
+
+# Where an engine is known to differ, by engine. Strict: every difference
+# must be one of these, with its error, and each must still differ where it
+# applies, so a fix fails the run until its entry is removed.
+KNOWN: dict[str, tuple[Known, ...]] = {
+    "mysql": (
+        Known(
+            r"(float|extreme):(add|sub|mul|div)\b",
+            "MySQL reported 1690",
+            "MySQL's floats hold no infinity: a result past the largest float "
+            "is an error, where the IR's is infinite",
+        ),
+        Known(
+            r"float:(between|eq_literal|in):|extreme:\w+:infinite:",
+            "floats hold no NaN or infinity",
+            "MySQL's floats hold no infinity: a check with an infinite literal "
+            "is an error",
+        ),
+    ),
+}
 
 
 @pytest.fixture(params=ENGINES, scope="module")
@@ -61,6 +97,15 @@ def engine(request: pytest.FixtureRequest) -> NativeRuntime:
                 postgres_storage,
                 unsupported=(ir.RegexMatch,),
                 narrow=without_nul,
+            )
+        case "mysql":
+            url = request.getfixturevalue("mysql_url")
+            return NativeRuntime(
+                MySQLRuntime(),
+                mysql_loader(url),
+                mysql_storage,
+                unsupported=(ir.RegexMatch,),
+                narrow=held_by_mysql,
             )
         case "bigquery":
             client, dataset = request.getfixturevalue("bigquery_dataset")
@@ -152,6 +197,10 @@ def _wide() -> pa.Table:
                     Decimal("0.01"),
                 ],
                 pa.decimal128(10, 2),
+            ),
+            # Single precision: 16777217 is stored as 16777216.
+            "h": pa.array(
+                [16777216.0, 0.1, -1.5, None, 3.0e38, 2.5, 7.0], pa.float32()
             ),
             "s": pa.array(["A", "a", "é", "M5V 2T6 ", "", None, "Z"]),
             "t": pa.array(["a", "A", "e", "M5V 2T6", "", "x", None]),
@@ -291,6 +340,14 @@ def _expression_cases() -> tuple[Case, ...]:
         cases += _held(f"{name}:in", column.is_in(members))
         cases += _held(f"{name}:eq_literal", column.eq(high))
         cases += _measured(f"{name}:column", column)
+    for op in ("eq", "ne", "lt", "gt"):
+        cases += _held(f"float32:{op}_literal", getattr(c("h"), op)(16777217))
+        cases += _held(f"float32_float:{op}", getattr(c("h"), op)(c("f")))
+    cases += _measured("float32:column", c("h"))
+    cases += _measured("float32:add", c("h") + c("h"))
+    cases += _held("float32:near", c("h").near(0.1))
+    # Extremes of a condition are booleans on every engine.
+    cases += _measured("int:gt:extremes", c("i").gt(c("j")))
     cases += _held("float:is_nan_missing", c("f").is_null(nan_is_missing=True))
     cases += _held("float:is_null", c("f").is_null())
     cases += _held("text:is_null", c("s").is_null())
@@ -357,6 +414,7 @@ def _path_cases() -> tuple[Case, ...]:
     c = ir.col
     return (
         Case("failing:missing_text", failing=c("s").is_null()),
+        Case("failing:float32", failing=c("h").gt(1.0)),
         Case("failing:overflow", failing=(c("i") + c("j")).gt(0)),
         Case(
             "failing:scoped",
@@ -465,17 +523,24 @@ def test_engine_computes_what_polars_does(engine: NativeRuntime, table: Table) -
         assert {k: v.to_pylist() for k, v in got.failing_rows.indices.items()} == {
             k: v.to_pylist() for k, v in expected.failing_rows.indices.items()
         }
-    known = {
-        case: reason
-        for (name, case), reason in KNOWN.items()
-        if name == engine.name and case in {c.id for c in cases}
-    }
+    known = [k for k in KNOWN.get(engine.name, ()) if _applies(k, cases)]
     assert {
-        case: problem for case, problem in differences.items() if case not in known
+        case: problem
+        for case, problem in differences.items()
+        if not any(_explains(k, case, problem) for k in known)
     } == {}
-    assert set(known) <= set(differences), (
-        f"no longer differ: {set(known) - set(differences)}"
-    )
+    for entry in known:
+        assert any(_explains(entry, c, p) for c, p in differences.items()), (
+            f"no longer differs: {entry.reason}"
+        )
+
+
+def _applies(known: Known, cases: Sequence[Case]) -> bool:
+    return any(re.match(known.cases, case.id) for case in cases)
+
+
+def _explains(known: Known, case: str, problem: str) -> bool:
+    return bool(re.match(known.cases, case)) and known.error in problem
 
 
 def test_every_case_is_named_once() -> None:

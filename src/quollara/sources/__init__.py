@@ -9,6 +9,7 @@ from quollara.sources.ckan import Ckan, CkanResource
 from quollara.sources.file import File
 from quollara.sources.folder import Folder
 from quollara.sources.memory import InMemory
+from quollara.sources.mysql import MySQL, MySQLTable
 from quollara.sources.postgres import PostgreSQL, PostgreSQLTable
 from quollara.sources.spark import SparkDataFrame
 from quollara.sources.sqlserver import SQLServer, SQLServerTable
@@ -22,6 +23,8 @@ __all__ = [
     "File",
     "Folder",
     "InMemory",
+    "MySQL",
+    "MySQLTable",
     "PostgreSQL",
     "PostgreSQLTable",
     "SQLServer",

@@ -2,9 +2,9 @@
 
 Polars runs in the default suite, as does Spark on a local session. Trino and
 SQL Server run with the live tests (``--live``) when their servers are
-configured. Engines where each query costs money or time, BigQuery and
-PostgreSQL, run the engine contract (``test_contract.py``) instead: every
-case for a table in one query.
+configured. Engines where each query costs money or time, BigQuery,
+PostgreSQL and MySQL, run the engine contract (``test_contract.py``)
+instead: every case for a table in one query.
 """
 
 from collections.abc import Iterator

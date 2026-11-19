@@ -38,6 +38,9 @@ build-backend = "uv_build"
 
 [project.optional-dependencies]
 bigquery = ["google-api-core>=2.11.1,<3", "google-cloud-bigquery>=3.46.2,<4"]
+mysql = [
+    "pymysql>=1.2.4,<2",
+]
 postgres = [
     "psycopg[binary]>=3.3.9,<4",
 ]
@@ -67,6 +70,7 @@ dev = [
     "pandas-stubs>=3.0.5.260914",
     "paramiko>=5.1.0,<6",
     "psycopg[binary]>=3.3.9,<4",
+    "pymysql>=1.2.4,<2",
     "pre-commit>=4.7.0",
     "pre-commit-hooks>=6.0.0",
     "pyarrow-stubs>=20.0.0.20260819",
@@ -113,6 +117,7 @@ markers = [
     "sqlserver: tests of the SQL Server source and runtime",
     "trino: tests of the Trino source and runtime",
     "postgres: tests of the PostgreSQL source and runtime",
+    "mysql: tests of the MySQL source and runtime",
     "s3: tests of files in S3 and S3-compatible stores",
     "gcs: tests of files in Google Cloud Storage",
     "sftp: tests of files on SFTP servers",
@@ -146,13 +151,13 @@ name = "Source connectors are independent of each other"
 # They share only the sources package's private modules: fetching, reading,
 # and the check that a driver is installed.
 type = "independence"
-modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.folder", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver", "quollara.sources.trino", "quollara.sources.postgres"]
+modules = ["quollara.sources.ckan", "quollara.sources.file", "quollara.sources.folder", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver", "quollara.sources.trino", "quollara.sources.postgres", "quollara.sources.mysql"]
 
 [[tool.importlinter.contracts]]
 name = "Runtimes are independent of each other"
 # The SQL runtimes share only the runtimes package's private SQL module.
 type = "independence"
-modules = ["quollara.runtimes.polars", "quollara.runtimes.bigquery", "quollara.runtimes.spark", "quollara.runtimes.sqlserver", "quollara.runtimes.trino", "quollara.runtimes.postgres"]
+modules = ["quollara.runtimes.polars", "quollara.runtimes.bigquery", "quollara.runtimes.spark", "quollara.runtimes.sqlserver", "quollara.runtimes.trino", "quollara.runtimes.postgres", "quollara.runtimes.mysql"]
 
 [[tool.importlinter.contracts]]
 name = "Core imports no other Quollara package"
@@ -164,7 +169,7 @@ forbidden_modules = ["quollara.api", "quollara.sources", "quollara.formats", "qu
 name = "Record tables do not access sources or execute checks"
 type = "forbidden"
 source_modules = ["quollara.records"]
-forbidden_modules = ["quollara.api", "quollara.formats", "quollara.testing", "quollara.core.ir", "quollara.core.rule", "quollara.core.runtime", "quollara.core.dataset", "quollara.core.capture", "polars", "rich", "httpx", "google", "pyspark", "mssql_python", "trino", "psycopg", "paramiko"]
+forbidden_modules = ["quollara.api", "quollara.formats", "quollara.testing", "quollara.core.ir", "quollara.core.rule", "quollara.core.runtime", "quollara.core.dataset", "quollara.core.capture", "polars", "rich", "httpx", "google", "pyspark", "mssql_python", "trino", "psycopg", "pymysql", "paramiko"]
 
 [[tool.importlinter.contracts]]
 name = "Format readers depend on core, never on source access or execution"
@@ -265,3 +270,10 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.api", "quollara.testing", "quollara.records", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.folder", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver", "quollara.sources.trino", "quollara.sources.stores"]
 forbidden_modules = ["psycopg"]
+
+[[tool.importlinter.contracts]]
+name = "MySQL driver access stays in the MySQL source adapter"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["quollara.core", "quollara.formats", "quollara.rules", "quollara.runtimes", "quollara.report", "quollara.api", "quollara.testing", "quollara.records", "quollara.sources.ckan", "quollara.sources.file", "quollara.sources.folder", "quollara.sources.memory", "quollara.sources.bigquery", "quollara.sources.spark", "quollara.sources.sqlserver", "quollara.sources.trino", "quollara.sources.postgres", "quollara.sources.stores"]
+forbidden_modules = ["pymysql"]

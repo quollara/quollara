@@ -268,8 +268,17 @@ class _Execution:
             value = row[f"value_{index}"]
             if isinstance(node, ir.Mean) and value is not None:
                 value = float(value)
+            elif value is not None and self._is_boolean(node):
+                # An engine without a boolean type, as MySQL, gives 1 or 0.
+                value = bool(value)
             values[key] = value
         return values, failures
+
+    def _is_boolean(self, node: ir.Agg) -> bool:
+        if not isinstance(node, (ir.Minimum, ir.Maximum)):
+            return False
+        family = typecheck.check(node, typecheck.Bindings(self.schema))
+        return family is typecheck.TypeFamily.BOOLEAN
 
     def _problem(self, node: ir.Node) -> ExecutionError:
         # Engines report a failed row expression without a usable cause, so

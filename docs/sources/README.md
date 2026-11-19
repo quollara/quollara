@@ -6,7 +6,7 @@ run always checks the data as it is at that moment, and records what it read.
 
 How the data is read depends on the runtime that runs the checks. The default
 runtime, Polars, reads data in memory, files, folders and CKAN tables into a snapshot in
-your process. The runtimes of BigQuery, SQL Server, Trino, PostgreSQL and Spark check
+your process. The runtimes of BigQuery, SQL Server, Trino, PostgreSQL, MySQL and Spark check
 their own tables inside the engine, without moving the data; each needs its
 extra, as the [README](../../README.md#install) explains.
 
@@ -22,6 +22,7 @@ extra, as the [README](../../README.md#install) explains.
 | `qa.sources.SQLServer` | [SQL Server tables](sqlserver.md) | `SQLServerRuntime` |
 | `qa.sources.Trino` | [Trino tables and views](trino.md) | `TrinoRuntime` |
 | `qa.sources.PostgreSQL` | [PostgreSQL tables](postgresql.md) | `PostgreSQLRuntime` |
+| `qa.sources.MySQL` | [MySQL tables](mysql.md) | `MySQLRuntime` |
 
 Every source records, with each run, where the data came from, when it is as
 of, how the read was held consistent, and a fingerprint of what was read
