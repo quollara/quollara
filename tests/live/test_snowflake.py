@@ -1,0 +1,103 @@
+"""Snowflake paths a run takes, on a real account: what the engine contract
+(tests/conformance/test_contract.py) does not show. Billed: three tests.
+
+Set the QUOLLARA_SNOWFLAKE_* settings (see tests/support/snowflake.py).
+"""
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from support.snowflake import native_table, quote
+from support.snowflake import snowflake_connect as snowflake_connect
+
+import quollara as qa
+from quollara.core import ir
+from quollara.core.errors import ErrorType
+from quollara.core.runtime import Plan
+from quollara.runtimes.snowflake import SnowflakeRuntime
+
+pytestmark = pytest.mark.snowflake
+
+ROWS = [(1, "A"), (2, None), (3, "C")]
+
+
+class TestSnowflake:
+    def test_a_run_reads_one_moment_while_others_load(
+        self, snowflake_connect: Callable[[], Any]
+    ) -> None:
+        with (
+            native_table(
+                snowflake_connect,
+                '"ID" NUMBER(19,0), "CODE" TEXT',
+                ROWS,
+                order_by=["ID"],
+            ) as table,
+            SnowflakeRuntime().bind(table) as execution,
+        ):
+            other = snowflake_connect()
+            try:
+                other.cursor().execute(
+                    f"INSERT INTO {quote(table.table_name)} VALUES (4, NULL)"
+                )
+            finally:
+                other.close()
+            result = execution.compute(
+                Plan(metrics={"missing": ir.count_where(ir.col("CODE").is_null())})
+            )
+
+        assert result.row_count == 3
+        assert result.values == {"missing": 1}
+        snapshot = execution.snapshot
+        assert snapshot.consistency is qa.Consistency.TIME_TRAVEL
+        assert snapshot.data_as_of is not None
+        assert snapshot.details["statement"]
+
+    def test_a_view_is_refused_saying_why(
+        self, snowflake_connect: Callable[[], Any]
+    ) -> None:
+        with native_table(snowflake_connect, '"ID" NUMBER(19,0)', [(1,)]) as table:
+            view = f"{table.table_name}_VIEW"
+            connection = snowflake_connect()
+            try:
+                connection.cursor().execute(
+                    f"CREATE VIEW {quote(view)} AS SELECT * FROM "
+                    f"{quote(table.table_name)}"
+                )
+                result = qa.run(
+                    qa.Suite(
+                        "view",
+                        dataset=qa.sources.Snowflake(connect=snowflake_connect).table(
+                            view
+                        ),
+                        checks=[qa.rules.NotNull("ID")],
+                    ),
+                    runtime=SnowflakeRuntime(),
+                )
+            finally:
+                connection.cursor().execute(f"DROP VIEW IF EXISTS {quote(view)}")
+                connection.close()
+
+        assert result.status is qa.Status.ERROR
+        assert result.error is not None
+        assert result.error.type is ErrorType.NOT_SUPPORTED
+        assert "without Time Travel" in result.error.message
+
+    def test_a_missing_table_is_not_there(
+        self, snowflake_connect: Callable[[], Any]
+    ) -> None:
+        result = qa.run(
+            qa.Suite(
+                "missing",
+                dataset=qa.sources.Snowflake(connect=snowflake_connect).table(
+                    "NO_SUCH_TABLE"
+                ),
+                delivery=qa.Delivery(availability=qa.delivery.Table()),
+                checks=[],
+            ),
+            runtime=SnowflakeRuntime(),
+        )
+
+        assert result.delivery is not None
+        assert result.delivery.availability.message is not None
+        assert result.delivery.availability.message.endswith(".NO_SUCH_TABLE")

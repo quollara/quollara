@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Snowflake: `qa.sources.Snowflake` and `SnowflakeRuntime`
+  (`quollara[snowflake]`) check tables inside Snowflake. A run pins one
+  moment through Time Travel: its first query counts the rows, and every
+  query after reads the table `AT(STATEMENT => ...)` it, so loads meanwhile
+  are not seen; the record keeps that moment as the data's time. Views and
+  tables without Time Travel are refused, saying why. It connects as the
+  Snowflake CLI does, from `~/.snowflake/connections.toml`, or through
+  `connect=`. A whole number beyond Int64 in a `NUMBER(38,0)`, or a time
+  past the microsecond, makes its row invalid rather than changing its
+  value. Regular expressions are not supported.
+- The SQL compiler quotes its result columns, so an engine that folds
+  names to capitals, as Snowflake does, keeps them.
 - MySQL: `qa.sources.MySQL` and `MySQLRuntime` (`quollara[mysql]`, MySQL
   8.0.17 or newer, 8.4 tested) check InnoDB tables and views inside the
   database, in one read-only consistent-snapshot transaction whose metadata

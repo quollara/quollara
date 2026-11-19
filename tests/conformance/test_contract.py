@@ -30,6 +30,8 @@ from support.mysql import mysql_url as mysql_url
 from support.postgres import postgres_conninfo as postgres_conninfo
 from support.postgres import postgres_loader, postgres_storage, without_nul
 from support.runtime import NativeRuntime, compute
+from support.snowflake import snowflake_connect as snowflake_connect
+from support.snowflake import snowflake_loader, snowflake_storage
 
 from quollara.core import ir
 from quollara.core.dataset import SnapshotDataset
@@ -39,6 +41,7 @@ from quollara.runtimes.bigquery import BigQueryRuntime
 from quollara.runtimes.mysql import MySQLRuntime
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.runtimes.postgres import PostgreSQLRuntime
+from quollara.runtimes.snowflake import SnowflakeRuntime
 
 from . import test_aggregations
 from .values import same, same_rows, within_mean_accuracy
@@ -47,6 +50,7 @@ ENGINES = [
     pytest.param("postgres", marks=[pytest.mark.postgres, pytest.mark.live]),
     pytest.param("bigquery", marks=[pytest.mark.bigquery, pytest.mark.live]),
     pytest.param("mysql", marks=[pytest.mark.mysql, pytest.mark.live]),
+    pytest.param("snowflake", marks=[pytest.mark.snowflake, pytest.mark.live]),
 ]
 
 
@@ -106,6 +110,14 @@ def engine(request: pytest.FixtureRequest) -> NativeRuntime:
                 mysql_storage,
                 unsupported=(ir.RegexMatch,),
                 narrow=held_by_mysql,
+            )
+        case "snowflake":
+            connect = request.getfixturevalue("snowflake_connect")
+            return NativeRuntime(
+                SnowflakeRuntime(),
+                snowflake_loader(connect),
+                snowflake_storage,
+                unsupported=(ir.RegexMatch,),
             )
         case "bigquery":
             client, dataset = request.getfixturevalue("bigquery_dataset")

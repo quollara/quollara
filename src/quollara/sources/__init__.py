@@ -11,6 +11,7 @@ from quollara.sources.folder import Folder
 from quollara.sources.memory import InMemory
 from quollara.sources.mysql import MySQL, MySQLTable
 from quollara.sources.postgres import PostgreSQL, PostgreSQLTable
+from quollara.sources.snowflake import Snowflake, SnowflakeTable
 from quollara.sources.spark import SparkDataFrame
 from quollara.sources.sqlserver import SQLServer, SQLServerTable
 from quollara.sources.trino import Trino, TrinoTable
@@ -29,6 +30,8 @@ __all__ = [
     "PostgreSQLTable",
     "SQLServer",
     "SQLServerTable",
+    "Snowflake",
+    "SnowflakeTable",
     "SparkDataFrame",
     "Trino",
     "TrinoTable",

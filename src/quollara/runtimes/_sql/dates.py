@@ -107,3 +107,30 @@ def like_shape(
             parsed = number(part(value, layout.positions[directive], 2))
             checks.append(f"{parsed} BETWEEN {low} AND {high}")
     return " AND ".join(checks)
+
+
+def gregorian(
+    iso: str,
+    part: Callable[[str, int, int], str],
+    number: Callable[[str], str],
+) -> str:
+    """Returns the predicate that ``YYYY-MM-DD`` digits are a real date.
+
+    By the Gregorian rule, computed in SQL, for an engine whose own calendar
+    does not reach every year the IR allows, from 0001 to 9999. The shape
+    check before it has made each part digits within its range.
+
+    Args:
+        iso: The SQL of the ``YYYY-MM-DD`` text.
+        part: The SQL of a part of text, from a 0-based start, of a width.
+        number: The SQL that reads digits as a whole number.
+    """
+    year, month, day = (
+        number(part(iso, start, width)) for start, width in ((0, 4), (5, 2), (8, 2))
+    )
+    leap = f"(MOD({year}, 4) = 0 AND (MOD({year}, 100) <> 0 OR MOD({year}, 400) = 0))"
+    days = (
+        f"CASE WHEN {month} = 2 THEN (CASE WHEN {leap} THEN 29 ELSE 28 END) "
+        f"WHEN {month} IN (4, 6, 9, 11) THEN 30 ELSE 31 END"
+    )
+    return f"({day} BETWEEN 1 AND {days})"

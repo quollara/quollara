@@ -289,8 +289,10 @@ class SqlCompiler:
             result, error = self._aggregation(node, scope)
             columns.extend(
                 [
-                    f"{result} AS value_{index}",
-                    f"{self.dialect.count_where(error)} AS errors_{index}",
+                    # Quoted, so an engine that folds names keeps them.
+                    f"{result} AS {self.dialect.quote(f'value_{index}')}",
+                    f"{self.dialect.count_where(error)} AS "
+                    f"{self.dialect.quote(f'errors_{index}')}",
                 ]
             )
         self._apply_broadcasts()

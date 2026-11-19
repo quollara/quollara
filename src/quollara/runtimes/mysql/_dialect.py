@@ -57,23 +57,6 @@ def _compare(op: ir.CompareOp, a: SqlValue, b: SqlValue) -> str:
     return f"({_key(a)} {symbol} {_key(b)})"
 
 
-def _calendar(iso: str) -> str:
-    """Whether ``YYYY-MM-DD`` digits are a real date, by the Gregorian rule.
-
-    Computed rather than asked of MySQL, whose dates start in the year 1000.
-    The shape check before it has made each part digits within its range.
-    """
-    year = f"CAST(SUBSTRING({iso}, 1, 4) AS UNSIGNED)"
-    month = f"CAST(SUBSTRING({iso}, 6, 2) AS UNSIGNED)"
-    day = f"CAST(SUBSTRING({iso}, 9, 2) AS UNSIGNED)"
-    leap = f"(MOD({year}, 4) = 0 AND (MOD({year}, 100) <> 0 OR MOD({year}, 400) = 0))"
-    days = (
-        f"CASE WHEN {month} = 2 THEN (CASE WHEN {leap} THEN 29 ELSE 28 END) "
-        f"WHEN {month} IN (4, 6, 9, 11) THEN 30 ELSE 31 END"
-    )
-    return f"({day} BETWEEN 1 AND {days})"
-
-
 _DATES = dates.DateSql(
     length_is=lambda value, width: f"CHAR_LENGTH({value}) = {width}",
     shape=lambda value, layout: (
@@ -83,7 +66,12 @@ _DATES = dates.DateSql(
     part=lambda value, start, width: f"SUBSTRING({value}, {start + 1}, {width})",
     text=lambda text: f"'{text}'",
     join=lambda parts: f"CONCAT({', '.join(parts)})",
-    calendar=lambda iso: _calendar(iso),
+    # MySQL's dates start in the year 1000: the rule is computed instead.
+    calendar=lambda iso: dates.gregorian(
+        iso,
+        lambda value, start, width: f"SUBSTRING({value}, {start + 1}, {width})",
+        lambda digits: f"CAST({digits} AS UNSIGNED)",
+    ),
 )
 
 _SIGN = {ir.Add: "+", ir.Sub: "-", ir.Mul: "*", ir.Div: "/"}
