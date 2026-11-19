@@ -10,7 +10,7 @@ BigQuery's jobs are billed, so it runs only when also asked for with
 from collections.abc import Iterator
 
 import pytest
-from hypothesis import settings
+from hypothesis import HealthCheck, settings
 from support.bigquery import bigquery_dataset as bigquery_dataset
 from support.bigquery import bigquery_loader, bigquery_storage
 from support.runtime import NativeRuntime
@@ -117,8 +117,11 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     profile = settings.get_current_profile_name()
     original = test._hypothesis_internal_use_settings  # type: ignore[union-attr]
     examples = min(original.max_examples, ENGINE_EXAMPLES.get(profile, 15))
+    # An engine refuses data it cannot hold by design, so with few examples
+    # Hypothesis can find too many filtered out; every kept one is checked.
+    suppressed = [*original.suppress_health_check, HealthCheck.filter_too_much]
     test._hypothesis_internal_use_settings = settings(  # type: ignore[union-attr]
-        original, max_examples=examples
+        original, max_examples=examples, suppress_health_check=suppressed
     )
     try:
         return (yield)
