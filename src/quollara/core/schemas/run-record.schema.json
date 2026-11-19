@@ -139,6 +139,7 @@
             "etag",
             "iceberg_snapshot",
             "delta_version",
+            "spark_rows_v1",
             null
           ]
         },
@@ -153,6 +154,7 @@
             "file",
             "table",
             "table_metadata",
+            "rows_read",
             null
           ]
         },

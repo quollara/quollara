@@ -33,6 +33,7 @@ class TestSparkDataFrame:
             ({"order_by": "id"}, TypeError),
             ({"order_by": [""]}, ValueError),
             ({"order_by": [1]}, ValueError),
+            ({"fingerprint_rows": "false"}, TypeError),
         ],
     )
     def test_invalid_options_fail_without_execution(

@@ -14,7 +14,14 @@ from pathlib import Path
 from typing import Literal, assert_never
 
 from quollara.core.record import RecordInput, as_result
-from quollara.core.result import CheckResult, ErrorInfo, RunResult, Status, Step
+from quollara.core.result import (
+    CheckResult,
+    Consistency,
+    ErrorInfo,
+    RunResult,
+    Status,
+    Step,
+)
 from quollara.report._values import (
     duration,
     rounding_only,
@@ -162,6 +169,7 @@ def _data(result: RunResult) -> Section:
         if snapshot.modified_at is not None:
             fields.append(Field("Modified at", _moment(snapshot.modified_at)))
         fingerprint = "unavailable"
+        reason = None
         if (
             snapshot.fingerprint_kind is not None
             and snapshot.fingerprint_covers is not None
@@ -171,6 +179,10 @@ def _data(result: RunResult) -> Section:
                 f"{snapshot.fingerprint} "
                 f"({snapshot.fingerprint_covers.value.replace('_', ' ')})"
             )
+        elif snapshot.consistency is Consistency.CHECKPOINT:
+            reason = snapshot.details.get("fingerprint_unavailable_reason")
+            if reason:
+                fingerprint = f"unavailable ({reason})"
         fields.append(Field("Fingerprint", fingerprint))
         fields.append(
             Field("Consistency", snapshot.consistency.value.replace("_", " "))
@@ -178,7 +190,9 @@ def _data(result: RunResult) -> Section:
         if snapshot.engine_version is not None:
             fields.append(Field("Engine version", snapshot.engine_version))
         fields.extend(
-            Field(f"Source {key}", value) for key, value in snapshot.details.items()
+            Field(f"Source {key}", value)
+            for key, value in snapshot.details.items()
+            if not (reason and key == "fingerprint_unavailable_reason")
         )
     fields.extend(_problems(result, data=True))
     return Section("Data", tuple(fields))

@@ -688,6 +688,40 @@ class TestSnapshotInfo:
                 fingerprint_covers=FingerprintCovers.FILE,
             )
 
+    @pytest.mark.parametrize(
+        ("kind", "coverage", "token", "message"),
+        [
+            (
+                FingerprintKind.SPARK_ROWS_V1,
+                FingerprintCovers.FILE,
+                SHA256,
+                "rows_read",
+            ),
+            (FingerprintKind.SHA256, FingerprintCovers.ROWS_READ, SHA256, "rows_read"),
+            (
+                FingerprintKind.SPARK_ROWS_V1,
+                FingerprintCovers.ROWS_READ,
+                "x",
+                "64 lowercase",
+            ),
+        ],
+    )
+    def test_spark_row_fingerprints_require_their_digest_and_scope(
+        self,
+        kind: FingerprintKind,
+        coverage: FingerprintCovers,
+        token: str,
+        message: str,
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            SnapshotInfo(
+                source="frame",
+                taken_at=STARTED,
+                fingerprint_kind=kind,
+                fingerprint=token,
+                fingerprint_covers=coverage,
+            )
+
     @pytest.mark.parametrize("field", ["fingerprint", "engine_version"])
     @pytest.mark.parametrize(
         ("value", "exception", "message"),

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `SparkDataFrame(..., fingerprint_rows=True)` records a comparable fingerprint
+  of the rows selected by the suite, including duplicates. If the fingerprint
+  is unavailable, the report explains why and checks continue on the checkpoint.
+
 - `NotNull`, `Absent`, and the expression methods `is_null()` and
   `is_not_null()` accept `nan_is_missing=True` to count floating-point NaN
   as missing for that check. The default continues to count only nulls.

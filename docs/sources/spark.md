@@ -31,3 +31,24 @@ consistency is `checkpoint`, and the read keeps whatever guarantees the
 DataFrame's own source gives. Your rows stay in Spark; only the failing rows
 you ask for are collected to the driver, so set a limit for large data.
 `order_by` makes those rows the same, in the same order, on every run.
+
+## Comparing reruns
+
+To compare the data checked on two runs, use
+`qa.sources.SparkDataFrame(frame, name="orders", fingerprint_rows=True)`.
+Spark performs one extra aggregation on the held checkpoint after the suite's
+`where=` filter. It hashes every input column and sends a fixed-size summary
+to the driver. Check-specific filters and failing-row limits apply later.
+
+The digest includes column names, types, values, and duplicate counts.
+Reordering rows, columns, struct fields with distinct names, or map entries
+preserves it. Array order matters. Nullability annotations are omitted, both
+signs of zero compare equally, and all floating-point NaNs of the same type
+compare equally. This fingerprint detects accidental changes to the data.
+Two different deliveries can contain identical rows.
+
+If Spark cannot fingerprint the data, the checks continue on the held read.
+The Data section shows the reason, also available in
+`result.snapshot.details["fingerprint_unavailable_reason"]`. For example,
+an unused variant column prevents a full-row fingerprint while checks on
+supported columns still run. A missing digest leaves the comparison unknown.

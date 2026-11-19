@@ -368,6 +368,7 @@ class FingerprintKind(StrEnum):
     ETAG = "etag"
     ICEBERG_SNAPSHOT = "iceberg_snapshot"
     DELTA_VERSION = "delta_version"
+    SPARK_ROWS_V1 = "spark_rows_v1"
 
 
 class FingerprintCovers(StrEnum):
@@ -376,6 +377,7 @@ class FingerprintCovers(StrEnum):
     FILE = "file"
     TABLE = "table"
     TABLE_METADATA = "table_metadata"
+    ROWS_READ = "rows_read"
 
 
 class Consistency(StrEnum):
@@ -420,6 +422,7 @@ class SnapshotInfo:
         fingerprint_covers: What the fingerprint covers. All three
             fingerprint fields are supplied together, or all are None.
             Compare them alongside source identity and interpretation details.
+            Compatible Spark row fingerprints can compare content across applications.
         consistency: The mechanism holding the read, or unknown. Does not
             promise stronger acquisition guarantees than the source provides.
         engine_version: The engine's reported version, or None if unavailable.
@@ -481,10 +484,17 @@ class SnapshotInfo:
                     raise TypeError(f"{name} must be a string")
                 if not value:
                     raise ValueError(f"{name} must not be empty")
-        if self.fingerprint_kind is FingerprintKind.SHA256 and not re.fullmatch(
-            "[0-9a-f]{64}", self.fingerprint or ""
+        if (self.fingerprint_kind is FingerprintKind.SPARK_ROWS_V1) != (
+            self.fingerprint_covers is FingerprintCovers.ROWS_READ
         ):
-            raise ValueError("sha256 must be 64 lowercase hexadecimal characters")
+            raise ValueError("spark_rows_v1 fingerprints must cover rows_read")
+        if self.fingerprint_kind in (
+            FingerprintKind.SHA256,
+            FingerprintKind.SPARK_ROWS_V1,
+        ) and not re.fullmatch("[0-9a-f]{64}", self.fingerprint or ""):
+            raise ValueError(
+                f"{self.fingerprint_kind} must be 64 lowercase hexadecimal characters"
+            )
         for key, value in self.details.items():
             if not isinstance(key, str) or not isinstance(value, str):
                 raise TypeError("snapshot details must map strings to strings")
