@@ -12,13 +12,14 @@ from quollara.core import ir
 from quollara.core.record import read
 from quollara.core.result import SnapshotInfo
 from quollara.runtimes.spark import SparkRuntime
-from quollara.sources.spark._fingerprint import _encode
 
 
 class TestFingerprintSnapshot:
     def test_fixed_value_encodings_on_the_engine(
         self, spark_session: SparkSession
     ) -> None:
+        from quollara.sources.spark._fingerprint import _encode
+
         # Each expected byte string is a literal format vector, independent of Spark.
         cases = json.loads(
             Path(__file__).with_name("fingerprint_vectors.json").read_text()
