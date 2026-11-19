@@ -273,18 +273,14 @@ def bigquery_loader(client: bigquery.Client, dataset: str) -> Loader:
 
 @pytest.fixture(scope="module")
 def bigquery_dataset() -> Iterator[tuple[bigquery.Client, str]]:
-    """A client and dataset for loading conformance tables, when asked for.
+    """A client and dataset for the engine contract's tables.
 
-    The shared suite sends several billed jobs per test, so it runs only when
-    ``QUOLLARA_BIGQUERY_CONFORMANCE`` is set, beside the project setting the
-    other live BigQuery tests use.
+    The contract loads each table once and computes its cases in one billed
+    query, so it runs with the other live BigQuery tests.
     """
     project = os.environ.get("QUOLLARA_BIGQUERY_PROJECT")
-    if project is None or not os.environ.get("QUOLLARA_BIGQUERY_CONFORMANCE"):
-        pytest.skip(
-            "set QUOLLARA_BIGQUERY_PROJECT and QUOLLARA_BIGQUERY_CONFORMANCE=1 "
-            "to run the shared suite on BigQuery; its jobs are billed"
-        )
+    if project is None:
+        pytest.skip("set QUOLLARA_BIGQUERY_PROJECT for live BigQuery tests")
     location = os.environ.get("QUOLLARA_BIGQUERY_LOCATION", "US")
     dataset_id = os.environ.get("QUOLLARA_BIGQUERY_DATASET", "quollara_spike")
     client = bigquery.Client(project=project, location=location)

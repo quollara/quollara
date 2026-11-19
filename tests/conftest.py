@@ -65,12 +65,14 @@ FOLDER_MARKERS = {
     "runtimes/sqlserver": "sqlserver",
     "sources/trino": "trino",
     "runtimes/trino": "trino",
+    "sources/postgres": "postgres",
+    "runtimes/postgres": "postgres",
     "runtimes/_sql": "sql",
 }
 
 # The engines that share the SQL compiler in runtimes/_sql. pytest -m sql
 # runs them all, as a change to that compiler needs.
-SQL_ENGINES = ("bigquery", "spark", "sqlserver", "trino")
+SQL_ENGINES = ("bigquery", "spark", "sqlserver", "trino", "postgres")
 
 
 @pytest.hookimpl(tryfirst=True)  # before -m selects by marker

@@ -2,17 +2,15 @@
 
 Polars runs in the default suite, as does Spark on a local session. Trino and
 SQL Server run with the live tests (``--live``) when their servers are
-configured.
-BigQuery's jobs are billed, so it runs only when also asked for with
-``QUOLLARA_BIGQUERY_CONFORMANCE=1``, and never runs generated data.
+configured. Engines where each query costs money or time, BigQuery and
+PostgreSQL, run the engine contract (``test_contract.py``) instead: every
+case for a table in one query.
 """
 
 from collections.abc import Iterator
 
 import pytest
 from hypothesis import HealthCheck, settings
-from support.bigquery import bigquery_dataset as bigquery_dataset
-from support.bigquery import bigquery_loader, bigquery_storage
 from support.runtime import NativeRuntime
 from support.spark import spark_loader, spark_storage
 from support.spark import spark_session as spark_session
@@ -25,7 +23,6 @@ from support.trino import trino_loader, trino_storage
 
 from quollara.core import ir
 from quollara.core.runtime import Runtime
-from quollara.runtimes.bigquery import BigQueryRuntime
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.runtimes.spark import SparkRuntime
 from quollara.runtimes.sqlserver import SQLServerRuntime
@@ -36,7 +33,6 @@ RUNTIMES = [
     pytest.param("spark", marks=pytest.mark.spark),
     pytest.param("trino", marks=[pytest.mark.trino, pytest.mark.live]),
     pytest.param("sqlserver", marks=[pytest.mark.sqlserver, pytest.mark.live]),
-    pytest.param("bigquery", marks=[pytest.mark.bigquery, pytest.mark.live]),
 ]
 
 # Gaps the shared suite found in a runtime, by runtime and test id: the
@@ -85,10 +81,6 @@ def runtime(request: pytest.FixtureRequest) -> Runtime:
                 unsupported=(ir.RegexMatch,),
                 narrow=finite_floats,
             )
-        case "bigquery":
-            client, dataset = request.getfixturevalue("bigquery_dataset")
-            loader = bigquery_loader(client, dataset)
-            return NativeRuntime(BigQueryRuntime(), loader, bigquery_storage)
     raise AssertionError(request.param)
 
 
@@ -99,9 +91,6 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         for (runtime, test), reason in KNOWN_GAPS.items():
             if runtime == name and item.name == test:
                 item.add_marker(pytest.mark.xfail(reason=reason, strict=True))
-        function = getattr(item, "function", None)
-        if name == "bigquery" and getattr(function, "is_hypothesis_test", False):
-            item.add_marker(pytest.mark.skip(reason="bigquery jobs are billed"))
 
 
 @pytest.hookimpl(wrapper=True)

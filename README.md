@@ -32,6 +32,7 @@ engine and the data stays there.
 | `quollara[spark]` | Spark DataFrames, in your Spark session |
 | `quollara[sqlserver]` | SQL Server tables, inside SQL Server |
 | `quollara[trino]` | Trino tables and views, inside Trino |
+| `quollara[postgres]` | PostgreSQL tables and views, inside PostgreSQL |
 
 You can combine extras, as in `quollara[bigquery,trino]`. Where a platform
 already supplies Spark, install `quollara` alone, and the Spark source uses the
@@ -360,8 +361,11 @@ Live tests run only with `--live`, so `-m bigquery` alone never starts a
 billed job. The shared conformance suite runs on Polars and on a local Spark
 session by default. Trino and SQL Server join the live tests when
 `QUOLLARA_TRINO_HOST` and `QUOLLARA_SQLSERVER_CONNECTION_STRING` are set.
-BigQuery jobs are billed, so its suite runs only when
-`QUOLLARA_BIGQUERY_CONFORMANCE=1` is set beside `QUOLLARA_BIGQUERY_PROJECT`.
+Where each query costs money or time, an engine runs the engine contract
+instead: each test table is loaded once and all its cases are computed in one
+query, compared with the Polars runtime. BigQuery runs it when
+`QUOLLARA_BIGQUERY_PROJECT` is set, and PostgreSQL when
+`QUOLLARA_POSTGRES_CONNINFO` is set.
 
 ## License
 

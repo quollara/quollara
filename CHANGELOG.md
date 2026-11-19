@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- PostgreSQL: `qa.sources.PostgreSQL` and `PostgreSQLRuntime`
+  (`quollara[postgres]`, PostgreSQL 16 or newer) check tables and views
+  inside the database. Each run reads in one read-only `REPEATABLE READ`
+  transaction, holding a read lock so that `TRUNCATE` or a rewrite cannot
+  empty the table under it; nothing is copied. It connects as `psql` does
+  (`PG*` variables, `~/.pgpass`), or through `connect=`. Text compares by
+  code point whatever the collation; float sums, products and quotients
+  that PostgreSQL would refuse give the IEEE infinity or zero. Regular
+  expressions are not supported.
+- An engine contract suite (`tests/conformance/test_contract.py`) checks
+  that a SQL engine computes what the Polars runtime does, with each table
+  loaded once and every case for it in one query; PostgreSQL and BigQuery
+  run it instead of the case-by-case shared suite.
 - Files and folders on more stores, each an adapter
   (`quollara.sources.stores.Store`) chosen by the location's scheme, so a
   new store is a new class: `s3a://` reads the same bucket and key as

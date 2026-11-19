@@ -20,7 +20,7 @@ Each integration's tests carry its marker, a single word, so a change to one run
 | --- | --- |
 | `sources/ckan` | `uv run --locked pytest -m ckan` |
 | `runtimes/polars` | `uv run --locked pytest -m polars` |
-| `sources/<engine>`, `runtimes/<engine>`, for `bigquery`, `spark`, `sqlserver`, `trino` | `uv run --locked pytest -m <engine>` |
+| `sources/<engine>`, `runtimes/<engine>`, for `bigquery`, `spark`, `sqlserver`, `trino`, `postgres` | `uv run --locked pytest -m <engine>` |
 | `runtimes/_sql` | `uv run --locked pytest -m sql` |
 | `sources/stores`, for `s3`, `gcs`, `sftp` | `uv run --locked pytest -m <store>` |
 | anything else | `uv run --locked pytest` |
