@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- Checks on the delivery: `qa.Suite(..., delivery=qa.Delivery(...))` says
+  what a suite's delivery is, and a run decides it before any check, in
+  order: it is there (`availability=`), it can be read, its columns are as
+  agreed (`expected_schema=qa.Schema(...)`), and it holds at least
+  `min_rows` rows (1 by default, so an empty delivery fails). A delivery
+  that is not as expected fails the run, saying why, and no check runs; a
+  run that could not look, as for a permission, is still `ERROR`. The
+  scheduler says which delivery to look for; Quollara keeps no deadlines.
+  Adapters in `qa.delivery` find a delivery: `File()` and
+  `FileChangedSince(t)` for a file, `Folder()` and `FilePartition(**values)`
+  for a folder, `Table()` and `TablePartition(**values)` for a table, a
+  DataFrame or data in memory. A suite refuses an adapter that does not
+  apply to its source, naming those that do. `TablePartition` chooses the
+  rows, so a suite with a delivery has no `where=`. An agreed schema
+  compares names exactly and types by what they hold, names every
+  difference at once, and reads a CSV file's columns as the agreed types:
+  a value that cannot be read as its type fails it. The record's new
+  `delivery` object holds what was looked for, when, what was found (each
+  file with its size and modified time), each step's outcome, and the
+  observed columns; `to_tables()` adds a `deliveries` table, and reports a
+  Delivery section. SQL sources say when a table is not there.
+- `qa.sources.Folder` reads a folder of files, local or in object storage,
+  with one format into one table, and `qa.layouts` reads column values
+  from file and folder names: `Hive(file_date=pa.date32())` for
+  `file_date=2026-11-12/` folders, `Names("prices_{d:%Y%m%d}.csv")` for
+  values in names. Each file is copied and verified; files that differ in
+  their columns, and a folder that changes while it is read, fail the read.
+  One SHA-256 covers the files read (`fingerprint_covers` `files`).
+- `File` reads `s3://` and `gs://` URIs through `pyarrow.fs`, with the
+  platform's own credentials, or a `filesystem=` you configured. Its CSV
+  options, `schema=`, `null_values=`, `delimiter=` and `encoding=`, move to
+  `qa.formats.Csv(...)`, given as `format=`: how bytes are read is the
+  format's alone. A missing file raises `DatasetNotFoundError`.
+- A recorded URL keeps no query or fragment, so a presigned URL's signature
+  never reaches a record or a report.
+
 - `SparkDataFrame(..., fingerprint_rows=True)` records a comparable fingerprint
   of the rows selected by the suite, including duplicates. If the fingerprint
   is unavailable, the report explains why and checks continue on the checkpoint.

@@ -192,6 +192,43 @@ check reports an error instead of a different answer.
 [Sources](docs/sources/README.md) describes each source and what its run
 records.
 
+### Check that the delivery arrived
+
+Checks on rows say nothing about rows that never arrived: a day with no rows
+passes every one of them. When each day brings a new partition of `orders`,
+give the suite a delivery. The run then first decides whether that day's
+rows are there, can be read, have the agreed columns and are not empty, and
+fails, saying why, before any check runs. The scheduler that starts the run
+says which day it is.
+
+```python
+from datetime import date
+
+daily = qa.sources.InMemory(
+    {"order_id": [1, 2], "quantity": [5, 2], "status": ["new", "paid"],
+     "day": [date(2026, 11, 12)] * 2},
+    name="orders",
+)
+for run_date in (date(2026, 11, 12), date(2026, 11, 13)):
+    day_suite = qa.Suite(
+        "orders_daily",
+        dataset=daily,
+        delivery=qa.Delivery(availability=qa.delivery.TablePartition(day=run_date)),
+        checks=suite.checks,
+    )
+    delivered = qa.run(day_suite)
+    print(run_date, delivered.status, delivered.delivery.availability.message)
+```
+
+```text
+2026-11-12 passed None
+2026-11-13 failed no rows where day is 2026-11-13
+```
+
+The same works for a file dropped every morning, a folder per day in a data
+lake, and a file overwritten in place, as
+[checks on the delivery](docs/delivery.md) explains.
+
 ### Look at the failing rows
 
 Results and reports never hold your rows. When you want to see the rows that
