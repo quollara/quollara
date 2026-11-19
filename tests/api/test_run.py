@@ -25,6 +25,7 @@ from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
 from quollara import __version__ as version
 from quollara.core import engine_jobs, ir, record, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
+from quollara.core.delivery import Looked
 from quollara.core.errors import (
     DatasetNotFoundError,
     ErrorType,
@@ -34,7 +35,7 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
 )
 from quollara.core.parse import Declared
-from quollara.core.result import CheckResult, ErrorInfo, SnapshotInfo, Step
+from quollara.core.result import CheckResult, ErrorInfo, Found, SnapshotInfo, Step
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import (
     ComputeResult,
@@ -2496,6 +2497,38 @@ class TestRun:
         assert result.error.type is ErrorType.PERMISSION_DENIED
         assert result.delivery is not None
         assert [e.status for e in result.delivery.expectations] == [Status.NOT_RUN] * 3
+
+    def test_found_and_then_not_allowed_to_read_is_an_error_with_it_there(
+        self,
+    ) -> None:
+        class Unreadable:
+            name = "prices.csv"
+            delivery_kind = "file"
+
+            def look(self) -> Looked:
+                return Looked("prices.csv", (Found("prices.csv", 12),))
+
+            def snapshot(self) -> Snapshot:
+                raise SourceError("denied", error_type=ErrorType.PERMISSION_DENIED)
+
+        suite = qa.Suite(
+            "prices",
+            dataset=Unreadable(),
+            delivery=qa.Delivery(availability=qa.delivery.File()),
+            checks=[NotNull("price")],
+        )
+
+        result = qa.run(suite)
+
+        assert result.status is Status.ERROR
+        assert result.delivery is not None
+        assert [e.status for e in result.delivery.expectations] == [
+            Status.PASSED,
+            Status.NOT_RUN,
+            Status.NOT_RUN,
+        ]
+        assert result.delivery.status is Status.NOT_RUN
+        assert result.delivery.found == (Found("prices.csv", 12),)
 
     def test_a_file_written_before_the_time_is_not_read(self, tmp_path: Path) -> None:
         path = tmp_path / "securities.csv"

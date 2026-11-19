@@ -1,6 +1,6 @@
 import json
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import MappingProxyType
 
@@ -11,7 +11,15 @@ from support.definitions import BETWEEN_VERSION, between_definition, suite_versi
 from support.deliveries import delivered
 from support.records import document
 
+import quollara as qa
+from quollara.core.dataset import Snapshot
+from quollara.core.delivery import Availability, Looked
+from quollara.core.errors import ErrorType, SourceError
+from quollara.core.result import Found
+from quollara.delivery import File, FilePartition, TablePartition
+from quollara.layouts import Hive
 from quollara.records import schema, to_tables, validate
+from quollara.sources import Folder, InMemory
 
 
 class TestSchema:
@@ -334,3 +342,89 @@ class TestToTablesDeliveries:
         (row,) = to_tables([saved])["deliveries"].to_pylist()
 
         assert row["parameters"] == '{"a":"1","b":"2"}'
+
+
+class TestDeliveryRecordShape:
+    """Records of every delivery outcome load into one shape."""
+
+    def test_every_outcome_has_the_same_keys_and_tables(self, tmp_path: Path) -> None:
+        records = [qa.run(suite).to_dict() for suite in _every_outcome(tmp_path)]
+        for record in records:
+            validate(record)
+        deliveries = [r["delivery"] for r in records if r["delivery"] is not None]
+        # Each object, where present, has the same keys in every outcome.
+        shapes: dict[str, set[frozenset[str]]] = {}
+        for delivery in deliveries:
+            for path, keys in _objects(delivery).items():
+                shapes.setdefault(path, set()).add(keys)
+
+        assert {d["status"] for d in deliveries} == {"passed", "failed", "not_run"}
+        assert set(shapes) >= {"", ".availability", ".readable", ".rows"}
+        assert [path for path, keys in shapes.items() if len(keys) > 1] == []
+        whole = {name: t.schema for name, t in to_tables(records).items()}
+        for part in ([records[0]], [records[1]], [records[-1]]):
+            assert {name: t.schema for name, t in to_tables(part).items()} == whole
+
+
+def _objects(value: object, path: str = "") -> dict[str, frozenset[str]]:
+    """The keys of each object in a delivery, by its path; values are data."""
+    if not isinstance(value, dict):
+        return {}
+    found = {path: frozenset(value)}
+    for key, inner in value.items():
+        if key not in ("parameters", "parameter_types"):
+            found |= _objects(inner, f"{path}.{key}")
+    return found
+
+
+def _every_outcome(root: Path) -> list[qa.Suite]:
+    """Suites whose runs end in every delivery outcome, and one without."""
+
+    class Denied:
+        name = "denied.csv"
+        delivery_kind = "file"
+
+        def look(self) -> Looked:
+            return Looked("denied.csv", (Found("denied.csv", 1),))
+
+        def snapshot(self) -> Snapshot:
+            raise SourceError("denied", error_type=ErrorType.PERMISSION_DENIED)
+
+    empty = pa.table({"a": pa.array([], pa.string()), "n": pa.array([], pa.int64())})
+    for landed, table in {
+        "2026-11-12": pa.table({"a": ["x"], "n": [1]}),
+        "2026-11-14": pa.table({"a": ["x"], "n": ["1"]}),
+        "2026-11-15": empty,
+    }.items():
+        (root / f"file_date={landed}").mkdir()
+        pq.write_table(table, root / f"file_date={landed}" / "part-0.parquet")
+    (root / "file_date=2026-11-16").mkdir()
+    (root / "file_date=2026-11-16" / "part-0.parquet").write_bytes(b"PAR1 no")
+    folder = Folder(root, format="parquet", layout=Hive(file_date=pa.date32()))
+    agreed = qa.Schema([("a", pa.string()), ("n", pa.int64())])
+    trades = InMemory({"file_date": [date(2026, 11, 12)], "n": [1]}, name="trades")
+
+    def on(
+        dataset: object, availability: Availability, schema: qa.Schema | None = None
+    ) -> qa.Suite:
+        return qa.Suite(
+            "s",
+            dataset=dataset,  # type: ignore[arg-type]
+            delivery=qa.Delivery(availability=availability, expected_schema=schema),
+            checks=[],
+        )
+
+    def day(d: int) -> FilePartition:
+        return FilePartition(file_date=date(2026, 11, d))
+
+    return [
+        on(folder, day(12), agreed),  # passed
+        on(folder, day(13), agreed),  # not there
+        on(folder, day(14), agreed),  # not as agreed
+        on(folder, day(15), agreed),  # too few rows
+        on(folder, day(16), agreed),  # unreadable
+        on(folder, day(12)),  # no agreed schema
+        on(trades, TablePartition(file_date=date(2026, 11, 13))),  # no rows
+        on(Denied(), File()),  # found, then could not read: ERROR
+        qa.Suite("plain", dataset=trades, checks=[]),  # no delivery
+    ]

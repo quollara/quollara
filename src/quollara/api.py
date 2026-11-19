@@ -474,6 +474,7 @@ def _run(
                 if (reason := delivery.availability.judge(looked)) is not None:
                     deciding.not_there(reason)
                     return undelivered(None, None)
+                deciding.there()
         with ExitStack() as held:
             try:
                 # bind() reads nothing; entering its context reads the data.

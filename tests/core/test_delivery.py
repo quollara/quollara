@@ -15,7 +15,7 @@ from quollara.core.delivery import (
     same_type,
 )
 from quollara.core.errors import SuiteDefinitionError
-from quollara.core.result import Found, Status
+from quollara.core.result import Expectation, Found, Status
 from quollara.delivery import File, Table, TablePartition
 
 LOOKED_AT = datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC)
@@ -360,9 +360,22 @@ class TestDeciding:
         assert result.expected_schema is not None
         assert result.expected_schema.differences == ("missing column quantity",)
         assert result.rows.status is Status.NOT_RUN
-        assert result.observed_rows is None
+        # Counted, though not judged.
+        assert result.observed_rows == 5
         assert result.observed_schema is not None
         assert [c.name for c in result.observed_schema] == ["account_id"]
+
+    def test_found_there_and_then_stopped_leaves_the_rest_undecided(self) -> None:
+        deciding = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT)
+        deciding.there()
+
+        result = deciding.result()
+
+        assert result.availability == Expectation(Status.PASSED, None)
+        assert [e.status for e in result.expectations[1:]] == [Status.NOT_RUN] * 2
+        assert result.readable.message is None
+        assert result.status is Status.NOT_RUN
+        assert result.observed_rows is None
 
     @pytest.mark.parametrize(
         ("rows", "min_rows", "status"),

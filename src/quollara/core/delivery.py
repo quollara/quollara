@@ -576,6 +576,14 @@ class Deciding:
         """Keeps what was found where the delivery should be."""
         self._found = tuple(found)
 
+    def there(self) -> None:
+        """Decides that the delivery is there, as a look found it.
+
+        The rest is decided once it is read; if the read stops the run, the
+        rest stays ``NOT_RUN``.
+        """
+        self._outcomes = [(Status.PASSED, None)]
+
     def not_there(self, reason: str) -> None:
         """Decides that the delivery is not there, and why."""
         self._outcomes = [(Status.FAILED, reason)]
@@ -602,6 +610,8 @@ class Deciding:
                 not list, such as a folder's layout columns.
         """
         self._observed = tuple(Column(f.name, str(f.type)) for f in schema)
+        # Counted, so recorded even when the rows are not judged.
+        self._rows = rows
         reason = self._delivery.availability.judge_rows(rows)
         if reason is not None:
             self.not_there(reason)
@@ -615,7 +625,6 @@ class Deciding:
                 self._outcomes.append((Status.FAILED, "; ".join(self._differences)))
                 return
             self._outcomes.append((Status.PASSED, None))
-        self._rows = rows
         enough = rows >= self._delivery.min_rows
         least = _counted(self._delivery.min_rows)
         held = f"holds {_counted(rows)}; at least {least} agreed"
@@ -667,5 +676,5 @@ class Deciding:
             observed_schema=self._observed,
             min_rows=delivery.min_rows,
             rows=outcomes[-1],
-            observed_rows=None if outcomes[-1].status is Status.NOT_RUN else self._rows,
+            observed_rows=self._rows,
         )
