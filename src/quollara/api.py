@@ -483,6 +483,9 @@ def _run(
                 # bind() reads nothing; entering its context reads the data.
                 execution = held.enter_context(_bound(runtime, dataset, selection, log))
             except SourceError as exc:
+                if delivery is not None and str(exc).startswith("where="):
+                    # The adapter chose the rows; say it, not where=.
+                    raise _about_adapter(exc, delivery) from exc
                 if deciding is None or not _delivery_problem(deciding, exc):
                     raise
                 return undelivered(None, None)
@@ -594,6 +597,16 @@ def _delivery_problem(deciding: Deciding, error: SourceError) -> bool:
     if cause_of(error) is not None:
         _logger.warning("Delivery: %s", reason, exc_info=error)
     return True
+
+
+def _about_adapter(error: SourceError, delivery: Delivery) -> SourceError:
+    """Says a condition's error about the delivery's adapter, which chose the rows."""
+    adapter = type(delivery.availability).__name__
+    return SourceError(
+        f"{adapter}{str(error).removeprefix('where=')}",
+        error_type=error_type_of(error),
+        helps=helps_of(error),
+    )
 
 
 def _counted(execution: Execution) -> tuple[int, dict[str, tuple[int, int, str]]]:

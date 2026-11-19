@@ -2482,3 +2482,23 @@ class TestRun:
         assert on_time.status is Status.PASSED
         assert on_time.delivery is not None
         assert on_time.delivery.parameters == {"since": written}
+
+    def test_a_partition_column_the_table_lacks_is_said_of_the_adapter(self) -> None:
+        trades = InMemory({"day": [date(2026, 11, 12)]}, name="trades")
+        suite = qa.Suite(
+            "trades",
+            dataset=trades,
+            delivery=qa.Delivery(
+                availability=qa.delivery.TablePartition(file_date=date(2026, 11, 12))
+            ),
+            checks=[],
+        )
+
+        result = qa.run(suite)
+
+        assert result.error is not None
+        assert result.error.type is ErrorType.NOT_FOUND
+        assert result.error.message.startswith(
+            "Could not read dataset 'trades': TablePartition: column 'file_date' "
+            "not found."
+        )
