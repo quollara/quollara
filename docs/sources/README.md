@@ -15,6 +15,7 @@ extra, as the [README](../../README.md#install) explains.
 | `qa.sources.InMemory` | [Data in memory](in-memory.md) | Polars |
 | `qa.sources.File` | [Files](files.md) | Polars |
 | `qa.sources.Folder` | [Folders of files](folders.md) | Polars |
+| `s3://`, `gs://`, `sftp://` locations | [Files in S3, Cloud Storage and on SFTP servers](stores.md) | Polars |
 | `qa.sources.Ckan` | [CKAN open-data portals](ckan.md) | Polars |
 | `qa.sources.BigQuery` | [BigQuery tables](bigquery.md) | `BigQueryRuntime` |
 | `qa.sources.SparkDataFrame` | [Spark DataFrames](spark.md) | `SparkRuntime` |

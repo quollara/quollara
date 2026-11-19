@@ -1,17 +1,19 @@
 """Fetching a file's bytes into a verified, fingerprinted local copy.
 
-Every file a source reads, local, at an http(s) URL, or in object storage
-(``s3://``, ``gs://``), is first copied into a temporary directory. The
+Every file a source reads, local, at an http(s) URL, or in a store
+(``s3://``, ``gs://``, ``sftp://``; see :mod:`quollara.sources.stores`), is
+first copied into a temporary directory. The
 bytes are hashed while they are copied, and the copy is checked for
 completeness; local and stored files are also checked for a change in size
 or modification time. Formats then parse the copy, which nothing else can
 change, and the copy is deleted afterwards. A complete HTTP download does
 not establish the publisher's transaction boundary.
 
-Object storage is reached through ``pyarrow.fs``. Credentials come from the
-platform's own chain (the AWS chain, Google Application Default
-Credentials), or from a filesystem the caller configured; Quollara takes no
-keys of its own, and records none.
+A store is reached through ``pyarrow.fs``, by the adapter that serves its
+scheme. Credentials come from the platform's own chain (the AWS chain,
+Google Application Default Credentials, the SSH agent and keys), or from a
+filesystem the caller configured; Quollara takes no keys of its own, and
+records none.
 """
 
 from __future__ import annotations
@@ -36,11 +38,12 @@ from quollara._version import __version__
 from quollara.core.delivery import Looked
 from quollara.core.errors import DatasetNotFoundError, ErrorType, SourceError
 from quollara.core.result import Found
+from quollara.sources.stores import Store, StoreFailure
 
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Stored:
-    """A file in object storage, such as ``s3://bucket/key``.
+    """A file in a store, such as ``s3://bucket/key``.
 
     Attributes:
         uri: The file's URI, as given.
@@ -54,9 +57,7 @@ class Stored:
 
 type Location = Path | str | Stored
 """An absolute local path, an ``http://`` or ``https://`` URL, or a file in
-object storage."""
-
-_STORES = ("s3", "gs", "gcs")
+a store."""
 
 _CHUNK_SIZE = 1024 * 1024
 _TIMEOUT = httpx.Timeout(30.0)
@@ -69,10 +70,10 @@ def location_of(
     """Normalizes a file source's location without reading it or connecting.
 
     Args:
-        location: A local path, an http(s) URL, or an ``s3://`` or ``gs://``
-            URI.
-        filesystem: A ``pyarrow.fs.FileSystem`` the caller configured, for an
-            ``s3://`` or ``gs://`` URI only.
+        location: A local path, an http(s) URL, or the URI of a file in a
+            store, such as ``s3://bucket/key``.
+        filesystem: A ``pyarrow.fs.FileSystem`` the caller configured, for a
+            store's URI only.
 
     Raises:
         ValueError: If the URL uses an unsupported scheme, or a filesystem is
@@ -86,23 +87,24 @@ def location_of(
             f"{type(filesystem).__name__}"
         )
     scheme = text.split("://", 1)[0].lower() if "://" in text else None
-    if scheme in _STORES:
-        parts = urlsplit(text)
-        if not parts.netloc or parts.path in ("", "/"):
-            raise ValueError(
-                f"{scheme}:// needs a bucket and a path, as {scheme}://bucket/key"
-            )
+    store = None if scheme is None else Store.serving(scheme)
+    if store is not None:
+        store.check(text)
         return Stored(text, filesystem)
     if filesystem is not None:
-        raise ValueError("filesystem= is for s3:// and gs:// locations only")
+        raise ValueError(f"filesystem= is for a store's URI only: {_known()}")
     if scheme is None:
         return Path(text).expanduser().absolute()
     if scheme in ("http", "https"):
         return text
     raise ValueError(
         f"cannot read {scheme}:// locations; use a local path, an http(s) URL, "
-        "or an s3:// or gs:// URI"
+        f"or a store's URI: {_known()}"
     )
+
+
+def _known() -> str:
+    return ", ".join(Store.known())
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,11 +243,12 @@ def store_of(location: Stored) -> tuple[pafs.FileSystem, str]:
     Raises:
         SourceError: If the store cannot be reached.
     """
+    store = Store.serving(location.uri.split("://", 1)[0])
+    assert store is not None  # location_of made it
     if location.filesystem is not None:
-        parts = urlsplit(location.uri)
-        return location.filesystem, f"{parts.netloc}{unquote(parts.path)}"
+        return location.filesystem, store.path(location.uri)
     try:
-        filesystem, path = pafs.FileSystem.from_uri(location.uri)
+        filesystem, path = store.reach(location.uri)
     except (OSError, ValueError) as exc:
         raise store_error(
             f"{described(location)}: could not reach the store", exc
@@ -257,15 +260,35 @@ def store_error(failed: str, error: BaseException) -> SourceError:
     """Returns the error for a store's failure, typed by what it says.
 
     The store's message can name buckets and keys, so only its class is
-    said; the run logs the error itself.
+    said, unless the store said it in its own words; the run logs the error
+    itself.
     """
-    said = str(error).upper()
-    error_type = ErrorType.UNKNOWN
-    for words, meaning in _STORE_MEANINGS:
-        if any(word in said for word in words):
-            error_type = meaning
-            break
+    if isinstance(error, StoreFailure):
+        return SourceError(
+            f"{failed}: {error}", error_type=error.error_type, helps=error.helps
+        )
+    error_type = next(
+        (meaning for kind, meaning in _STORE_CLASSES if isinstance(error, kind)),
+        None,
+    )
+    if error_type is None:
+        said = str(error).upper()
+        error_type = ErrorType.UNKNOWN
+        for words, meaning in _STORE_MEANINGS:
+            if any(word in said for word in words):
+                error_type = meaning
+                break
     return SourceError(f"{failed} ({type(error).__name__})", error_type=error_type)
+
+
+# A store's failures typed by class first, as SFTP's are; then by the words
+# Arrow's cloud filesystems use.
+_STORE_CLASSES: tuple[tuple[type[BaseException], ErrorType], ...] = (
+    (PermissionError, ErrorType.PERMISSION_DENIED),
+    (TimeoutError, ErrorType.TIMED_OUT),
+    (ConnectionError, ErrorType.UNAVAILABLE),
+    (FileNotFoundError, ErrorType.NOT_FOUND),
+)
 
 
 _STORE_MEANINGS = (

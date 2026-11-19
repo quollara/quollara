@@ -93,12 +93,14 @@ class TestFile:
         with pytest.raises(TypeError, match=option):
             File("orders.csv", **{option: None})
 
-    @pytest.mark.parametrize("location", ["sftp://host/orders.csv", "ftp://h/a.csv"])
-    def test_other_schemes_are_refused(self, location: str) -> None:
-        scheme = location.split(":")[0]
+    def test_other_schemes_are_refused_naming_the_stores(self) -> None:
+        with pytest.raises(ValueError, match="cannot read ftp://") as refused:
+            File("ftp://h/a.csv")
 
-        with pytest.raises(ValueError, match=f"cannot read {scheme}:// locations"):
-            File(location)
+        assert str(refused.value) == (
+            "cannot read ftp:// locations; use a local path, an http(s) URL, or "
+            "a store's URI: gcs://, gs://, s3://, s3a://, sftp://"
+        )
 
     @pytest.mark.parametrize("location", ["s3://bucket", "gs://bucket/", "s3:///a.csv"])
     def test_a_stored_file_needs_a_bucket_and_a_path(self, location: str) -> None:
@@ -108,7 +110,7 @@ class TestFile:
     def test_a_filesystem_is_only_for_a_stored_file(self, tmp_path: Path) -> None:
         local = pafs.LocalFileSystem()
 
-        with pytest.raises(ValueError, match="filesystem= is for s3:// and gs://"):
+        with pytest.raises(ValueError, match="filesystem= is for a store's URI only"):
             File(tmp_path / "a.csv", filesystem=local)
         with pytest.raises(TypeError, match=r"pyarrow\.fs\.FileSystem"):
             File("s3://bucket/a.csv", filesystem="local")  # type: ignore[arg-type]
@@ -776,6 +778,7 @@ def put(s3: LocalS3, bucket: str, key: str, body: bytes) -> str:
     return f"s3://{bucket}/{key}"
 
 
+@pytest.mark.s3
 class TestStoredFile:
     def test_creating_a_stored_file_connects_to_nothing(self) -> None:
         # No server, no credentials: nothing is reached until it is read.

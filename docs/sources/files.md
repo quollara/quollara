@@ -1,7 +1,7 @@
 # Files
 
 `qa.sources.File` reads one CSV or Parquet file from a local path, an http(s)
-URL, or object storage at an `s3://` or `gs://` URI. The format comes from
+URL, or a [store](stores.md): S3, Cloud Storage or an SFTP server. The format comes from
 the file's extension, or from `format=`, which also holds every reading
 setting.
 
@@ -99,33 +99,17 @@ archived = qa.sources.File(
 Quollara's own readers read no other compression. A custom reader given as
 `format=` receives compressed bytes as they are.
 
-## Files in object storage
+## Files in object storage and on SFTP servers
 
-A file at an `s3://` or `gs://` URI is read through the platform's own
-credentials: the AWS chain for S3 (environment variables, profiles, and
-instance or pod roles), and Google Application Default Credentials for Cloud
-Storage. Quollara takes no keys or passwords of its own, and records none.
-Creating the source connects to nothing.
+A file at an `s3://`, `gs://` or `sftp://` location is read from where it is
+kept, with the platform's own credentials: the AWS chain, Google Application
+Default Credentials, or your SSH keys. [Stores](stores.md) explains each,
+and how to give a store settings of its own.
 
 <!-- skip: needs an S3 bucket and credentials -->
 ```python
 prices = qa.sources.File("s3://landing/prices/prices_20261112.csv")
 ```
-
-For a second account in the same run, or a store that needs settings of its
-own, give the source a `pyarrow.fs` filesystem you configured. Its
-credentials stay with it:
-
-<!-- skip: needs an S3-compatible store -->
-```python
-import pyarrow.fs as pafs
-
-store = pafs.S3FileSystem(endpoint_override="https://minio.internal:9000")
-prices = qa.sources.File("s3://landing/prices.csv", filesystem=store)
-```
-
-An S3-compatible store can also be reached without one, through the
-`AWS_ENDPOINT_URL` environment variable that the AWS chain reads.
 
 ## What a run records
 

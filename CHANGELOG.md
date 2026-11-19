@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Files and folders on more stores, each an adapter
+  (`quollara.sources.stores.Store`) chosen by the location's scheme, so a
+  new store is a new class: `s3a://` reads the same bucket and key as
+  `s3://`, as Hadoop and Spark write it; `gcs://` as `gs://`; and
+  `sftp://user@host:port/path` reads an SFTP server (`quollara[sftp]`),
+  with the SSH agent or the keys in `~/.ssh`, and only servers whose host
+  key is in `~/.ssh/known_hosts`. `sftp_filesystem(connect)` takes a
+  connection you make. A location never holds a password. Stores only
+  read. A store's permission, timeout and connection failures are typed by
+  their class.
 - Checks on the delivery: `qa.Suite(..., delivery=qa.Delivery(...))` says
   what a suite's delivery is, and a run decides it before any check, in
   order: it is there (`availability=`), it can be read, its columns are as

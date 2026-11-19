@@ -1,8 +1,8 @@
 # Folders of files
 
 `qa.sources.Folder` reads the files in a folder as one table, with one
-format. The folder can be local, or in object storage at an `s3://` or
-`gs://` URI, reached as [files](files.md#files-in-object-storage) are.
+format. The folder can be local, or in a [store](stores.md): S3, Cloud
+Storage or an SFTP server, reached as files are.
 
 ```python
 from pathlib import Path

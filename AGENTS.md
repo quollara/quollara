@@ -22,6 +22,7 @@ Each integration's tests carry its marker, a single word, so a change to one run
 | `runtimes/polars` | `uv run --locked pytest -m polars` |
 | `sources/<engine>`, `runtimes/<engine>`, for `bigquery`, `spark`, `sqlserver`, `trino` | `uv run --locked pytest -m <engine>` |
 | `runtimes/_sql` | `uv run --locked pytest -m sql` |
+| `sources/stores`, for `s3`, `gcs`, `sftp` | `uv run --locked pytest -m <store>` |
 | anything else | `uv run --locked pytest` |
 
 Tests that need the network or a running service are marked `live` (every test in `tests/live` is), and run only with `--live`, whatever `-m` selects: `uv run --locked pytest -m bigquery --live` adds BigQuery's live tests.

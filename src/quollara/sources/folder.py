@@ -95,8 +95,8 @@ class Folder:
         """Describes a folder to read, without reading it.
 
         Args:
-            location: A local folder, or an ``s3://`` or ``gs://`` URI of
-                one.
+            location: A local folder, or the URI of one in a store, such
+                as ``s3://lake/raw/holdings/`` or ``sftp://host/outbound/``.
             format: How each file is read: ``"csv"``, ``"parquet"``, or a
                 format reader such as ``qa.formats.Csv(delimiter=";")``.
             layout: How file and folder names hold column values, such as
@@ -106,9 +106,9 @@ class Folder:
                 as ``"*.parquet"``; every name by default.
             name: The dataset's name in results and reports; the folder's
                 name by default.
-            filesystem: For an ``s3://`` or ``gs://`` URI, a
-                ``pyarrow.fs.FileSystem`` you configured. Without it, the
-                store is reached with the platform's credentials.
+            filesystem: For a store's URI, a ``pyarrow.fs.FileSystem`` you
+                configured. Without it, the store is reached with the
+                platform's credentials.
 
         Raises:
             ValueError: If the location is an http(s) URL or has an unknown
@@ -119,7 +119,7 @@ class Folder:
         """
         place = location_of(location, filesystem)
         if isinstance(place, str):
-            raise ValueError("a folder is local, or at an s3:// or gs:// URI")
+            raise ValueError("a folder is local, or in a store, as at an s3:// URI")
         if layout is not None and not isinstance(layout, FileLayout):
             raise TypeError(
                 f"layout must be a layout from qa.layouts, got {type(layout).__name__}"

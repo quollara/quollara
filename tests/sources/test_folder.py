@@ -178,7 +178,11 @@ class TestFolder:
     @pytest.mark.parametrize(
         ("kwargs", "error", "message"),
         [
-            ({"location": "https://example.org/x/"}, ValueError, "is local, or at"),
+            (
+                {"location": "https://example.org/x/"},
+                ValueError,
+                "is local, or in a store",
+            ),
             ({"layout": "hive"}, TypeError, "layout from qa.layouts"),
             ({"files": ""}, TypeError, "name pattern"),
         ],
@@ -204,6 +208,7 @@ class TestFolder:
         )
 
 
+@pytest.mark.s3
 class TestStoredFolder:
     def test_reads_a_partition_in_s3(self, s3: LocalS3) -> None:
         bucket = s3.new_bucket()
