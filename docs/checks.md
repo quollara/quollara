@@ -132,9 +132,8 @@ floats can differ from a stored total by a rounding error; `SumEquals` and
 
 `Matches`, `NotMatches` and the `.matches()` condition take a regular
 expression. They use a subset of the syntax that every engine interprets the
-same way, so a pattern means the same on Polars, BigQuery, Spark and Trino. A
-pattern searches anywhere in the value, so anchor it with `^` and `$` to match
-the whole value.
+same way, so a pattern means the same on every runtime. A pattern searches
+anywhere in the value, so anchor it with `^` and `$` to match the whole value.
 
 The parts that engines interpret differently are refused, with a message that
 says why. These are `\d`, `\w`, `\s` and their uppercase forms, word

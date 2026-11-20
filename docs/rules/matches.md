@@ -45,8 +45,52 @@ refused; [patterns](../checks.md#patterns) lists what is refused, and why.
 A pattern means the same on every runtime. Each engine reads regular
 expressions its own way, as in whether `$` matches before a final newline or
 `.` matches `\r`, so Quollara writes each pattern in the engine's own syntax
-with Quollara's meaning. SQL Server 2019 and 2022 have no regular
+with Quollara's meaning. `$` matches only at the very end of the value, so
+`ABC-1234` followed by a newline does not match the SKU pattern, although
+Python's `re` would accept it. `.` matches any character except a newline,
+including a carriage return. SQL Server 2019 and 2022 have no regular
 expressions, so there the check is an `ERROR`, and the other checks run.
+
+## Flags
+
+Two inline flags are allowed. `(?m)` makes `^` and `$` match at the start and
+end of every line, not only of the whole value, and `(?s)` lets `.` match a
+newline too. Here a note passes when one of its lines is a sign-off:
+
+```python
+tickets = qa.sources.InMemory(
+    {
+        "note": [
+            "Refund issued\nApproved: KY",
+            "Approved: KY\n",
+            "Refund issued\napproved: ky",
+            "Refund issued",
+        ]
+    },
+    name="tickets",
+)
+approved = qa.rules.Matches(
+    "note", "(?m)^Approved: [A-Z]{2}$", description="note has a sign-off line"
+)
+qa.report.show(qa.run(qa.Suite("tickets", dataset=tickets, checks=[approved])))
+```
+
+<!-- excerpt -->
+```text
+Status   Check                        Observed   Required   Failing
+───────────────────────────────────────────────────────────────────
+FAILED   matches:note                      50%       100%         2
+         note has a sign-off line
+         2 of 4 values do not match
+```
+
+The first two notes pass, since with `(?m)` the sign-off may be any line,
+followed by a newline or not. The third is in lower case, and the last has no
+sign-off. A flag can also cover part of a pattern, as in
+`(?m:^Approved: )[A-Z]{2}`. Snowflake applies its multiline setting to a whole
+pattern, so there a pattern whose `^` and `$` differ in multiline mode is an
+`ERROR`, as is a pattern that repeats a part more than 255 times on
+PostgreSQL. Each says why, and the other checks run.
 
 ## Missing values
 
