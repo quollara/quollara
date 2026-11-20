@@ -16,6 +16,7 @@ from quollara.runtimes._sql.compiler import (
     SqlValue,
     UnsupportedSqlError,
 )
+from quollara.runtimes._sql.patterns import RE2_FLAVOUR, translated
 
 
 def _string(value: SqlValue) -> str:
@@ -185,8 +186,11 @@ class BigQueryDialect(SqlSyntax):
                 high = _compare(ir.CompareOp.LE, operands[0], operands[2])
                 return SqlValue(f"({low}) AND ({high})", boolean)
             case ir.RegexMatch():
+                # The IR's meaning in RE2, as hex text: no SQL string escapes.
+                encoded = translated(RE2_FLAVOUR, node.pattern).text.encode().hex()
+                pattern = f"SAFE_CONVERT_BYTES_TO_STRING(FROM_HEX('{encoded}'))"
                 return SqlValue(
-                    f"REGEXP_CONTAINS({_string(operands[0])}, {texts[1]})", boolean
+                    f"REGEXP_CONTAINS({_string(operands[0])}, {pattern})", boolean
                 )
             case ir.StrLen():
                 return SqlValue(f"LENGTH({_string(operands[0])})", integer)

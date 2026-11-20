@@ -20,6 +20,7 @@ import pyarrow as pa
 from quollara.core import arrow, ir, parse, typecheck
 from quollara.core.errors import QuollaraError
 from quollara.core.sql import unused_identifier
+from quollara.runtimes._patterns import RE2_FLAVOUR
 
 
 class UnsupportedNodeError(QuollaraError):
@@ -452,9 +453,19 @@ def _string(node: ir.Expr, bindings: _Bindings) -> pl.Expr:
     return to_polars(node, bindings).cast(pl.String)
 
 
+def rust_pattern(pattern: str) -> str:
+    """A pattern the IR accepts, as Rust's regex reads it with the IR's meaning.
+
+    Polars matches with Rust's regex, which reads patterns as RE2 does and
+    refuses some that Python reads, such as a brace that starts no repeat.
+    """
+    return RE2_FLAVOUR.translate(pattern).text
+
+
 @to_polars.register
 def _(node: ir.RegexMatch, bindings: _Bindings) -> pl.Expr:
-    return _string(node.operand, bindings).str.contains(node.pattern)
+    # The IR's meaning in Rust's regex, which reads it as RE2 does.
+    return _string(node.operand, bindings).str.contains(rust_pattern(node.pattern))
 
 
 @to_polars.register

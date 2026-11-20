@@ -93,6 +93,8 @@ type fails only its row.
 
 The runtime computes missing values, comparisons, sets, ranges, conditions,
 duplicates, arithmetic, text length, strict dates, counts, distinct counts,
-extremes and means. Regular expressions are not supported: Snowflake's
-differ from Quollara's, so a check that uses one is an `ERROR`, and the
-other checks run.
+extremes, means and regular expressions. A pattern means the same as on
+every other runtime: Quollara writes it in Snowflake's own regex syntax.
+Snowflake's `m` flag can only apply to a whole pattern, so a pattern that
+turns it on for some of its `^` and `$` and not others is an `ERROR` there,
+saying so.

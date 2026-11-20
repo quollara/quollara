@@ -31,7 +31,7 @@ from quollara.core.parse import Declared
 from quollara.core.result import SnapshotInfo
 from quollara.core.runtime import ComputeResult, Execution, InvalidValues, Plan
 from quollara.core.words import written
-from quollara.runtimes.polars._translate import to_predicate, translate
+from quollara.runtimes.polars._translate import rust_pattern, to_predicate, translate
 
 
 class PolarsRuntime:
@@ -464,7 +464,7 @@ def _pattern_error(node: ir.Node) -> ExecutionError | None:
     for child in ir.walk(node):
         if isinstance(child, ir.RegexMatch):
             try:
-                pl.select(pl.lit("").str.contains(child.pattern))
+                pl.select(pl.lit("").str.contains(rust_pattern(child.pattern)))
             except pl.exceptions.PolarsError as exc:
                 # Why, such as a size limit, is in Polars's message, which
                 # the run logs.

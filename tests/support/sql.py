@@ -96,7 +96,11 @@ class SQLiteDialect(SqlSyntax):
                 )
                 return SqlValue(f"{a} + {b}", pa.int64(), overflow)
             case ir.RegexMatch():
-                return SqlValue(f"{text[0]} REGEXP {text[1]}", pa.bool_())
+                # The dialects write the pattern themselves, as hex text.
+                encoded = node.pattern.encode().hex()
+                return SqlValue(
+                    f"{text[0]} REGEXP CAST(X'{encoded}' AS TEXT)", pa.bool_()
+                )
         raise UnsupportedSqlError("test dialect cannot lower this node")
 
     def prepare(self, node: ir.Agg, value: SqlValue) -> Mapping[str, str]:

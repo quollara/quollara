@@ -17,6 +17,7 @@ from quollara.runtimes._sql.compiler import (
     SqlValue,
     UnsupportedSqlError,
 )
+from quollara.runtimes._sql.patterns import POSIX, translated
 
 _DOUBLE = "FLOAT"
 _NAN = "'NaN'::FLOAT"
@@ -255,9 +256,19 @@ class SnowflakeDialect(SqlSyntax):
                     boolean,
                 )
             case ir.RegexMatch():
-                raise UnsupportedSqlError(
-                    "snowflake does not match regular expressions with the IR's "
-                    "meaning; check the pattern on the Polars runtime"
+                # The IR's meaning in POSIX, as hex text. REGEXP_INSTR
+                # searches, where REGEXP_LIKE matches the whole text.
+                # REGEXP_INSTR finds nothing in empty text, where a search is
+                # a match of the whole text.
+                regex = translated(POSIX, node.pattern)
+                pattern = f"HEX_DECODE_STRING('{regex.text.encode().hex()}')"
+                parameters = "cm" if regex.multiline else "c"
+                text = texts[0]
+                return SqlValue(
+                    f"(CASE WHEN {text} = '' THEN REGEXP_LIKE({text}, {pattern}, "
+                    f"'{parameters}') ELSE REGEXP_INSTR({text}, {pattern}, 1, 1, 0, "
+                    f"'{parameters}') > 0 END)",
+                    boolean,
                 )
         raise UnsupportedSqlError(
             f"snowflake does not support IR node {type(node).__name__!r}"

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Regular expressions on every engine with one meaning. A pattern is parsed
+  once and written in each engine's own regex syntax, so that `$` is only
+  the end of the text, `.` never a newline, and every escape one character,
+  wherever the check runs. `Matches`, `NotMatches` and `.matches()` now run
+  on PostgreSQL, MySQL and Snowflake; Spark, Trino and BigQuery use the same
+  translation. The default runtime too: a brace that starts no repeat, as in
+  `a{x}`, was refused by Polars and is now a character, as the pattern
+  means. SQL Server 2019 and 2022 have no regular expressions, and stay an
+  `ERROR`. Snowflake refuses a pattern whose `m` flag covers only some of
+  its anchors, and PostgreSQL one that repeats a part more than 255 times.
 - Snowflake: `qa.sources.Snowflake` and `SnowflakeRuntime`
   (`quollara[snowflake]`) check tables inside Snowflake. A run pins one
   moment through Time Travel: its first query counts the rows, and every

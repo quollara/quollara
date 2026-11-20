@@ -99,7 +99,6 @@ def engine(request: pytest.FixtureRequest) -> NativeRuntime:
                 PostgreSQLRuntime(),
                 postgres_loader(conninfo),
                 postgres_storage,
-                unsupported=(ir.RegexMatch,),
                 narrow=without_nul,
             )
         case "mysql":
@@ -108,7 +107,6 @@ def engine(request: pytest.FixtureRequest) -> NativeRuntime:
                 MySQLRuntime(),
                 mysql_loader(url),
                 mysql_storage,
-                unsupported=(ir.RegexMatch,),
                 narrow=held_by_mysql,
             )
         case "snowflake":
@@ -117,7 +115,6 @@ def engine(request: pytest.FixtureRequest) -> NativeRuntime:
                 SnowflakeRuntime(),
                 snowflake_loader(connect),
                 snowflake_storage,
-                unsupported=(ir.RegexMatch,),
             )
         case "bigquery":
             client, dataset = request.getfixturevalue("bigquery_dataset")
@@ -399,6 +396,77 @@ def _expression_cases() -> tuple[Case, ...]:
     return tuple(cases)
 
 
+def _texts() -> pa.Table:
+    """Text where regex flavours differ: line ends, Unicode, metacharacters."""
+    return pa.table(
+        {
+            "t": [
+                "2026",
+                "2026\n",
+                "a\nb",
+                "a\rb",
+                "a\u2028b",
+                "a\u0085b",
+                "line1\nline2\n",
+                "\n",
+                "",
+                "😀x",
+                "é",
+                "A.B",
+                "a{2}",
+                "back\\slash",
+                "]-^&",
+                "AbC",
+                None,
+            ]
+        }
+    )
+
+
+_PATTERNS = [
+    "^[0-9]{4}$",
+    "[0-9]$",
+    "^$",
+    "(?m)^$",
+    "(?m)^line2$",
+    "(?m)[0-9]$",
+    "a.b",
+    "(?s)a.b",
+    "a(?s:.)b",
+    "^.$",
+    "^(?s:.)$",
+    r"\U0001F600",
+    r"\u00e9",
+    "^[^a]",
+    r"\.",
+    "A.B",
+    r"a\{2\}",
+    "a{x}",
+    r"[\\]",
+    "[]]",
+    "[-]",
+    "[&]",
+    r"[\^]",
+    "^(?P<y>[0-9]{2})+?$",
+    "[a-c]{2,}",
+    "bC|^A",
+    "x*",
+    r"\Ab",
+    "(?m:^)l",
+    r"\x41",
+    "[\u2028]",
+    "\r",
+]
+
+
+def _regex_cases() -> tuple[Case, ...]:
+    return tuple(
+        case
+        for index, pattern in enumerate(_PATTERNS)
+        for case in _held(f"regex:{index}:{pattern!r}", ir.col("t").matches(pattern))
+    )
+
+
 def _extremes() -> pa.Table:
     """Floats whose sums, products and quotients overflow or round to zero."""
     tiny = 5e-324
@@ -446,6 +514,7 @@ TABLES = [
     *_aggregation_tables(),
     Table("expressions", _wide, _expression_cases()),
     Table("float_extremes", _extremes, _extreme_cases()),
+    Table("regex", _texts, _regex_cases()),
     Table("paths", _wide, _path_cases(), failing_rows_limit=3),
     Table(
         "where",

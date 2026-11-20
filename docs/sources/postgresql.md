@@ -84,7 +84,7 @@ that does not fit its type fails only its row.
 
 The runtime computes missing values, comparisons, sets, ranges, conditions,
 duplicates, arithmetic, text length, strict dates, counts, distinct counts,
-extremes and means. Regular expressions are not supported: PostgreSQL's
-differ from Quollara's, so a check that uses one is an `ERROR`, and the
-other checks run. Run such a check on files or data in memory, on the
-default runtime.
+extremes, means and regular expressions. A pattern means the same as on
+every other runtime: Quollara writes it in PostgreSQL's own regex syntax.
+PostgreSQL repeats a part at most 255 times, so a pattern such as
+`[0-9]{300}` is an `ERROR` there, saying so.

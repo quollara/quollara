@@ -42,6 +42,12 @@ interprets the same way. Write explicit sets such as `[0-9]` and cases such as
 `[Ww]omen`, since classes such as `\d` and the case-insensitive flag are
 refused; [patterns](../checks.md#patterns) lists what is refused, and why.
 
+A pattern means the same on every runtime. Each engine reads regular
+expressions its own way, as in whether `$` matches before a final newline or
+`.` matches `\r`, so Quollara writes each pattern in the engine's own syntax
+with Quollara's meaning. SQL Server 2019 and 2022 have no regular
+expressions, so there the check is an `ERROR`, and the other checks run.
+
 ## Missing values
 
 A row where the column is missing is skipped, and reported. To require a

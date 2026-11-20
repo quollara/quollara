@@ -531,8 +531,6 @@ class SqlCompiler:
                 self._lower(child, container=navigation)
                 for child in self._children(node)
             ]
-            if isinstance(node, ir.RegexMatch):
-                operands.append(self._literal(ir.lit(node.pattern)))
             if isinstance(node, (ir.Not, ir.And, ir.Or, ir.CountTrue)):
                 operands = [self._condition(operand) for operand in operands]
             inputs = operands

@@ -80,6 +80,6 @@ MySQL, where other runtimes give an infinity.
 
 The runtime computes missing values, comparisons, sets, ranges, conditions,
 duplicates, arithmetic, text length, strict dates, counts, distinct counts,
-extremes and means. Regular expressions are not supported: MySQL's differ
-from Quollara's, so a check that uses one is an `ERROR`, and the other
-checks run.
+extremes, means and regular expressions. A pattern means the same as on
+every other runtime: Quollara writes it in MySQL's own regex syntax, so
+that MySQL matches where the pattern does elsewhere.

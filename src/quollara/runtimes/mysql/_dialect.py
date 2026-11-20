@@ -17,6 +17,7 @@ from quollara.runtimes._sql.compiler import (
     SqlValue,
     UnsupportedSqlError,
 )
+from quollara.runtimes._sql.patterns import JAVA, translated
 
 _DOUBLE = "DOUBLE"
 _INT64 = (-(2**63), 2**63 - 1)
@@ -242,9 +243,14 @@ class MySQLDialect(SqlSyntax):
                     boolean,
                 )
             case ir.RegexMatch():
-                raise UnsupportedSqlError(
-                    "mysql does not match regular expressions with the IR's "
-                    "meaning; check the pattern on the Polars runtime"
+                # The IR's meaning in ICU's flavour, as hex text, matched
+                # case-sensitively on code points.
+                encoded = translated(JAVA, node.pattern).text.encode().hex()
+                pattern = f"CONVERT(UNHEX('{encoded}') USING utf8mb4) COLLATE {_BINARY}"
+                return SqlValue(
+                    f"REGEXP_LIKE(CONVERT({texts[0]} USING utf8mb4) "
+                    f"COLLATE {_BINARY}, {pattern}, 'c')",
+                    boolean,
                 )
         raise UnsupportedSqlError(
             f"mysql does not support IR node {type(node).__name__!r}"

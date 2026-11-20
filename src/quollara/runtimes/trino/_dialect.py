@@ -17,7 +17,7 @@ from quollara.runtimes._sql.compiler import (
     SqlValue,
     UnsupportedSqlError,
 )
-from quollara.runtimes._sql.patterns import java_pattern
+from quollara.runtimes._sql.patterns import JAVA, translated
 
 
 def _numeric(value: SqlValue) -> str:
@@ -269,7 +269,7 @@ class TrinoDialect(SqlSyntax):
             case ir.RegexMatch():
                 # Hex encodes the adapted pattern without SQL string-escape
                 # ambiguities or embedding executable user text.
-                adapted = java_pattern(node.pattern, unix_lines=False)
+                adapted = translated(JAVA, node.pattern).text
                 encoded = adapted.encode("utf-8").hex()
                 pattern = f"from_utf8(from_hex('{encoded}'))"
                 return SqlValue(f"regexp_like({texts[0]}, {pattern})", boolean)

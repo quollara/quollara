@@ -17,6 +17,7 @@ from quollara.runtimes._sql.compiler import (
     SqlValue,
     UnsupportedSqlError,
 )
+from quollara.runtimes._sql.patterns import POSTGRESQL, translated
 
 _DOUBLE = "double precision"
 _NAN = "'NaN'::double precision"
@@ -340,10 +341,10 @@ class PostgreSQLDialect(SqlSyntax):
                     boolean,
                 )
             case ir.RegexMatch():
-                raise UnsupportedSqlError(
-                    "postgres does not match regular expressions with the IR's "
-                    "meaning; check the pattern on the Polars runtime"
-                )
+                # The IR's meaning in PostgreSQL's regex flavour, as hex text.
+                encoded = translated(POSTGRESQL, node.pattern).text.encode().hex()
+                pattern = f"convert_from(decode('{encoded}', 'hex'), 'UTF8')"
+                return SqlValue(f'(({texts[0]}) COLLATE "C" ~ {pattern})', boolean)
         raise UnsupportedSqlError(
             f"postgres does not support IR node {type(node).__name__!r}"
         )

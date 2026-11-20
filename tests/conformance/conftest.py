@@ -86,7 +86,6 @@ def runtime(request: pytest.FixtureRequest) -> Runtime:
                 PostgreSQLRuntime(),
                 postgres_loader(conninfo),
                 postgres_storage,
-                unsupported=(ir.RegexMatch,),
                 narrow=without_nul,
             )
         case "mysql":
@@ -95,7 +94,6 @@ def runtime(request: pytest.FixtureRequest) -> Runtime:
                 MySQLRuntime(),
                 mysql_loader(url),
                 mysql_storage,
-                unsupported=(ir.RegexMatch,),
                 narrow=held_by_mysql,
             )
         case "sqlserver":
