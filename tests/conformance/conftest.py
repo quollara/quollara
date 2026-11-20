@@ -2,15 +2,19 @@
 
 Polars runs in the default suite, as does Spark on a local session. Trino and
 SQL Server run with the live tests (``--live``) when their servers are
-configured. Engines where each query costs money or time, BigQuery,
-Snowflake, PostgreSQL and MySQL, run the engine contract
-(``test_contract.py``) instead: every case for a table in one query.
+configured, as do PostgreSQL and MySQL, which also run the engine contract
+(``test_contract.py``). BigQuery and Snowflake bill each query, so they run
+the contract alone: every case for a table in one query.
 """
 
 from collections.abc import Iterator
 
 import pytest
 from hypothesis import HealthCheck, settings
+from support.mysql import held_by_mysql, mysql_loader, mysql_storage
+from support.mysql import mysql_url as mysql_url
+from support.postgres import postgres_conninfo as postgres_conninfo
+from support.postgres import postgres_loader, postgres_storage, without_nul
 from support.runtime import NativeRuntime
 from support.spark import spark_loader, spark_storage
 from support.spark import spark_session as spark_session
@@ -23,7 +27,9 @@ from support.trino import trino_loader, trino_storage
 
 from quollara.core import ir
 from quollara.core.runtime import Runtime
+from quollara.runtimes.mysql import MySQLRuntime
 from quollara.runtimes.polars import PolarsRuntime
+from quollara.runtimes.postgres import PostgreSQLRuntime
 from quollara.runtimes.spark import SparkRuntime
 from quollara.runtimes.sqlserver import SQLServerRuntime
 from quollara.runtimes.trino import TrinoRuntime
@@ -33,6 +39,8 @@ RUNTIMES = [
     pytest.param("spark", marks=pytest.mark.spark),
     pytest.param("trino", marks=[pytest.mark.trino, pytest.mark.live]),
     pytest.param("sqlserver", marks=[pytest.mark.sqlserver, pytest.mark.live]),
+    pytest.param("postgres", marks=[pytest.mark.postgres, pytest.mark.live]),
+    pytest.param("mysql", marks=[pytest.mark.mysql, pytest.mark.live]),
 ]
 
 # Gaps the shared suite found in a runtime, by runtime and test id: the
@@ -72,6 +80,24 @@ def runtime(request: pytest.FixtureRequest) -> Runtime:
         case "trino":
             connect = request.getfixturevalue("trino_connect")
             return NativeRuntime(TrinoRuntime(), trino_loader(connect), trino_storage)
+        case "postgres":
+            conninfo = request.getfixturevalue("postgres_conninfo")
+            return NativeRuntime(
+                PostgreSQLRuntime(),
+                postgres_loader(conninfo),
+                postgres_storage,
+                unsupported=(ir.RegexMatch,),
+                narrow=without_nul,
+            )
+        case "mysql":
+            url = request.getfixturevalue("mysql_url")
+            return NativeRuntime(
+                MySQLRuntime(),
+                mysql_loader(url),
+                mysql_storage,
+                unsupported=(ir.RegexMatch,),
+                narrow=held_by_mysql,
+            )
         case "sqlserver":
             connection = request.getfixturevalue("sqlserver_connection_string")
             return NativeRuntime(

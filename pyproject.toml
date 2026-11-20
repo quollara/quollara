@@ -130,7 +130,10 @@ markers = [
 xfail_strict = true
 
 # Measured on demand, not on every run:
-#   uv run --locked coverage run -m pytest && uv run --locked coverage report
+#   uv run --locked coverage run -m pytest
+#   uv run --locked coverage run -a -m pytest --live -m live
+#   uv run --locked coverage report
+# The live tests count: the SQL engines' dialects run only there.
 [tool.coverage.run]
 branch = true
 source_pkgs = ["quollara"]

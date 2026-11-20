@@ -27,7 +27,7 @@ Each integration's tests carry its marker, a single word, so a change to one run
 
 Tests that need the network or a running service are marked `live` (every test in `tests/live` is), and run only with `--live`, whatever `-m` selects: `uv run --locked pytest -m bigquery --live` adds BigQuery's live tests.
 
-Before merging, run the whole suite with coverage (`uv run --locked coverage run -m pytest`, then `uv run --locked coverage report`), the thorough generated-data profile (`uv run --locked pytest --hypothesis-profile=thorough`), and the live tests (`uv run --locked pytest --live -m live`). A new runtime or source connector registers its marker in `pyproject.toml` and its folder in `tests/conftest.py`, and a SQL engine joins `SQL_ENGINES` there.
+Before merging, run the whole suite and the live tests with coverage (`uv run --locked coverage run -m pytest`, then `uv run --locked coverage run -a -m pytest --live -m live`, then `uv run --locked coverage report`), and the thorough generated-data profile (`uv run --locked pytest --hypothesis-profile=thorough`). The SQL engines' dialects are exercised only by their live tests, so coverage counts them. A new runtime or source connector registers its marker in `pyproject.toml` and its folder in `tests/conftest.py`, and a SQL engine joins `SQL_ENGINES` there.
 
 ## Mocking
 

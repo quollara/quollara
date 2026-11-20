@@ -40,8 +40,9 @@
   expressions are not supported.
 - An engine contract suite (`tests/conformance/test_contract.py`) checks
   that a SQL engine computes what the Polars runtime does, with each table
-  loaded once and every case for it in one query; PostgreSQL and BigQuery
-  run it instead of the case-by-case shared suite.
+  loaded once and every case for it in one query. BigQuery and Snowflake,
+  billed per query, run it instead of the case-by-case shared suite;
+  PostgreSQL and MySQL run both.
 - Files and folders on more stores, each an adapter
   (`quollara.sources.stores.Store`) chosen by the location's scheme, so a
   new store is a new class: `s3a://` reads the same bucket and key as

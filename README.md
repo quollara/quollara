@@ -361,14 +361,21 @@ uv run pre-commit run --all-files    # every check
 
 Live tests run only with `--live`, so `-m bigquery` alone never starts a
 billed job. The shared conformance suite runs on Polars and on a local Spark
-session by default. Trino and SQL Server join the live tests when
-`QUOLLARA_TRINO_HOST` and `QUOLLARA_SQLSERVER_CONNECTION_STRING` are set.
-Where each query costs money or time, an engine runs the engine contract
-instead: each test table is loaded once and all its cases are computed in one
-query, compared with the Polars runtime. BigQuery runs it when
-`QUOLLARA_BIGQUERY_PROJECT` is set, PostgreSQL when
-`QUOLLARA_POSTGRES_CONNINFO` is set, MySQL when `QUOLLARA_MYSQL_URL` is set,
-and Snowflake when the `QUOLLARA_SNOWFLAKE_*` settings are.
+session by default. Trino, SQL Server, PostgreSQL and MySQL join the live
+tests when `QUOLLARA_TRINO_HOST`, `QUOLLARA_SQLSERVER_CONNECTION_STRING`,
+`QUOLLARA_POSTGRES_CONNINFO` and `QUOLLARA_MYSQL_URL` are set. PostgreSQL
+and MySQL also run the engine contract: each test table is loaded once and
+all its cases are computed in one query, compared with the Polars runtime.
+BigQuery and Snowflake bill each query, so they run the contract alone, when
+`QUOLLARA_BIGQUERY_PROJECT` or the `QUOLLARA_SNOWFLAKE_*` settings are set.
+
+Coverage before a merge counts the live tests too, since the SQL engines'
+dialects run only there:
+
+```sh
+uv run coverage run -m pytest && uv run coverage run -a -m pytest --live -m live
+uv run coverage report
+```
 
 ## License
 
