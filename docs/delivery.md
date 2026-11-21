@@ -39,24 +39,27 @@ def prices_suite(run_date: date) -> qa.Suite:
         ),
         checks=[qa.rules.NotNull("price"), qa.rules.Between("price", 0, None)],
     )
-
-
-result = qa.run(prices_suite(date(2026, 11, 12)))
-qa.report.show(result)
 ```
 
 The file is not there yet, so the run fails. The report says what was
 expected, when the run looked, and why the checks did not run:
 
+```python
+result = qa.run(prices_suite(date(2026, 11, 12)))
+qa.report.show(result)
+```
+
 <!-- excerpt -->
 ```text
 prices_daily: FAILED
-  Delivery          FAILED: the delivery is not there
+  Delivery          FAILED
 Delivery
   Expected          prices_20261112.csv is there
-  Readable          NOT RUN: the delivery is not there
-  Expected schema   NOT RUN: the delivery is not there
-  Rows              NOT RUN: the delivery is not there
+  Availability      FAILED
+  Reason            file_missing
+  Readable          NOT RUN
+  Expected schema   NOT RUN
+  Rows              NOT RUN
 Not run: the delivery is not there (see Delivery).
 ```
 

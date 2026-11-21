@@ -147,7 +147,8 @@ def _summary(result: RunResult) -> Section:
     rows = "unknown" if result.row_count is None else str(result.row_count)
     fields = [Field("Checks", _checks_summary(result))]
     if (delivery := result.delivery) is not None:
-        fields.append(Field("Delivery", _outcome(delivery.status, delivery.problem)))
+        # Why it failed is said once, in the Delivery section.
+        fields.append(Field("Delivery", status_label(delivery.status)))
     fields += [
         Field("Rows read", rows),
         Field("Suite version", shown_version(result.suite_version)),
@@ -159,6 +160,7 @@ _SHOWN_FILES = 5
 
 
 def _delivery(result: RunResult) -> tuple[Section, ...]:
+    """The delivery, one fact per line: each step's status, then its facts."""
     delivery = result.delivery
     if delivery is None:
         return ()
@@ -166,37 +168,60 @@ def _delivery(result: RunResult) -> tuple[Section, ...]:
     fields = [
         Field("Expected", delivery.availability.statement),
         Field("Looked at", _moment(delivery.looked_at)),
-        _step("Availability", delivery.availability),
+        *_step("Availability", delivery.availability),
     ]
-    fields += [Field("Found", _found(item)) for item in files[:_SHOWN_FILES]]
+    for item in files[:_SHOWN_FILES]:
+        fields += _file(item)
     if len(files) > _SHOWN_FILES:
         more = len(files) - _SHOWN_FILES
-        fields.append(Field("Found", f"and {_counted(more, 'more file')}"))
-    fields.append(_step("Readable", delivery.readable))
+        fields.append(Field("File", f"and {_counted(more, 'more file')}"))
+    fields += _step("Readable", delivery.readable)
     if (schema := delivery.expected_schema) is not None:
-        fields.append(_step("Expected schema", schema))
-    fields.append(_step("Rows", delivery.rows))
+        found = [Field("Mismatch", m.message) for m in delivery.schema_mismatches]
+        fields += _step("Expected schema", schema, found)
+    rows = delivery.rows
+    counted = []
+    if rows.status is not Status.NOT_RUN and delivery.observed_rows is not None:
+        least = delivery.definition.min_rows
+        counted = [
+            Field("Rows held", str(delivery.observed_rows)),
+            Field("Rows expected", f"at least {least}"),
+        ]
+    fields += _step("Rows", rows, counted)
     version = shown_version(delivery.definition.version)
     fields.append(Field("Delivery version", version))
     return (Section("Delivery", tuple(fields)),)
 
 
-def _step(label: str, step: DeliveryStep) -> Field:
-    return Field(label, _outcome(step.status, step.message))
+def _step(
+    label: str, step: DeliveryStep, found: list[Field] | None = None
+) -> list[Field]:
+    """A step's status alone, then why it failed, then what was found.
+
+    ``found`` replaces the step's message when the record holds its facts
+    one by one, as a schema's mismatches; a step not decided shows only
+    its status, since the step that stopped it is shown above.
+    """
+    fields = [Field(label, status_label(step.status))]
+    if step.reason is not None:
+        fields.append(Field("Reason", step.reason))
+    if found is not None:
+        fields += found
+    elif step.status is Status.FAILED and step.message is not None:
+        fields.append(Field("Found", step.message))
+    return fields
 
 
-def _outcome(status: Status, message: str | None) -> str:
-    shown = status_label(status)
-    return shown if message is None else f"{shown}: {message}"
-
-
-def _found(item: SourceFile) -> str:
-    parts = [item.location]
+def _file(item: SourceFile) -> list[Field]:
+    """A file the run found, one fact per line."""
+    fields = [Field("File", item.location, "location")]
     if item.size is not None:
-        parts.append(_counted(item.size, "byte"))
+        fields.append(Field("Size", _counted(item.size, "byte")))
     if item.modified_at is not None:
-        parts.append(f"modified {_moment(item.modified_at)}")
-    return ", ".join(parts)
+        fields.append(Field("Modified at", _moment(item.modified_at)))
+    if item.sha256 is not None:
+        fields.append(Field("SHA-256", item.sha256))
+    return fields
 
 
 def _data(result: RunResult) -> Section:

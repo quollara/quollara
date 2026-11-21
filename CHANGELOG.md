@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reports show a delivery one fact per line: each step's status alone, such
+  as "Expected schema  FAILED", then its reason code, then what was found,
+  with each schema mismatch on a line of its own; each file's location,
+  size, modified time and SHA-256 on lines of their own; and the rows held
+  and expected. The summary says the delivery's status, and the delivery
+  section says why.
 - A check's message counts in the right number: "1 of 3 values is outside
   [0, 10]", "1 of 4 rows is missing x", "1 of 50 values does not match",
   where it said "are", "do" or "match" for one.

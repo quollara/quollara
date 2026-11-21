@@ -148,6 +148,29 @@ class TestDocumentation:
             else:
                 assert actual == wanted, where
 
+    def test_every_output_follows_the_code_that_prints_it(self, page: Path) -> None:
+        # Output is compared only right after its block: with prose between,
+        # it would go unchecked. After a block that does not run, it is an
+        # illustration.
+        lines = page.read_text(encoding="utf-8").splitlines()
+        ran_last = False
+        prose = False
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            opened = _FENCE.match(line)
+            if opened is None:
+                if line.strip() and not line.startswith("<!--"):
+                    prose = True
+                index += 1
+                continue
+            skipped = index > 0 and bool(_SKIP.match(lines[index - 1]))
+            if opened.group(1) == "text" and ran_last and prose:
+                pytest.fail(f"{page.name}:{index + 1}: output after prose")
+            ran_last = opened.group(1) == "python" and not skipped
+            prose = False
+            _, index = _fenced(lines, index)
+
     def test_links_lead_to_pages_and_headings(self, page: Path) -> None:
         text = page.read_text(encoding="utf-8")
         for target in _LINK.findall(_prose(text)):

@@ -10,19 +10,23 @@ import pytest
 from support.deliveries import (
     DEFINITION,
     FILE,
+    STATED,
     delivered,
     looked_source,
     not_there,
     read_source,
+    stopped,
 )
 from support.records import document
-from support.text_report import section
+from support.text_report import lines, section
 
 import quollara as qa
 from quollara.core.errors import ErrorType
 from quollara.core.result import (
+    DeliveryStep,
     EngineJob,
     Requirement,
+    SchemaMismatch,
     SourceInfo,
     Status,
     Step,
@@ -429,33 +433,73 @@ class TestDeliveryView:
 
         text = qa.report.to_text(result, width=200)
 
-        assert section(text, "Summary")["Delivery"] == (
-            "FAILED: the delivery is not there"
-        )
-        assert section(text, "Delivery") == {
-            "Expected": "holdings has files where file_date is 2026-11-12",
-            "Looked at": "2026-11-12T06:00:04+00:00",
-            "Availability": (
-                "FAILED: no folder /landing/holdings/file_date=2026-11-12/"
-            ),
-            "Readable": "NOT RUN: the delivery is not there",
-            "Expected schema": "NOT RUN: the delivery is not there",
-            "Rows": "NOT RUN: the delivery is not there",
-            "Delivery version": DEFINITION.version[:12],
-        }
+        assert section(text, "Summary")["Delivery"] == "FAILED"
+        assert lines(text, "Delivery") == [
+            ("Expected", "holdings has files where file_date is 2026-11-12"),
+            ("Looked at", "2026-11-12T06:00:04+00:00"),
+            ("Availability", "FAILED"),
+            ("Reason", "folder_missing"),
+            ("Found", "no folder /landing/holdings/file_date=2026-11-12/"),
+            ("Readable", "NOT RUN"),
+            ("Expected schema", "NOT RUN"),
+            ("Rows", "NOT RUN"),
+            ("Delivery version", DEFINITION.version[:12]),
+        ]
         # Only looked at, so the data section shows no source of its own.
         assert "Source" not in section(text, "Data")
         assert "Not run: the delivery is not there (see Delivery)." in text
 
-    def test_what_was_found_is_shown_file_by_file(self) -> None:
+    def test_each_file_and_the_rows_are_one_fact_per_line(self) -> None:
         result = run_result(check(), delivery=delivered(), source=read_source())
 
-        shown = section(qa.report.to_text(result, width=200), "Delivery")
+        shown = lines(qa.report.to_text(result, width=200), "Delivery")
 
-        assert shown["Found"] == (
-            f"{FILE.location}, 1204 bytes, modified 2026-11-12T05:41:09+00:00"
+        assert shown[2:] == [
+            ("Availability", "PASSED"),
+            ("File", FILE.location),
+            ("Size", "1204 bytes"),
+            ("Modified at", "2026-11-12T05:41:09+00:00"),
+            ("SHA-256", "b" * 64),
+            ("Readable", "PASSED"),
+            ("Expected schema", "PASSED"),
+            ("Rows", "PASSED"),
+            ("Rows held", "2000"),
+            ("Rows expected", "at least 1"),
+            ("Delivery version", DEFINITION.version[:12]),
+        ]
+
+    def test_a_failed_schema_lists_each_mismatch_on_its_line(self) -> None:
+        mismatches = (
+            SchemaMismatch(
+                "column_extra", "extra column venue", "venue", observed="string"
+            ),
+            SchemaMismatch("column_missing", "missing column quantity", "quantity"),
         )
-        assert shown["Rows"] == "PASSED: holds 2000 rows; at least 1 row expected"
+        failed = replace(
+            delivered(),
+            expected_schema=DeliveryStep(
+                Status.FAILED,
+                STATED["expected_schema"],
+                "extra column venue; missing column quantity",
+                reason="columns_differ",
+            ),
+            rows=stopped("rows", "expected_schema", "the delivery is not as expected"),
+            schema_mismatches=mismatches,
+        )
+        result = run_result(
+            not_run(stopped_by="expected_schema"), delivery=failed, source=read_source()
+        )
+
+        shown = lines(qa.report.to_text(result, width=200), "Delivery")
+
+        start = shown.index(("Expected schema", "FAILED"))
+        assert shown[start : start + 5] == [
+            ("Expected schema", "FAILED"),
+            ("Reason", "columns_differ"),
+            ("Mismatch", "extra column venue"),
+            ("Mismatch", "missing column quantity"),
+            ("Rows", "NOT RUN"),
+        ]
 
     def test_many_files_are_counted_after_the_first_few(self) -> None:
         many = read_source(
@@ -465,9 +509,9 @@ class TestDeliveryView:
         page = view(run_result(check(), delivery=delivered(), source=many))
 
         delivery = next(s for s in page.sections if s.title == "Delivery")
-        found = [f.value for f in delivery.fields if f.label == "Found"]
-        assert found[-1] == "and 2 more files"
-        assert len(found) == 6
+        files = [f.value for f in delivery.fields if f.label == "File"]
+        assert files[-1] == "and 2 more files"
+        assert files[:-1] == [f"/f/{i}.parquet" for i in range(5)]
 
     def test_a_run_without_a_delivery_has_no_delivery_section(self) -> None:
         page = view(run_result(check()))
