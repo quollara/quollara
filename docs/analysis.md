@@ -383,7 +383,8 @@ ORDER BY delivery_key
 3 November is not listed: its first run found no file, so no check ran.
 The share of prices present fell from 100% to 96% on 10 November, which
 failed the 98% rule. From 11 November the rule allowed 90%, so 92% passed,
-and the share kept falling, to 88% on 13 November. Split by version, the
+and the share fell to 88% on 13 November; the 100% of 12 November is the
+old file sent again, as a question below shows. Split by version, the
 history shows that the pass of 11 November came from the relaxed rule, not
 from better data. Each check result carries its run's `delivery_key`, so
 the table is read alone, with the first runs keeping one run per
@@ -494,6 +495,10 @@ ORDER BY c.week
 | 45   | 5   | 2      | 0.40  |
 | 46   | 5   | 2      | 0.40  |
 ```
+
+Two of five deliveries passed when due in each week. A share is only a
+summary: the second week's two include 12 November, whose checks passed on
+an old file. The questions above say which deliveries failed, and why.
 
 ## What the records decide, and what the team decides
 
