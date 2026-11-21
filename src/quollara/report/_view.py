@@ -17,10 +17,10 @@ from quollara.core.record import RecordInput, as_result
 from quollara.core.result import (
     CheckResult,
     Consistency,
+    DeliveryStep,
     ErrorInfo,
-    Expectation,
-    Found,
     RunResult,
+    SourceFile,
     Status,
     Step,
 )
@@ -162,25 +162,27 @@ def _delivery(result: RunResult) -> tuple[Section, ...]:
     delivery = result.delivery
     if delivery is None:
         return ()
+    files = () if result.source is None else result.source.files
     fields = [
-        Field("Expected", delivery.statement),
+        Field("Expected", delivery.availability.statement),
         Field("Looked at", _moment(delivery.looked_at)),
-        _expectation("Availability", delivery.availability),
+        _step("Availability", delivery.availability),
     ]
-    fields += [Field("Found", _found(item)) for item in delivery.found[:_SHOWN_FILES]]
-    if len(delivery.found) > _SHOWN_FILES:
-        more = len(delivery.found) - _SHOWN_FILES
+    fields += [Field("Found", _found(item)) for item in files[:_SHOWN_FILES]]
+    if len(files) > _SHOWN_FILES:
+        more = len(files) - _SHOWN_FILES
         fields.append(Field("Found", f"and {_counted(more, 'more file')}"))
-    fields.append(_expectation("Readable", delivery.readable))
-    if (agreed := delivery.expected_schema) is not None:
-        fields.append(_expectation("Expected schema", agreed.outcome))
-    fields.append(_expectation("Rows", delivery.rows))
-    fields.append(Field("Delivery version", shown_version(delivery.version)))
+    fields.append(_step("Readable", delivery.readable))
+    if (schema := delivery.expected_schema) is not None:
+        fields.append(_step("Expected schema", schema))
+    fields.append(_step("Rows", delivery.rows))
+    version = shown_version(delivery.definition.version)
+    fields.append(Field("Delivery version", version))
     return (Section("Delivery", tuple(fields)),)
 
 
-def _expectation(label: str, outcome: Expectation) -> Field:
-    return Field(label, _outcome(outcome.status, outcome.message))
+def _step(label: str, step: DeliveryStep) -> Field:
+    return Field(label, _outcome(step.status, step.message))
 
 
 def _outcome(status: Status, message: str | None) -> str:
@@ -188,7 +190,7 @@ def _outcome(status: Status, message: str | None) -> str:
     return shown if message is None else f"{shown}: {message}"
 
 
-def _found(item: Found) -> str:
+def _found(item: SourceFile) -> str:
     parts = [item.location]
     if item.size is not None:
         parts.append(_counted(item.size, "byte"))
@@ -201,7 +203,8 @@ def _data(result: RunResult) -> Section:
     fields = [Field("Dataset", result.dataset)]
     if result.where is not None:
         fields.append(Field("Rows", f"where {result.where}"))
-    if (snapshot := result.source) is not None:
+    # A source only looked at, for a delivery, is shown in its section.
+    if (snapshot := result.source) is not None and snapshot.taken_at is not None:
         fields.append(Field("Source", snapshot.name, "location"))
         fields.append(Field("Source kind", snapshot.kind.value.replace("_", " ")))
         as_of = _moment(snapshot.data_as_of) if snapshot.data_as_of else "unknown"

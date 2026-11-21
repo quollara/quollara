@@ -14,6 +14,7 @@ from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
+    SourceFile,
     SourceInfo,
     SourceKind,
 )
@@ -30,13 +31,14 @@ class File:
     file, checks that the copy is complete and that the file did not change
     while it was read, and parses the copy with the format. The run records
     where the file is, when it last changed, and the SHA-256 of the bytes
-    checked. A file that cannot be read makes every check ``NOT_RUN``, with
-    the reason.
+    checked, which is also the digest of its one file in ``source.files``.
+    A file that cannot be read makes every check ``NOT_RUN``, with the
+    reason.
 
     How the bytes are read is the format's alone: ``qa.formats.Csv(...)``
     holds every CSV setting, and Parquet files carry their own types. CSV
     columns are text unless the format says their types, so values stay as
-    written: ``01234`` stays ``01234``. A delivery's agreed schema checks
+    written: ``01234`` stays ``01234``. A delivery's expected schema checks
     the columns and never changes how they are read. A ZIP
     archive is read as its only file, or the one ``member=`` names.
 
@@ -146,8 +148,9 @@ class File:
         """
         with fetched(self._location) as copy:
             parsed = read_file(copy.path, file_name(self._location), self._reading)
+        shown = described(self._location)
         info = SourceInfo(
-            name=described(self._location),
+            name=shown,
             kind=SourceKind.FILE,
             taken_at=_utc_now(),
             data_as_of=copy.copied_at,
@@ -157,6 +160,7 @@ class File:
             fingerprint_covers=FingerprintCovers.FILE,
             consistency=Consistency.COPY,
             details=parsed.details,
+            files=(SourceFile(shown, copy.size, copy.modified_at, copy.sha256),),
         )
         return Snapshot(parsed.table, info, parsed.declared)
 

@@ -148,6 +148,7 @@ class TestOpenTable:
             assert snapshot.kind is SourceKind.TABLE
             assert snapshot.consistency is Consistency.WORKING_COPY
             assert snapshot.data_as_of is not None
+            assert snapshot.taken_at is not None
             assert snapshot.data_as_of <= snapshot.taken_at
             assert snapshot.fingerprint_kind is None
             assert snapshot.fingerprint is None
@@ -186,6 +187,7 @@ class TestOpenTable:
             )
             assert snapshot.fingerprint_covers is FingerprintCovers.TABLE
             assert snapshot.data_as_of is not None
+            assert snapshot.taken_at is not None
             assert snapshot.data_as_of <= snapshot.taken_at
             assert snapshot.details == {"ordering": "run-local arbitrary order"}
         statements = [q for q, _ in mock_connection.calls]

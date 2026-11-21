@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 
 import quollara
-from quollara.core.reasons import CATALOGUE, STEPS, check_code, reason
+from quollara.core.reasons import (
+    CATALOGUE,
+    MISMATCHES,
+    STEPS,
+    STOPPED_BY,
+    check_code,
+    reason,
+)
 
 _SOURCE = Path(quollara.__file__).parent
 
@@ -46,6 +53,27 @@ class TestCatalogue:
             assert check_code(entry.code) == entry.code
             assert entry.meaning
             assert all(re.fullmatch(r"[a-z_]+", key) for key in entry.details)
+
+
+class TestMismatches:
+    def test_holds_every_kind_the_schema_gives_and_no_other(self) -> None:
+        text = (_SOURCE / "core" / "delivery.py").read_text(encoding="utf-8")
+        given = set(re.findall(r'SchemaMismatch\(\s*"([a-z_]+)"', text))
+
+        assert given == {entry.kind for entry in MISMATCHES}
+
+    def test_kinds_are_codes_that_no_reason_already_uses(self) -> None:
+        kinds = [entry.kind for entry in MISMATCHES]
+
+        assert len(kinds) == len(set(kinds))
+        assert all(check_code(kind) == kind for kind in kinds)
+        assert not set(kinds) & {entry.code for entry in CATALOGUE}
+        assert all(entry.meaning for entry in MISMATCHES)
+
+
+class TestStoppedBy:
+    def test_is_a_step_of_the_delivery_or_the_run(self) -> None:
+        assert (*STEPS, "run") == STOPPED_BY
 
 
 class TestReason:

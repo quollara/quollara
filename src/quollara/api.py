@@ -22,7 +22,14 @@ from quollara.core._declaration import record as record_definition
 from quollara.core.capture import FailingRows as CapturedFailingRows
 from quollara.core.dataset import Dataset
 from quollara.core.definition import CheckDefinition
-from quollara.core.delivery import Deciding, Deliverable, Delivery, Finding, Partitioned
+from quollara.core.delivery import (
+    Deciding,
+    Deliverable,
+    Delivery,
+    Finding,
+    Partitioned,
+    columns_of,
+)
 from quollara.core.errors import (
     DatasetNotFoundError,
     ErrorType,
@@ -52,6 +59,7 @@ from quollara.core.result import (
     RunResult,
     Severity,
     SourceInfo,
+    SourceKind,
     Status,
     Step,
     checked_labels,
@@ -94,7 +102,7 @@ class Suite:
 
     To check a delivery, such as a day's files, before its rows, give the
     suite a ``delivery=``. The run first decides whether the delivery is
-    there, can be read, has the agreed columns and enough rows; if not, the
+    there, can be read, has the expected columns and enough rows; if not, the
     run fails and no check runs::
 
         qa.Suite(
@@ -444,9 +452,10 @@ def _run(
     def undelivered(snapshot: SourceInfo | None, rows: int | None) -> RunResult:
         # No check runs on a delivery that is not as expected; each says why.
         assert deciding is not None
-        problem = deciding.result().problem
+        decided = deciding.result()
         checks = tuple(
-            replace(check, message=problem) for check in suite._declared_checks
+            replace(check, message=decided.problem, stopped_by=decided.failed_step)
+            for check in suite._declared_checks
         )
         return result_of(checks, snapshot, rows)
 
@@ -471,10 +480,13 @@ def _run(
             # cannot be read.
             looked = delivery.availability.look(dataset)
             if looked is not None:
-                deciding.found(looked.found)
+                # Where it looked and what it found, until the read says more.
+                snapshot = SourceInfo(
+                    name=looked.looked_in, kind=SourceKind.FILE, files=looked.found
+                )
                 if (reason := delivery.availability.judge(looked)) is not None:
                     deciding.not_there(reason)
-                    return undelivered(None, None)
+                    return undelivered(snapshot, None)
                 deciding.there()
         with ExitStack() as held:
             try:
@@ -486,8 +498,9 @@ def _run(
                     raise _about_adapter(exc, delivery) from exc
                 if deciding is None or not _delivery_problem(deciding, exc, dataset):
                     raise
-                return undelivered(None, None)
-            snapshot = execution.source
+                return undelivered(snapshot, None)
+            # Every run lists the columns it read, as the checks see them.
+            snapshot = replace(execution.source, columns=columns_of(execution.schema))
             step = Step.COMPUTE
             if deciding is not None:
                 held_rows, invalid = _counted(execution)
@@ -961,6 +974,7 @@ def _check_result(
     return replace(
         initial,
         status=Status.PASSED if outcome.passed else _violation(check.severity),
+        stopped_by=None,
         observed=outcome.observed,
         unit=outcome.unit,
         required=outcome.required,
@@ -1001,6 +1015,7 @@ def _not_run(check: Rule, definition: CheckDefinition) -> CheckResult:
         severity=check.severity,
         status=Status.NOT_RUN,
         statement=stated,
+        stopped_by="run",
     )
 
 
@@ -1023,4 +1038,4 @@ def _check_error(
 
 
 def _errored(initial: CheckResult, error: ErrorInfo) -> CheckResult:
-    return replace(initial, status=Status.ERROR, error=error)
+    return replace(initial, status=Status.ERROR, error=error, stopped_by=None)

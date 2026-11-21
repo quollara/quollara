@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from support.definitions import result_definition
 
 from quollara.core.errors import ErrorType
+from quollara.core.reasons import StoppedBy
 from quollara.core.result import (
     CheckResult,
     DeliveryResult,
@@ -99,6 +100,7 @@ def not_run(
     check_id: str = "not_null:order_id",
     *,
     description: str = "order_id has no missing values",
+    stopped_by: StoppedBy = "run",
 ) -> CheckResult:
     return CheckResult(
         definition=result_definition(check_id.split(":")[0]),
@@ -108,6 +110,7 @@ def not_run(
         columns=(),
         severity=Severity.ERROR,
         status=Status.NOT_RUN,
+        stopped_by=stopped_by,
     )
 
 

@@ -368,6 +368,7 @@ class TestCkanResource:
         assert info.fingerprint_covers is FingerprintCovers.FILE
         assert info.consistency is Consistency.COPY
         assert info.data_as_of is not None
+        assert info.taken_at is not None
         assert info.data_as_of <= info.taken_at
 
     def test_the_resource_format_wins_over_the_url(
@@ -534,6 +535,7 @@ class TestCkanResource:
         assert info.fingerprint_covers is FingerprintCovers.FILE
         assert info.consistency is Consistency.ROW_COUNT_CHECKED
         assert info.data_as_of is not None
+        assert info.taken_at is not None
         assert info.data_as_of <= info.taken_at
         with urllib.request.urlopen(info.name) as response:
             assert info.fingerprint == hashlib.sha256(response.read()).hexdigest()

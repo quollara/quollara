@@ -45,7 +45,7 @@ class TestReports:
             "failed",
             "passed",
         ]
-        fingerprints = [row["run"]["fingerprint"] for row in saved]
+        fingerprints = [row["run"]["source_fingerprint"] for row in saved]
         assert fingerprints[0] == fingerprints[1] == fingerprints[2]
         assert fingerprints[0] != fingerprints[3]
         restored = {}
@@ -153,7 +153,21 @@ class TestReports:
         assert tables["check_results"]["status"].to_pylist() == ["not_run"]
         assert tables["check_results"]["invalid"].to_pylist() == [None]
         assert tables["warnings"].num_rows == 0
-        assert tables["warnings"].num_columns == 9
+        # Empty, it keeps its columns.
+        assert tables["warnings"].schema.names == [
+            "run_id",
+            "suite",
+            "delivery_key",
+            "started_at",
+            "position",
+            "step",
+            "type",
+            "raised_by",
+            "cause",
+            "engine_code",
+            "message",
+            "details",
+        ]
         assert "missing orders: ERROR" in qa.report.to_text(document)
 
     def test_a_real_run_is_reported_as_text_and_json(self) -> None:

@@ -200,7 +200,7 @@ records.
 Checks on rows say nothing about rows that never arrived: a day with no rows
 passes every one of them. When each day brings a new partition of `orders`,
 give the suite a delivery. The run then first decides whether that day's
-rows are there, can be read, have the agreed columns and are not empty, and
+rows are there, can be read, have the expected columns and are not empty, and
 fails, saying why, before any check runs. The scheduler that starts the run
 says which day it is.
 

@@ -131,7 +131,9 @@ class TestGcs:
 
         assert there.status is qa.Status.PASSED
         assert there.delivery is not None
-        assert there.delivery.found[0].size == 19
+        assert there.source is not None
+        assert there.source.files[0].size == 19
+        assert there.source.files[0].sha256 == there.source.fingerprint
         assert missing.delivery is not None
         assert missing.delivery.availability.message == (
             f"no file gcs://{prefix}/missing.csv"

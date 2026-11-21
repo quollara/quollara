@@ -165,4 +165,5 @@ class TestSnapshotDataset:
         after = datetime.now(UTC)
 
         assert info.name
+        assert info.taken_at is not None
         assert before <= info.taken_at <= after

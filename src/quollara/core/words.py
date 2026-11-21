@@ -7,9 +7,9 @@ description never says less than the declaration does.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from quollara.core import ir
 
@@ -58,6 +58,26 @@ def written(value: object) -> str:
         quote = '"' if "'" in value and '"' not in value else "'"
         return f"{quote}{value}{quote}"
     return str(value)
+
+
+LISTED = 5
+"""How many values a statement lists before saying how many more."""
+
+
+def listed(values: Sequence[Any], write: Callable[[Any], str] = written) -> str:
+    """Returns up to five values as written, then how many more there are.
+
+    Args:
+        values: The values to list, such as an allowed set.
+        write: How to write one value.
+
+    Returns:
+        Such as ``"'new', 'paid' and 3 more"``.
+    """
+    shown = ", ".join(write(value) for value in values[:LISTED])
+    if len(values) > LISTED:
+        shown += f" and {len(values) - LISTED} more"
+    return shown
 
 
 def in_words(condition: ir.Expr) -> str:

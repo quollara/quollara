@@ -36,7 +36,7 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
 )
 from quollara.core.parse import Declared
-from quollara.core.result import CheckResult, ErrorInfo, Found, SourceInfo, Step
+from quollara.core.result import CheckResult, ErrorInfo, SourceFile, SourceInfo, Step
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import (
     ComputeResult,
@@ -595,7 +595,7 @@ class TestRun:
             }[stage]
         )
         assert result.checks[0].check_version == not_null_definition()["check_version"]
-        assert result.to_dict()["definitions"] == [not_null_definition()]
+        assert result.to_dict()["check_definitions"] == [not_null_definition()]
         assert result.suite_version == suite_version_of(
             [("not_null:quantity", not_null_definition()["check_version"])]
         )
@@ -1475,6 +1475,7 @@ class TestRun:
         snapshot = result.source
         assert snapshot is not None
         assert snapshot.name == "in-memory dict"
+        assert snapshot.taken_at is not None
         assert result.started_at <= snapshot.taken_at <= result.finished_at
 
     def test_a_run_takes_exactly_one_snapshot(self) -> None:
@@ -2189,7 +2190,7 @@ class TestRun:
         assert len(first.engine_jobs) == len(second.engine_jobs) == 3
         assert engine_jobs.run_id() is None
 
-    # A delivery is decided before any check: there, readable, as agreed,
+    # A delivery is decided before any check: there, readable, as expected,
     # enough rows. A finding about it fails the run; failing to look errors.
 
     def test_a_delivery_not_there_fails_the_run_and_no_check_runs(
@@ -2209,7 +2210,9 @@ class TestRun:
         assert result.error is None
         assert result.delivery is not None
         assert result.delivery.availability.message == f"no file {missing}"
-        assert result.source is None
+        # Looked at, never read: where it looked, and nothing found.
+        assert result.source is not None
+        assert (result.source.read, result.source.files) == (False, ())
         assert [(c.status, c.message) for c in result.checks] == [
             (Status.NOT_RUN, "the delivery is not there")
         ]
@@ -2236,7 +2239,10 @@ class TestRun:
         assert delivered.status is Status.FAILED
         assert delivered.delivery is not None
         assert delivered.delivery.availability.status is Status.PASSED
-        assert delivered.delivery.found[0].size == short.stat().st_size
+        assert delivered.source is not None
+        assert not delivered.source.read
+        assert delivered.source.files[0].size == short.stat().st_size
+        assert delivered.source.files[0].sha256 is None
         assert delivered.delivery.readable.message == (
             "could not read the CSV: 1 row does not have the header's 2 fields: "
             "row 3 has 1 (the header is row 1)"
@@ -2265,22 +2271,23 @@ class TestRun:
         assert result.status is status
         assert result.delivery is not None
         least = "1 row" if min_rows == 1 else f"{min_rows} rows"
-        assert result.delivery.rows.message == f"holds 0 rows; at least {least} agreed"
+        held = f"holds 0 rows; at least {least} expected"
+        assert result.delivery.rows.message == held
         assert result.row_count == 0
 
-    def test_the_agreed_schema_checks_and_never_changes_how_columns_are_read(
+    def test_the_expected_schema_checks_and_never_changes_how_columns_are_read(
         self, tmp_path: Path
     ) -> None:
         path = tmp_path / "positions.csv"
         path.write_text("account,quantity\nA1,5\nA2,250\n")
-        agreed = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
+        expected = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
 
         def suite(dataset: qa.sources.File) -> qa.Suite:
             return qa.Suite(
                 "positions",
                 dataset=dataset,
                 delivery=qa.Delivery(
-                    availability=qa.delivery.File(), expected_schema=agreed
+                    availability=qa.delivery.File(), expected_schema=expected
                 ),
                 checks=[Between("quantity", 1, 100)],
             )
@@ -2296,17 +2303,17 @@ class TestRun:
 
         assert as_text.delivery is not None
         assert as_text.delivery.expected_schema is not None
-        assert as_text.delivery.expected_schema.differences == (
-            "quantity is string, not int64",
-        )
+        assert [m.message for m in as_text.delivery.schema_mismatches] == [
+            "quantity is string, not int64"
+        ]
         assert as_text.checks[0].status is Status.NOT_RUN
         assert typed.delivery is not None
         assert typed.delivery.status is Status.PASSED
         assert typed.checks[0].failing == 1
-        assert typed.delivery.observed_schema is not None
-        assert [c.type for c in typed.delivery.observed_schema] == ["string", "int64"]
+        assert typed.source is not None
+        assert [c.data_type for c in typed.source.columns] == ["string", "int64"]
 
-    def test_a_column_its_format_types_but_the_file_lacks_is_not_as_agreed(
+    def test_a_column_its_format_types_but_the_file_lacks_is_not_as_expected(
         self, tmp_path: Path
     ) -> None:
         path = tmp_path / "positions.csv"
@@ -2314,12 +2321,12 @@ class TestRun:
         dataset = qa.sources.File(
             path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
         )
-        agreed = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
+        expected = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
         suite = qa.Suite(
             "positions",
             dataset=dataset,
             delivery=qa.Delivery(
-                availability=qa.delivery.File(), expected_schema=agreed
+                availability=qa.delivery.File(), expected_schema=expected
             ),
             checks=[NotNull("account")],
         )
@@ -2332,8 +2339,10 @@ class TestRun:
         assert result.delivery.readable.status is Status.PASSED
         schema = result.delivery.expected_schema
         assert schema is not None
-        assert schema.outcome.reason == "columns_differ"
-        assert "missing column quantity" in schema.differences
+        assert schema.reason == "columns_differ"
+        assert "missing column quantity" in [
+            m.message for m in result.delivery.schema_mismatches
+        ]
 
     def test_without_an_agreement_only_checks_on_the_lacking_column_error(
         self, tmp_path: Path
@@ -2360,19 +2369,19 @@ class TestRun:
         assert missing.error is not None
         assert missing.error.type is ErrorType.NOT_FOUND
 
-    def test_values_that_do_not_read_as_the_agreed_type_fail_the_schema(
+    def test_values_that_do_not_read_as_the_expected_type_fail_the_schema(
         self, tmp_path: Path
     ) -> None:
         path = tmp_path / "positions.csv"
         path.write_text('account,quantity\nA1,"1,234"\nA2,5\n')
-        agreed = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
+        expected = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
         suite = qa.Suite(
             "positions",
             dataset=qa.sources.File(
                 path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
             ),
             delivery=qa.Delivery(
-                availability=qa.delivery.File(), expected_schema=agreed
+                availability=qa.delivery.File(), expected_schema=expected
             ),
             checks=[NotNull("account")],
         )
@@ -2381,16 +2390,16 @@ class TestRun:
 
         assert result.delivery is not None
         assert result.delivery.expected_schema is not None
-        assert result.delivery.expected_schema.differences == (
-            "quantity: 1 of 2 values is not a valid int64",
-        )
+        assert [m.message for m in result.delivery.schema_mismatches] == [
+            "quantity: 1 of 2 values is not a valid int64"
+        ]
         assert result.checks[0].status is Status.NOT_RUN
         assert result.warnings == ()
 
     def test_every_schema_difference_is_found_at_once(self, tmp_path: Path) -> None:
         path = tmp_path / "positions.csv"
         path.write_text("quantity,account,note\n5,A1,x\n")
-        agreed = qa.Schema(
+        expected = qa.Schema(
             [
                 ("account", pa.string()),
                 ("quantity", pa.int64()),
@@ -2403,7 +2412,7 @@ class TestRun:
                 path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
             ),
             delivery=qa.Delivery(
-                availability=qa.delivery.File(), expected_schema=agreed
+                availability=qa.delivery.File(), expected_schema=expected
             ),
             checks=[],
         )
@@ -2412,11 +2421,11 @@ class TestRun:
 
         assert result.delivery is not None
         assert result.delivery.expected_schema is not None
-        assert result.delivery.expected_schema.differences == (
+        assert [m.message for m in result.delivery.schema_mismatches] == [
             "missing column currency",
             "extra column note",
             "columns in the order quantity, account, not account, quantity",
-        )
+        ]
 
     def test_a_table_partition_checks_only_its_rows(self) -> None:
         trades = InMemory(
@@ -2527,7 +2536,9 @@ class TestRun:
         assert result.error is not None
         assert result.error.type is ErrorType.PERMISSION_DENIED
         assert result.delivery is not None
-        assert [e.status for e in result.delivery.expectations] == [Status.NOT_RUN] * 3
+        assert [
+            (step.status, step.stopped_by) for step in result.delivery.steps.values()
+        ] == [(Status.NOT_RUN, "run")] * 3
 
     def test_found_and_then_not_allowed_to_read_is_an_error_with_it_there(
         self,
@@ -2537,7 +2548,7 @@ class TestRun:
             delivery_kind = "file"
 
             def look(self) -> Looked:
-                return Looked("prices.csv", (Found("prices.csv", 12),))
+                return Looked("prices.csv", (SourceFile("prices.csv", 12),))
 
             def snapshot(self) -> Snapshot:
                 raise SourceError("denied", error_type=ErrorType.PERMISSION_DENIED)
@@ -2553,13 +2564,57 @@ class TestRun:
 
         assert result.status is Status.ERROR
         assert result.delivery is not None
-        assert [e.status for e in result.delivery.expectations] == [
+        assert [s.status for s in result.delivery.steps.values()] == [
             Status.PASSED,
             Status.NOT_RUN,
             Status.NOT_RUN,
         ]
         assert result.delivery.status is Status.NOT_RUN
-        assert result.delivery.found == (Found("prices.csv", 12),)
+        assert result.source is not None
+        assert result.source.files == (SourceFile("prices.csv", 12),)
+        assert result.checks[0].stopped_by == "run"
+
+    def test_every_run_lists_the_columns_it_read_as_the_checks_see_them(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "positions.csv"
+        path.write_text("account,quantity\nA1,5\n")
+        typed = qa.formats.Csv(schema={"quantity": pa.int64()})
+        trades = InMemory({"day": [date(2026, 11, 12)], "n": [1.5]}, name="trades")
+
+        from_file = qa.run(
+            qa.Suite("p", dataset=qa.sources.File(path, format=typed), checks=[])
+        )
+        in_memory = qa.run(qa.Suite("t", dataset=trades, checks=[]))
+
+        assert from_file.source is not None
+        assert [
+            (c.column_name, c.ordinal_position, c.data_type)
+            for c in from_file.source.columns
+        ] == [("account", 1, "string"), ("quantity", 2, "int64")]
+        assert in_memory.source is not None
+        assert [(c.column_name, c.data_type) for c in in_memory.source.columns] == [
+            ("day", "date32[day]"),
+            ("n", "double"),
+        ]
+        assert in_memory.source.files == ()
+
+    def test_a_delivery_not_there_says_where_the_run_looked(
+        self, tmp_path: Path
+    ) -> None:
+        result = qa.run(
+            qa.Suite(
+                "positions",
+                dataset=qa.sources.File(tmp_path / "positions.csv"),
+                delivery=qa.Delivery(availability=qa.delivery.File()),
+                checks=[NotNull("account")],
+            )
+        )
+
+        assert result.source is not None
+        assert result.source.name == str(tmp_path / "positions.csv")
+        assert (result.source.read, result.source.files) == (False, ())
+        assert result.checks[0].stopped_by == "availability"
 
     def test_a_file_written_before_the_time_is_not_read(self, tmp_path: Path) -> None:
         path = tmp_path / "securities.csv"
@@ -2584,9 +2639,12 @@ class TestRun:
         on_time = outcome(written)
 
         assert late.status is Status.FAILED
-        assert late.source is None
+        # Looked at, not read: where it looked and what it found.
+        assert late.source is not None
+        assert not late.source.read
+        assert late.source.files[0].modified_at == written
+        assert late.checks[0].stopped_by == "availability"
         assert late.delivery is not None
-        assert late.delivery.found[0].modified_at == written
         assert on_time.status is Status.PASSED
         assert on_time.delivery is not None
         assert on_time.delivery.parameters == {"since": written}
@@ -2632,7 +2690,7 @@ class TestRun:
             ("files with other columns", "readable", "files_columns_differ"),
             ("a file with the layout's column", "readable", "layout_column_in_file"),
             ("a reader that names no reason", "readable", "data_invalid"),
-            ("columns not as agreed", "expected_schema", "columns_differ"),
+            ("columns not as expected", "expected_schema", "columns_differ"),
             ("only a header", "rows", "rows_too_few"),
         ],
     )
@@ -2643,15 +2701,10 @@ class TestRun:
 
         assert result.status is Status.FAILED, result.error
         assert result.delivery is not None
-        steps = {
-            "availability": result.delivery.availability,
-            "readable": result.delivery.readable,
-            "rows": result.delivery.rows,
-        }
-        if result.delivery.expected_schema is not None:
-            steps["expected_schema"] = result.delivery.expected_schema.outcome
-        failed = steps[step]
+        failed = result.delivery.steps[step]
         assert (failed.status, failed.reason) == (Status.FAILED, reason)
+        assert result.delivery.failed_step == step
+        assert {c.stopped_by for c in result.checks} <= {step}
         # The catalogue lists every fact a code's details may hold.
         assert set(failed.details) <= set(reasons.reason(reason).details)
 
@@ -2668,7 +2721,7 @@ def _delivery_that_fails(case: str, root: Path) -> qa.Suite:
     day = date(2026, 11, 12)
     csv = root / "a.csv"
     folder = root / "folder"
-    agreed = qa.Schema([("id", pa.string())])
+    expected = qa.Schema([("id", pa.string())])
     file_suite = qa.delivery.File()
     dataset: Dataset
     availability: Any = file_suite
@@ -2742,13 +2795,13 @@ def _delivery_that_fails(case: str, root: Path) -> qa.Suite:
         case "a reader that names no reason":
             csv.write_text("id\n1\n")
             dataset = qa.sources.File(csv, format=_NoReason())
-        case "columns not as agreed":
+        case "columns not as expected":
             csv.write_text("code\n1\n")
             dataset = qa.sources.File(csv)
             return qa.Suite(
                 "orders",
                 dataset=dataset,
-                delivery=qa.Delivery(availability=file_suite, expected_schema=agreed),
+                delivery=qa.Delivery(availability=file_suite, expected_schema=expected),
                 checks=[],
             )
         case _:

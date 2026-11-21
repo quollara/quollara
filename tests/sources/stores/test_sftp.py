@@ -102,7 +102,8 @@ class TestSftpFilesystem:
 
         assert there.status is qa.Status.PASSED
         assert there.delivery is not None
-        assert [f.location for f in there.delivery.found] == [
+        assert there.source is not None
+        assert [f.location for f in there.source.files] == [
             "sftp://host/holdings/file_date=2026-11-12/part-0.parquet"
         ]
         assert missing.delivery is not None

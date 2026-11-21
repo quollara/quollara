@@ -18,7 +18,16 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-__all__ = ["CATALOGUE", "STEPS", "Reason", "check_code", "reason"]
+__all__ = [
+    "CATALOGUE",
+    "MISMATCHES",
+    "STEPS",
+    "STOPPED_BY",
+    "Mismatch",
+    "Reason",
+    "check_code",
+    "reason",
+]
 
 type DeliveryStepName = Literal["availability", "readable", "expected_schema", "rows"]
 
@@ -29,6 +38,12 @@ STEPS: tuple[DeliveryStepName, ...] = (
     "rows",
 )
 """A delivery's steps, in the order they are decided."""
+
+type StoppedBy = Literal["availability", "readable", "expected_schema", "rows", "run"]
+
+STOPPED_BY: tuple[StoppedBy, ...] = (*STEPS, "run")
+"""What stopped a step or a check that did not run: the delivery step that
+failed, or ``"run"`` when the run stopped before it, such as on an error."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,10 +129,45 @@ CATALOGUE: tuple[Reason, ...] = (
         "data_invalid",
         "the data could not be read, for a reason the reader did not name",
     ),
-    Reason("expected_schema", "columns_differ", "the columns are not as agreed"),
-    Reason("rows", "rows_too_few", "fewer rows than agreed", ("rows", "min_rows")),
+    Reason("expected_schema", "columns_differ", "the columns are not as expected"),
+    Reason("rows", "rows_too_few", "fewer rows than expected", ("rows", "min_rows")),
 )
 """Every reason code Quollara gives, by step."""
+
+
+type MismatchKind = Literal[
+    "column_missing",
+    "column_extra",
+    "column_type_differs",
+    "column_values_invalid",
+    "columns_out_of_order",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Mismatch:
+    """One kind of difference between the expected columns and the source's.
+
+    Attributes:
+        kind: The kind, such as ``"column_missing"``.
+        meaning: What it means, in words.
+    """
+
+    kind: MismatchKind
+    meaning: str
+
+
+MISMATCHES: tuple[Mismatch, ...] = (
+    Mismatch("column_missing", "an expected column is not in the source"),
+    Mismatch("column_extra", "the source has a column that is not expected"),
+    Mismatch("column_type_differs", "a column's type is not the expected one"),
+    Mismatch(
+        "column_values_invalid",
+        "values of a column read from text are not of its expected type",
+    ),
+    Mismatch("columns_out_of_order", "the columns are not in the expected order"),
+)
+"""Every kind of schema mismatch, in the order a delivery lists them."""
 
 _BY_CODE = {entry.code: entry for entry in CATALOGUE}
 _FORM = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)+")

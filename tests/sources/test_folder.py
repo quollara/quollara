@@ -10,7 +10,7 @@ from support.s3 import LocalS3
 
 import quollara as qa
 from quollara.core.errors import DatasetNotFoundError, ErrorType, SourceError
-from quollara.core.result import FingerprintCovers, Found
+from quollara.core.result import FingerprintCovers, SourceFile
 from quollara.formats import Csv
 from quollara.layouts import Hive, Names
 from quollara.sources import Folder
@@ -45,7 +45,8 @@ class TestFolder:
         assert snapshot.table.column("file_date").to_pylist() == (
             [date(2026, 11, 11)] * 3 + [DAY] * 2
         )
-        assert snapshot.info.details["files"] == "2"
+        assert len(snapshot.info.files) == 2
+        assert "files" not in snapshot.info.details
         assert snapshot.info.modified_at == WRITTEN
         assert snapshot.info.fingerprint_covers is FingerprintCovers.FILES
 
@@ -59,6 +60,22 @@ class TestFolder:
         info = Folder(tmp_path, format="parquet", layout=HIVE).snapshot().info
 
         assert info.fingerprint == expected
+
+    def test_lists_each_file_read_with_its_own_digest(self, tmp_path: Path) -> None:
+        first = holdings(tmp_path)
+        second = holdings(tmp_path, "2026-11-13")
+
+        info = Folder(tmp_path, format="parquet", layout=HIVE).snapshot().info
+
+        assert [(f.location, f.size, f.sha256) for f in info.files] == [
+            (
+                str(path),
+                path.stat().st_size,
+                hashlib.sha256(path.read_bytes()).hexdigest(),
+            )
+            for path in (first, second)
+        ]
+        assert all(f.modified_at is not None for f in info.files)
 
     def test_never_reads_hidden_or_unmatched_files(self, tmp_path: Path) -> None:
         holdings(tmp_path)
@@ -160,6 +177,25 @@ class TestFolder:
         assert snapshot.table.column_names == ["isin", "price", "file_date"]
         assert snapshot.declared["price"].type == pa.float64()
 
+    def test_a_part_named_by_its_files_lists_only_its_file_with_its_digest(
+        self, tmp_path: Path
+    ) -> None:
+        wanted = tmp_path / "prices_20261112.csv"
+        wanted.write_text("isin;price\nXS1;1.5\n")
+        (tmp_path / "prices_20261113.csv").write_text("isin;price\nXS2;2.5\n")
+        folder = Folder(
+            tmp_path,
+            format=Csv(delimiter=";"),
+            layout=Names("prices_{file_date:%Y%m%d}.csv"),
+        )
+
+        part = folder.partition({"file_date": DAY})
+        info = part.snapshot().info  # type: ignore[attr-defined]
+
+        assert [(f.location, f.sha256) for f in info.files] == [
+            (str(wanted), hashlib.sha256(wanted.read_bytes()).hexdigest())
+        ]
+
     def test_a_part_is_only_the_files_for_its_values(self, tmp_path: Path) -> None:
         holdings(tmp_path, "2026-11-11", rows=3)
         written = holdings(tmp_path, "2026-11-12", rows=2)
@@ -170,7 +206,7 @@ class TestFolder:
         assert part.name == folder.name
         assert part.snapshot().table.num_rows == 2  # type: ignore[attr-defined]
         assert part.look().found == (  # type: ignore[attr-defined]
-            Found(str(written), written.stat().st_size, WRITTEN),
+            SourceFile(str(written), written.stat().st_size, WRITTEN),
         )
         with pytest.raises(ValueError, match="no column day"):
             folder.partition({"day": DAY})
@@ -243,7 +279,9 @@ class TestStoredFolder:
 
         assert there.status is qa.Status.PASSED
         assert there.delivery is not None
-        assert there.delivery.found[0].location == (
+        assert there.source is not None
+        assert there.source.files[0].sha256 is not None
+        assert there.source.files[0].location == (
             f"s3://{bucket}/raw/holdings/file_date=2026-11-12/part-0.parquet"
         )
         assert missing.delivery is not None
@@ -253,17 +291,17 @@ class TestStoredFolder:
 
 
 class TestFolderDelivery:
-    def test_layout_columns_need_not_be_in_the_agreed_schema(
+    def test_layout_columns_need_not_be_in_the_expected_schema(
         self, tmp_path: Path
     ) -> None:
         holdings(tmp_path)
-        agreed = qa.Schema([("account_id", pa.string()), ("q", pa.int64())])
+        expected = qa.Schema([("account_id", pa.string()), ("q", pa.int64())])
         suite = qa.Suite(
             "holdings",
             dataset=Folder(tmp_path, format="parquet", layout=HIVE),
             delivery=qa.Delivery(
                 availability=qa.delivery.FilePartition(file_date=DAY),
-                expected_schema=agreed,
+                expected_schema=expected,
             ),
             checks=[qa.rules.NotNull("account_id")],
         )
@@ -295,4 +333,6 @@ class TestFolderDelivery:
             "file_date=2026-11-12/part-1.parquet does not have the columns of "
             "file_date=2026-11-12/part-0.parquet: no q"
         )
-        assert len(result.delivery.found) == 2
+        # Found, but not read: listed without digests.
+        assert result.source is not None
+        assert [f.sha256 for f in result.source.files] == [None, None]

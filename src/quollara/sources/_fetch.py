@@ -37,7 +37,7 @@ import pyarrow.fs as pafs
 from quollara._version import __version__
 from quollara.core.delivery import Looked
 from quollara.core.errors import DatasetNotFoundError, ErrorType, SourceError
-from quollara.core.result import Found
+from quollara.core.result import SourceFile
 from quollara.sources.stores import Store, StoreFailure
 
 
@@ -114,12 +114,14 @@ class Fetched:
     Attributes:
         path: The temporary copy, deleted when the fetch ends.
         sha256: The SHA-256 digest of the copied bytes.
+        size: How many bytes were copied.
         modified_at: When the source says the file last changed, if it says.
         copied_at: When the complete copy was ready, before parsing, in UTC.
     """
 
     path: Path
     sha256: str
+    size: int
     modified_at: datetime | None
     copied_at: datetime
 
@@ -201,7 +203,7 @@ def look(location: Location) -> Looked:
                 shown, missing=f"{shown} is not a file", reason="path_not_file"
             )
         modified_at = datetime.fromtimestamp(stat.st_mtime_ns / 1e9, UTC)
-        return Looked(shown, (Found(shown, stat.st_size, modified_at),))
+        return Looked(shown, (SourceFile(shown, stat.st_size, modified_at),))
     try:
         response = httpx.head(
             location, headers=_HEADERS, follow_redirects=True, timeout=_TIMEOUT
@@ -215,7 +217,7 @@ def look(location: Location) -> Looked:
             reason="file_missing",
         )
     if response.status_code in (405, 501):
-        return Looked(shown, (Found(shown),))
+        return Looked(shown, (SourceFile(shown),))
     if not response.is_success:
         raise http_error(
             f"{shown}: HTTP {response.status_code} {response.reason_phrase}",
@@ -223,7 +225,7 @@ def look(location: Location) -> Looked:
         )
     length = response.headers.get("Content-Length", "")
     size = int(length) if length.isdigit() else None
-    return Looked(shown, (Found(shown, size, _last_modified(response)),))
+    return Looked(shown, (SourceFile(shown, size, _last_modified(response)),))
 
 
 def file_name(location: Location) -> str:
@@ -312,11 +314,11 @@ _STORE_MEANINGS = (
 )
 
 
-def stored_found(location: str, info: Any) -> Found:
+def stored_file(location: str, info: Any) -> SourceFile:
     """Returns what a store says about one of its files."""
     mtime = info.mtime
     modified_at = None if mtime is None else mtime.astimezone(UTC)
-    return Found(location, info.size, modified_at)
+    return SourceFile(location, info.size, modified_at)
 
 
 def _look_stored(location: Stored) -> Looked:
@@ -330,7 +332,7 @@ def _look_stored(location: Stored) -> Looked:
         return Looked(shown, missing=f"no file {shown}", reason="file_missing")
     if info.type != pafs.FileType.File:
         return Looked(shown, missing=f"{shown} is not a file", reason="path_not_file")
-    return Looked(shown, (stored_found(shown, info),))
+    return Looked(shown, (stored_file(shown, info),))
 
 
 def _copy_stored(location: Stored, target: Path) -> Fetched:
@@ -358,8 +360,8 @@ def _copy_stored(location: Stored, target: Path) -> Fetched:
             error_type=ErrorType.UNAVAILABLE,
             helps="Run again once it is complete.",
         )
-    found = stored_found(shown, before)
-    return Fetched(target, digest, found.modified_at, datetime.now(UTC))
+    found = stored_file(shown, before)
+    return Fetched(target, digest, copied, found.modified_at, datetime.now(UTC))
 
 
 def get(url: str, params: Mapping[str, str]) -> httpx.Response:
@@ -409,7 +411,7 @@ def _copy_local(source: Path, target: Path) -> Fetched:
             helps="Run again once it is complete.",
         )
     modified_at = datetime.fromtimestamp(before.st_mtime_ns / 1e9, UTC)
-    return Fetched(target, digest, modified_at, datetime.now(UTC))
+    return Fetched(target, digest, copied, modified_at, datetime.now(UTC))
 
 
 def _download(url: str, target: Path) -> Fetched:
@@ -430,14 +432,15 @@ def _download(url: str, target: Path) -> Fetched:
                     response.status_code,
                 )
             try:
-                digest, _ = _store(response.iter_bytes(_CHUNK_SIZE), target)
+                digest, copied = _store(response.iter_bytes(_CHUNK_SIZE), target)
             except httpx.RemoteProtocolError:
                 # The server closed the connection early. Say how much arrived
                 # when the server said how much to expect.
                 _require_complete(shown, response)
                 raise
             _require_complete(shown, response)
-            return Fetched(target, digest, _last_modified(response), datetime.now(UTC))
+            modified_at = _last_modified(response)
+            return Fetched(target, digest, copied, modified_at, datetime.now(UTC))
     except httpx.HTTPError as exc:
         raise _unreachable(f"{shown}: could not download", exc) from exc
 

@@ -95,9 +95,9 @@ def history(tmp_path_factory: pytest.TempPathFactory) -> Iterator[sqlite3.Connec
                 row["status"],
                 row["started_at"].isoformat(),
                 row["rows_read"],
-                row["fingerprint"],
-                row["error"] and row["error"]["step"],
-                row["error"] and row["error"]["type"],
+                row["source_fingerprint"],
+                row["error_step"],
+                row["error_type"],
             )
             for row in tables["runs"].to_pylist()
         ],

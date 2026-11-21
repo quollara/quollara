@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 from dataclasses import dataclass, replace
@@ -15,29 +16,35 @@ from support.definitions import (
 )
 from support.deliveries import (
     COLUMNS,
-    FOUND,
+    DEFINITION,
+    FILE,
     LOOKED_AT,
-    PASSED,
+    STATED,
     delivered,
+    looked_source,
     not_there,
+    read_source,
+    stopped,
 )
 
 from quollara.core.definition import CheckDefinition
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
 from quollara.core.result import (
     CheckResult,
+    Column,
     Consistency,
+    DeliveryDefinition,
     DeliveryResult,
+    DeliveryStep,
     EngineJob,
     ErrorInfo,
-    Expectation,
     FingerprintCovers,
     FingerprintKind,
-    Found,
     Requirement,
     RunResult,
-    SchemaResult,
+    SchemaMismatch,
     Severity,
+    SourceFile,
     SourceInfo,
     SourceKind,
     Status,
@@ -62,7 +69,9 @@ MISSING = ErrorInfo(
 )
 
 
-def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
+def check(
+    status: Status, check_id: str = "not_null:a", stopped_by: str = "run"
+) -> CheckResult:
     return CheckResult(
         check_id=check_id,
         rule_type="not_null",
@@ -73,6 +82,7 @@ def check(status: Status, check_id: str = "not_null:a") -> CheckResult:
         status=status,
         error=MISSING if status is Status.ERROR else None,
         applies_to=None if status in (Status.ERROR, Status.NOT_RUN) else 0,
+        stopped_by=stopped_by if status is Status.NOT_RUN else None,  # type: ignore[arg-type]
     )
 
 
@@ -92,6 +102,7 @@ def run_result(
     error: ErrorInfo | None = None,
     warnings: tuple[ErrorInfo, ...] = (),
     delivery: DeliveryResult | None = None,
+    source: SourceInfo | None = None,
 ) -> RunResult:
     return RunResult(
         run_id="run-1",
@@ -106,6 +117,7 @@ def run_result(
         error=error,
         warnings=warnings,
         delivery=delivery,
+        source=source,
     )
 
 
@@ -336,7 +348,19 @@ class TestCheckResult:
                 status=status,
                 error=MISSING if status is Status.ERROR else None,
                 applies_to=3,
+                stopped_by="run" if status is Status.NOT_RUN else None,
             )
+
+    def test_a_check_that_did_not_run_says_what_stopped_it(self) -> None:
+        assert check(Status.NOT_RUN, stopped_by="readable").to_dict()["stopped_by"] == (
+            "readable"
+        )
+        with pytest.raises(ValueError, match="stopped_by is set if and only if"):
+            replace(check(Status.NOT_RUN), stopped_by=None)
+        with pytest.raises(ValueError, match="stopped_by is set if and only if"):
+            replace(check(Status.PASSED), stopped_by="run")
+        with pytest.raises(ValueError, match="stopped_by is one of"):
+            replace(check(Status.NOT_RUN), stopped_by="checks")  # type: ignore[arg-type]
 
     def test_a_check_of_an_aggregate_applies_to_rows_without_judging_them(
         self,
@@ -593,15 +617,16 @@ class TestSourceInfo:
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
 
         assert {key: data["run"][key] for key in snapshot.to_dict()} == {
-            "source": "https://example.org/licences.csv",
+            "source_name": "https://example.org/licences.csv",
             "source_kind": "file",
-            "taken_at": "2026-10-19T14:00:00+00:00",
-            "data_as_of": "2026-10-19T13:59:58+00:00",
-            "modified_at": "2026-10-19T10:00:00-04:00",
-            "fingerprint_kind": "sha256",
-            "fingerprint": SHA256,
-            "fingerprint_covers": "file",
-            "consistency": "copy",
+            "source_taken_at": "2026-10-19T14:00:00+00:00",
+            "source_data_as_of": "2026-10-19T13:59:58+00:00",
+            "source_modified_at": "2026-10-19T10:00:00-04:00",
+            "source_fingerprint_kind": "sha256",
+            "source_fingerprint": SHA256,
+            "source_fingerprint_covers": "file",
+            "source_consistency": "copy",
+            "source_details": {},
             "engine_version": None,
         }
 
@@ -609,24 +634,81 @@ class TestSourceInfo:
         snapshot = SourceInfo(name="in-memory DataFrame", taken_at=STARTED)
 
         assert snapshot.to_dict() == {
-            "source": "in-memory DataFrame",
+            "source_name": "in-memory DataFrame",
             "source_kind": "unknown",
-            "taken_at": "2026-10-19T14:00:00+00:00",
-            "data_as_of": None,
-            "modified_at": None,
-            "fingerprint_kind": None,
-            "fingerprint": None,
-            "fingerprint_covers": None,
-            "consistency": "unknown",
+            "source_taken_at": "2026-10-19T14:00:00+00:00",
+            "source_data_as_of": None,
+            "source_modified_at": None,
+            "source_fingerprint_kind": None,
+            "source_fingerprint": None,
+            "source_fingerprint_covers": None,
+            "source_consistency": "unknown",
+            "source_details": {},
             "engine_version": None,
         }
+        assert snapshot.read
+
+    def test_a_source_looked_at_but_not_read_has_its_name_kind_and_files(
+        self,
+    ) -> None:
+        looked = SourceInfo(
+            name="/landing/a/", kind=SourceKind.FILE, files=(SourceFile("/a/x"),)
+        )
+
+        assert not looked.read
+        assert looked.to_dict()["source_taken_at"] is None
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"data_as_of": STARTED},
+            {"modified_at": STARTED},
+            {"engine_version": "1"},
+            {"details": {"member": "a.csv"}},
+            {"consistency": Consistency.COPY},
+            {"columns": (Column("a", 1, "int64"),)},
+            {"files": (SourceFile("/a/x", sha256="d" * 64),)},
+            {
+                "fingerprint_kind": FingerprintKind.SHA256,
+                "fingerprint": "d" * 64,
+                "fingerprint_covers": FingerprintCovers.FILE,
+            },
+        ],
+    )
+    def test_a_source_not_read_holds_nothing_a_read_would_give(
+        self, change: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="not read has only its name"):
+            SourceInfo(name="/landing/a/", **change)
+
+    def test_lists_each_file_once(self) -> None:
+        with pytest.raises(ValueError, match="each file once"):
+            SourceInfo(name="/a/", files=(SourceFile("/a/x"), SourceFile("/a/x")))
+        with pytest.raises(TypeError, match="SourceFile values"):
+            SourceInfo(name="/a/", files=("/a/x",))  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("columns", "message"),
+        [
+            ((Column("a", 2, "int64"),), "numbered 1, 2"),
+            ((Column("a", 1, "int64"), Column("a", 2, "int64")), "each column once"),
+        ],
+    )
+    def test_columns_are_numbered_in_order_each_name_once(
+        self, columns: tuple[Column, ...], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            SourceInfo(name="t", taken_at=STARTED, columns=columns)
 
     def test_server_time_need_not_precede_the_client_clock(self) -> None:
         snapshot = SourceInfo(
             name="bigquery://p.d.t", taken_at=STARTED, data_as_of=FINISHED
         )
 
-        assert snapshot.to_dict()["data_as_of"] == "2026-10-19T14:00:01.500000+00:00"
+        assert (
+            snapshot.to_dict()["source_data_as_of"]
+            == "2026-10-19T14:00:01.500000+00:00"
+        )
 
     @pytest.mark.parametrize("kind", ["etag", "iceberg_snapshot", "delta_version"])
     def test_opaque_tokens_and_engine_versions_keep_their_text(self, kind: str) -> None:
@@ -640,8 +722,8 @@ class TestSourceInfo:
         )
 
         record = snapshot.to_dict()
-        assert record["fingerprint"] == "AbC=="
-        assert record["fingerprint_kind"] == kind
+        assert record["source_fingerprint"] == "AbC=="
+        assert record["source_fingerprint_kind"] == kind
         assert record["engine_version"] == "16.0.4305.5"
 
     def test_known_strings_are_normalized_to_enums(self) -> None:
@@ -764,7 +846,7 @@ class TestSourceInfo:
         with pytest.raises(TypeError):
             snapshot.details["encoding"] = "utf-8"  # type: ignore[index]
 
-        assert json.loads(json.dumps(snapshot.to_dict()))["details"] == {
+        assert json.loads(json.dumps(snapshot.to_dict()))["source_details"] == {
             "member": "requests.csv",
             "encoding": "cp1252",
         }
@@ -974,15 +1056,19 @@ class TestRunResult:
         assert list(data) == [
             "schema_version",
             "run",
-            "delivery",
+            "delivery_steps",
+            "source_files",
+            "source_columns",
+            "schema_mismatches",
             "checks",
             "warnings",
             "engine_jobs",
-            "definitions",
+            "check_definitions",
+            "delivery_definition",
         ]
         assert data == {
             "schema_version": 1,
-            "definitions": [
+            "check_definitions": [
                 {
                     "check_version": NOT_NULL_VERSION,
                     "rule_type": "not_null",
@@ -1004,21 +1090,32 @@ class TestRunResult:
                 "started_at": "2026-10-19T10:00:00-04:00",
                 "finished_at": "2026-10-19T10:00:01.500000-04:00",
                 "rows_read": 160039,
-                "source": None,
-                "source_kind": None,
-                "taken_at": None,
-                "data_as_of": None,
-                "modified_at": None,
-                "fingerprint_kind": None,
-                "fingerprint": None,
-                "fingerprint_covers": None,
-                "consistency": None,
-                "engine_version": None,
-                "source_details": {},
                 "status": "failed",
                 "error": None,
+                "source_name": None,
+                "source_kind": None,
+                "source_taken_at": None,
+                "source_data_as_of": None,
+                "source_modified_at": None,
+                "source_fingerprint_kind": None,
+                "source_fingerprint": None,
+                "source_fingerprint_covers": None,
+                "source_consistency": None,
+                "source_details": {},
+                "engine_version": None,
+                "delivery_key": None,
+                "delivery_version": None,
+                "delivery_status": None,
+                "delivery_looked_at": None,
+                "delivery_rows": None,
+                "delivery_parameters": None,
+                "delivery_parameter_types": None,
             },
-            "delivery": None,
+            "delivery_steps": [],
+            "source_files": [],
+            "source_columns": [],
+            "schema_mismatches": [],
+            "delivery_definition": None,
             "warnings": [],
             "engine_jobs": [
                 {"run_id": "run-1", "position": 0, "step": "compute", "job_id": "job-1"}
@@ -1050,11 +1147,16 @@ class TestRunResult:
                     "missing_columns": [],
                     "invalid_columns": [],
                     "message": None,
+                    "stopped_by": None,
                     "error": None,
                 }
             ],
         }
-        assert next(iter(data)) == "schema_version"
+        assert list(data["run"]) == [
+            *list(data["run"])[:15],
+            *[key for key in data["run"] if key.startswith(("source_", "engine"))],
+            *[key for key in data["run"] if key.startswith("delivery_")],
+        ]
 
     @pytest.mark.parametrize("naive", ["started_at", "finished_at"])
     def test_naive_timestamps_are_rejected(self, naive: str) -> None:
@@ -1273,22 +1375,25 @@ class TestErrorInfo:
             error.details["job_id"] = "j3"  # type: ignore[index]
 
 
-class TestFound:
-    def test_records_what_was_found(self) -> None:
-        found = Found("/a.csv", 10, LOOKED_AT)
+class TestSourceFile:
+    def test_records_the_file_and_its_digest(self) -> None:
+        found = SourceFile("/a.csv", 10, LOOKED_AT, "a" * 64)
 
         assert found.to_dict() == {
             "location": "/a.csv",
             "size": 10,
             "modified_at": "2026-11-12T06:00:04+00:00",
+            "sha256": "a" * 64,
         }
 
     @pytest.mark.parametrize(
-        ("location", "size", "modified_at", "message"),
+        ("location", "size", "modified_at", "sha256", "message"),
         [
-            ("", None, None, "must not be empty"),
-            ("/a", -1, None, "must not be negative"),
-            ("/a", None, datetime(2026, 11, 12), "timezone-aware"),
+            ("", None, None, None, "must not be empty"),
+            ("/a", -1, None, None, "must not be negative"),
+            ("/a", None, datetime(2026, 11, 12), None, "timezone-aware"),
+            ("/a", None, None, "A" * 64, "64 lowercase hexadecimal"),
+            ("/a", None, None, "a" * 63, "64 lowercase hexadecimal"),
         ],
     )
     def test_refuses_impossible_facts(
@@ -1296,194 +1401,287 @@ class TestFound:
         location: str,
         size: int | None,
         modified_at: datetime | None,
+        sha256: str | None,
         message: str,
     ) -> None:
         with pytest.raises(ValueError, match=message):
-            Found(location, size, modified_at)
+            SourceFile(location, size, modified_at, sha256)
 
 
-class TestExpectation:
+class TestColumn:
+    def test_records_its_name_position_and_type(self) -> None:
+        assert Column("a", 1, "int64").to_dict() == {
+            "column_name": "a",
+            "ordinal_position": 1,
+            "data_type": "int64",
+        }
+
+    @pytest.mark.parametrize(
+        ("column", "error"),
+        [
+            (("", 1, "int64"), ValueError),
+            (("a", 1, ""), ValueError),
+            (("a", 0, "int64"), ValueError),
+            (("a", True, "int64"), TypeError),
+        ],
+    )
+    def test_refuses_impossible_columns(
+        self, column: tuple[Any, ...], error: type[Exception]
+    ) -> None:
+        with pytest.raises(error):
+            Column(*column)
+
+
+class TestDeliveryStep:
     @pytest.mark.parametrize("status", [Status.WARNED, Status.ERROR])
     def test_is_passed_failed_or_not_run(self, status: Status) -> None:
         with pytest.raises(ValueError, match="passed, failed or not run"):
-            Expectation(status)
+            DeliveryStep(status, "a is there")
+
+    def test_says_what_it_expects(self) -> None:
+        with pytest.raises(ValueError, match="says what it expects"):
+            DeliveryStep(Status.PASSED, "")
 
     def test_a_failure_says_why_as_a_code(self) -> None:
         with pytest.raises(ValueError, match="says why, as a reason code"):
-            Expectation(Status.FAILED, "no file /a")
+            DeliveryStep(Status.FAILED, "a is there", "no file /a")
         with pytest.raises(ValueError, match="says why, as a reason code"):
-            Expectation(Status.PASSED, reason="file_missing")
+            DeliveryStep(Status.PASSED, "a is there", reason="file_missing")
         with pytest.raises(ValueError, match="snake_case"):
-            Expectation(Status.FAILED, "no file /a", reason="File missing")
+            DeliveryStep(Status.FAILED, "a is there", "no file", reason="File missing")
+
+    def test_a_step_not_decided_says_what_stopped_it(self) -> None:
+        with pytest.raises(ValueError, match="says what stopped it"):
+            DeliveryStep(Status.NOT_RUN, "a can be read")
+        with pytest.raises(ValueError, match="says what stopped it"):
+            DeliveryStep(Status.PASSED, "a can be read", stopped_by="run")
+        with pytest.raises(ValueError, match="stopped_by is one of"):
+            DeliveryStep(Status.NOT_RUN, "a can be read", stopped_by="checks")  # type: ignore[arg-type]
 
     def test_has_details_only_when_it_failed(self) -> None:
         with pytest.raises(ValueError, match="details only when it failed"):
-            Expectation(Status.PASSED, details={"rows": 0})
+            DeliveryStep(Status.PASSED, "a has rows", details={"rows": 0})
 
-    def test_records_its_reason_and_details(self) -> None:
-        failed = Expectation(
-            Status.FAILED, "holds 0 rows", "rows_too_few", {"rows": 0, "min_rows": 1}
-        )
 
-        assert failed.to_dict() == {
-            "status": "failed",
-            "reason": "rows_too_few",
-            "message": "holds 0 rows",
-            "details": {"rows": 0, "min_rows": 1},
+class TestDeliveryDefinition:
+    def test_version_is_the_hash_of_the_declaration_as_recorded(self) -> None:
+        recorded = {
+            key: value
+            for key, value in DEFINITION.to_dict().items()
+            if key != "delivery_version"
         }
+        text = json.dumps(recorded, sort_keys=True, separators=(",", ":"))
 
+        assert DEFINITION.version == hashlib.sha256(text.encode()).hexdigest()
+        assert DEFINITION.version != replace(DEFINITION, order="any").version
 
-class TestSchemaResult:
-    def test_a_failed_schema_has_its_differences_and_only_it(self) -> None:
-        with pytest.raises(ValueError, match="has its differences"):
-            SchemaResult(Expectation(Status.FAILED, "x", "columns_differ"), COLUMNS)
-        with pytest.raises(ValueError, match="has its differences"):
-            SchemaResult(PASSED, COLUMNS, differences=("missing column a",))
-
-    def test_records_the_agreement_and_the_outcome(self) -> None:
-        result = SchemaResult(
-            Expectation(Status.FAILED, "missing column quantity", "columns_differ"),
-            COLUMNS,
-            "any",
-            "allow",
-            ("missing column quantity",),
-        )
-
-        assert result.to_dict() == {
-            "status": "failed",
-            "reason": "columns_differ",
-            "message": "missing column quantity",
-            "details": {},
-            "order": "any",
-            "extra": "allow",
-            "columns": [
-                {"name": "account_id", "type": "string"},
-                {"name": "quantity", "type": "int64"},
+    def test_records_the_declaration(self) -> None:
+        assert DEFINITION.to_dict() == {
+            "delivery_version": DEFINITION.version,
+            "adapter": "file_partition",
+            "adapter_version": "1",
+            "min_rows": 1,
+            "order": "exact",
+            "extra": "fail",
+            "expected_columns": [
+                {
+                    "column_name": "account_id",
+                    "ordinal_position": 1,
+                    "data_type": "string",
+                },
+                {
+                    "column_name": "quantity",
+                    "ordinal_position": 2,
+                    "data_type": "int64",
+                },
             ],
-            "differences": ["missing column quantity"],
         }
+
+    @pytest.mark.parametrize(
+        ("changes", "message"),
+        [
+            ({"adapter": ""}, "must not be empty"),
+            ({"min_rows": -1}, "must not be negative"),
+            ({"order": None}, "given with expected columns"),
+            ({"expected_columns": (), "order": None, "extra": None}, None),
+            ({"expected_columns": ()}, "given with expected columns"),
+            ({"order": "strict"}, "'exact' or 'any'"),
+            ({"extra": "no"}, "'fail' or 'allow'"),
+            ({"expected_columns": (Column("a", 2, "int64"),)}, "numbered 1, 2"),
+        ],
+    )
+    def test_refuses_impossible_declarations(
+        self, changes: dict[str, Any], message: str | None
+    ) -> None:
+        if message is None:
+            assert replace(DEFINITION, **changes).expected_columns == ()
+            return
+        with pytest.raises(ValueError, match=message):
+            replace(DEFINITION, **changes)
+
+
+class TestSchemaMismatch:
+    def test_records_its_facts(self) -> None:
+        mismatch = SchemaMismatch(
+            "column_values_invalid",
+            "quantity: 3 of 9 values are not a valid int64",
+            "quantity",
+            expected="int64",
+            invalid=3,
+            values=9,
+        )
+
+        assert mismatch.to_dict() == {
+            "kind": "column_values_invalid",
+            "column_name": "quantity",
+            "expected": "int64",
+            "observed": None,
+            "invalid": 3,
+            "values": 9,
+            "message": "quantity: 3 of 9 values are not a valid int64",
+        }
+
+    @pytest.mark.parametrize(
+        ("arguments", "message"),
+        [
+            (("column_gone", "x", "a"), "kind is one of"),
+            (("column_missing", "", "a"), "says what differs"),
+            (("column_missing", "missing column a", None), "names its column"),
+            (("columns_out_of_order", "x", "a"), "names its column"),
+            (("column_values_invalid", "x", "a"), "counts of invalid values"),
+        ],
+    )
+    def test_its_fields_fit_its_kind(
+        self, arguments: tuple[Any, ...], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            SchemaMismatch(*arguments)
+
+    def test_counts_only_invalid_values_from_1_up_to_the_values(self) -> None:
+        with pytest.raises(ValueError, match="counts of invalid values"):
+            SchemaMismatch("column_missing", "x", "a", invalid=1, values=2)
+        with pytest.raises(ValueError, match="from 1 up to the values"):
+            SchemaMismatch("column_values_invalid", "x", "a", invalid=3, values=2)
+
+
+def schema_failed() -> DeliveryResult:
+    mismatch = SchemaMismatch("column_missing", "missing column quantity", "quantity")
+    return replace(
+        delivered(),
+        expected_schema=DeliveryStep(
+            Status.FAILED,
+            STATED["expected_schema"],
+            mismatch.message,
+            reason="columns_differ",
+        ),
+        rows=stopped("rows", "expected_schema", "the delivery is not as expected"),
+        schema_mismatches=(mismatch,),
+        observed_rows=5,
+    )
 
 
 class TestDeliveryResult:
-    def test_passes_when_every_expectation_passed(self) -> None:
+    def test_passes_when_every_step_passed(self) -> None:
         result = delivered()
 
         assert result.status is Status.PASSED
         assert result.problem is None
+        assert result.failed_step is None
 
     def test_fails_when_one_failed_and_says_which(self) -> None:
         result = not_there()
 
         assert result.status is Status.FAILED
+        assert result.failed_step == "availability"
         assert result.problem == "the delivery is not there"
 
+    def test_lists_its_steps_in_order(self) -> None:
+        assert list(delivered().steps) == [
+            "availability",
+            "readable",
+            "expected_schema",
+            "rows",
+        ]
+        without = replace(
+            delivered(),
+            definition=DeliveryDefinition("file_partition", "1", 1),
+            expected_schema=None,
+        )
+        assert list(without.steps) == ["availability", "readable", "rows"]
+
     @pytest.mark.parametrize(
-        ("failed", "problem"),
+        ("parameters", "key"),
         [
-            ("readable", "the delivery cannot be read"),
-            ("expected_schema", "the delivery is not as agreed"),
-            ("rows", "the delivery has fewer than 1 row"),
+            ({}, None),
+            ({"file_date": date(2026, 11, 12)}, "file_date=2026-11-12"),
+            (
+                {"region": "eu", "day": date(2026, 11, 12), "hour": 6},
+                "day=2026-11-12/hour=6/region=eu",
+            ),
         ],
     )
-    def test_problem_names_the_first_expectation_that_failed(
-        self, failed: str, problem: str
+    def test_its_key_is_the_parameters_sorted_by_name(
+        self, parameters: dict[str, Any], key: str | None
     ) -> None:
-        later = Expectation(Status.NOT_RUN, "after")
-        failure = Expectation(Status.FAILED, "x", "data_invalid")
-        base = delivered()
-        changes: dict[str, Any] = {"rows": later, "observed_rows": None}
-        if failed == "readable":
-            changes |= {
-                "readable": failure,
-                "expected_schema": SchemaResult(later, COLUMNS),
-            }
-        elif failed == "expected_schema":
-            changes["expected_schema"] = SchemaResult(
-                failure, COLUMNS, differences=("x",)
-            )
-        else:
-            changes = {"rows": failure, "observed_rows": 0}
+        assert replace(delivered(), parameters=parameters).key == key
 
-        assert replace(base, **changes).problem == problem
+    def test_a_failed_schema_has_its_mismatches_and_only_it(self) -> None:
+        failed = schema_failed()
+
+        assert failed.problem == "the delivery is not as expected"
+        with pytest.raises(ValueError, match="has its mismatches"):
+            replace(failed, schema_mismatches=())
+        with pytest.raises(ValueError, match="has its mismatches"):
+            replace(delivered(), schema_mismatches=failed.schema_mismatches)
+
+    def test_has_an_expected_schema_step_exactly_with_expected_columns(self) -> None:
+        with pytest.raises(ValueError, match="expected schema step"):
+            replace(delivered(), expected_schema=None)
+        with pytest.raises(ValueError, match="expected schema step"):
+            replace(
+                delivered(), definition=DeliveryDefinition("file_partition", "1", 1)
+            )
 
     def test_is_decided_in_order(self) -> None:
         with pytest.raises(ValueError, match="decided in order"):
             replace(
                 delivered(),
-                availability=Expectation(Status.FAILED, "no file", "file_missing"),
+                availability=DeliveryStep(
+                    Status.FAILED, "x", "no file", reason="file_missing"
+                ),
             )
 
-    @pytest.mark.parametrize(("observed", "min_rows"), [(0, 1), (None, 1)])
+    def test_a_step_not_decided_is_stopped_by_the_step_that_failed(self) -> None:
+        with pytest.raises(ValueError, match="stopped by the step that failed"):
+            replace(not_there(), rows=stopped("rows", "run"))
+        with pytest.raises(ValueError, match="stopped by the step that failed"):
+            replace(
+                delivered(),
+                rows=stopped("rows", "availability"),
+                observed_rows=None,
+            )
+
+    @pytest.mark.parametrize(("observed", "min_rows"), [(0, 1), (None, 1), (1, 2)])
     def test_rows_outcome_follows_from_the_counts(
         self, observed: int | None, min_rows: int
     ) -> None:
         with pytest.raises(ValueError, match="follow from the counts"):
-            replace(delivered(), observed_rows=observed, min_rows=min_rows)
+            replace(
+                delivered(),
+                observed_rows=observed,
+                definition=replace(DEFINITION, min_rows=min_rows),
+            )
 
     def test_refuses_parameters_that_are_not_scalars(self) -> None:
         with pytest.raises(TypeError, match="must be scalars"):
             replace(delivered(), parameters={"day": [1]})  # type: ignore[dict-item]
 
-    def test_records_the_delivery_as_declared_and_found(self) -> None:
-        assert delivered(rows=3).to_dict() == {
-            "status": "passed",
-            "version": "a" * 64,
-            "looked_at": "2026-11-12T06:00:04+00:00",
-            "availability": {
-                "adapter": "file_partition",
-                "adapter_version": "1",
-                "statement": "holdings has files where file_date is 2026-11-12",
-                "parameters": {"file_date": "2026-11-12"},
-                "parameter_types": {"file_date": "date"},
-                "status": "passed",
-                "reason": None,
-                "message": None,
-                "details": {},
-                "found": [
-                    {
-                        "location": FOUND.location,
-                        "size": 1204,
-                        "modified_at": "2026-11-12T05:41:09+00:00",
-                    }
-                ],
-            },
-            "readable": {
-                "status": "passed",
-                "reason": None,
-                "message": None,
-                "details": {},
-            },
-            "expected_schema": {
-                "status": "passed",
-                "reason": None,
-                "message": None,
-                "details": {},
-                "order": "exact",
-                "extra": "fail",
-                "columns": [
-                    {"name": "account_id", "type": "string"},
-                    {"name": "quantity", "type": "int64"},
-                ],
-                "differences": [],
-            },
-            "observed_schema": [
-                {"name": "account_id", "type": "string"},
-                {"name": "quantity", "type": "int64"},
-            ],
-            "rows": {
-                "status": "passed",
-                "reason": None,
-                "message": "holds 3 rows; at least 1 row agreed",
-                "details": {},
-                "min_rows": 1,
-                "observed": 3,
-            },
-        }
-
 
 class TestRunResultDelivery:
     def test_a_failed_delivery_fails_the_run_with_no_check_run(self) -> None:
-        result = run_result(check(Status.NOT_RUN), delivery=not_there())
+        result = run_result(
+            check(Status.NOT_RUN, stopped_by="availability"), delivery=not_there()
+        )
 
         assert result.status is Status.FAILED
         assert not result.passed
@@ -1491,11 +1689,21 @@ class TestRunResultDelivery:
             ChecksFailedError, match="the delivery is not there; 1 of 1"
         ):
             result.raise_for_failures()
-        assert result.to_dict()["delivery"]["status"] == "failed"
+        assert result.to_dict()["run"]["delivery_status"] == "failed"
 
     def test_no_check_runs_on_a_delivery_that_failed(self) -> None:
         with pytest.raises(ValueError, match="a check ran on a delivery that failed"):
             run_result(check(Status.PASSED), delivery=not_there())
+
+    def test_a_check_not_run_is_stopped_by_the_step_that_failed(self) -> None:
+        with pytest.raises(ValueError, match="says what stopped it"):
+            run_result(check(Status.NOT_RUN), delivery=not_there())
+        with pytest.raises(ValueError, match="says what stopped it"):
+            run_result(
+                check(Status.NOT_RUN, stopped_by="readable"),
+                delivery=delivered(),
+                error=problem(Step.READ),
+            )
 
     def test_every_check_runs_on_a_delivery_that_passed(self) -> None:
         result = run_result(check(Status.PASSED), delivery=delivered())
@@ -1507,19 +1715,105 @@ class TestRunResultDelivery:
     def test_checks_never_run_on_a_delivery_not_decided(self) -> None:
         undecided = replace(
             delivered(),
-            availability=Expectation(Status.NOT_RUN),
-            readable=Expectation(Status.NOT_RUN),
-            expected_schema=SchemaResult(Expectation(Status.NOT_RUN), COLUMNS),
-            rows=Expectation(Status.NOT_RUN),
+            availability=stopped("availability", "run"),
+            readable=stopped("readable", "run"),
+            expected_schema=stopped("expected_schema", "run"),
+            rows=stopped("rows", "run"),
             observed_rows=None,
         )
 
         with pytest.raises(ValueError, match="delivery that was not decided"):
             run_result(check(Status.PASSED), delivery=undecided)
-        stopped = run_result(
+        result = run_result(
             check(Status.NOT_RUN), delivery=undecided, error=problem(Step.READ)
         )
-        assert stopped.status is Status.ERROR
+        assert result.status is Status.ERROR
 
-    def test_without_a_delivery_the_record_says_none(self) -> None:
-        assert run_result().to_dict()["delivery"] is None
+    def test_without_a_delivery_the_record_has_none_of_its_parts(self) -> None:
+        data = run_result().to_dict()
+
+        assert data["delivery_steps"] == data["schema_mismatches"] == []
+        assert data["delivery_definition"] is None
+        assert data["run"]["delivery_key"] is None
+
+    def test_the_record_holds_the_delivery_as_lines_and_a_definition(self) -> None:
+        result = run_result(
+            check(Status.PASSED), delivery=delivered(rows=3), source=read_source()
+        )
+
+        data = json.loads(json.dumps(result.to_dict()))
+
+        run = data["run"]
+        assert {k: v for k, v in run.items() if k.startswith("delivery_")} == {
+            "delivery_key": "file_date=2026-11-12",
+            "delivery_version": DEFINITION.version,
+            "delivery_status": "passed",
+            "delivery_looked_at": "2026-11-12T06:00:04+00:00",
+            "delivery_rows": 3,
+            "delivery_parameters": {"file_date": "2026-11-12"},
+            "delivery_parameter_types": {"file_date": "date"},
+        }
+        assert data["delivery_steps"][0] == {
+            "run_id": "run-1",
+            "step": "availability",
+            "status": "passed",
+            "reason": None,
+            "stopped_by": None,
+            "statement": "holdings has files where file_date is 2026-11-12",
+            "message": None,
+            "details": {},
+        }
+        assert [step["step"] for step in data["delivery_steps"]] == [
+            "availability",
+            "readable",
+            "expected_schema",
+            "rows",
+        ]
+        assert data["delivery_definition"] == DEFINITION.to_dict()
+        assert data["source_files"] == [{"run_id": "run-1", **FILE.to_dict()}]
+        assert data["source_columns"] == [
+            {"run_id": "run-1", **column.to_dict()} for column in COLUMNS
+        ]
+
+    def test_the_record_holds_each_mismatch_and_what_stopped_each_step(
+        self,
+    ) -> None:
+        result = run_result(
+            check(Status.NOT_RUN, stopped_by="expected_schema"),
+            delivery=schema_failed(),
+            source=read_source(),
+        )
+
+        data = result.to_dict()
+
+        assert data["schema_mismatches"] == [
+            {
+                "run_id": "run-1",
+                "kind": "column_missing",
+                "column_name": "quantity",
+                "expected": None,
+                "observed": None,
+                "invalid": None,
+                "values": None,
+                "message": "missing column quantity",
+            }
+        ]
+        steps = {step["step"]: step for step in data["delivery_steps"]}
+        assert steps["expected_schema"]["reason"] == "columns_differ"
+        assert steps["rows"]["stopped_by"] == "expected_schema"
+        assert data["checks"][0]["stopped_by"] == "expected_schema"
+
+    def test_a_source_looked_at_lists_the_files_found_without_digests(self) -> None:
+        found = replace(FILE, sha256=None)
+        result = run_result(
+            check(Status.NOT_RUN, stopped_by="availability"),
+            delivery=not_there(),
+            source=looked_source(found),
+        )
+
+        data = result.to_dict()
+
+        assert data["run"]["source_name"] == "/landing/holdings/file_date=2026-11-12/"
+        assert data["run"]["source_taken_at"] is None
+        assert data["source_files"] == [{"run_id": "run-1", **found.to_dict()}]
+        assert data["source_columns"] == []

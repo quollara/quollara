@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Unit
-from quollara.core.words import written
-
-_LISTED = 5
 
 
 def check_mostly(mostly: float) -> None:
@@ -87,22 +84,6 @@ def skips_missing(columns: str | Sequence[str]) -> str:
     if len(columns) == 1:
         return f"Rows missing {columns[0]} are skipped."
     return "Rows missing any of these values are skipped."
-
-
-def listed(values: Sequence[Any], write: Callable[[Any], str] = written) -> str:
-    """Returns up to five values as written, then how many more there are.
-
-    Args:
-        values: The values a rule lists, such as an allowed set.
-        write: How to write one value.
-
-    Returns:
-        Such as ``"'new', 'paid' and 3 more"``.
-    """
-    shown = ", ".join(write(value) for value in values[:_LISTED])
-    if len(values) > _LISTED:
-        shown += f" and {len(values) - _LISTED} more"
-    return shown
 
 
 def set_values[T](rule: str, values: Sequence[T], kind: str) -> tuple[T, ...]:

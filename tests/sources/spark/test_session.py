@@ -44,6 +44,7 @@ class TestOpenFrame:
             assert snapshot.kind is SourceKind.DATAFRAME
             assert snapshot.consistency is Consistency.CHECKPOINT
             assert snapshot.data_as_of is not None
+            assert snapshot.taken_at is not None
             assert snapshot.data_as_of <= snapshot.taken_at
             assert snapshot.fingerprint_kind is None
             assert snapshot.fingerprint is None

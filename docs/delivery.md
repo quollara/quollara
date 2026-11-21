@@ -4,7 +4,7 @@ A row-level check judges the rows it is given. When a day's file never
 arrives, or arrives with only a header, there are no rows to judge, and
 every check passes with nothing to check. A suite with a `delivery=` first
 decides the delivery itself: whether it is there, whether it can be read,
-whether its columns are as agreed, and whether it holds enough rows. Only
+whether its columns are as expected, and whether it holds enough rows. Only
 then do the checks run. If the delivery is not as expected, the run fails
 and says why, and no check runs.
 
@@ -91,7 +91,7 @@ A delivery is decided in four steps, each after the one before passed:
 2. **Readable.** The delivery is read. A file that is cut short, a CSV row
    with too few fields, or a file that is not valid Parquet fails here, with
    the reason.
-3. **As agreed.** If the delivery has an `expected_schema`, its columns are
+3. **As expected.** If the delivery has an `expected_schema`, its columns are
    compared with it, and every difference is named at once.
 4. **Enough rows.** It holds at least `min_rows` rows. The default is 1, so
    an empty delivery fails; `min_rows=0` allows one.
@@ -101,19 +101,19 @@ Each step that fails is a finding about the delivery, and the run is
 the network failed, is `ERROR`, as any run that could not read its data is:
 it says nothing about the delivery.
 
-## The agreed columns
+## The expected columns
 
-`qa.Schema` lists the columns a delivery is agreed to have, in order, with
+`qa.Schema` lists the columns a delivery is expected to have, in order, with
 their types. Names are exact. Types are compared by what they hold, not by
 how they are stored, so `string` and `large_string` are the same, while
 `int32` and `int64` are not. By default the columns must be in this order,
 and no other column may be there; `order="any"` and `extra="allow"` relax
 that.
 
-The agreed schema only checks: it never changes how the delivery is read,
+The expected schema only checks: it never changes how the delivery is read,
 so the checks see the same columns with or without it. A CSV file has no
 types of its own, and its columns are text unless its format says their
-types, as the price's above. A column agreed as a number and read as text
+types, as the price's above. A column expected as a number and read as text
 is a difference, such as `price is string, not double`. A value that cannot
 be read as its declared type also fails the schema. Here the next day's
 file has its columns in another order, and one price that is not a number:
@@ -123,7 +123,7 @@ Path("prices_20261113.csv").write_text(
     "isin,currency,price\nXS0001,EUR,101.25\nXS0002,EUR,n/a\n"
 )
 result = qa.run(prices_suite(date(2026, 11, 13)))
-print(result.delivery.expected_schema.outcome.message)
+print(result.delivery.expected_schema.message)
 ```
 
 ```text
@@ -218,7 +218,7 @@ for run_date in (date(2026, 11, 12), date(2026, 11, 13)):
 ```
 
 The layout's `file_date` column is not one of the files' own columns, so
-the agreed schema need not list it. The same suite reads a lake in object
+the expected schema need not list it. The same suite reads a lake in object
 storage: only the folder's location changes, to `s3://lake/raw/holdings/`.
 
 A folder of dated files works the same way, with
@@ -284,23 +284,25 @@ does not apply, before anything is read, naming those that do.
 
 ## The record of a delivery
 
-The run's record keeps the delivery under `delivery`: how it was looked for
-and the values of this run, such as the day, when the run looked, what was
-found, such as each file with its size and modified time, each step's status
-and message, the agreed and the observed columns, and the rows counted. Its
-`version` names the declaration without this run's values, so the runs of
-every day share it.
+The run's record keeps the delivery's facts in `run`, under `delivery_`: its
+key, such as `file_date=2026-11-12`, its status, when the run looked, and the
+rows counted. Each step is a line of `delivery_steps`, with its status, its
+reason, what stopped it, its statement and its message. The files found are
+`source_files`, the columns read `source_columns`, and each way they differ
+from those expected a line of `schema_mismatches`. The declaration is
+`delivery_definition`, whose `delivery_version` names it without this run's
+values, so the runs of every day share it.
 
 ```python
 saved = result.to_dict()
-print(saved["delivery"]["availability"]["adapter"], saved["delivery"]["status"])
+print(saved["delivery_definition"]["adapter"], saved["run"]["delivery_status"])
 ```
 
 ```text
 file_changed_since failed
 ```
 
-`qa.records.to_tables()` gives each run with a delivery one row of the
-`deliveries` table, with a status and a message for each step, so the
-deliveries that were late, unreadable or not as agreed can be counted over a
-quarter.
+`qa.records.to_tables()` gives each step of a run's delivery a row of the
+`delivery_steps` table, with its status and its reason, so the deliveries that
+were late, unreadable or not as expected can be counted over a quarter, by
+reason.

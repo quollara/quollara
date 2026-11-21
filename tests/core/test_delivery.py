@@ -11,16 +11,24 @@ from quollara.core.delivery import (
     Finding,
     Looked,
     Schema,
+    columns_of,
     partition_condition,
     partition_words,
     same_type,
 )
 from quollara.core.errors import SuiteDefinitionError
-from quollara.core.result import Expectation, Found, Status
+from quollara.core.result import (
+    Column,
+    DeliveryDefinition,
+    DeliveryStep,
+    SchemaMismatch,
+    SourceFile,
+    Status,
+)
 from quollara.delivery import File, Table, TablePartition
 
 LOOKED_AT = datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC)
-AGREED = Schema([("account_id", pa.string()), ("quantity", pa.int64())])
+EXPECTED = Schema([("account_id", pa.string()), ("quantity", pa.int64())])
 
 
 def observed(*fields: tuple[str, pa.DataType]) -> pa.Schema:
@@ -47,11 +55,11 @@ class FakeFile:
 
 class TestSchema:
     def test_keeps_columns_in_order_with_strict_defaults(self) -> None:
-        assert AGREED.columns == (
+        assert EXPECTED.columns == (
             ("account_id", pa.string()),
             ("quantity", pa.int64()),
         )
-        assert (AGREED.order, AGREED.extra) == ("exact", "fail")
+        assert (EXPECTED.order, EXPECTED.extra) == ("exact", "fail")
 
     def test_takes_an_arrow_schema(self) -> None:
         schema = Schema(pa.schema([("a", pa.int32())]), order="any", extra="allow")
@@ -81,15 +89,15 @@ class TestSchema:
         with pytest.raises(ValueError, match=r"is '(exact' or 'any|fail' or 'allow)'"):
             Schema([("a", pa.int64())], order=order, extra=extra)  # type: ignore[arg-type]
 
-    def test_finds_no_difference_in_the_agreed_columns(self) -> None:
+    def test_finds_no_mismatch_in_the_expected_columns(self) -> None:
         assert (
-            AGREED.differences(
+            EXPECTED.mismatches(
                 observed(("account_id", pa.large_string()), ("quantity", pa.int64()))
             )
             == ()
         )
 
-    def test_names_every_difference_at_once(self) -> None:
+    def test_names_every_mismatch_at_once_with_its_facts(self) -> None:
         schema = Schema(
             [
                 ("a", pa.string()),
@@ -102,11 +110,22 @@ class TestSchema:
             ("c", pa.date32()), ("a", pa.string()), ("b", pa.string()), ("e", pa.int8())
         )
 
-        assert schema.differences(seen) == (
-            "missing column d",
-            "extra column e",
-            "b is string, not int64",
-            "columns in the order c, a, b, not a, b, c",
+        assert schema.mismatches(seen) == (
+            SchemaMismatch("column_missing", "missing column d", "d", expected="bool"),
+            SchemaMismatch("column_extra", "extra column e", "e", observed="int8"),
+            SchemaMismatch(
+                "column_type_differs",
+                "b is string, not int64",
+                "b",
+                expected="int64",
+                observed="string",
+            ),
+            SchemaMismatch(
+                "columns_out_of_order",
+                "columns in the order c, a, b, not a, b, c",
+                expected="a, b, c",
+                observed="c, a, b",
+            ),
         )
 
     def test_allows_other_columns_and_any_order_when_relaxed(self) -> None:
@@ -115,7 +134,7 @@ class TestSchema:
         )
 
         assert (
-            schema.differences(
+            schema.mismatches(
                 observed(("x", pa.int8()), ("b", pa.int64()), ("a", pa.string()))
             )
             == ()
@@ -124,28 +143,46 @@ class TestSchema:
     def test_with_extra_allowed_still_checks_the_order_of_its_own_columns(self) -> None:
         schema = Schema([("a", pa.string()), ("b", pa.int64())], extra="allow")
 
-        assert schema.differences(
+        [mismatch] = schema.mismatches(
             observed(("b", pa.int64()), ("x", pa.int8()), ("a", pa.string()))
-        ) == ("columns in the order b, a, not a, b",)
+        )
+
+        assert mismatch.kind == "columns_out_of_order"
+        assert mismatch.message == "columns in the order b, a, not a, b"
 
     def test_counts_values_that_do_not_read_as_their_type(self) -> None:
         seen = observed(("account_id", pa.string()), ("quantity", pa.int64()))
 
-        assert AGREED.differences(
+        assert EXPECTED.mismatches(
             seen, invalid={"quantity": (3, 2000, "a valid int64")}
-        ) == ("quantity: 3 of 2000 values are not a valid int64",)
-        assert AGREED.differences(
+        ) == (
+            SchemaMismatch(
+                "column_values_invalid",
+                "quantity: 3 of 2000 values are not a valid int64",
+                "quantity",
+                expected="int64",
+                invalid=3,
+                values=2000,
+            ),
+        )
+        [one] = EXPECTED.mismatches(
             seen, invalid={"quantity": (1, 2000, "a valid int64")}
-        ) == ("quantity: 1 of 2000 values is not a valid int64",)
-        assert AGREED.differences(seen, invalid={"quantity": (0, 2000, "x")}) == ()
+        )
+        assert one.message == "quantity: 1 of 2000 values is not a valid int64"
+        assert EXPECTED.mismatches(seen, invalid={"quantity": (0, 2000, "x")}) == ()
 
     def test_names_must_match_exactly(self) -> None:
-        assert AGREED.differences(
+        mismatches = EXPECTED.mismatches(
             observed(("Account_ID", pa.string()), ("quantity", pa.int64()))
-        ) == ("missing column account_id", "extra column Account_ID")
+        )
 
-    def test_says_what_it_agrees(self) -> None:
-        assert AGREED.statement() == (
+        assert [(m.kind, m.column_name) for m in mismatches] == [
+            ("column_missing", "account_id"),
+            ("column_extra", "Account_ID"),
+        ]
+
+    def test_says_what_it_expects(self) -> None:
+        assert EXPECTED.statement() == (
             "has the columns account_id (string), quantity (int64), in this order, "
             "and no others"
         )
@@ -154,10 +191,34 @@ class TestSchema:
             "has the columns a (int64), in any order, and maybe others"
         )
 
+    def test_names_five_columns_then_says_how_many_more(self) -> None:
+        wide = Schema([(f"c{i}", pa.int8()) for i in range(30)])
+
+        assert wide.statement() == (
+            "has the columns c0 (int8), c1 (int8), c2 (int8), c3 (int8), c4 (int8) "
+            "and 25 more, in this order, and no others"
+        )
+
+    def test_records_its_columns_numbered_from_1(self) -> None:
+        assert EXPECTED.recorded == (
+            Column("account_id", 1, "string"),
+            Column("quantity", 2, "int64"),
+        )
+
+
+class TestColumnsOf:
+    def test_numbers_an_arrow_schema_from_1_with_arrow_type_names(self) -> None:
+        schema = pa.schema([("at", pa.timestamp("us", tz="UTC")), ("n", pa.int8())])
+
+        assert columns_of(schema) == (
+            Column("at", 1, "timestamp[us, tz=UTC]"),
+            Column("n", 2, "int8"),
+        )
+
 
 class TestSameType:
     @pytest.mark.parametrize(
-        ("observed", "agreed"),
+        ("observed", "expected"),
         [
             (pa.large_string(), pa.string()),
             (pa.string_view(), pa.string()),
@@ -173,12 +234,12 @@ class TestSameType:
         ],
     )
     def test_ignores_how_values_are_stored(
-        self, observed: pa.DataType, agreed: pa.DataType
+        self, observed: pa.DataType, expected: pa.DataType
     ) -> None:
-        assert same_type(observed, agreed)
+        assert same_type(observed, expected)
 
     @pytest.mark.parametrize(
-        ("observed", "agreed"),
+        ("observed", "expected"),
         [
             (pa.int32(), pa.int64()),
             (pa.uint64(), pa.int64()),
@@ -191,9 +252,9 @@ class TestSameType:
         ],
     )
     def test_counts_width_precision_and_time_zone(
-        self, observed: pa.DataType, agreed: pa.DataType
+        self, observed: pa.DataType, expected: pa.DataType
     ) -> None:
-        assert not same_type(observed, agreed)
+        assert not same_type(observed, expected)
 
 
 class TestDelivery:
@@ -230,21 +291,46 @@ class TestDelivery:
         [
             Delivery(availability=Table()),
             Delivery(availability=TablePartition(day=1), min_rows=0),
-            Delivery(availability=TablePartition(day=1), expected_schema=AGREED),
+            Delivery(availability=TablePartition(day=1), expected_schema=EXPECTED),
         ],
     )
     def test_version_changes_with_the_declaration(self, other: Delivery) -> None:
         assert Delivery(availability=TablePartition(day=1)).version != other.version
 
-    def test_says_what_the_delivery_is_expected_to_be(self) -> None:
+    def test_says_what_each_step_expects(self) -> None:
         delivery = Delivery(
-            availability=TablePartition(day=date(2026, 11, 12)), expected_schema=AGREED
+            availability=TablePartition(day=date(2026, 11, 12)),
+            expected_schema=EXPECTED,
+            min_rows=2,
         )
 
-        assert delivery.describe("trades") == (
-            "trades has rows where day is 2026-11-12; can be read; has the columns "
-            "account_id (string), quantity (int64), in this order, and no others; "
-            "has at least 1 row"
+        assert delivery.statements("trades") == {
+            "availability": "trades has rows where day is 2026-11-12",
+            "readable": "trades can be read",
+            "expected_schema": (
+                "trades has the columns account_id (string), quantity (int64), "
+                "in this order, and no others"
+            ),
+            "rows": "trades has at least 2 rows",
+        }
+        assert "expected_schema" not in Delivery(availability=Table()).statements("t")
+
+    def test_its_definition_is_the_declaration_as_records_hold_it(self) -> None:
+        delivery = Delivery(
+            availability=TablePartition(day=date(2026, 11, 12)),
+            expected_schema=Schema([("a", pa.int64())], order="any"),
+            min_rows=0,
+        )
+
+        assert delivery.definition == DeliveryDefinition(
+            "table_partition", "1", 0, (Column("a", 1, "int64"),), "any", "fail"
+        )
+        assert delivery.version == delivery.definition.version
+        without = Delivery(availability=Table()).definition
+        assert (without.expected_columns, without.order, without.extra) == (
+            (),
+            None,
+            None,
         )
 
 
@@ -277,14 +363,14 @@ class TestAvailability:
 
 class TestLooked:
     def test_is_there_when_something_was_found(self) -> None:
-        assert Looked("/x", (Found("/x"),)).there
+        assert Looked("/x", (SourceFile("/x"),)).there
         assert not Looked("/x", missing="no file /x", reason="file_missing").there
 
     @pytest.mark.parametrize(
-        ("found", "missing"), [((), None), ((Found("/x"),), "no file /x")]
+        ("found", "missing"), [((), None), ((SourceFile("/x"),), "no file /x")]
     )
     def test_says_why_exactly_when_nothing_is_there(
-        self, found: tuple[Found, ...], missing: str | None
+        self, found: tuple[SourceFile, ...], missing: str | None
     ) -> None:
         with pytest.raises(ValueError, match="missing says why"):
             Looked("/x", found, missing)
@@ -293,13 +379,13 @@ class TestLooked:
         with pytest.raises(ValueError, match="reason is given with missing"):
             Looked("/x", missing="no file /x")
         with pytest.raises(ValueError, match="reason is given with missing"):
-            Looked("/x", (Found("/x"),), reason="file_missing")
+            Looked("/x", (SourceFile("/x"),), reason="file_missing")
 
     def test_its_finding_is_why_nothing_is_there(self) -> None:
         looked = Looked("/x", missing="no file /x", reason="file_missing")
 
         assert looked.finding == Finding("file_missing", "no file /x")
-        assert Looked("/x", (Found("/x"),)).finding is None
+        assert Looked("/x", (SourceFile("/x"),)).finding is None
 
 
 class TestPartitionCondition:
@@ -327,62 +413,84 @@ class TestPartitionCondition:
 
 
 class TestDeciding:
-    def test_with_nothing_decided_every_expectation_is_not_run_without_reason(
-        self,
-    ) -> None:
+    def test_with_nothing_decided_every_step_is_stopped_by_the_run(self) -> None:
         result = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT).result()
 
         assert result.status is Status.NOT_RUN
-        assert [e.message for e in result.expectations] == [None, None, None]
+        assert [(s.stopped_by, s.message) for s in result.steps.values()] == [
+            ("run", None)
+        ] * 3
 
-    def test_after_not_there_the_rest_say_why_they_did_not_run(self) -> None:
+    def test_after_not_there_the_rest_are_stopped_by_it_and_say_why(self) -> None:
         deciding = Deciding(
-            Delivery(availability=File(), expected_schema=AGREED), "a.csv", LOOKED_AT
+            Delivery(availability=File(), expected_schema=EXPECTED), "a.csv", LOOKED_AT
         )
         deciding.not_there(Finding("file_missing", "no file /a.csv"))
 
         result = deciding.result()
 
         assert deciding.failed
-        assert result.availability.message == "no file /a.csv"
-        assert result.availability.reason == "file_missing"
-        assert [(e.status, e.message) for e in result.expectations[1:]] == [
-            (Status.NOT_RUN, "the delivery is not there")
+        assert result.availability == DeliveryStep(
+            Status.FAILED,
+            "a.csv is there",
+            "no file /a.csv",
+            reason="file_missing",
+        )
+        later = list(result.steps.values())[1:]
+        assert [(s.status, s.stopped_by, s.message) for s in later] == [
+            (Status.NOT_RUN, "availability", "the delivery is not there")
         ] * 3
+        assert result.failed_step == "availability"
         assert result.problem == "the delivery is not there"
+
+    def test_each_step_says_what_it_expects(self) -> None:
+        deciding = Deciding(
+            Delivery(availability=File(), expected_schema=EXPECTED), "a.csv", LOOKED_AT
+        )
+
+        statements = [s.statement for s in deciding.result().steps.values()]
+
+        assert statements == [
+            "a.csv is there",
+            "a.csv can be read",
+            "a.csv has the columns account_id (string), quantity (int64), in this "
+            "order, and no others",
+            "a.csv has at least 1 row",
+        ]
 
     def test_unreadable_passes_availability_and_fails_readable(self) -> None:
         deciding = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT)
-        deciding.found([Found("/a.csv", 10)])
         deciding.unreadable(
             Finding("csv_rows_uneven", "could not read the CSV", {"rows": 1})
         )
 
         result = deciding.result()
 
-        assert result.found == (Found("/a.csv", 10),)
         assert result.availability.status is Status.PASSED
         assert result.readable.status is Status.FAILED
         assert result.readable.reason == "csv_rows_uneven"
         assert dict(result.readable.details) == {"rows": 1}
         assert result.rows.message == "the delivery cannot be read"
+        assert result.rows.stopped_by == "readable"
 
-    def test_schema_differences_fail_before_the_rows_are_judged(self) -> None:
+    def test_schema_mismatches_fail_before_the_rows_are_judged(self) -> None:
         deciding = Deciding(
-            Delivery(availability=File(), expected_schema=AGREED), "a.csv", LOOKED_AT
+            Delivery(availability=File(), expected_schema=EXPECTED), "a.csv", LOOKED_AT
         )
         deciding.read(observed(("account_id", pa.string())), 5, {})
 
         result = deciding.result()
 
         assert result.expected_schema is not None
-        assert result.expected_schema.differences == ("missing column quantity",)
-        assert result.expected_schema.outcome.reason == "columns_differ"
+        assert [m.message for m in result.schema_mismatches] == [
+            "missing column quantity"
+        ]
+        assert result.expected_schema.reason == "columns_differ"
+        assert result.expected_schema.message == "missing column quantity"
         assert result.rows.status is Status.NOT_RUN
+        assert result.rows.stopped_by == "expected_schema"
         # Counted, though not judged.
         assert result.observed_rows == 5
-        assert result.observed_schema is not None
-        assert [c.name for c in result.observed_schema] == ["account_id"]
 
     def test_found_there_and_then_stopped_leaves_the_rest_undecided(self) -> None:
         deciding = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT)
@@ -390,8 +498,12 @@ class TestDeciding:
 
         result = deciding.result()
 
-        assert result.availability == Expectation(Status.PASSED, None)
-        assert [e.status for e in result.expectations[1:]] == [Status.NOT_RUN] * 2
+        assert result.availability.status is Status.PASSED
+        assert result.availability.message is None
+        later = list(result.steps.values())[1:]
+        assert [(s.status, s.stopped_by) for s in later] == [
+            (Status.NOT_RUN, "run")
+        ] * 2
         assert result.readable.message is None
         assert result.status is Status.NOT_RUN
         assert result.observed_rows is None
@@ -431,4 +543,7 @@ class TestDeciding:
         assert result.availability.reason == "rows_missing"
         assert result.readable.status is Status.NOT_RUN
         assert result.parameters == {"day": date(2026, 11, 13)}
-        assert result.statement == "trades has rows where day is 2026-11-13"
+        assert result.key == "day=2026-11-13"
+        assert (
+            result.availability.statement == "trades has rows where day is 2026-11-13"
+        )

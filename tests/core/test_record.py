@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -12,11 +13,18 @@ from support.definitions import (
     SUITE_VERSION,
     between_definition,
 )
-from support.deliveries import delivered, not_there
+from support.deliveries import delivered, looked_source, not_there, read_source
 from support.records import document
 
 from quollara.core.record import read, schema
-from quollara.core.result import EngineJob, RunResult, Status, Step
+from quollara.core.result import (
+    DeliveryResult,
+    EngineJob,
+    RunResult,
+    SourceInfo,
+    Status,
+    Step,
+)
 
 
 class TestSchema:
@@ -30,7 +38,7 @@ class TestSchema:
         # same change. After the first release, it also raises the version.
         assert published["properties"]["schema_version"]["const"] == 1
         assert digest == (
-            "94671de243e3bfbdce6753d825be2a9add3f6aaa57d067b688fde2e62b6ad7c1"
+            "5c32d481836a81031f0d0a03ace1290477b53882a3a86819d42d01d3e09fe4ea"
         )
 
     def test_callers_cannot_change_the_packaged_contract(self) -> None:
@@ -68,13 +76,13 @@ class TestRead:
         saved = document()
         match change:
             case "missing":
-                saved["definitions"] = []
+                saved["check_definitions"] = []
             case "duplicate":
-                saved["definitions"] *= 2
+                saved["check_definitions"] *= 2
             case "unreferenced":
                 saved["checks"] = []
             case "hash":
-                saved["definitions"][0]["definition"]["fields"]["high"] = 200
+                saved["check_definitions"][0]["definition"]["fields"]["high"] = 200
             case "suite":
                 saved["run"]["suite_version"] = "0" * 64
             case "id":
@@ -92,10 +100,10 @@ class TestRead:
 
     def test_definition_errors_never_quote_user_field_keys_or_values(self) -> None:
         saved = document()
-        saved["definitions"][0]["definition"]["fields"]["PRIVATE_KEY"] = {
+        saved["check_definitions"][0]["definition"]["fields"]["PRIVATE_KEY"] = {
             "type": "PRIVATE_VALUE"
         }
-        with pytest.raises(ValueError, match="definitions") as caught:
+        with pytest.raises(ValueError, match="check_definitions") as caught:
             read(saved)
         assert "PRIVATE" not in str(caught.value)
 
@@ -347,6 +355,7 @@ class TestRead:
                 skipped=None,
                 invalid=None,
                 invalid_columns=[],
+                stopped_by="run",
             )
         restored = read(saved)
         assert restored.status is Status.ERROR
@@ -477,20 +486,61 @@ class TestRead:
         assert "PRIVATE" not in str(caught.value)
 
 
+def with_delivery(
+    delivery: DeliveryResult, source: SourceInfo, *, stopped_by: str | None = None
+) -> dict[str, Any]:
+    """The saved record, as a run of it with this delivery and source."""
+    run = read(document())
+    checks = run.checks
+    if stopped_by is not None:
+        checks = tuple(
+            replace(
+                c,
+                status=Status.NOT_RUN,
+                stopped_by=stopped_by,  # type: ignore[arg-type]
+                observed=None,
+                applies_to=None,
+                passing=None,
+                failing=None,
+                skipped=None,
+                invalid=None,
+                missing_columns=(),
+                invalid_columns=(),
+                message=delivery.problem,
+            )
+            for c in checks
+        )
+    return replace(
+        run, delivery=delivery, source=source, checks=checks, warnings=()
+    ).to_dict()
+
+
 class TestReadDelivery:
-    def test_reads_back_the_delivery_as_recorded(self) -> None:
-        saved = document()
-        saved["delivery"] = delivered().to_dict()
+    def test_reads_back_the_delivery_and_its_source_as_recorded(self) -> None:
+        saved = with_delivery(delivered(), read_source())
 
         restored = read(saved)
 
         assert restored.delivery == delivered()
+        assert restored.source == read_source()
+        assert restored.to_dict() == saved
+
+    def test_reads_back_a_source_looked_at_and_a_delivery_not_there(self) -> None:
+        saved = with_delivery(not_there(), looked_source(), stopped_by="availability")
+
+        restored = read(saved)
+
+        assert restored.delivery == not_there()
+        assert restored.source == looked_source()
+        assert restored.checks[0].stopped_by == "availability"
         assert restored.to_dict() == saved
 
     def test_a_check_that_ran_on_a_failed_delivery_is_refused(self) -> None:
-        saved = document()
-        saved["delivery"] = not_there().to_dict()
-        saved["run"]["status"] = "failed"
+        saved = with_delivery(delivered(), read_source())
+        saved["delivery_steps"] = with_delivery(
+            not_there(), looked_source(), stopped_by="availability"
+        )["delivery_steps"]
+        saved["run"].update(delivery_status="failed", status="failed")
 
         with pytest.raises(ValueError, match="Invalid run record at run"):
             read(saved)
@@ -498,26 +548,101 @@ class TestReadDelivery:
     @pytest.mark.parametrize(
         ("path", "change"),
         [
-            ("delivery/status", lambda d: d.update(status="failed")),
             (
-                "delivery/availability/parameter_types",
-                lambda d: d["availability"].update(parameter_types={}),
+                "run/delivery_status",
+                lambda d: d["run"].update(delivery_status="failed"),
+            ),
+            ("run/delivery_key", lambda d: d["run"].update(delivery_key="day=1")),
+            (
+                "run/delivery_parameter_types",
+                lambda d: d["run"].update(delivery_parameter_types={}),
             ),
             (
-                "delivery/availability/parameters",
-                lambda d: d["availability"].update(parameters={"file_date": "12/11"}),
+                "run/delivery_parameters",
+                lambda d: d["run"].update(delivery_parameters={"file_date": "12/11"}),
             ),
-            ("delivery", lambda d: d["rows"].update(observed=0)),
-            ("delivery/rows/observed", lambda d: d["rows"].update(observed=1.0)),
-            ("delivery", lambda d: d.update(version="b" * 63)),
+            ("delivery_steps", lambda d: d["run"].update(delivery_rows=0)),
+            ("run/delivery_rows", lambda d: d["run"].update(delivery_rows=1.0)),
+            (
+                "run/delivery_version",
+                lambda d: d["run"].update(delivery_version="b" * 64),
+            ),
+            (
+                "delivery_definition/delivery_version",
+                lambda d: d["delivery_definition"].update(min_rows=2),
+            ),
+            ("delivery_definition", lambda d: d.update(delivery_definition=None)),
+            ("delivery_steps", lambda d: d["delivery_steps"].pop(2)),
+            ("delivery_steps", lambda d: d["delivery_steps"].reverse()),
+            (
+                "delivery_steps/1/step",
+                lambda d: d["delivery_steps"][1].update(step="availability"),
+            ),
+            (
+                "delivery_steps/3",
+                lambda d: d["delivery_steps"][3].update(stopped_by="run"),
+            ),
+            (
+                "delivery_steps",
+                lambda d: d["schema_mismatches"].append(
+                    {
+                        "run_id": "run-1",
+                        "kind": "column_extra",
+                        "column_name": "x",
+                        "expected": None,
+                        "observed": "int64",
+                        "invalid": None,
+                        "values": None,
+                        "message": "extra column x",
+                    }
+                ),
+            ),
+            (
+                "schema_mismatches/0",
+                lambda d: d["schema_mismatches"].append(
+                    {
+                        "run_id": "run-1",
+                        "kind": "columns_out_of_order",
+                        "column_name": "x",
+                        "expected": None,
+                        "observed": None,
+                        "invalid": None,
+                        "values": None,
+                        "message": "columns in the order x",
+                    }
+                ),
+            ),
+            ("source_files/0", lambda d: d["source_files"][0].update(size=1.0)),
+            (
+                "source_files/0/run_id",
+                lambda d: d["source_files"][0].update(run_id="x"),
+            ),
+            ("run", lambda d: d["source_columns"][0].update(ordinal_position=2)),
+            ("run", lambda d: d["source_files"].append(dict(d["source_files"][0]))),
         ],
     )
-    def test_rejects_a_delivery_that_contradicts_itself(
+    def test_rejects_a_delivery_or_source_that_contradicts_itself(
         self, path: str, change: Any
     ) -> None:
-        saved = document()
-        saved["delivery"] = delivered().to_dict()
-        change(saved["delivery"])
+        saved = with_delivery(delivered(), read_source())
+        change(saved)
 
         with pytest.raises(ValueError, match=f"Invalid run record at {path}"):
+            read(saved)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda d: d["run"].update(delivery_rows=3),
+            lambda d: d.update(delivery_steps=[{"run_id": "run-1"}]),
+            lambda d: d.update(source_files=[]) or d["run"].update(source_name=None),
+        ],
+        ids=["delivery facts", "steps", "source lists"],
+    )
+    def test_facts_need_the_part_they_are_about(self, change: Any) -> None:
+        saved = document()
+        saved["run"]["delivery_version"] = None
+        change(saved)
+
+        with pytest.raises(ValueError, match="Invalid run record"):
             read(saved)

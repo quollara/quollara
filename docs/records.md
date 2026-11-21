@@ -66,17 +66,21 @@ it checked, where the data came from, and the run's error. The part checked is
 `where`, in words, and `slice`, as values: each column's exact text, such as
 `{"day": "2026-10-27"}`, with its type in `slice_types`, `{"day": "date"}`
 (see [checks on some of the rows](some-rows.md#the-record-of-the-rows-asked-for)).
-Its `labels` are those you gave `run()`, or `{}`. Its `delivery` is what the
-run found about the delivery, for a suite with a `delivery=`, and `null`
-otherwise (see [checks on the delivery](delivery.md#the-record-of-a-delivery)).
+Its `labels` are those you gave `run()`, or `{}`. The source's facts are in
+`run` under `source_`, and the delivery's under `delivery_`, for a suite with
+a `delivery=` (see [checks on the delivery](delivery.md#the-record-of-a-delivery)).
 
-`checks` has one entry per check, with its counts, what it observed and
-required, its words and its error. `warnings` has one entry per warning, and
-`engine_jobs` one per piece of work the engine ran for the run, in the order
-sent. `definitions` holds each check's definition once. Each check, warning
-and engine job carries the run's `run_id` and its `position`, so it keeps its
-run and its order when the document is split into tables. A value that is not
-known is `null`; it never becomes zero.
+The rest are lists of lines. `delivery_steps` has one line per step of the
+delivery, `source_files` one per file of the source, with its digest,
+`source_columns` one per column read, and `schema_mismatches` one per way the
+columns differ from those expected. `checks` has one entry per check, with
+its counts, what it observed and required, its words, what stopped it and its
+error. `warnings` has one entry per warning, and `engine_jobs` one per piece
+of work the engine ran for the run, in the order sent. `check_definitions`
+holds each check's definition once, and `delivery_definition` the delivery's.
+Each line carries the run's `run_id`, so it keeps its run when the document
+is split into tables. A value that is not known is `null`; it never becomes
+zero.
 
 ```python
 from pathlib import Path
@@ -102,10 +106,10 @@ never its value. Nothing is read from the source again.
 
 ## Records as tables
 
-`qa.records.to_tables()` turns many saved documents into six Arrow tables:
-`runs`, `deliveries`, `check_results`, `warnings`, `engine_jobs` and
-`check_definitions`. A run whose suite has no delivery has no row in
-`deliveries`.
+`qa.records.to_tables()` turns many saved documents into Arrow tables: `runs`,
+one row per run; facts, one row per thing a run saw or decided, each carrying
+the run's `run_id`, `suite`, `delivery_key` and `started_at`; and dimensions,
+one row per version of what was declared.
 
 ```python
 tables = qa.records.to_tables([saved])
@@ -115,11 +119,19 @@ for name, table in tables.items():
 
 ```text
 runs: 1 rows
-deliveries: 0 rows
+delivery_steps: 0 rows
 check_results: 3 rows
+source_files: 0 rows
+source_columns: 3 rows
+schema_mismatches: 0 rows
 warnings: 0 rows
 engine_jobs: 0 rows
 check_definitions: 3 rows
+check_columns: 3 rows
+delivery_definitions: 0 rows
+expected_columns: 0 rows
+reasons: 22 rows
+mismatch_kinds: 5 rows
 ```
 
 The tables have the same columns every time, even when empty, so they survive
@@ -139,7 +151,7 @@ once across calls, is up to your application.
 
 A check's ID names the question; its `check_version` says exactly how it was
 asked. The version is the SHA-256 of the check's definition, which the record
-keeps under `definitions`. For `Between("quantity", 1, 100)`, the definition
+keeps under `check_definitions`. For `Between("quantity", 1, 100)`, the definition
 holds the rule's fields and the expressions it computes:
 
 ```python

@@ -23,8 +23,8 @@ from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
-    Found,
     Scalar,
+    SourceFile,
     SourceInfo,
     SourceKind,
 )
@@ -34,7 +34,7 @@ from quollara.sources._fetch import (
     location_of,
     store_error,
     store_of,
-    stored_found,
+    stored_file,
 )
 from quollara.sources._payload import read_file
 from quollara.sources._reading import FormatName, Reading
@@ -241,9 +241,9 @@ class Folder:
                     continue
                 found = matched
             location = self._shown(path)
-            info_found = stored_found(location, info)
+            info_file = stored_file(location, info)
             entries.append(
-                _Entry(path, location, info_found.size, info_found.modified_at, found)
+                _Entry(path, location, info_file.size, info_file.modified_at, found)
             )
         return shown, sorted(entries, key=lambda entry: entry.path), filesystem, base
 
@@ -254,7 +254,7 @@ class Folder:
         if not entries:
             reason, missing = self._nothing(shown, values)
             return Looked(shown, missing=missing, reason=reason)
-        found = tuple(Found(e.location, e.size, e.modified_at) for e in entries)
+        found = tuple(SourceFile(e.location, e.size, e.modified_at) for e in entries)
         return Looked(shown, found)
 
     def _nothing(self, shown: str, values: Mapping[str, Scalar]) -> tuple[str, str]:
@@ -275,6 +275,7 @@ class Folder:
             raise DatasetNotFoundError(missing, reason=reason)
         tables: list[pa.Table] = []
         digests: list[str] = []
+        files: list[SourceFile] = []
         first: Any = None
         for entry in entries:
             location = (
@@ -290,6 +291,9 @@ class Folder:
                 _same_columns(first[0], first[1].table, entry, parsed.table)
             tables.append(_with_values(entry, parsed.table, self.partition_columns))
             digests.append(f"{entry.path}\t{copy.sha256}\n")
+            files.append(
+                SourceFile(entry.location, copy.size, entry.modified_at, copy.sha256)
+            )
         _, again, _, _ = self._list(values)
         seen = [(e.path, e.size, e.modified_at) for e in entries]
         if again is None or [(e.path, e.size, e.modified_at) for e in again] != seen:
@@ -310,7 +314,8 @@ class Folder:
             fingerprint=hashlib.sha256("".join(digests).encode()).hexdigest(),
             fingerprint_covers=FingerprintCovers.FILES,
             consistency=Consistency.COPY,
-            details={**read.details, "files": str(len(entries))},
+            details=read.details,
+            files=tuple(files),
         )
         return Snapshot(pa.concat_tables(tables), info, read.declared)
 

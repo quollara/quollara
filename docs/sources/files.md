@@ -37,13 +37,13 @@ their types in the reader's `schema=`, so `01234` stays `01234`. A range
 check on a text column is an `ERROR` that names the column and its type, such
 as `between cannot compare col('quantity') (string) with 1 (integer)`;
 declare the column's type to compare numbers. A
-[delivery's](../delivery.md) agreed schema checks the columns as read and
+[delivery's](../delivery.md) expected schema checks the columns as read and
 never changes their types, so a column it agrees as a number is declared
 here too.
 
 A declared column the file does not have is not an error of reading: its
 type applies to no column, and the rest of the file is read. A delivery's
-agreed schema then says the column is missing, and a check on it is an
+expected schema then says the column is missing, and a check on it is an
 `ERROR` that says so, as for any column the data lacks.
 
 The declared types are integers, floats, `decimal128`, `bool`, `date32`,

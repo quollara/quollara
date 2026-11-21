@@ -8,7 +8,7 @@ from quollara.core import ir
 from quollara.core.dataset import Dataset
 from quollara.core.delivery import Finding, Looked
 from quollara.core.errors import ErrorType, SourceError, SuiteDefinitionError
-from quollara.core.result import Found, Scalar
+from quollara.core.result import Scalar, SourceFile
 from quollara.delivery import (
     File,
     FileChangedSince,
@@ -23,7 +23,9 @@ DAY = date(2026, 11, 12)
 
 
 def looked(*modified: datetime | None) -> Looked:
-    return Looked("/landing/securities.csv", tuple(Found("/x", 1, m) for m in modified))
+    return Looked(
+        "/landing/securities.csv", tuple(SourceFile("/x", 1, m) for m in modified)
+    )
 
 
 class FakeFolder:

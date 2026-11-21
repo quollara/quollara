@@ -25,7 +25,7 @@ from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
-    Found,
+    SourceFile,
     SourceKind,
 )
 from quollara.formats import Csv
@@ -322,11 +322,17 @@ class TestFile:
         assert info.name == str(path)
         assert info.modified_at == MODIFIED
         assert info.fingerprint == hashlib.sha256(content).hexdigest()
+        assert info.files == (
+            SourceFile(
+                str(path), len(content), MODIFIED, hashlib.sha256(content).hexdigest()
+            ),
+        )
         assert info.kind is SourceKind.FILE
         assert info.fingerprint_kind is FingerprintKind.SHA256
         assert info.fingerprint_covers is FingerprintCovers.FILE
         assert info.consistency is Consistency.COPY
         assert info.data_as_of is not None
+        assert info.taken_at is not None
         assert info.data_as_of <= info.taken_at
 
     @pytest.mark.parametrize("remote", [False, True], ids=["local", "http"])
@@ -346,6 +352,7 @@ class TestFile:
         info = File(location, format=ObservingCsv()).snapshot().info
 
         assert info.data_as_of is not None
+        assert info.taken_at is not None
         assert before <= info.data_as_of <= parsing[0] <= info.taken_at
         assert info.fingerprint == hashlib.sha256(CSV).hexdigest()
 
@@ -717,7 +724,7 @@ class TestFileLook:
         looked = File(path).look()
 
         assert looked.there
-        assert looked.found == (Found(str(path), len(CSV), MODIFIED),)
+        assert looked.found == (SourceFile(str(path), len(CSV), MODIFIED),)
 
     def test_a_missing_local_file_is_not_there(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.csv"
@@ -741,7 +748,7 @@ class TestFileLook:
 
         looked = File(url).look()
 
-        assert looked.found == (Found(url, len(CSV), MODIFIED),)
+        assert looked.found == (SourceFile(url, len(CSV), MODIFIED),)
         assert web_server.requests == ["HEAD /orders.csv"]
 
     @pytest.mark.parametrize("status", [404, 410])
@@ -758,7 +765,7 @@ class TestFileLook:
     ) -> None:
         url = web_server.serve("/orders.csv", Response(CSV, head_status=status))
 
-        assert File(url).look().found == (Found(url),)
+        assert File(url).look().found == (SourceFile(url),)
 
     def test_a_refusal_to_look_is_an_error(self, web_server: LocalWebServer) -> None:
         url = web_server.serve("/orders.csv", Response(b"", status=403))

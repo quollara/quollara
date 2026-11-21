@@ -1,7 +1,7 @@
-"""Deliveries: how a run finds one, and what is agreed about it.
+"""Deliveries: how a run finds one, and what is expected of it.
 
 A suite with a ``delivery=`` first decides the delivery, in order: is it
-there, can it be read, are its columns as agreed, does it hold enough rows.
+there, can it be read, are its columns as expected, does it hold enough rows.
 Only then do its row checks run. How a delivery is found depends on the
 source, so each way of finding one is an :class:`Availability` adapter.
 Adapters use only the small capabilities sources offer here, never source
@@ -10,7 +10,6 @@ classes, so a new adapter is a new class, and nothing else changes.
 
 from __future__ import annotations
 
-import hashlib
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -23,19 +22,20 @@ import pyarrow as pa
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset
-from quollara.core.definition import canonical_json
 from quollara.core.errors import Detail, SuiteDefinitionError
-from quollara.core.reasons import check_code
+from quollara.core.reasons import StoppedBy, check_code
 from quollara.core.result import (
     Column,
+    DeliveryDefinition,
     DeliveryResult,
-    Expectation,
-    Found,
+    DeliveryStep,
     Scalar,
-    SchemaResult,
+    SchemaMismatch,
+    SourceFile,
     Status,
+    problem_of,
 )
-from quollara.core.words import in_words
+from quollara.core.words import in_words, listed
 
 type DeliveryKind = Literal["file", "folder", "table"]
 """What a source holds, as adapters tell it: one file, a folder of files, or
@@ -101,7 +101,7 @@ class Looked:
     """
 
     looked_in: str
-    found: tuple[Found, ...] = ()
+    found: tuple[SourceFile, ...] = ()
     missing: str | None = None
     reason: str | None = None
 
@@ -272,7 +272,7 @@ class Availability(ABC):
 
 @dataclass(frozen=True, init=False)
 class Schema:
-    """The columns a delivery is agreed to have, in order, with their types.
+    """The columns a delivery is expected to have, in order, with their types.
 
     Example::
 
@@ -288,7 +288,7 @@ class Schema:
     schema.
 
     Attributes:
-        columns: The agreed columns, as ``(name, type)`` pairs, in order.
+        columns: The expected columns, as ``(name, type)`` pairs, in order.
         order: ``"exact"``: the columns are in this order; ``"any"``: in any.
         extra: ``"fail"``: no other column; ``"allow"``: others may follow.
     """
@@ -304,7 +304,7 @@ class Schema:
         order: Literal["exact", "any"] = "exact",
         extra: Literal["fail", "allow"] = "fail",
     ) -> None:
-        """Declares the agreed columns.
+        """Declares the expected columns.
 
         Raises:
             TypeError: If a column is not a ``(name, type)`` pair of text and
@@ -349,32 +349,29 @@ class Schema:
 
     @property
     def recorded(self) -> tuple[Column, ...]:
-        """The agreed columns, as records hold them."""
-        return tuple(Column(name, str(data_type)) for name, data_type in self.columns)
+        """The expected columns, as records hold them."""
+        return columns_of(self.columns)
 
     def statement(self) -> str:
-        """What the schema agrees, in words."""
-        listed = ", ".join(f"{name} ({kind})" for name, kind in self.columns)
+        """What the schema expects, in words.
+
+        The first five columns are named with their types, then how many
+        more there are, as rules list their values; the record keeps every
+        column in the delivery's definition.
+        """
+        named = listed(self.columns, write=lambda column: f"{column[0]} ({column[1]})")
         ordered = "in this order" if self.order == "exact" else "in any order"
         others = "and no others" if self.extra == "fail" else "and maybe others"
-        return f"has the columns {listed}, {ordered}, {others}"
+        return f"has the columns {named}, {ordered}, {others}"
 
-    def to_dict(self) -> dict[str, Any]:
-        """Returns the schema as a JSON-compatible dictionary."""
-        return {
-            "columns": [column.to_dict() for column in self.recorded],
-            "order": self.order,
-            "extra": self.extra,
-        }
-
-    def differences(
+    def mismatches(
         self,
         observed: pa.Schema,
         *,
         invalid: Mapping[str, tuple[int, int, str]] | None = None,
         ignored: frozenset[str] = frozenset(),
-    ) -> tuple[str, ...]:
-        """Returns every way the observed columns differ from the agreed ones.
+    ) -> tuple[SchemaMismatch, ...]:
+        """Returns every way the observed columns differ from the expected ones.
 
         Args:
             observed: The columns read, in order, of the types the checks
@@ -382,40 +379,97 @@ class Schema:
             invalid: For a column read from text, its invalid values: how
                 many, of how many, and what a valid value is.
             ignored: Columns the source adds, such as those a folder's
-                layout reads from names; compared only if agreed.
+                layout reads from names; compared only if expected.
 
         Returns:
-            Each difference in words, in the order: missing columns, extra
-            columns, types, invalid values, order. Empty if there is none.
+            Each mismatch, in the order: missing columns, extra columns,
+            types, invalid values, order. Empty if there is none.
         """
         invalid = invalid or {}
-        agreed = dict(self.columns)
-        names = [n for n in observed.names if n not in ignored or n in agreed]
+        expected = dict(self.columns)
+        names = [n for n in observed.names if n not in ignored or n in expected]
         found = [name for name, _ in self.columns if name in names]
-        problems = [f"missing column {name}" for name in agreed if name not in names]
+        problems = [
+            SchemaMismatch(
+                "column_missing",
+                f"missing column {name}",
+                name,
+                expected=str(kind),
+            )
+            for name, kind in expected.items()
+            if name not in names
+        ]
         if self.extra == "fail":
-            problems += [f"extra column {name}" for name in names if name not in agreed]
+            problems += [
+                SchemaMismatch(
+                    "column_extra",
+                    f"extra column {name}",
+                    name,
+                    observed=str(observed.field(name).type),
+                )
+                for name in names
+                if name not in expected
+            ]
         for name in found:
             seen = observed.field(name).type
-            if not same_type(seen, agreed[name]):
-                problems.append(f"{name} is {seen}, not {agreed[name]}")
+            if not same_type(seen, expected[name]):
+                problems.append(
+                    SchemaMismatch(
+                        "column_type_differs",
+                        f"{name} is {seen}, not {expected[name]}",
+                        name,
+                        expected=str(expected[name]),
+                        observed=str(seen),
+                    )
+                )
             elif name in invalid and invalid[name][0]:
-                count, values, expected = invalid[name]
+                count, values, valid = invalid[name]
                 verb = "is" if count == 1 else "are"
                 problems.append(
-                    f"{name}: {count} of {values} values {verb} not {expected}"
+                    SchemaMismatch(
+                        "column_values_invalid",
+                        f"{name}: {count} of {values} values {verb} not {valid}",
+                        name,
+                        expected=str(expected[name]),
+                        invalid=count,
+                        values=values,
+                    )
                 )
         if self.order == "exact":
-            in_order = [name for name in names if name in agreed]
+            in_order = [name for name in names if name in expected]
             if in_order != found:
                 problems.append(
-                    f"columns in the order {', '.join(in_order)}, "
-                    f"not {', '.join(found)}"
+                    SchemaMismatch(
+                        "columns_out_of_order",
+                        f"columns in the order {', '.join(in_order)}, "
+                        f"not {', '.join(found)}",
+                        expected=", ".join(found),
+                        observed=", ".join(in_order),
+                    )
                 )
         return tuple(problems)
 
 
-def same_type(observed: pa.DataType, agreed: pa.DataType) -> bool:
+def columns_of(
+    columns: Sequence[tuple[str, pa.DataType]] | pa.Schema,
+) -> tuple[Column, ...]:
+    """Returns columns as records hold them, numbered from 1 in order.
+
+    Args:
+        columns: ``(name, type)`` pairs, or an Arrow schema.
+    """
+    pairs = (
+        [(f.name, f.type) for f in columns]
+        if isinstance(columns, pa.Schema)
+        else columns
+    )
+    return tuple(
+        Column(name, position, str(data_type))
+        for position, (name, data_type) in enumerate(pairs, start=1)
+    )
+
+
+def same_type(observed: pa.DataType, expected: pa.DataType) -> bool:
     """Reports whether two types hold the same values, however they are stored.
 
     Text, binary data and lists are the same in any of their layouts,
@@ -423,7 +477,7 @@ def same_type(observed: pa.DataType, agreed: pa.DataType) -> bool:
     zone. Everything else must be equal, including widths, precision, scale
     and time zones.
     """
-    return bool(_meaning(observed) == _meaning(agreed))
+    return bool(_meaning(observed) == _meaning(expected))
 
 
 def _meaning(data_type: Any) -> Any:
@@ -466,7 +520,7 @@ _MISSING: Any = object()
 
 @dataclass(frozen=True, kw_only=True)
 class Delivery:
-    """What a suite's delivery is: how to find it, and what is agreed about it.
+    """What a suite's delivery is: how to find it, and what is expected of it.
 
     Example::
 
@@ -477,14 +531,14 @@ class Delivery:
         )
 
     A run decides it before any row check: is it there (``availability``),
-    can it be read, are its columns as agreed (``expected_schema``), and
+    can it be read, are its columns as expected (``expected_schema``), and
     does it hold at least ``min_rows`` rows. If any of these fails, the run
     fails, and no row check runs.
 
     Attributes:
         availability: How to find the delivery, and when it is there: one of
             the adapters in :mod:`quollara.delivery`.
-        expected_schema: The agreed columns, or None to agree none.
+        expected_schema: The expected columns, or None to expect none.
         min_rows: The fewest rows it must hold; 1 by default, so an empty
             delivery fails. 0 allows an empty one.
     """
@@ -525,32 +579,40 @@ class Delivery:
             raise ValueError("min_rows must not be negative")
 
     @property
+    def definition(self) -> DeliveryDefinition:
+        """The declaration, without this run's values, as records hold it."""
+        schema = self.expected_schema
+        return DeliveryDefinition(
+            adapter=self.availability.kind,
+            adapter_version=self.availability.version,
+            min_rows=self.min_rows,
+            expected_columns=() if schema is None else schema.recorded,
+            order=None if schema is None else schema.order,
+            extra=None if schema is None else schema.extra,
+        )
+
+    @property
     def version(self) -> str:
         """The full hash of the declaration, without this run's values.
 
         Two runs of the same declaration on different days share it.
         """
-        declared = {
-            "adapter": self.availability.kind,
-            "adapter_version": self.availability.version,
-            "expected_schema": None
-            if self.expected_schema is None
-            else self.expected_schema.to_dict(),
-            "min_rows": self.min_rows,
-        }
-        return hashlib.sha256(canonical_json(declared).encode("utf-8")).hexdigest()
+        return self.definition.version
 
-    def describe(self, dataset: str) -> str:
-        """Returns what the delivery is expected to be, in words.
+    def statements(self, dataset: str) -> dict[StoppedBy, str]:
+        """Returns what each step of the delivery expects, in words, by step.
 
         Args:
             dataset: The dataset's name, as reports show it.
         """
-        parts = [self.availability.statement(dataset), "can be read"]
+        stated: dict[StoppedBy, str] = {
+            "availability": self.availability.statement(dataset),
+            "readable": f"{dataset} can be read",
+        }
         if self.expected_schema is not None:
-            parts.append(self.expected_schema.statement())
-        parts.append(f"has at least {_counted(self.min_rows)}")
-        return "; ".join(parts)
+            stated["expected_schema"] = f"{dataset} {self.expected_schema.statement()}"
+        stated["rows"] = f"{dataset} has at least {_counted(self.min_rows)}"
+        return stated
 
 
 def _counted(rows: int) -> str:
@@ -589,11 +651,11 @@ def partition_words(values: Mapping[str, Scalar]) -> str:
 
 
 class Deciding:
-    """A delivery being decided by a run, one expectation after another.
+    """A delivery being decided by a run, one step after another.
 
     The run tells it what it found, in order; :meth:`result` gives the
-    :class:`~quollara.core.result.DeliveryResult`, with every expectation
-    after the first that failed ``NOT_RUN``, saying why.
+    :class:`~quollara.core.result.DeliveryResult`, with every step after the
+    first that failed ``NOT_RUN``, stopped by it.
     """
 
     def __init__(self, delivery: Delivery, dataset: str, looked_at: datetime) -> None:
@@ -601,33 +663,28 @@ class Deciding:
 
         Args:
             delivery: The suite's declaration.
-            dataset: The dataset's name, for the statement.
+            dataset: The dataset's name, for the statements.
             looked_at: When the run looked. Must be timezone-aware.
         """
         self._delivery = delivery
         self._dataset = dataset
         self._looked_at = looked_at
-        self._found: tuple[Found, ...] = ()
-        # Each step decided so far: its status, and why it failed.
+        # Each step decided so far: its status, what was found, and why it
+        # failed.
         self._outcomes: list[tuple[Status, str | None, Finding | None]] = []
-        self._differences: tuple[str, ...] = ()
-        self._observed: tuple[Column, ...] | None = None
+        self._mismatches: tuple[SchemaMismatch, ...] = ()
         self._rows: int | None = None
 
     @property
     def failed(self) -> bool:
-        """True once an expectation has failed."""
+        """True once a step has failed."""
         return any(status is Status.FAILED for status, _, _ in self._outcomes)
-
-    def found(self, found: Sequence[Found]) -> None:
-        """Keeps what was found where the delivery should be."""
-        self._found = tuple(found)
 
     def there(self) -> None:
         """Decides that the delivery is there, as a look found it.
 
         The rest is decided once it is read; if the read stops the run, the
-        rest stays ``NOT_RUN``.
+        rest stays ``NOT_RUN``, stopped by the run.
         """
         self._outcomes = [(Status.PASSED, None, None)]
 
@@ -656,10 +713,9 @@ class Deciding:
             rows: How many rows the delivery holds.
             invalid: For each column read from text, its invalid values: how
                 many, of how many, and what a valid value is.
-            ignored: Columns the source adds, which the agreed schema need
+            ignored: Columns the source adds, which the expected schema need
                 not list, such as a folder's layout columns.
         """
-        self._observed = tuple(Column(f.name, str(f.type)) for f in schema)
         # Counted, so recorded even when the rows are not judged.
         self._rows = rows
         finding = self._delivery.availability.judge_rows(rows)
@@ -667,19 +723,19 @@ class Deciding:
             self.not_there(finding)
             return
         self._outcomes = [(Status.PASSED, None, None), (Status.PASSED, None, None)]
-        if (agreed := self._delivery.expected_schema) is not None:
-            self._differences = agreed.differences(
+        if (expected := self._delivery.expected_schema) is not None:
+            self._mismatches = expected.mismatches(
                 schema, invalid=invalid, ignored=ignored
             )
-            if self._differences:
-                message = "; ".join(self._differences)
+            if self._mismatches:
+                message = "; ".join(item.message for item in self._mismatches)
                 self._outcomes.append(
                     (Status.FAILED, message, Finding("columns_differ", message))
                 )
                 return
             self._outcomes.append((Status.PASSED, None, None))
         least = self._delivery.min_rows
-        held = f"holds {_counted(rows)}; at least {_counted(least)} agreed"
+        held = f"holds {_counted(rows)}; at least {_counted(least)} expected"
         if rows >= least:
             self._outcomes.append((Status.PASSED, held, None))
         else:
@@ -689,55 +745,43 @@ class Deciding:
     def result(self) -> DeliveryResult:
         """Returns the delivery as decided so far.
 
-        An expectation not decided is ``NOT_RUN``: after one that failed,
-        saying which; otherwise, as when the run stopped, without a reason.
+        A step not decided is ``NOT_RUN``: after one that failed, stopped by
+        it, and saying so; otherwise, as when the run stopped, stopped by
+        the run.
         """
         delivery = self._delivery
-        agreed = delivery.expected_schema
-        names = ["is not there", "cannot be read"]
-        if agreed is not None:
-            names.append("is not as agreed")
-        names.append("")
-        outcomes: list[Expectation] = []
-        after: str | None = None
-        for index in range(len(names)):
+        statements = delivery.statements(self._dataset)
+        steps: dict[StoppedBy, DeliveryStep] = {}
+        failed: StoppedBy | None = None
+        problem: str | None = None
+        for index, (name, statement) in enumerate(statements.items()):
             if index < len(self._outcomes):
                 status, message, finding = self._outcomes[index]
-                outcomes.append(
-                    Expectation(
-                        status,
-                        message,
-                        reason=None if finding is None else finding.reason,
-                        details={} if finding is None else finding.details,
-                    )
+                steps[name] = DeliveryStep(
+                    status,
+                    statement,
+                    message,
+                    reason=None if finding is None else finding.reason,
+                    details={} if finding is None else finding.details,
                 )
                 if status is Status.FAILED:
-                    after = f"the delivery {names[index]}"
+                    failed = name
             else:
-                outcomes.append(Expectation(Status.NOT_RUN, after))
-        schema = None
-        if agreed is not None:
-            schema = SchemaResult(
-                outcomes[2],
-                agreed.recorded,
-                agreed.order,
-                agreed.extra,
-                self._differences if outcomes[2].status is Status.FAILED else (),
-            )
-        availability = delivery.availability
+                if problem is None and failed is not None:
+                    problem = problem_of(failed, delivery.min_rows)
+                steps[name] = DeliveryStep(
+                    Status.NOT_RUN, statement, problem, stopped_by=failed or "run"
+                )
+        schema_step = steps.get("expected_schema")
+        failed_schema = schema_step is not None and schema_step.status is Status.FAILED
         return DeliveryResult(
-            adapter=availability.kind,
-            adapter_version=availability.version,
-            version=delivery.version,
-            statement=availability.statement(self._dataset),
-            parameters=availability.parameters(),
+            definition=delivery.definition,
+            parameters=delivery.availability.parameters(),
             looked_at=self._looked_at,
-            availability=outcomes[0],
-            found=self._found,
-            readable=outcomes[1],
-            expected_schema=schema,
-            observed_schema=self._observed,
-            min_rows=delivery.min_rows,
-            rows=outcomes[-1],
+            availability=steps["availability"],
+            readable=steps["readable"],
+            expected_schema=schema_step,
+            rows=steps["rows"],
+            schema_mismatches=self._mismatches if failed_schema else (),
             observed_rows=self._rows,
         )

@@ -9,8 +9,8 @@ from typing import Any
 
 from quollara.core import ir
 from quollara.core.rule import Outcome
-from quollara.core.words import written
-from quollara.rules._validity import check_columns, listed, set_values, share_outcome
+from quollara.core.words import listed, written
+from quollara.rules._validity import check_columns, set_values, share_outcome
 
 type Columns = str | Sequence[str]
 type Values = Sequence[ir.LiteralValue] | Sequence[Sequence[ir.LiteralValue]]

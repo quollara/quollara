@@ -21,16 +21,17 @@ from quollara.core.result import (
     SCHEMA_VERSION,
     CheckResult,
     Column,
+    DeliveryDefinition,
     DeliveryResult,
+    DeliveryStep,
     EngineJob,
     ErrorInfo,
-    Expectation,
-    Found,
     Requirement,
     RunResult,
     Scalar,
-    SchemaResult,
+    SchemaMismatch,
     Severity,
+    SourceFile,
     SourceInfo,
     Status,
     Step,
@@ -42,17 +43,29 @@ type RecordInput = RunResult | Mapping[str, Any]
 """A live result or a decoded JSON document; never a file or JSON string."""
 
 _SOURCE_FIELDS = (
-    "source",
+    "source_name",
     "source_kind",
-    "taken_at",
-    "data_as_of",
-    "modified_at",
-    "fingerprint_kind",
-    "fingerprint",
-    "fingerprint_covers",
-    "consistency",
+    "source_taken_at",
+    "source_data_as_of",
+    "source_modified_at",
+    "source_fingerprint_kind",
+    "source_fingerprint",
+    "source_fingerprint_covers",
+    "source_consistency",
     "engine_version",
 )
+_DELIVERY_FIELDS = (
+    "delivery_key",
+    "delivery_version",
+    "delivery_status",
+    "delivery_looked_at",
+    "delivery_rows",
+    "delivery_parameters",
+    "delivery_parameter_types",
+)
+# The lists of a record whose items are about the run's source or delivery.
+_SOURCE_LISTS = ("source_files", "source_columns")
+_DELIVERY_LISTS = ("delivery_steps", "schema_mismatches")
 _COUNTS = ("applies_to", "passing", "failing", "skipped", "invalid")
 _FORMATS = FormatChecker()
 _INSTANT = re.compile(
@@ -142,26 +155,36 @@ def read(value: RecordInput) -> RunResult:
         parts = []
         for part in failure.absolute_path:
             parts.append(str(part))
-            if part in ("details", "source_details", "definitions", "labels"):
+            if part in (
+                "details",
+                "source_details",
+                "check_definitions",
+                "labels",
+                "delivery_parameters",
+            ):
                 break
         path = "/".join(parts) or "document"
         _invalid(path, f"does not satisfy {failure.validator}")
 
     run = document["run"]
-    _integers(run, ("rows_read",), "run")
+    _integers(run, ("rows_read", "delivery_rows"), "run")
+    for name in (*_SOURCE_LISTS, *_DELIVERY_LISTS):
+        for position, row in enumerate(document[name]):
+            if row["run_id"] != run["run_id"]:
+                _invalid(f"{name}/{position}/run_id", "does not match the run")
     definitions = {}
-    for row in document["definitions"]:
-        with _fields("definitions", "invalid definition or version"):
+    for row in document["check_definitions"]:
+        with _fields("check_definitions", "invalid definition or version"):
             definition = CheckDefinition.from_dict(row)
         if definition.check_version in definitions:
-            _invalid("definitions", "duplicate check version")
+            _invalid("check_definitions", "duplicate check version")
         definitions[definition.check_version] = definition
     checks = tuple(
         _check(row, run, position, definitions)
         for position, row in enumerate(document["checks"])
     )
     if set(definitions) != {c.check_version for c in checks}:
-        _invalid("definitions", "unreferenced definition")
+        _invalid("check_definitions", "unreferenced definition")
     if len({check.check_id for check in checks}) != len(checks):
         _invalid("checks", "duplicate check IDs")
     warnings = []
@@ -173,7 +196,8 @@ def read(value: RecordInput) -> RunResult:
         _identity(row, run, position, f"engine_jobs/{position}")
         jobs.append(EngineJob(Step(row["step"]), row["job_id"]))
     selected = _slice(run)
-    delivery = _delivery(document["delivery"])
+    delivery = _delivery(document)
+    source = _source(document)
     with _fields("run", "inconsistent timestamps, lifecycle, error, or slice"):
         restored = RunResult(
             run_id=run["run_id"],
@@ -185,7 +209,7 @@ def read(value: RecordInput) -> RunResult:
             finished_at=datetime.fromisoformat(run["finished_at"]),
             row_count=run["rows_read"],
             checks=checks,
-            source=_source(run),
+            source=source,
             error=_problem(run["error"]) if run["error"] is not None else None,
             warnings=tuple(warnings),
             where=run["where"],
@@ -269,6 +293,7 @@ def _check(
             invalid_columns=tuple(row["invalid_columns"]),
             message=row["message"],
             error=_problem(row["error"]) if row["error"] is not None else None,
+            stopped_by=row["stopped_by"],
         )
     if check.statement != row["statement"]:
         _invalid(f"{path}/statement", "cannot substitute the description")
@@ -293,87 +318,150 @@ def _slice(run: Mapping[str, Any]) -> dict[str, Scalar] | None:
     return selected
 
 
-def _delivery(row: Mapping[str, Any] | None) -> DeliveryResult | None:
-    if row is None:
+def _delivery(document: Mapping[str, Any]) -> DeliveryResult | None:
+    run = document["run"]
+    if run["delivery_version"] is None:
+        if (
+            any(run[key] is not None for key in _DELIVERY_FIELDS)
+            or document["delivery_definition"] is not None
+            or any(document[name] for name in _DELIVERY_LISTS)
+        ):
+            _invalid("run/delivery_version", "a delivery's facts need its version")
         return None
-    available = row["availability"]
-    values, kinds = available["parameters"], available["parameter_types"]
-    if values.keys() != kinds.keys():
-        _invalid("delivery/availability/parameter_types", "must name the parameters")
+    declared = document["delivery_definition"]
+    if declared is None:
+        _invalid("delivery_definition", "missing for the run's delivery")
+    _integers(declared, ("min_rows",), "delivery_definition")
+    for position, column in enumerate(declared["expected_columns"]):
+        _integers(column, ("ordinal_position",), f"expected_columns/{position}")
+    with _fields("delivery_definition", "inconsistent definition"):
+        definition = DeliveryDefinition(
+            adapter=declared["adapter"],
+            adapter_version=declared["adapter_version"],
+            min_rows=declared["min_rows"],
+            expected_columns=tuple(_column(c) for c in declared["expected_columns"]),
+            order=declared["order"],
+            extra=declared["extra"],
+        )
+    if definition.version != declared["delivery_version"]:
+        _invalid(
+            "delivery_definition/delivery_version", "disagrees with the definition"
+        )
+    if definition.version != run["delivery_version"]:
+        _invalid("run/delivery_version", "disagrees with the delivery definition")
+    values, kinds = run["delivery_parameters"], run["delivery_parameter_types"]
+    if values is None or kinds is None or values.keys() != kinds.keys():
+        _invalid("run/delivery_parameter_types", "must name the parameters")
     parameters = {}
     for name, text in values.items():
-        with _fields("delivery/availability/parameters", "invalid scalar encoding"):
+        with _fields("run/delivery_parameters", "invalid scalar encoding"):
             value = _decode(text, kinds[name])
             if _text(value) != text:
                 raise ValueError
         parameters[name] = value
-    _integers(row["rows"], ("min_rows", "observed"), "delivery/rows")
-    for position, item in enumerate(available["found"]):
-        _integers(item, ("size",), f"delivery/availability/found/{position}")
-    agreed = row["expected_schema"]
-    observed = row["observed_schema"]
-    with _fields("delivery", "inconsistent outcomes, order or counts"):
-        schema = None
-        if agreed is not None:
-            schema = SchemaResult(
-                _outcome(agreed),
-                tuple(Column(c["name"], c["type"]) for c in agreed["columns"]),
-                agreed["order"],
-                agreed["extra"],
-                tuple(agreed["differences"]),
+    steps: dict[str, DeliveryStep] = {}
+    for position, row in enumerate(document["delivery_steps"]):
+        if row["step"] in steps:
+            _invalid(f"delivery_steps/{position}/step", "repeats a step")
+        with _fields(f"delivery_steps/{position}", "inconsistent step"):
+            steps[row["step"]] = DeliveryStep(
+                Status(row["status"]),
+                row["statement"],
+                row["message"],
+                reason=row["reason"],
+                stopped_by=row["stopped_by"],
+                details=row["details"],
             )
-        delivery = DeliveryResult(
-            adapter=available["adapter"],
-            adapter_version=available["adapter_version"],
-            version=row["version"],
-            statement=available["statement"],
-            parameters=parameters,
-            looked_at=datetime.fromisoformat(row["looked_at"]),
-            availability=_outcome(available),
-            found=tuple(
-                Found(
-                    item["location"],
-                    item["size"],
-                    None
-                    if item["modified_at"] is None
-                    else datetime.fromisoformat(item["modified_at"]),
+    expected = ["availability", "readable", "rows"]
+    if definition.expected_columns:
+        expected.insert(2, "expected_schema")
+    if list(steps) != expected:
+        _invalid("delivery_steps", "must be the delivery's steps, in order")
+    mismatches = []
+    for position, row in enumerate(document["schema_mismatches"]):
+        _integers(row, ("invalid", "values"), f"schema_mismatches/{position}")
+        with _fields(f"schema_mismatches/{position}", "inconsistent mismatch"):
+            mismatches.append(
+                SchemaMismatch(
+                    row["kind"],
+                    row["message"],
+                    row["column_name"],
+                    expected=row["expected"],
+                    observed=row["observed"],
+                    invalid=row["invalid"],
+                    values=row["values"],
                 )
-                for item in available["found"]
-            ),
-            readable=_outcome(row["readable"]),
-            expected_schema=schema,
-            observed_schema=None
-            if observed is None
-            else tuple(Column(c["name"], c["type"]) for c in observed),
-            min_rows=row["rows"]["min_rows"],
-            rows=_outcome(row["rows"]),
-            observed_rows=row["rows"]["observed"],
+            )
+    with _fields("delivery_steps", "inconsistent steps, order or counts"):
+        delivery = DeliveryResult(
+            definition=definition,
+            parameters=parameters,
+            looked_at=datetime.fromisoformat(run["delivery_looked_at"]),
+            availability=steps["availability"],
+            readable=steps["readable"],
+            expected_schema=steps.get("expected_schema"),
+            rows=steps["rows"],
+            schema_mismatches=tuple(mismatches),
+            observed_rows=run["delivery_rows"],
         )
-    if delivery.status.value != row["status"]:
-        _invalid("delivery/status", "disagrees with its expectations")
+    if delivery.status.value != run["delivery_status"]:
+        _invalid("run/delivery_status", "disagrees with its steps")
+    if delivery.key != run["delivery_key"]:
+        _invalid("run/delivery_key", "disagrees with its parameters")
     return delivery
 
 
-def _outcome(row: Mapping[str, Any]) -> Expectation:
-    return Expectation(
-        Status(row["status"]), row["message"], row["reason"], row["details"]
-    )
+def _column(row: Mapping[str, Any]) -> Column:
+    return Column(row["column_name"], row["ordinal_position"], row["data_type"])
 
 
-def _source(run: Mapping[str, Any]) -> SourceInfo | None:
-    if run["taken_at"] is None:
-        if any(run[key] is not None for key in _SOURCE_FIELDS) or run["source_details"]:
-            _invalid("run", "source metadata needs a read-completion time")
+def _source(document: Mapping[str, Any]) -> SourceInfo | None:
+    run = document["run"]
+    if run["source_name"] is None:
+        if (
+            any(run[key] is not None for key in _SOURCE_FIELDS)
+            or run["source_details"]
+            or any(document[name] for name in _SOURCE_LISTS)
+        ):
+            _invalid("run/source_name", "a source's facts need its name")
         return None
-    values = {key: run[key] for key in _SOURCE_FIELDS}
-    for key in ("taken_at", "data_as_of", "modified_at"):
-        values[key] = (
-            datetime.fromisoformat(values[key]) if values[key] is not None else None
+    files = []
+    for position, row in enumerate(document["source_files"]):
+        _integers(row, ("size",), f"source_files/{position}")
+        with _fields(f"source_files/{position}", "invalid file"):
+            files.append(
+                SourceFile(
+                    row["location"],
+                    row["size"],
+                    _instant(row["modified_at"]),
+                    row["sha256"],
+                )
+            )
+    columns = []
+    for position, row in enumerate(document["source_columns"]):
+        _integers(row, ("ordinal_position",), f"source_columns/{position}")
+        with _fields(f"source_columns/{position}", "invalid column"):
+            columns.append(_column(row))
+    with _fields("run", "inconsistent source"):
+        return SourceInfo(
+            name=run["source_name"],
+            kind=run["source_kind"],
+            taken_at=_instant(run["source_taken_at"]),
+            data_as_of=_instant(run["source_data_as_of"]),
+            modified_at=_instant(run["source_modified_at"]),
+            fingerprint_kind=run["source_fingerprint_kind"],
+            fingerprint=run["source_fingerprint"],
+            fingerprint_covers=run["source_fingerprint_covers"],
+            consistency=run["source_consistency"],
+            engine_version=run["engine_version"],
+            details=run["source_details"],
+            files=tuple(files),
+            columns=tuple(columns),
         )
-    values["details"] = run["source_details"]
-    values["name"] = values.pop("source")
-    values["kind"] = values.pop("source_kind")
-    return SourceInfo(**values)
+
+
+def _instant(value: str | None) -> datetime | None:
+    return None if value is None else datetime.fromisoformat(value)
 
 
 def _problem(row: Mapping[str, Any]) -> ErrorInfo:

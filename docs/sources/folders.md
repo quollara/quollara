@@ -27,7 +27,7 @@ holdings = qa.sources.Folder(
 )
 snapshot = holdings.snapshot()
 print(snapshot.table.column_names, snapshot.table.num_rows)
-print(snapshot.info.details["files"], snapshot.info.fingerprint_covers)
+print(len(snapshot.info.files), snapshot.info.fingerprint_covers)
 ```
 
 ```text

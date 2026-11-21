@@ -16,6 +16,7 @@ from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
+    SourceFile,
     SourceInfo,
     SourceKind,
 )
@@ -373,8 +374,9 @@ class CkanResource:
             raise exc.source_error(f"resource {self._id!r}") from exc
         with fetched(url) as copy:
             parsed = read_file(copy.path, payload_name, reading)
+        shown = described(url)
         info = SourceInfo(
-            name=described(url),
+            name=shown,
             kind=SourceKind.FILE,
             taken_at=_utc_now(),
             data_as_of=copy.copied_at,
@@ -384,6 +386,7 @@ class CkanResource:
             fingerprint_covers=FingerprintCovers.FILE,
             consistency=Consistency.COPY,
             details=parsed.details,
+            files=(SourceFile(shown, copy.size, copy.modified_at, copy.sha256),),
         )
         return Snapshot(parsed.table, info, parsed.declared)
 

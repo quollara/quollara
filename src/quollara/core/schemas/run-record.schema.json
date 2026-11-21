@@ -17,6 +17,10 @@
         "suite": {
           "type": "string"
         },
+        "suite_version": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
         "dataset": {
           "type": "string"
         },
@@ -66,13 +70,11 @@
             ]
           }
         },
-        "status": {
-          "enum": [
-            "passed",
-            "warned",
-            "failed",
-            "error"
-          ]
+        "runtime": {
+          "type": "string"
+        },
+        "quollara_version": {
+          "type": "string"
         },
         "started_at": {
           "type": "string",
@@ -90,17 +92,31 @@
           "minimum": 0,
           "maximum": 9223372036854775807
         },
-        "runtime": {
-          "type": "string"
+        "status": {
+          "enum": [
+            "passed",
+            "warned",
+            "failed",
+            "error"
+          ]
         },
-        "quollara_version": {
-          "type": "string"
+        "error": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/error"
+            }
+          ]
         },
-        "source": {
+        "source_name": {
+          "description": "Where the data was read from, or where the run looked for its delivery; null if it did neither.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "minLength": 1
         },
         "source_kind": {
           "enum": [
@@ -112,28 +128,29 @@
             null
           ]
         },
-        "taken_at": {
+        "source_taken_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the read completed; null for a source looked at but not read."
+        },
+        "source_data_as_of": {
           "type": [
             "string",
             "null"
           ],
           "format": "date-time"
         },
-        "data_as_of": {
+        "source_modified_at": {
           "type": [
             "string",
             "null"
           ],
           "format": "date-time"
         },
-        "modified_at": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        },
-        "fingerprint_kind": {
+        "source_fingerprint_kind": {
           "enum": [
             "sha256",
             "etag",
@@ -143,13 +160,13 @@
             null
           ]
         },
-        "fingerprint": {
+        "source_fingerprint": {
           "type": [
             "string",
             "null"
           ]
         },
-        "fingerprint_covers": {
+        "source_fingerprint_covers": {
           "enum": [
             "file",
             "files",
@@ -159,7 +176,7 @@
             null
           ]
         },
-        "consistency": {
+        "source_consistency": {
           "enum": [
             "copy",
             "row_count_checked",
@@ -173,448 +190,365 @@
             null
           ]
         },
-        "engine_version": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "source_details": {
           "type": "object",
           "additionalProperties": {
             "type": "string"
           }
         },
-        "error": {
-          "anyOf": [
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/error"
-            }
+        "engine_version": {
+          "type": [
+            "string",
+            "null"
           ]
         },
-        "suite_version": {
-          "type": "string",
+        "delivery_key": {
+          "description": "Which delivery the run checked: its parameters as name=value, sorted by name and joined by /; null without a delivery or without parameters.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "delivery_version": {
+          "description": "The full hash of the delivery's declaration, as delivery_definition holds it; null without a delivery.",
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^[0-9a-f]{64}$"
+        },
+        "delivery_status": {
+          "description": "failed if a step failed, passed if all passed, else not_run; null without a delivery.",
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            null
+          ]
+        },
+        "delivery_looked_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the run looked for the delivery; null without one."
+        },
+        "delivery_rows": {
+          "description": "How many rows the delivery holds; null if not counted.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "delivery_parameters": {
+          "description": "The values this run looked for, as exact text, by name; null without a delivery.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "delivery_parameter_types": {
+          "description": "The type of each parameter, by name; null exactly when delivery_parameters is.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "enum": [
+              "boolean",
+              "integer",
+              "float",
+              "decimal",
+              "string",
+              "date",
+              "datetime",
+              "time",
+              "duration"
+            ]
+          }
         }
       },
       "required": [
         "run_id",
         "suite",
+        "suite_version",
         "dataset",
         "where",
         "labels",
         "slice",
         "slice_types",
-        "status",
+        "runtime",
+        "quollara_version",
         "started_at",
         "finished_at",
         "rows_read",
-        "runtime",
-        "quollara_version",
-        "source",
-        "source_kind",
-        "taken_at",
-        "data_as_of",
-        "modified_at",
-        "fingerprint_kind",
-        "fingerprint",
-        "fingerprint_covers",
-        "consistency",
-        "engine_version",
-        "source_details",
+        "status",
         "error",
-        "suite_version"
+        "source_name",
+        "source_kind",
+        "source_taken_at",
+        "source_data_as_of",
+        "source_modified_at",
+        "source_fingerprint_kind",
+        "source_fingerprint",
+        "source_fingerprint_covers",
+        "source_consistency",
+        "source_details",
+        "engine_version",
+        "delivery_key",
+        "delivery_version",
+        "delivery_status",
+        "delivery_looked_at",
+        "delivery_rows",
+        "delivery_parameters",
+        "delivery_parameter_types"
       ],
       "additionalProperties": false
     },
-    "delivery": {
-      "description": "What the run found about the delivery, decided in order before any check; null for a suite without delivery=.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "status": {
-          "enum": [
-            "passed",
-            "failed",
-            "not_run"
-          ]
-        },
-        "version": {
-          "description": "The full hash of the declaration, without this run's values.",
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "looked_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "availability": {
-          "description": "Whether the delivery is there, as its adapter decides.",
-          "type": "object",
-          "properties": {
-            "adapter": {
-              "description": "How the delivery was looked for, such as file_partition.",
-              "type": "string",
-              "minLength": 1
-            },
-            "adapter_version": {
-              "type": "string",
-              "minLength": 1
-            },
-            "statement": {
-              "description": "What the delivery is expected to be, in words.",
-              "type": "string",
-              "minLength": 1
-            },
-            "parameters": {
-              "description": "The values this run looked for, as exact text, by name.",
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
-            },
-            "parameter_types": {
-              "description": "The type of each parameter, by name.",
-              "type": "object",
-              "additionalProperties": {
-                "enum": [
-                  "boolean",
-                  "integer",
-                  "float",
-                  "decimal",
-                  "string",
-                  "date",
-                  "datetime",
-                  "time",
-                  "duration"
-                ]
-              }
-            },
-            "status": {
-              "enum": [
-                "passed",
-                "failed",
-                "not_run"
-              ]
-            },
-            "reason": {
-              "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
-              "type": [
-                "string",
-                "null"
-              ],
-              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
-            },
-            "message": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "found": {
-              "description": "What was found where the delivery should be, such as each file.",
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "location": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "size": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "minimum": 0
-                  },
-                  "modified_at": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "date-time"
-                  }
-                },
-                "required": [
-                  "location",
-                  "size",
-                  "modified_at"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "details": {
-              "description": "Facts about why it failed, under the keys its reason code lists.",
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "integer",
-                  "number",
-                  "boolean",
-                  "null"
-                ]
-              }
-            }
+    "delivery_steps": {
+      "description": "Each step of the run's delivery, in the order decided; empty without a delivery.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1
           },
-          "required": [
-            "adapter",
-            "adapter_version",
-            "statement",
-            "parameters",
-            "parameter_types",
-            "status",
-            "reason",
-            "message",
-            "found",
-            "details"
-          ],
-          "additionalProperties": false
-        },
-        "readable": {
-          "description": "Whether the delivery could be read.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "enum": [
-                "passed",
-                "failed",
-                "not_run"
-              ]
-            },
-            "reason": {
-              "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
-              "type": [
-                "string",
-                "null"
-              ],
-              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
-            },
-            "message": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "details": {
-              "description": "Facts about why it failed, under the keys its reason code lists.",
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "integer",
-                  "number",
-                  "boolean",
-                  "null"
-                ]
-              }
-            }
+          "step": {
+            "enum": [
+              "availability",
+              "readable",
+              "expected_schema",
+              "rows"
+            ]
           },
-          "required": [
-            "status",
-            "reason",
-            "message",
-            "details"
-          ],
-          "additionalProperties": false
-        },
-        "expected_schema": {
-          "description": "Whether the delivery's columns are as agreed; null if no schema was agreed.",
-          "type": [
-            "object",
-            "null"
-          ],
-          "properties": {
-            "status": {
-              "enum": [
-                "passed",
-                "failed",
-                "not_run"
-              ]
-            },
-            "reason": {
-              "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
-              "type": [
-                "string",
-                "null"
-              ],
-              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
-            },
-            "message": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "order": {
-              "enum": [
-                "exact",
-                "any"
-              ]
-            },
-            "extra": {
-              "enum": [
-                "fail",
-                "allow"
-              ]
-            },
-            "columns": {
-              "description": "The agreed columns, in order.",
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "type": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "name",
-                  "type"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "differences": {
-              "description": "Every difference found, in words; empty unless it failed.",
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "details": {
-              "description": "Facts about why it failed, under the keys its reason code lists.",
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "integer",
-                  "number",
-                  "boolean",
-                  "null"
-                ]
-              }
-            }
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "not_run"
+            ]
           },
-          "required": [
-            "status",
-            "reason",
-            "message",
-            "order",
-            "extra",
-            "columns",
-            "differences",
-            "details"
-          ],
-          "additionalProperties": false
-        },
-        "observed_schema": {
-          "description": "The columns read, in order, as the checks see them; null if nothing was read.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "type": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "type"
+          "reason": {
+            "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
+            "type": [
+              "string",
+              "null"
             ],
-            "additionalProperties": false
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
+          },
+          "stopped_by": {
+            "description": "What stopped it, if it was not decided: the delivery step that failed, or run; null otherwise.",
+            "enum": [
+              "availability",
+              "readable",
+              "expected_schema",
+              "rows",
+              "run",
+              null
+            ]
+          },
+          "statement": {
+            "description": "What the step expects, in words.",
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "description": "What was found, or why it was not decided, in words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "details": {
+            "description": "Facts about why it failed, under the keys its reason code lists.",
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
           }
         },
-        "rows": {
-          "description": "Whether the delivery holds at least min_rows rows.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "enum": [
-                "passed",
-                "failed",
-                "not_run"
-              ]
-            },
-            "reason": {
-              "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
-              "type": [
-                "string",
-                "null"
-              ],
-              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
-            },
-            "message": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "min_rows": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9223372036854775807
-            },
-            "observed": {
-              "description": "The rows it holds; null if not counted.",
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 0,
-              "maximum": 9223372036854775807
-            },
-            "details": {
-              "description": "Facts about why it failed, under the keys its reason code lists.",
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "integer",
-                  "number",
-                  "boolean",
-                  "null"
-                ]
-              }
-            }
+        "required": [
+          "run_id",
+          "step",
+          "status",
+          "reason",
+          "stopped_by",
+          "statement",
+          "message",
+          "details"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "source_files": {
+      "description": "The files of the run's source, in the order read; for a delivery looked at but not read, those found. Empty for a table.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1
           },
-          "required": [
-            "status",
-            "reason",
-            "message",
-            "min_rows",
-            "observed",
-            "details"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "status",
-        "version",
-        "looked_at",
-        "availability",
-        "readable",
-        "expected_schema",
-        "observed_schema",
-        "rows"
-      ]
+          "location": {
+            "type": "string",
+            "minLength": 1
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "modified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "sha256": {
+            "description": "The SHA-256 of the file's bytes; null if they were not read.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "run_id",
+          "location",
+          "size",
+          "modified_at",
+          "sha256"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "source_columns": {
+      "description": "The columns read, in order, as the checks see them; empty if nothing was read.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "column_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ordinal_position": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "data_type": {
+            "description": "The type as Arrow names it, such as int64.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "run_id",
+          "column_name",
+          "ordinal_position",
+          "data_type"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "schema_mismatches": {
+      "description": "How the source's columns differ from those expected, in the order: missing, extra, types, invalid values, order.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "column_missing",
+              "column_extra",
+              "column_type_differs",
+              "column_values_invalid",
+              "columns_out_of_order"
+            ]
+          },
+          "column_name": {
+            "description": "The column; null for columns_out_of_order.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "expected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invalid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "values": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "run_id",
+          "kind",
+          "column_name",
+          "expected",
+          "observed",
+          "invalid",
+          "values",
+          "message"
+        ],
+        "additionalProperties": false
+      }
     },
     "checks": {
       "type": "array",
@@ -787,6 +721,17 @@
               "null"
             ]
           },
+          "stopped_by": {
+            "description": "What stopped a check that did not run: the delivery step that failed, or run; null otherwise.",
+            "enum": [
+              "availability",
+              "readable",
+              "expected_schema",
+              "rows",
+              "run",
+              null
+            ]
+          },
           "error": {
             "anyOf": [
               {
@@ -828,7 +773,8 @@
           "required_maximum_type",
           "message",
           "error",
-          "check_version"
+          "check_version",
+          "stopped_by"
         ],
         "additionalProperties": false,
         "allOf": [
@@ -1019,7 +965,7 @@
         "additionalProperties": false
       }
     },
-    "definitions": {
+    "check_definitions": {
       "type": "array",
       "items": {
         "type": "object",
@@ -1078,16 +1024,103 @@
           "definition"
         ]
       }
+    },
+    "delivery_definition": {
+      "description": "What the suite declared about its delivery, without this run's values; null without a delivery.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "delivery_version": {
+          "description": "The SHA-256 of adapter, adapter_version, min_rows and the expected schema, as compact JSON with sorted keys.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "adapter": {
+          "description": "How the delivery was looked for, such as file_partition.",
+          "type": "string",
+          "minLength": 1
+        },
+        "adapter_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "min_rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "order": {
+          "description": "exact or any; null without expected columns.",
+          "enum": [
+            "exact",
+            "any",
+            null
+          ]
+        },
+        "extra": {
+          "description": "fail or allow; null without expected columns.",
+          "enum": [
+            "fail",
+            "allow",
+            null
+          ]
+        },
+        "expected_columns": {
+          "description": "The columns expected, in order; empty if none are.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "column_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ordinal_position": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "data_type": {
+                "description": "The type as Arrow names it, such as int64.",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "column_name",
+              "ordinal_position",
+              "data_type"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "delivery_version",
+        "adapter",
+        "adapter_version",
+        "min_rows",
+        "order",
+        "extra",
+        "expected_columns"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
     "schema_version",
     "run",
-    "delivery",
+    "delivery_steps",
+    "source_files",
+    "source_columns",
+    "schema_mismatches",
     "checks",
     "warnings",
     "engine_jobs",
-    "definitions"
+    "check_definitions",
+    "delivery_definition"
   ],
   "additionalProperties": false,
   "$defs": {
