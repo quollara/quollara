@@ -19,7 +19,7 @@ from quollara.core.errors import (
     QuollaraError,
     SourceError,
 )
-from quollara.core.result import Consistency, SnapshotInfo, SourceKind
+from quollara.core.result import Consistency, SourceInfo, SourceKind
 from quollara.core.sql import (
     SqlInvalidValues,
     SqlQuery,
@@ -151,7 +151,7 @@ class _Relation:
         table: str,
         order: tuple[str, ...],
         schema: pa.Schema,
-        snapshot: SnapshotInfo,
+        snapshot: SourceInfo,
         jobs: _Jobs,
     ) -> None:
         self.session = session
@@ -331,9 +331,9 @@ def open_frame(
             held.createOrReplaceTempView(name)
             owner.catalog.dropGlobalTempView(shared)
             shared_created = False
-            snapshot = SnapshotInfo(
-                source=f"spark://{owner.sparkContext.applicationId}/{dataset.name}",
-                source_kind=SourceKind.DATAFRAME,
+            snapshot = SourceInfo(
+                name=f"spark://{owner.sparkContext.applicationId}/{dataset.name}",
+                kind=SourceKind.DATAFRAME,
                 taken_at=datetime.now(UTC),
                 data_as_of=data_as_of,
                 consistency=Consistency.CHECKPOINT,

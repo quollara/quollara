@@ -16,7 +16,7 @@ from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
-    SnapshotInfo,
+    SourceInfo,
     SourceKind,
 )
 from quollara.formats import Parquet
@@ -341,9 +341,9 @@ class CkanResource:
                 error_type=ErrorType.UNAVAILABLE,
                 helps="Run again later.",
             )
-        info = SnapshotInfo(
-            source=described(dump),
-            source_kind=SourceKind.TABLE,
+        info = SourceInfo(
+            name=described(dump),
+            kind=SourceKind.TABLE,
             taken_at=_utc_now(),
             data_as_of=copy.copied_at,
             fingerprint_kind=FingerprintKind.SHA256,
@@ -373,9 +373,9 @@ class CkanResource:
             raise exc.source_error(f"resource {self._id!r}") from exc
         with fetched(url) as copy:
             parsed = read_file(copy.path, payload_name, reading)
-        info = SnapshotInfo(
-            source=described(url),
-            source_kind=SourceKind.FILE,
+        info = SourceInfo(
+            name=described(url),
+            kind=SourceKind.FILE,
             taken_at=_utc_now(),
             data_as_of=copy.copied_at,
             modified_at=copy.modified_at,

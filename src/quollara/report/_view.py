@@ -201,11 +201,9 @@ def _data(result: RunResult) -> Section:
     fields = [Field("Dataset", result.dataset)]
     if result.where is not None:
         fields.append(Field("Rows", f"where {result.where}"))
-    if (snapshot := result.snapshot) is not None:
-        fields.append(Field("Source", snapshot.source, "location"))
-        fields.append(
-            Field("Source kind", snapshot.source_kind.value.replace("_", " "))
-        )
+    if (snapshot := result.source) is not None:
+        fields.append(Field("Source", snapshot.name, "location"))
+        fields.append(Field("Source kind", snapshot.kind.value.replace("_", " ")))
         as_of = _moment(snapshot.data_as_of) if snapshot.data_as_of else "unknown"
         fields.append(Field("Data as of", as_of))
         # Shown to the second, like every time in a report; the record keeps

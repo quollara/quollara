@@ -14,7 +14,7 @@ import pyarrow as pa
 from quollara.core import ir, typecheck
 from quollara.core.dataset import Dataset
 from quollara.core.errors import ExecutionError
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 from quollara.core.runtime import Execution
 from quollara.core.sql import (
     SqlInvalidValues,
@@ -140,8 +140,8 @@ class SQLiteRelation:
 
     def __init__(self, data: pa.Table) -> None:
         self.schema = data.schema
-        self.snapshot = SnapshotInfo(
-            source="sqlite", taken_at=datetime(2026, 1, 1, tzinfo=UTC)
+        self.snapshot = SourceInfo(
+            name="sqlite", taken_at=datetime(2026, 1, 1, tzinfo=UTC)
         )
         self.invalid_values: dict[str, SqlInvalidValues] = {}
         self.connection = sqlite3.connect(":memory:")

@@ -25,7 +25,7 @@ from quollara.core.errors import (
     SourceError,
     UnsupportedDatasetError,
 )
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 from quollara.core.runtime import ComputeResult, Execution, InvalidValues, Plan
 from quollara.core.sql import (
     SqlDataset,
@@ -135,7 +135,7 @@ class _Execution:
         return self.relation.schema
 
     @property
-    def snapshot(self) -> SnapshotInfo:
+    def source(self) -> SourceInfo:
         return self.relation.snapshot
 
     @property

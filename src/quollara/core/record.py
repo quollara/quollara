@@ -31,7 +31,7 @@ from quollara.core.result import (
     Scalar,
     SchemaResult,
     Severity,
-    SnapshotInfo,
+    SourceInfo,
     Status,
     Step,
     Unit,
@@ -185,7 +185,7 @@ def read(value: RecordInput) -> RunResult:
             finished_at=datetime.fromisoformat(run["finished_at"]),
             row_count=run["rows_read"],
             checks=checks,
-            snapshot=_snapshot(run),
+            source=_source(run),
             error=_problem(run["error"]) if run["error"] is not None else None,
             warnings=tuple(warnings),
             where=run["where"],
@@ -358,7 +358,7 @@ def _outcome(row: Mapping[str, Any]) -> Expectation:
     return Expectation(Status(row["status"]), row["message"])
 
 
-def _snapshot(run: Mapping[str, Any]) -> SnapshotInfo | None:
+def _source(run: Mapping[str, Any]) -> SourceInfo | None:
     if run["taken_at"] is None:
         if any(run[key] is not None for key in _SOURCE_FIELDS) or run["source_details"]:
             _invalid("run", "source metadata needs a read-completion time")
@@ -369,7 +369,9 @@ def _snapshot(run: Mapping[str, Any]) -> SnapshotInfo | None:
             datetime.fromisoformat(values[key]) if values[key] is not None else None
         )
     values["details"] = run["source_details"]
-    return SnapshotInfo(**values)
+    values["name"] = values.pop("source")
+    values["kind"] = values.pop("source_kind")
+    return SourceInfo(**values)
 
 
 def _problem(row: Mapping[str, Any]) -> ErrorInfo:

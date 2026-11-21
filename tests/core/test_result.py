@@ -38,7 +38,7 @@ from quollara.core.result import (
     RunResult,
     SchemaResult,
     Severity,
-    SnapshotInfo,
+    SourceInfo,
     SourceKind,
     Status,
     Step,
@@ -564,11 +564,11 @@ class TestCheckResult:
         assert (entry["skipped"], entry["missing_columns"]) == (3, ["order_id", "sku"])
 
 
-class TestSnapshotInfo:
+class TestSourceInfo:
     def test_is_recorded_as_json(self) -> None:
-        snapshot = SnapshotInfo(
-            source="https://example.org/licences.csv",
-            source_kind=SourceKind.FILE,
+        snapshot = SourceInfo(
+            name="https://example.org/licences.csv",
+            kind=SourceKind.FILE,
             taken_at=STARTED,
             data_as_of=STARTED - timedelta(seconds=2),
             modified_at=STARTED.astimezone(timezone(timedelta(hours=-4))),
@@ -587,7 +587,7 @@ class TestSnapshotInfo:
             finished_at=FINISHED,
             row_count=3,
             checks=(),
-            snapshot=snapshot,
+            source=snapshot,
         )
 
         data = json.loads(json.dumps(result.to_dict(), allow_nan=False))
@@ -606,7 +606,7 @@ class TestSnapshotInfo:
         }
 
     def test_needs_only_a_source_and_when_it_was_taken(self) -> None:
-        snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
+        snapshot = SourceInfo(name="in-memory DataFrame", taken_at=STARTED)
 
         assert snapshot.to_dict() == {
             "source": "in-memory DataFrame",
@@ -622,16 +622,16 @@ class TestSnapshotInfo:
         }
 
     def test_server_time_need_not_precede_the_client_clock(self) -> None:
-        snapshot = SnapshotInfo(
-            source="bigquery://p.d.t", taken_at=STARTED, data_as_of=FINISHED
+        snapshot = SourceInfo(
+            name="bigquery://p.d.t", taken_at=STARTED, data_as_of=FINISHED
         )
 
         assert snapshot.to_dict()["data_as_of"] == "2026-10-19T14:00:01.500000+00:00"
 
     @pytest.mark.parametrize("kind", ["etag", "iceberg_snapshot", "delta_version"])
     def test_opaque_tokens_and_engine_versions_keep_their_text(self, kind: str) -> None:
-        snapshot = SnapshotInfo(
-            source="table",
+        snapshot = SourceInfo(
+            name="table",
             taken_at=STARTED,
             fingerprint_kind=FingerprintKind(kind),
             fingerprint="AbC==",
@@ -646,27 +646,27 @@ class TestSnapshotInfo:
 
     def test_known_strings_are_normalized_to_enums(self) -> None:
         fields: dict[str, Any] = {
-            "source_kind": "table",
+            "kind": "table",
             "consistency": "time_travel",
             "fingerprint_kind": "etag",
             "fingerprint": "token",
             "fingerprint_covers": "table_metadata",
         }
-        snapshot = SnapshotInfo(source="table", taken_at=STARTED, **fields)
+        snapshot = SourceInfo(name="table", taken_at=STARTED, **fields)
 
-        assert snapshot.source_kind is SourceKind.TABLE
+        assert snapshot.kind is SourceKind.TABLE
         assert snapshot.consistency is Consistency.TIME_TRAVEL
         assert snapshot.fingerprint_kind is FingerprintKind.ETAG
         assert snapshot.fingerprint_covers is FingerprintCovers.TABLE_METADATA
 
     @pytest.mark.parametrize(
         "field",
-        ["source_kind", "consistency", "fingerprint_kind", "fingerprint_covers"],
+        ["kind", "consistency", "fingerprint_kind", "fingerprint_covers"],
     )
     def test_unknown_enum_values_are_rejected(self, field: str) -> None:
         fields: dict[str, Any] = {field: "invented"}
         with pytest.raises(ValueError, match="not a valid"):
-            SnapshotInfo(source="table", taken_at=STARTED, **fields)
+            SourceInfo(name="table", taken_at=STARTED, **fields)
 
     @pytest.mark.parametrize(
         "omitted",
@@ -689,13 +689,13 @@ class TestSnapshotInfo:
             fields[name] = None
 
         with pytest.raises(ValueError, match="given together"):
-            SnapshotInfo(source="table", taken_at=STARTED, **fields)
+            SourceInfo(name="table", taken_at=STARTED, **fields)
 
     @pytest.mark.parametrize("token", ["3f9a1c", SHA256.upper(), "g" * 64])
     def test_malformed_sha256_is_rejected(self, token: str) -> None:
         with pytest.raises(ValueError, match="sha256 must be 64 lowercase hexadecimal"):
-            SnapshotInfo(
-                source="file",
+            SourceInfo(
+                name="file",
                 taken_at=STARTED,
                 fingerprint_kind=FingerprintKind.SHA256,
                 fingerprint=token,
@@ -728,8 +728,8 @@ class TestSnapshotInfo:
         message: str,
     ) -> None:
         with pytest.raises(ValueError, match=message):
-            SnapshotInfo(
-                source="frame",
+            SourceInfo(
+                name="frame",
                 taken_at=STARTED,
                 fingerprint_kind=kind,
                 fingerprint=token,
@@ -754,13 +754,11 @@ class TestSnapshotInfo:
                 fingerprint_covers=FingerprintCovers.TABLE_METADATA,
             )
         with pytest.raises(exception, match=message):
-            SnapshotInfo(source="table", taken_at=STARTED, **fields)
+            SourceInfo(name="table", taken_at=STARTED, **fields)
 
     def test_details_are_immutable_and_json_serializable(self) -> None:
         details = {"member": "requests.csv", "encoding": "cp1252"}
-        snapshot = SnapshotInfo(
-            source="requests.zip", taken_at=STARTED, details=details
-        )
+        snapshot = SourceInfo(name="requests.zip", taken_at=STARTED, details=details)
         details["encoding"] = "utf-8"
 
         with pytest.raises(TypeError):
@@ -776,16 +774,16 @@ class TestSnapshotInfo:
         self, details: dict[Any, Any]
     ) -> None:
         with pytest.raises(TypeError, match="strings to strings"):
-            SnapshotInfo(source="orders.csv", taken_at=STARTED, details=details)
+            SourceInfo(name="orders.csv", taken_at=STARTED, details=details)
 
     def test_details_require_nonempty_keys(self) -> None:
         with pytest.raises(ValueError, match="keys must not be empty"):
-            SnapshotInfo(source="orders.csv", taken_at=STARTED, details={"": "value"})
+            SourceInfo(name="orders.csv", taken_at=STARTED, details={"": "value"})
 
     @pytest.mark.parametrize(
         ("changes", "message"),
         [
-            ({"source": ""}, "source must be a non-empty string"),
+            ({"name": ""}, "name must be a non-empty string"),
             (
                 {"taken_at": STARTED.replace(tzinfo=None)},
                 "taken_at must be timezone-aware",
@@ -800,19 +798,19 @@ class TestSnapshotInfo:
             ),
         ],
         ids=[
-            "empty source",
+            "empty name",
             "naive taken_at",
             "naive modified_at",
             "naive data_as_of",
         ],
     )
-    def test_invalid_snapshot_records_are_rejected(
+    def test_invalid_sources_are_rejected(
         self, changes: dict[str, Any], message: str
     ) -> None:
-        fields: dict[str, Any] = {"source": "orders.csv", "taken_at": STARTED} | changes
+        fields: dict[str, Any] = {"name": "orders.csv", "taken_at": STARTED} | changes
 
         with pytest.raises(ValueError, match=message):
-            SnapshotInfo(**fields)
+            SourceInfo(**fields)
 
 
 class TestRunResult:

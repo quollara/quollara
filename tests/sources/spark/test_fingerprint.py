@@ -10,7 +10,7 @@ from support.spark import spark_session as spark_session
 import quollara as qa
 from quollara.core import ir
 from quollara.core.record import read
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 from quollara.runtimes.spark import SparkRuntime
 
 
@@ -41,7 +41,7 @@ class TestFingerprintSnapshot:
         golden = "32d2a8cdd0bccfac581687d2ee06b12440699c16a6735ab3a68a634273d43add"
         check = qa.rules.NotNull("id", where=ir.col("id").eq(1))
 
-        def run(frame: DataFrame) -> SnapshotInfo:
+        def run(frame: DataFrame) -> SourceInfo:
             suite = qa.Suite(
                 "orders",
                 dataset=qa.sources.SparkDataFrame(frame, fingerprint_rows=True),
@@ -53,7 +53,7 @@ class TestFingerprintSnapshot:
             )
             assert result.status is qa.Status.PASSED
             doc = json.loads(qa.report.to_json(result))
-            snapshot = read(doc).snapshot
+            snapshot = read(doc).source
             assert snapshot is not None
             assert snapshot.fingerprint_kind is qa.FingerprintKind.SPARK_ROWS_V1
             assert snapshot.fingerprint_covers is qa.FingerprintCovers.ROWS_READ
@@ -149,7 +149,7 @@ class TestFingerprintSnapshot:
         )
         assert only_good.status is qa.Status.PASSED
         doc = json.loads(qa.report.to_json(only_good))
-        snapshot = read(doc).snapshot
+        snapshot = read(doc).source
         assert snapshot is not None
         assert (
             snapshot.fingerprint_kind,
@@ -166,15 +166,15 @@ class TestFingerprintSnapshot:
         frame = spark_session.range(3)
         check = qa.rules.NotNull("id")
 
-        def run(enabled: bool) -> SnapshotInfo:
+        def run(enabled: bool) -> SourceInfo:
             source = qa.sources.SparkDataFrame(frame, fingerprint_rows=enabled)
             result = qa.run(
                 qa.Suite("orders", dataset=source, checks=[check]),
                 runtime=SparkRuntime(),
             )
             assert result.check(check).passing == 3
-            assert result.snapshot is not None
-            return result.snapshot
+            assert result.source is not None
+            return result.source
 
         with patch(
             "quollara.sources.spark._fingerprint._digest",

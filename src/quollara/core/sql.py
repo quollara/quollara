@@ -16,7 +16,7 @@ import pyarrow as pa
 from quollara.core import ir
 from quollara.core.dataset import Dataset, read_error
 from quollara.core.errors import ExecutionError, QuollaraError
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 from quollara.core.runtime import InvalidValues
 
 
@@ -86,7 +86,7 @@ class SqlRelation(Protocol):
         ...
 
     @property
-    def snapshot(self) -> SnapshotInfo:
+    def snapshot(self) -> SourceInfo:
         """Provenance of the stable read."""
         ...
 

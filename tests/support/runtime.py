@@ -15,7 +15,7 @@ from quollara.core import ir, typecheck
 from quollara.core.capture import CapturedRows, FailingRows
 from quollara.core.dataset import Dataset, SnapshotDataset
 from quollara.core.errors import QuollaraError
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 from quollara.core.runtime import (
     ComputeResult,
     Execution,
@@ -175,8 +175,8 @@ class _NativeExecution:
         return self._execution.schema
 
     @property
-    def snapshot(self) -> SnapshotInfo:
-        return self._execution.snapshot
+    def source(self) -> SourceInfo:
+        return self._execution.source
 
     @property
     def invalid_values(self) -> Mapping[str, InvalidValues]:
@@ -293,8 +293,8 @@ class _Recording:
         self._plans = plans
 
     @property
-    def snapshot(self) -> SnapshotInfo:
-        return self._execution.snapshot
+    def source(self) -> SourceInfo:
+        return self._execution.source
 
     @property
     def schema(self) -> pa.Schema:

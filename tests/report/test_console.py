@@ -13,7 +13,7 @@ import quollara.report
 from quollara.core.result import (
     CheckResult,
     Requirement,
-    SnapshotInfo,
+    SourceInfo,
     Status,
     Step,
     Unit,
@@ -44,11 +44,11 @@ def lines_of(text: str) -> list[str]:
     return text.splitlines()
 
 
-SNAPSHOT = SnapshotInfo(
-    source="https://example.org/orders.csv",
+SNAPSHOT = SourceInfo(
+    name="https://example.org/orders.csv",
     taken_at=STARTED,
     modified_at=datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC),
-    source_kind=qa.SourceKind.FILE,
+    kind=qa.SourceKind.FILE,
     data_as_of=STARTED,
     fingerprint_kind=qa.FingerprintKind.SHA256,
     fingerprint="3f9a1c2b4d5e" + "7" * 52,
@@ -145,7 +145,7 @@ class TestShow:
         result = run_result(
             check(),
             SKU_FAILED,
-            snapshot=SnapshotInfo(source=location, taken_at=STARTED),
+            source=SourceInfo(name=location, taken_at=STARTED),
         )
         line = f"  {'Source':16}  {location}"
         assert 80 < len(line) <= 100
@@ -175,8 +175,8 @@ class TestShow:
         self, monkeypatch: pytest.MonkeyPatch, location: str, target: str
     ) -> None:
         color_terminal(monkeypatch)
-        snapshot = SnapshotInfo(source=location, taken_at=STARTED)
-        result = run_result(check(), snapshot=snapshot)
+        snapshot = SourceInfo(name=location, taken_at=STARTED)
+        result = run_result(check(), source=snapshot)
         file = io.StringIO()
 
         qa.report.show(result, file=file, width=200)
@@ -187,10 +187,10 @@ class TestShow:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         color_terminal(monkeypatch)
-        snapshot = SnapshotInfo(source="in-memory dict", taken_at=STARTED)
+        snapshot = SourceInfo(name="in-memory dict", taken_at=STARTED)
         file = io.StringIO()
 
-        qa.report.show(run_result(check(), snapshot=snapshot), file=file)
+        qa.report.show(run_result(check(), source=snapshot), file=file)
 
         assert "\x1b]8;" not in file.getvalue()
 
@@ -228,7 +228,7 @@ class TestToText:
             qa.report.to_text(saved)
 
     def test_the_report_reads_top_to_bottom(self) -> None:
-        result = run_result(check(), SKU_FAILED, snapshot=SNAPSHOT)
+        result = run_result(check(), SKU_FAILED, source=SNAPSHOT)
 
         lines = lines_of(qa.report.to_text(result))
 
@@ -273,7 +273,7 @@ class TestToText:
         assert section(text, "Summary")["Checks"] == shown
 
     def test_the_data_section_says_what_was_checked_and_when(self) -> None:
-        text = qa.report.to_text(run_result(check(), snapshot=SNAPSHOT), width=200)
+        text = qa.report.to_text(run_result(check(), source=SNAPSHOT), width=200)
 
         assert section(text, "Data") == {
             "Dataset": "orders",
@@ -286,9 +286,9 @@ class TestToText:
         }
 
     def test_the_data_section_identifies_unknown_provenance(self) -> None:
-        snapshot = SnapshotInfo(source="in-memory DataFrame", taken_at=STARTED)
+        snapshot = SourceInfo(name="in-memory DataFrame", taken_at=STARTED)
 
-        text = qa.report.to_text(run_result(check(), snapshot=snapshot))
+        text = qa.report.to_text(run_result(check(), source=snapshot))
 
         assert section(text, "Data") == {
             "Dataset": "orders",
@@ -323,7 +323,7 @@ class TestToText:
         }
 
     def test_values_start_in_one_column_across_sections(self) -> None:
-        result = run_result(check(), snapshot=SNAPSHOT)
+        result = run_result(check(), source=SNAPSHOT)
 
         lines = lines_of(qa.report.to_text(result, width=200))
 
@@ -687,7 +687,7 @@ class TestToText:
         assert "\x1b" not in qa.report.to_text(run_result(SKU_FAILED, errored()))
 
     def test_text_reports_have_no_links(self) -> None:
-        snapshot = SnapshotInfo(source="/data/orders.parquet", taken_at=STARTED)
-        result = run_result(check(), snapshot=snapshot)
+        snapshot = SourceInfo(name="/data/orders.parquet", taken_at=STARTED)
+        result = run_result(check(), source=snapshot)
 
         assert "\x1b]8;" not in qa.report.to_text(result)

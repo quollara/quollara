@@ -18,7 +18,7 @@ from quollara.core.errors import (
     QuollaraError,
     SourceError,
 )
-from quollara.core.result import Consistency, SnapshotInfo, SourceKind
+from quollara.core.result import Consistency, SourceInfo, SourceKind
 from quollara.core.runtime import InvalidValues
 from quollara.core.sql import (
     SqlInvalidValues,
@@ -140,7 +140,7 @@ class _Relation:
         source: SqlQuery,
         order: tuple[str, ...],
         schema: pa.Schema,
-        snapshot: SnapshotInfo,
+        snapshot: SourceInfo,
         invalid_values: Mapping[str, SqlInvalidValues],
     ) -> None:
         self.connection = connection
@@ -396,9 +396,9 @@ def open_table(
                 ]
                 if found:
                     rows, invalid = _without_invalid_text(rows, schema, found)
-            snapshot = SnapshotInfo(
-                source=f"sqlserver://{info['db']}/{dataset.schema_name}/{dataset.table_name}",
-                source_kind=SourceKind.TABLE,
+            snapshot = SourceInfo(
+                name=f"sqlserver://{info['db']}/{dataset.schema_name}/{dataset.table_name}",
+                kind=SourceKind.TABLE,
                 taken_at=datetime.now(UTC),
                 # The adapter has no timestamp of the database snapshot boundary.
                 data_as_of=None,

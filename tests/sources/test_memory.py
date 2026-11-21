@@ -88,8 +88,8 @@ class TestInMemory:
     ) -> None:
         info = InMemory(data).snapshot().info
 
-        assert info.source == source
-        assert info.source_kind is SourceKind.IN_MEMORY
+        assert info.name == source
+        assert info.kind is SourceKind.IN_MEMORY
         assert info.consistency is Consistency.SHARED_MEMORY
         assert info.data_as_of == info.taken_at
         assert info.modified_at is None

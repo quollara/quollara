@@ -16,7 +16,7 @@ from quollara.core.errors import ErrorType
 from quollara.core.result import (
     EngineJob,
     Requirement,
-    SnapshotInfo,
+    SourceInfo,
     Status,
     Step,
 )
@@ -241,8 +241,8 @@ class TestView:
     ) -> None:
         result = run_result(
             check(),
-            snapshot=SnapshotInfo(
-                source="requests.zip",
+            source=SourceInfo(
+                name="requests.zip",
                 taken_at=STARTED,
                 details={"member": "<requests>.csv", "encoding": "cp1252"},
             ),
@@ -262,9 +262,9 @@ class TestView:
         }
 
     def test_data_time_coverage_and_engine_are_named_once_in_every_format(self) -> None:
-        snapshot = SnapshotInfo(
-            source="bigquery://p.d.t",
-            source_kind=qa.SourceKind.TABLE,
+        snapshot = SourceInfo(
+            name="bigquery://p.d.t",
+            kind=qa.SourceKind.TABLE,
             taken_at=STARTED,
             data_as_of=STARTED - timedelta(seconds=3),
             fingerprint_kind=qa.FingerprintKind.ETAG,
@@ -273,7 +273,7 @@ class TestView:
             consistency=qa.Consistency.TIME_TRAVEL,
             engine_version="<16.0>",
         )
-        result = run_result(check(), snapshot=snapshot)
+        result = run_result(check(), source=snapshot)
 
         text = qa.report.to_text(result, width=200)
         assert section(text, "Data") == {
@@ -311,8 +311,8 @@ class TestView:
     ) -> None:
         result = run_result(
             check(),
-            snapshot=SnapshotInfo(
-                source="trino://catalog/schema/table",
+            source=SourceInfo(
+                name="trino://catalog/schema/table",
                 taken_at=STARTED,
                 fingerprint_kind=kind,
                 fingerprint="00123",
@@ -328,8 +328,8 @@ class TestView:
     def test_times_within_one_second_are_shown_once_and_kept_exactly(self) -> None:
         result = run_result(
             check(),
-            snapshot=SnapshotInfo(
-                source="orders.csv",
+            source=SourceInfo(
+                name="orders.csv",
                 taken_at=STARTED.replace(microsecond=500000),
                 data_as_of=STARTED.replace(microsecond=100000),
             ),
@@ -346,9 +346,9 @@ class TestView:
     def test_the_same_data_and_completion_time_is_shown_once(self) -> None:
         result = run_result(
             check(),
-            snapshot=SnapshotInfo(
-                source="in-memory Table",
-                source_kind=qa.SourceKind.IN_MEMORY,
+            source=SourceInfo(
+                name="in-memory Table",
+                kind=qa.SourceKind.IN_MEMORY,
                 taken_at=STARTED,
                 data_as_of=STARTED,
                 consistency=qa.Consistency.SHARED_MEMORY,

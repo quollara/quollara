@@ -71,7 +71,7 @@ class TestSftpFilesystem:
         snapshot = dataset.snapshot()
 
         assert snapshot.table.to_pylist() == [{"isin": "XS1", "price": "1.5"}]
-        assert snapshot.info.source == "sftp://vendor@host/outbound/prices.csv"
+        assert snapshot.info.name == "sftp://vendor@host/outbound/prices.csv"
         assert snapshot.info.modified_at == WRITTEN
         assert connect.made == 1
 

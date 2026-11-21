@@ -86,9 +86,9 @@ class TestOpenTable:
         source = SQLServer(connection_string="sensitive")
         with source.table("a]b").open_sql() as relation:
             assert relation.schema == pa.schema([("n", pa.int64())])
-            assert relation.snapshot.source == "sqlserver://test/dbo/a]b"
+            assert relation.snapshot.name == "sqlserver://test/dbo/a]b"
             snapshot = relation.snapshot
-            assert snapshot.source_kind is SourceKind.TABLE
+            assert snapshot.kind is SourceKind.TABLE
             assert snapshot.data_as_of is None
             assert snapshot.consistency is Consistency.TRANSACTION
             assert snapshot.engine_version == "16.0.4305.5"

@@ -13,7 +13,7 @@ from quollara.core import ir
 from quollara.core.capture import CapturedRows
 from quollara.core.dataset import Dataset
 from quollara.core.errors import QuollaraError
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +135,7 @@ class Execution(Protocol):
     """
 
     @property
-    def snapshot(self) -> SnapshotInfo:
+    def source(self) -> SourceInfo:
         """What was read: where the data came from, and when."""
         ...
 

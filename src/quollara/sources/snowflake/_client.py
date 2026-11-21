@@ -19,7 +19,7 @@ from quollara.core.errors import (
     QuollaraError,
     SourceError,
 )
-from quollara.core.result import Consistency, SnapshotInfo, SourceKind
+from quollara.core.result import Consistency, SourceInfo, SourceKind
 from quollara.core.runtime import InvalidValues
 from quollara.core.sql import (
     SqlInvalidValues,
@@ -148,7 +148,7 @@ class _Relation:
         source: SqlQuery,
         order: tuple[str, ...],
         schema: pa.Schema,
-        snapshot: SnapshotInfo,
+        snapshot: SourceInfo,
         invalid_values: Mapping[str, SqlInvalidValues],
     ) -> None:
         self.connection = connection
@@ -384,9 +384,9 @@ def open_table(
                 if offending:
                     rows, invalid = _guarded(rows, schema, offending)
             moment = pinned[0]["at"]
-            snapshot = SnapshotInfo(
-                source=f"snowflake://{database}/{schema_name}/{dataset.table_name}",
-                source_kind=SourceKind.TABLE,
+            snapshot = SourceInfo(
+                name=f"snowflake://{database}/{schema_name}/{dataset.table_name}",
+                kind=SourceKind.TABLE,
                 taken_at=datetime.now(UTC),
                 data_as_of=moment.astimezone(UTC),
                 consistency=Consistency.TIME_TRAVEL,

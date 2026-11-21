@@ -7,7 +7,7 @@ import pytest
 from support.records import document
 
 import quollara as qa
-from quollara.core.result import Requirement, SnapshotInfo
+from quollara.core.result import Requirement, SourceInfo
 
 from .results import STARTED, check, errored, run_result
 
@@ -45,9 +45,7 @@ class TestToJson:
             ),
             check("custom:duration", observed=timedelta(minutes=90), unit=None),
             errored(),
-            snapshot=SnapshotInfo(
-                source="https://example.org/orders.csv", taken_at=STARTED
-            ),
+            source=SourceInfo(name="https://example.org/orders.csv", taken_at=STARTED),
         )
 
         document = json.loads(qa.report.to_json(result), parse_constant=reject)

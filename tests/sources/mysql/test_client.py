@@ -109,7 +109,7 @@ class TestOpenTable:
         with table(server, order_by=["id"]).open_sql() as relation:
             assert relation.schema.names == ["id", "price"]
             assert relation.snapshot.consistency is Consistency.TRANSACTION
-            assert relation.snapshot.source == "mysql://sales/orders"
+            assert relation.snapshot.name == "mysql://sales/orders"
         texts = [text for text, _ in server.statements]
         start = texts.index("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         assert texts[start + 1] == 'SELECT 1 FROM "sales"."orders" LIMIT 0'

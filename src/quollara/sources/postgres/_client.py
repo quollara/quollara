@@ -19,7 +19,7 @@ from quollara.core.errors import (
     QuollaraError,
     SourceError,
 )
-from quollara.core.result import Consistency, SnapshotInfo, SourceKind
+from quollara.core.result import Consistency, SourceInfo, SourceKind
 from quollara.core.sql import SqlQuery, SqlQueryError, SqlRelation, SqlWhere
 from quollara.sources._engine import UNMAPPED, Meaning, engine_error
 from quollara.sources.postgres._schema import AS_TEXT, declared_schema
@@ -161,7 +161,7 @@ class _Relation:
         source: SqlQuery,
         order: tuple[str, ...],
         schema: pa.Schema,
-        snapshot: SnapshotInfo,
+        snapshot: SourceInfo,
     ) -> None:
         self.connection = connection
         self.source = source
@@ -368,12 +368,12 @@ def open_table(
                 f"(SELECT {selected} FROM {table}{filtered}) AS _quollara_rows",
                 () if condition is None else condition.parameters,
             )
-            snapshot = SnapshotInfo(
-                source=(
+            snapshot = SourceInfo(
+                name=(
                     f"postgres://{info['db']}/{dataset.schema_name}/"
                     f"{dataset.table_name}"
                 ),
-                source_kind=SourceKind.TABLE,
+                kind=SourceKind.TABLE,
                 taken_at=datetime.now(UTC),
                 # PostgreSQL keeps no time for a transaction's snapshot.
                 data_as_of=None,

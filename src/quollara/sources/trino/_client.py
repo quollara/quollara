@@ -25,7 +25,7 @@ from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
-    SnapshotInfo,
+    SourceInfo,
     SourceKind,
 )
 from quollara.core.sql import (
@@ -181,7 +181,7 @@ class _Relation:
         source: SqlQuery,
         order: tuple[str, ...],
         schema: pa.Schema,
-        snapshot: SnapshotInfo,
+        snapshot: SourceInfo,
     ) -> None:
         self.connection = connection
         self.source = source
@@ -409,9 +409,9 @@ def open_table(
             }
             if held is not None:
                 details["working_table"] = ".".join(held)
-            snapshot = SnapshotInfo(
-                source="trino://" + "/".join(dataset.path),
-                source_kind=SourceKind.TABLE,
+            snapshot = SourceInfo(
+                name="trino://" + "/".join(dataset.path),
+                kind=SourceKind.TABLE,
                 taken_at=datetime.now(UTC),
                 data_as_of=data_as_of,
                 fingerprint_kind=fingerprint_kind,

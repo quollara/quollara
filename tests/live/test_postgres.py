@@ -59,8 +59,8 @@ class TestPostgreSQL:
             assert result.values == {"missing": 1}
             # The run's lock kept TRUNCATE from emptying the table under it.
             assert truncated.is_set()
-            assert execution.snapshot.consistency is qa.Consistency.TRANSACTION
-            assert execution.snapshot.engine_version is not None
+            assert execution.source.consistency is qa.Consistency.TRANSACTION
+            assert execution.source.engine_version is not None
 
     def test_failing_rows_and_a_delivery(self, postgres_conninfo: str) -> None:
         declaration = "id bigint, code text, file_date date"

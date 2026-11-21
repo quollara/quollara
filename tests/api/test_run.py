@@ -35,7 +35,7 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
 )
 from quollara.core.parse import Declared
-from quollara.core.result import CheckResult, ErrorInfo, Found, SnapshotInfo, Step
+from quollara.core.result import CheckResult, ErrorInfo, Found, SourceInfo, Step
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import (
     ComputeResult,
@@ -290,7 +290,7 @@ class DeclaredColumns:
             for name in self.names
         }
         return Snapshot(
-            table, SnapshotInfo(source="orders.csv", taken_at=STARTED), declared
+            table, SourceInfo(name="orders.csv", taken_at=STARTED), declared
         )
 
 
@@ -330,7 +330,7 @@ class FailingRuntime:
 class FailingExecution:
     """An execution that fails as a whole, after its snapshot was taken."""
 
-    snapshot: SnapshotInfo
+    source: SourceInfo
     schema: pa.Schema
     error: Exception
     invalid_values: Mapping[str, InvalidValues] = dataclasses.field(
@@ -477,7 +477,7 @@ class SendingExecution:
     def __init__(self, execution: Execution, fail: str | None) -> None:
         self.execution = execution
         self.fail = fail
-        self.snapshot = execution.snapshot
+        self.source = execution.source
         self.schema = execution.schema
         self.invalid_values = execution.invalid_values
 
@@ -1366,7 +1366,7 @@ class TestRun:
         result = run_checks(NotNull("Ward"), NotNull("Licence No."), dataset=dataset)
 
         assert result.row_count is None
-        assert result.snapshot is None
+        assert result.source is None
         assert [c.status for c in result.checks] == [Status.NOT_RUN, Status.NOT_RUN]
         assert {c.error for c in result.checks} == {None}
         assert result.error == ErrorInfo(
@@ -1395,7 +1395,7 @@ class TestRun:
             "taking a snapshot of it, and NameOnlyDataset has no snapshot(). Use "
             "a source and runtime that support it. No check ran.",
         )
-        assert (result.row_count, result.snapshot) == (None, None)
+        assert (result.row_count, result.source) == (None, None)
         with pytest.raises(ChecksFailedError):
             result.raise_for_failures()
 
@@ -1471,9 +1471,9 @@ class TestRun:
     def test_the_result_records_the_snapshot_that_was_checked(self) -> None:
         result = run_checks(NotNull("Ward"))
 
-        snapshot = result.snapshot
+        snapshot = result.source
         assert snapshot is not None
-        assert snapshot.source == "in-memory dict"
+        assert snapshot.name == "in-memory dict"
         assert result.started_at <= snapshot.taken_at <= result.finished_at
 
     def test_a_run_takes_exactly_one_snapshot(self) -> None:
@@ -1486,8 +1486,8 @@ class TestRun:
     def test_the_snapshot_is_recorded_even_when_the_runtime_fails(self) -> None:
         result = run_checks(NotNull("Ward"), runtime=FailingRuntime())
 
-        assert result.snapshot is not None
-        assert result.snapshot.source == "in-memory dict"
+        assert result.source is not None
+        assert result.source.name == "in-memory dict"
 
     def test_runtime_failure_means_no_check_runs(self) -> None:
         result = run_checks(NotNull("Ward"), runtime=FailingRuntime())
@@ -2208,7 +2208,7 @@ class TestRun:
         assert result.error is None
         assert result.delivery is not None
         assert result.delivery.availability.message == f"no file {missing}"
-        assert result.snapshot is None
+        assert result.source is None
         assert [(c.status, c.message) for c in result.checks] == [
             (Status.NOT_RUN, "the delivery is not there")
         ]
@@ -2553,7 +2553,7 @@ class TestRun:
         on_time = outcome(written)
 
         assert late.status is Status.FAILED
-        assert late.snapshot is None
+        assert late.source is None
         assert late.delivery is not None
         assert late.delivery.found[0].modified_at == written
         assert on_time.status is Status.PASSED

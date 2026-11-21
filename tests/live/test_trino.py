@@ -48,12 +48,12 @@ class TestTrinoRuntime:
                     1,
                     2,
                 ]
-                held = execution.snapshot.details["working_table"]
-                assert execution.snapshot.source_kind is qa.SourceKind.TABLE
-                assert execution.snapshot.consistency is qa.Consistency.WORKING_COPY
-                assert execution.snapshot.data_as_of is not None
-                assert execution.snapshot.engine_version is not None
-                assert execution.snapshot.fingerprint is None
+                held = execution.source.details["working_table"]
+                assert execution.source.kind is qa.SourceKind.TABLE
+                assert execution.source.consistency is qa.Consistency.WORKING_COPY
+                assert execution.source.data_as_of is not None
+                assert execution.source.engine_version is not None
+                assert execution.source.fingerprint is None
             with pytest.raises(ExecutionError, match="released"):
                 result.failing_rows.materialize()
             with trino_connect() as reader:
@@ -90,7 +90,7 @@ class TestTrinoRuntime:
                 order_by=["id"],
             )
             with TrinoRuntime().bind(dataset) as execution:
-                assert execution.snapshot.consistency is qa.Consistency.TABLE_VERSION
+                assert execution.source.consistency is qa.Consistency.TABLE_VERSION
                 with trino_connect() as writer:
                     writer.cursor().execute(
                         f"INSERT INTO {table} VALUES (3, 1)"
@@ -315,7 +315,7 @@ class TestTrinoRuntime:
         rows = [(1, yesterday), (2, today), (None, today), (3, yesterday)]
         with native_table(trino_connect, "id bigint, day date", rows) as dataset:
             with TrinoRuntime().bind(dataset, ir.col("day").eq(today)) as execution:
-                held = execution.snapshot.details["working_table"].split(".")
+                held = execution.source.details["working_table"].split(".")
                 copy = ".".join(f'"{part}"' for part in held)
                 with trino_connect() as reader:
                     cursor = reader.cursor()
@@ -365,7 +365,7 @@ class TestTrinoRuntime:
                         f"INSERT INTO {table} VALUES (4, DATE '2026-10-27')"
                     ).fetchall()
                 result = execution.compute(Plan({"ids": ir.count(ir.col("id"))}))
-            assert "working_table" not in execution.snapshot.details
+            assert "working_table" not in execution.source.details
             assert (result.row_count, result.values) == (2, {"ids": 2})
         finally:
             with trino_connect() as connection:

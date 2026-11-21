@@ -41,7 +41,7 @@ class TestOpenFrame:
             assert relation.order[0] == "id"
             snapshot = relation.snapshot
             assert snapshot.engine_version == owner.version
-            assert snapshot.source_kind is SourceKind.DATAFRAME
+            assert snapshot.kind is SourceKind.DATAFRAME
             assert snapshot.consistency is Consistency.CHECKPOINT
             assert snapshot.data_as_of is not None
             assert snapshot.data_as_of <= snapshot.taken_at

@@ -22,7 +22,7 @@ from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
-    SnapshotInfo,
+    SourceInfo,
     SourceKind,
 )
 from quollara.core.sql import (
@@ -199,8 +199,8 @@ class _Relation:
         self.location = location
         self.source = SqlQuery(_quote(dataset.table_id))
         self.order = tuple(dataset.order_by)
-        self.snapshot = SnapshotInfo(
-            source=f"bigquery://{dataset.table_id}", taken_at=datetime.now(UTC)
+        self.snapshot = SourceInfo(
+            name=f"bigquery://{dataset.table_id}", taken_at=datetime.now(UTC)
         )
         # BigQuery holds every value as its column's type.
         self.invalid_values: dict[str, SqlInvalidValues] = {}
@@ -356,9 +356,9 @@ def open_table(
                 "BigQuery table changed while acquiring its declared schema",
                 error_type=ErrorType.UNAVAILABLE,
             )
-        relation.snapshot = SnapshotInfo(
-            source=f"bigquery://{dataset.table_id}",
-            source_kind=SourceKind.TABLE,
+        relation.snapshot = SourceInfo(
+            name=f"bigquery://{dataset.table_id}",
+            kind=SourceKind.TABLE,
             taken_at=datetime.now(UTC),
             data_as_of=read_at,
             modified_at=before.modified,

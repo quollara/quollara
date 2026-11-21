@@ -57,7 +57,7 @@ class TestMySQL:
             assert result.values == {"missing": 1}
             # The run's metadata lock kept TRUNCATE from emptying the table.
             assert blocked.is_set()
-            assert execution.snapshot.consistency is qa.Consistency.TRANSACTION
+            assert execution.source.consistency is qa.Consistency.TRANSACTION
 
     def test_failing_rows_and_a_delivery(self, mysql_url: str) -> None:
         with native_table(mysql_url, DECLARATION, ROWS, order_by=["id"]) as table:

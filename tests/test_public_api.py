@@ -27,7 +27,7 @@ class TestPublicApi:
             "Schema",
             "SchemaResult",
             "Severity",
-            "SnapshotInfo",
+            "SourceInfo",
             "SourceKind",
             "Status",
             "Step",

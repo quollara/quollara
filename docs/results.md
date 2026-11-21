@@ -189,14 +189,14 @@ SQL Server that is not valid Unicode is an invalid value too.
 
 ## What the run read
 
-`result.snapshot` records where the data came from and how it was read, with
+`result.source` records where the data came from and how it was read, with
 the same fields for every source. It is `None` when the read could not
 complete.
 
 ```python
-snapshot = result.snapshot
-print(snapshot.source_kind.value, snapshot.consistency.value)
-print(snapshot.fingerprint_kind, snapshot.fingerprint)
+source = result.source
+print(source.kind.value, source.consistency.value)
+print(source.fingerprint_kind, source.fingerprint)
 ```
 
 ```text

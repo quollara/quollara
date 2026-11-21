@@ -39,6 +39,6 @@ class TestCkan:
         assert table.schema.field("Issued").type == pa.date32()
         assert export.table.schema.field("Ward").type == pa.string()
         assert export.schema.field("Ward").type == pa.int64()
-        assert table.info.source == f"{PORTAL}/datastore/dump/{TABLE}"
+        assert table.info.name == f"{PORTAL}/datastore/dump/{TABLE}"
         # The CSV export is written from the table after each refresh.
         assert export.table.num_rows == table.table.num_rows

@@ -48,7 +48,7 @@ class TestSnowflake:
 
         assert result.row_count == 3
         assert result.values == {"missing": 1}
-        snapshot = execution.snapshot
+        snapshot = execution.source
         assert snapshot.consistency is qa.Consistency.TIME_TRAVEL
         assert snapshot.data_as_of is not None
         assert snapshot.details["statement"]

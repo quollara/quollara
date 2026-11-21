@@ -12,7 +12,7 @@ import pyarrow as pa
 from quollara.core.errors import QuollaraError, SourceError
 from quollara.core.format import check_declared
 from quollara.core.parse import Declared
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -33,7 +33,7 @@ class Snapshot:
     """
 
     table: pa.Table
-    info: SnapshotInfo
+    info: SourceInfo
     declared: Mapping[str, Declared] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

@@ -401,18 +401,18 @@ class Consistency(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class SnapshotInfo:
-    """What a run checked: where the data came from, and when.
+class SourceInfo:
+    """The source a run read: what it is, where it came from, and when.
 
     Attributes:
-        source: Where the data was read from, such as a path, a URL, or
-            ``"in-memory DataFrame"``.
+        name: Where the data was read from, such as a path, a URL, a table,
+            or ``"in-memory DataFrame"``.
         taken_at: When acquisition completed. Must be timezone-aware.
         modified_at: When the source says the data last changed, or None if
             it does not say. Must be timezone-aware.
         details: Source-specific interpretation details, such as an archive
             member or text encoding. Copied into an immutable mapping.
-        source_kind: The kind of source, or unknown for an unspecified source.
+        kind: The kind of source, or unknown for an unspecified source.
         data_as_of: The effective data time, or the observed completion of
             copying, pinning, checkpointing or conversion. None if the source
             cannot establish it, as with SQL Server's snapshot boundary.
@@ -430,11 +430,11 @@ class SnapshotInfo:
             A client-library version is not an engine version.
     """
 
-    source: str
+    name: str
     taken_at: datetime
     modified_at: datetime | None = None
     details: Mapping[str, str] = field(default_factory=dict)
-    source_kind: SourceKind = SourceKind.UNKNOWN
+    kind: SourceKind = SourceKind.UNKNOWN
     data_as_of: datetime | None = None
     fingerprint_kind: FingerprintKind | None = None
     fingerprint: str | None = None
@@ -452,14 +452,14 @@ class SnapshotInfo:
             TypeError: If a fingerprint, engine version, or detail key or
                 value is not a string.
         """
-        if not self.source:
-            raise ValueError("source must be a non-empty string")
+        if not self.name:
+            raise ValueError("a source's name must be a non-empty string")
         _require_aware("taken_at", self.taken_at)
         if self.modified_at is not None:
             _require_aware("modified_at", self.modified_at)
         if self.data_as_of is not None:
             _require_aware("data_as_of", self.data_as_of)
-        object.__setattr__(self, "source_kind", SourceKind(self.source_kind))
+        object.__setattr__(self, "kind", SourceKind(self.kind))
         object.__setattr__(self, "consistency", Consistency(self.consistency))
         if self.fingerprint_kind is not None:
             object.__setattr__(
@@ -498,17 +498,17 @@ class SnapshotInfo:
             )
         for key, value in self.details.items():
             if not isinstance(key, str) or not isinstance(value, str):
-                raise TypeError("snapshot details must map strings to strings")
+                raise TypeError("source details must map strings to strings")
             if not key:
-                raise ValueError("snapshot detail keys must not be empty")
+                raise ValueError("source detail keys must not be empty")
         object.__setattr__(self, "details", MappingProxyType(dict(self.details)))
 
     def to_dict(self) -> dict[str, Any]:
-        """Returns the snapshot record as a JSON-compatible dictionary."""
+        """Returns the source as a JSON-compatible dictionary."""
         modified_at = self.modified_at
         record: dict[str, Any] = {
-            "source": self.source,
-            "source_kind": self.source_kind.value,
+            "source": self.name,
+            "source_kind": self.kind.value,
             "taken_at": self.taken_at.isoformat(),
             "data_as_of": self.data_as_of.isoformat() if self.data_as_of else None,
             "modified_at": modified_at.isoformat() if modified_at is not None else None,
@@ -951,8 +951,8 @@ class RunResult:
         row_count: Number of rows read: the dataset's, or those ``where``
             selects. ``None`` if the data could not be read.
         checks: The result of every check in the suite, in suite order.
-        snapshot: The snapshot of the dataset that the checks ran on, or
-            None if no snapshot could be taken.
+        source: The source the run read: what it is, where it came from,
+            and when; None if it could not be read.
         error: Why the run could not complete, or None. If it stopped while
             reading or computing, no check ran; after that, every check
             keeps its result.
@@ -989,7 +989,7 @@ class RunResult:
     finished_at: datetime
     row_count: int | None
     checks: tuple[CheckResult, ...]
-    snapshot: SnapshotInfo | None = None
+    source: SourceInfo | None = None
     error: ErrorInfo | None = None
     warnings: tuple[ErrorInfo, ...] = ()
     where: str | None = None
@@ -1185,10 +1185,10 @@ class RunResult:
             "status": self.status.value,
             "error": None if self.error is None else self.error.to_dict(),
         }
-        snapshot = self.snapshot.to_dict() if self.snapshot is not None else {}
+        source = self.source.to_dict() if self.source is not None else {}
         run.update(
             {
-                key: snapshot.get(key)
+                key: source.get(key)
                 for key in (
                     "source",
                     "source_kind",
@@ -1203,7 +1203,7 @@ class RunResult:
                 )
             }
         )
-        run["source_details"] = snapshot.get("details", {})
+        run["source_details"] = source.get("details", {})
         return {
             "schema_version": SCHEMA_VERSION,
             "run": run,

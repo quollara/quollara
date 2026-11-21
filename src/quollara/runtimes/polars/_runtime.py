@@ -28,7 +28,7 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
 )
 from quollara.core.parse import Declared
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 from quollara.core.runtime import ComputeResult, Execution, InvalidValues, Plan
 from quollara.core.words import written
 from quollara.runtimes.polars._translate import rust_pattern, to_predicate, translate
@@ -137,7 +137,7 @@ class _SnapshotExecution:
         self._snapshot = snapshot
 
     @property
-    def snapshot(self) -> SnapshotInfo:
+    def source(self) -> SourceInfo:
         """Where the snapshot came from, and when it was taken."""
         return self._snapshot.info
 

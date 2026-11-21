@@ -142,10 +142,10 @@ class TestOpenTable:
         dataset = _source(mock_connection).table('a"b', catalog="c", schema="s")
         with dataset.open_sql() as relation:
             assert relation.schema.field("n").type == pa.int64()
-            assert relation.snapshot.source == 'trino://c/s/a"b'
+            assert relation.snapshot.name == 'trino://c/s/a"b'
             snapshot = relation.snapshot
             assert snapshot.engine_version == "484"
-            assert snapshot.source_kind is SourceKind.TABLE
+            assert snapshot.kind is SourceKind.TABLE
             assert snapshot.consistency is Consistency.WORKING_COPY
             assert snapshot.data_as_of is not None
             assert snapshot.data_as_of <= snapshot.taken_at

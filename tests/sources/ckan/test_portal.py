@@ -229,7 +229,7 @@ class TestCkanResource:
         )
 
         assert snapshot.table.to_pylist() == [{"name": "café"}]
-        assert snapshot.info.source == url
+        assert snapshot.info.name == url
         assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
         assert (
             snapshot.info.details["member_sha256"]
@@ -360,10 +360,10 @@ class TestCkanResource:
     ) -> None:
         info = portal.resource("file-1").snapshot().info
 
-        assert info.source == ckan_portal.resources["file-1"]["url"]
+        assert info.name == ckan_portal.resources["file-1"]["url"]
         assert info.modified_at == datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
         assert info.fingerprint == hashlib.sha256(LICENCES_CSV).hexdigest()
-        assert info.source_kind is SourceKind.FILE
+        assert info.kind is SourceKind.FILE
         assert info.fingerprint_kind is FingerprintKind.SHA256
         assert info.fingerprint_covers is FingerprintCovers.FILE
         assert info.consistency is Consistency.COPY
@@ -527,15 +527,15 @@ class TestCkanResource:
     ) -> None:
         info = portal.resource("table-1").snapshot().info
 
-        assert info.source == f"{ckan_portal.url}/datastore/dump/table-1"
+        assert info.name == f"{ckan_portal.url}/datastore/dump/table-1"
         assert info.modified_at is None
-        assert info.source_kind is SourceKind.TABLE
+        assert info.kind is SourceKind.TABLE
         assert info.fingerprint_kind is FingerprintKind.SHA256
         assert info.fingerprint_covers is FingerprintCovers.FILE
         assert info.consistency is Consistency.ROW_COUNT_CHECKED
         assert info.data_as_of is not None
         assert info.data_as_of <= info.taken_at
-        with urllib.request.urlopen(info.source) as response:
+        with urllib.request.urlopen(info.name) as response:
             assert info.fingerprint == hashlib.sha256(response.read()).hexdigest()
 
     def test_a_table_that_changes_while_it_is_read_fails(
@@ -586,7 +586,7 @@ class TestCkanResource:
         ]
         assert default.info.details["reader"] == "ckan_datastore"
         assert "reader" not in explicit.info.details
-        assert default.info.source == explicit.info.source
+        assert default.info.name == explicit.info.name
         assert default.info.fingerprint == explicit.info.fingerprint
 
     def test_explicit_csv_shorthand_does_not_inherit_datastore_types(
@@ -611,7 +611,7 @@ class TestCkanResource:
     ) -> None:
         csv = Csv()
         through_ckan = table_portal.resource("orders-1", format=csv).snapshot()
-        through_file = File(through_ckan.info.source, format=csv).snapshot()
+        through_file = File(through_ckan.info.name, format=csv).snapshot()
 
         assert through_ckan.table.equals(through_file.table)
         assert through_ckan.info.details == through_file.info.details
@@ -659,7 +659,7 @@ class TestCkanResource:
     ) -> None:
         snapshot = table_portal.resource("orders-1", format=Csv()).snapshot()
 
-        assert snapshot.info.source.endswith("/datastore/dump/orders-1")
+        assert snapshot.info.name.endswith("/datastore/dump/orders-1")
         assert not any("old-upload" in request for request in ckan_portal.web.requests)
 
     def test_explicit_csv_can_check_values_the_declared_type_cannot_parse(

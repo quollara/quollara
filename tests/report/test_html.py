@@ -5,16 +5,16 @@ from support.records import document
 from support.text_report import section
 
 import quollara as qa
-from quollara.core.result import Requirement, RunResult, SnapshotInfo, Status, Step
+from quollara.core.result import Requirement, RunResult, SourceInfo, Status, Step
 
 from .html_tree import Element, parse
 from .results import RUN_ID, STARTED, check, errored, not_run, problem, run_result
 
-SNAPSHOT = SnapshotInfo(
-    source="https://example.org/orders.csv",
+SNAPSHOT = SourceInfo(
+    name="https://example.org/orders.csv",
     taken_at=STARTED,
     modified_at=datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC),
-    source_kind=qa.SourceKind.FILE,
+    kind=qa.SourceKind.FILE,
     data_as_of=STARTED,
     fingerprint_kind=qa.FingerprintKind.SHA256,
     fingerprint="3f9a1c2b4d5e" + "7" * 52,
@@ -80,7 +80,7 @@ class TestToHtml:
             qa.report.to_html(saved)
 
     def test_the_page_is_a_complete_self_contained_document(self) -> None:
-        markup = qa.report.to_html(run_result(SKU_FAILED, snapshot=SNAPSHOT))
+        markup = qa.report.to_html(run_result(SKU_FAILED, source=SNAPSHOT))
 
         root, declarations = parse(markup)
 
@@ -111,7 +111,7 @@ class TestToHtml:
         result = run_result(
             check(),
             SKU_FAILED,
-            snapshot=SNAPSHOT,
+            source=SNAPSHOT,
         )
 
         root = page(result)
@@ -252,7 +252,7 @@ class TestToHtml:
     @pytest.mark.parametrize(
         "result",
         [
-            run_result(SKU_FAILED, check(), errored(), snapshot=SNAPSHOT),
+            run_result(SKU_FAILED, check(), errored(), source=SNAPSHOT),
             run_result(
                 check(
                     "no_observation",
@@ -310,7 +310,7 @@ class TestToHtml:
                     message=HOSTILE,
                 ),
             ),
-            snapshot=SnapshotInfo(source=HOSTILE, taken_at=STARTED),
+            source=SourceInfo(name=HOSTILE, taken_at=STARTED),
         )
 
         root = page(result)
@@ -344,9 +344,7 @@ class TestToHtml:
         self, location: str, href: str | None, code: bool
     ) -> None:
         root = page(
-            run_result(
-                check(), snapshot=SnapshotInfo(source=location, taken_at=STARTED)
-            )
+            run_result(check(), source=SourceInfo(name=location, taken_at=STARTED))
         )
 
         source = fields(root, "Data")["Source"]

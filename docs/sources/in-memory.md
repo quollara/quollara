@@ -8,7 +8,7 @@ import quollara as qa
 
 orders = qa.sources.InMemory({"order_id": [1, 2, 3]}, name="orders")
 result = qa.run(qa.Suite("orders", dataset=orders, checks=[qa.rules.Unique("order_id")]))
-print(result.snapshot.source_kind.value, result.snapshot.consistency.value)
+print(result.source.kind.value, result.source.consistency.value)
 ```
 
 ```text

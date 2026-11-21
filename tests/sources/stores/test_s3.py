@@ -18,7 +18,7 @@ class TestS3:
         snapshot = File(f"s3a://{bucket}/raw/prices.csv").snapshot()
 
         assert snapshot.table.to_pylist() == [{"isin": "XS1", "price": "1.5"}]
-        assert snapshot.info.source == f"s3a://{bucket}/raw/prices.csv"
+        assert snapshot.info.name == f"s3a://{bucket}/raw/prices.csv"
 
     def test_a_missing_s3a_file_is_not_there(self, s3: LocalS3) -> None:
         bucket = s3.new_bucket()

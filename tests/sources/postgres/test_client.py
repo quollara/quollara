@@ -139,8 +139,8 @@ class TestOpenTable:
         with table(server).open_sql() as relation:
             snapshot = relation.snapshot
 
-        assert snapshot.source == "postgres://sales/public/orders"
-        assert snapshot.source_kind is SourceKind.TABLE
+        assert snapshot.name == "postgres://sales/public/orders"
+        assert snapshot.kind is SourceKind.TABLE
         assert snapshot.consistency is Consistency.TRANSACTION
         assert snapshot.engine_version == "17.12"
         assert snapshot.data_as_of is None

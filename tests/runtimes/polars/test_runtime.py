@@ -19,7 +19,7 @@ from quollara.core.errors import (
     cause_of,
     error_type_of,
 )
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 from quollara.core.runtime import Plan
 from quollara.runtimes.polars import PolarsRuntime, _runtime
 
@@ -164,7 +164,7 @@ class TestPolarsRuntime:
             result = execution.compute(Plan(metrics={"rows": ir.row_count()}))
 
         assert result.values == {"rows": 2}
-        assert execution.snapshot.source == "in-memory dict"
+        assert execution.source.name == "in-memory dict"
         assert dataset.snapshots == 1
 
     def test_an_unexpected_snapshot_failure_on_entering_is_a_source_error(
@@ -267,8 +267,8 @@ class TestPolarsRuntime:
             name = "orders"
 
             def snapshot(self) -> Snapshot:
-                info = SnapshotInfo(
-                    source="orders.csv", taken_at=datetime(2026, 10, 27, tzinfo=UTC)
+                info = SourceInfo(
+                    name="orders.csv", taken_at=datetime(2026, 10, 27, tzinfo=UTC)
                 )
                 days = pa.table({"day": ["2026-10-27", "soon", "2026-10-28"]})
                 return Snapshot(days, info, {"day": parse.Declared(pa.date32())})

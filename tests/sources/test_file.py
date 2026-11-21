@@ -319,10 +319,10 @@ class TestFile:
 
         info = File(path).snapshot().info
 
-        assert info.source == str(path)
+        assert info.name == str(path)
         assert info.modified_at == MODIFIED
         assert info.fingerprint == hashlib.sha256(content).hexdigest()
-        assert info.source_kind is SourceKind.FILE
+        assert info.kind is SourceKind.FILE
         assert info.fingerprint_kind is FingerprintKind.SHA256
         assert info.fingerprint_covers is FingerprintCovers.FILE
         assert info.consistency is Consistency.COPY
@@ -355,7 +355,7 @@ class TestFile:
         write(tmp_path / "orders.csv", "code\nA\n")
         monkeypatch.chdir(tmp_path)
 
-        assert File("orders.csv").snapshot().info.source == str(tmp_path / "orders.csv")
+        assert File("orders.csv").snapshot().info.name == str(tmp_path / "orders.csv")
 
     @pytest.mark.parametrize(
         "content", ["code\nA\n", ""], ids=["after a snapshot", "after a failure"]
@@ -446,10 +446,10 @@ class TestFile:
 
         info = File(url).snapshot().info
 
-        assert info.source == url
+        assert info.name == url
         assert info.modified_at == datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
         assert info.fingerprint == hashlib.sha256(CSV).hexdigest()
-        assert info.source_kind is SourceKind.FILE
+        assert info.kind is SourceKind.FILE
         assert info.fingerprint_kind is FingerprintKind.SHA256
         assert info.fingerprint_covers is FingerprintCovers.FILE
         assert info.consistency is Consistency.COPY
@@ -501,7 +501,7 @@ class TestFile:
         snapshot = File(url).snapshot()
 
         assert snapshot.table.num_rows == 1
-        assert snapshot.info.source == url
+        assert snapshot.info.name == url
 
     @pytest.mark.parametrize(
         ("status", "reason", "error_type"),
@@ -624,7 +624,7 @@ class TestFile:
 
         info = dataset.snapshot().info
 
-        assert info.source == served.replace("http://", "http://reader:***@")
+        assert info.name == served.replace("http://", "http://reader:***@")
         assert "s3cret" not in repr(dataset)
 
     def test_a_query_such_as_a_signature_is_never_recorded(
@@ -636,7 +636,7 @@ class TestFile:
         info = dataset.snapshot().info
         looked = dataset.look()
 
-        assert info.source == served
+        assert info.name == served
         assert looked.looked_in == served
         assert "s3cret" not in repr(dataset)
 
@@ -796,7 +796,7 @@ class TestStoredFile:
         snapshot = File(uri).snapshot()
 
         assert snapshot.table.to_pylist() == [{"code": "01234", "quantity": "5"}]
-        assert snapshot.info.source == uri
+        assert snapshot.info.name == uri
         assert snapshot.info.fingerprint == hashlib.sha256(CSV).hexdigest()
         assert snapshot.info.modified_at is not None
         assert snapshot.info.modified_at.tzinfo is not None

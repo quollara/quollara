@@ -32,8 +32,8 @@ class TestCkanSource:
         assert result.check("not_null:Licence No.").failing == 1
         # No schema= was needed: the portal declares Ward an integer.
         assert result.check("between:Ward").failing == 1
-        assert result.snapshot is not None
-        assert result.snapshot.source == f"{ckan_portal.url}/datastore/dump/table-1"
+        assert result.source is not None
+        assert result.source.name == f"{ckan_portal.url}/datastore/dump/table-1"
         data = section(qa.report.to_text(result, width=300), "Data")
         assert data["Source"] == f"{ckan_portal.url}/datastore/dump/table-1"
         assert "Data as of" in data

@@ -212,6 +212,6 @@ class TestFormatsAcrossSources:
         remote = Ckan(datastore.url).resource("records-1", format=reader).snapshot()
         downloaded = File(path, format=reader).snapshot()
 
-        assert remote.info.source == f"{datastore.url}/datastore/dump/records-1"
+        assert remote.info.name == f"{datastore.url}/datastore/dump/records-1"
         assert_same_interpretation([remote, downloaded], body)
         assert not any("old-upload" in request for request in datastore.web.requests)

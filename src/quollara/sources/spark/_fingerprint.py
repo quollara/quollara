@@ -12,7 +12,7 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as f
 from pyspark.sql import types as t
 
-from quollara.core.result import FingerprintCovers, FingerprintKind, SnapshotInfo
+from quollara.core.result import FingerprintCovers, FingerprintKind, SourceInfo
 
 
 def _named_fields(dtype: t.StructType) -> list[tuple[int, t.StructField]]:
@@ -162,8 +162,8 @@ def _digest(frame: DataFrame) -> str:
 
 
 def fingerprint_snapshot(
-    snapshot: SnapshotInfo, frame: DataFrame, schema: pa.Schema, row_id: str
-) -> SnapshotInfo:
+    snapshot: SourceInfo, frame: DataFrame, schema: pa.Schema, row_id: str
+) -> SourceInfo:
     """Adds a fingerprint of the checkpoint's user columns or an observed reason.
 
     Args:

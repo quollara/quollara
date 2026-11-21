@@ -31,7 +31,7 @@ class TestReadFile:
         ).snapshot()
 
         assert snapshot.table.to_pylist() == [{"code": "001", "name": "café"}]
-        assert snapshot.info.source == str(path)
+        assert snapshot.info.name == str(path)
         assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
         assert snapshot.info.details == {
             "member": "nested/orders.csv",
@@ -296,7 +296,7 @@ class TestReadFile:
         ).snapshot()
 
         assert snapshot.table.to_pylist() == [{"name": "café"}]
-        assert snapshot.info.source == url
+        assert snapshot.info.name == url
         assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
         assert web_server.requests == ["/orders.zip"]
 

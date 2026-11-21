@@ -113,7 +113,7 @@ class TestOpenTable:
             )
             assert relation.snapshot.consistency is Consistency.TIME_TRAVEL
             assert relation.snapshot.data_as_of == AT
-            assert relation.snapshot.source == "snowflake://SALES/RAW/ORDERS"
+            assert relation.snapshot.name == "snowflake://SALES/RAW/ORDERS"
         assert "TIMEZONE = 'UTC'" in server.statements[0][0]
         assert server.closed
 

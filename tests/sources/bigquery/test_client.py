@@ -70,9 +70,9 @@ class TestOpenTable:
         )
         with source.table("project.dataset.table").open_sql() as relation:
             assert relation.schema.field("amount").type == pa.decimal128(10, 2)
-            assert relation.snapshot.source == "bigquery://project.dataset.table"
+            assert relation.snapshot.name == "bigquery://project.dataset.table"
             snapshot = relation.snapshot
-            assert snapshot.source_kind is SourceKind.TABLE
+            assert snapshot.kind is SourceKind.TABLE
             assert snapshot.data_as_of == datetime(2026, 1, 1, tzinfo=UTC)
             assert snapshot.fingerprint_kind is FingerprintKind.ETAG
             assert snapshot.fingerprint == "stable"

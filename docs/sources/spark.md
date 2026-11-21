@@ -49,6 +49,6 @@ Two different deliveries can contain identical rows.
 
 If Spark cannot fingerprint the data, the checks continue on the held read.
 The Data section shows the reason, also available in
-`result.snapshot.details["fingerprint_unavailable_reason"]`. For example,
+`result.source.details["fingerprint_unavailable_reason"]`. For example,
 an unused variant column prevents a full-row fingerprint while checks on
 supported columns still run. A missing digest leaves the comparison unknown.

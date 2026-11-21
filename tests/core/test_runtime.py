@@ -15,7 +15,7 @@ from quollara.core.errors import (
     QuollaraError,
     UnsupportedDatasetError,
 )
-from quollara.core.result import SnapshotInfo
+from quollara.core.result import SourceInfo
 from quollara.core.runtime import (
     ComputeResult,
     Execution,
@@ -70,14 +70,14 @@ class RowListRuntime:
 
     @contextmanager
     def _read(self, dataset: RowListDataset) -> Iterator[Execution]:
-        info = SnapshotInfo(source=f"rows of {dataset.name}", taken_at=TAKEN_AT)
+        info = SourceInfo(name=f"rows of {dataset.name}", taken_at=TAKEN_AT)
         yield RowListExecution(dataset.rows(), info)
 
 
 class RowListExecution:
-    def __init__(self, rows: list[dict[str, Any]], snapshot: SnapshotInfo) -> None:
+    def __init__(self, rows: list[dict[str, Any]], snapshot: SourceInfo) -> None:
         self._rows = rows
-        self.snapshot = snapshot
+        self.source = snapshot
         self.schema = pa.Table.from_pylist(rows).schema
         self.invalid_values: dict[str, InvalidValues] = {}
 
@@ -137,7 +137,7 @@ class TestRuntime:
         with runtime.bind(dataset) as execution:
             result = execution.compute(plan)
 
-        assert execution.snapshot.source == "rows of letters"
+        assert execution.source.name == "rows of letters"
         assert result == ComputeResult(
             row_count=2, values={"rows": 2}, errors={"nulls": UNSUPPORTED}
         )

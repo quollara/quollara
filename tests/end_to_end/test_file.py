@@ -41,14 +41,14 @@ class TestFileSource:
         for result in (before, after):
             assert result.row_count == 1
             assert result.check("not_null:id").passing == 1
-            assert result.snapshot is not None
-            assert result.snapshot.fingerprint_kind is qa.FingerprintKind.SHA256
-            assert result.snapshot.fingerprint_covers is qa.FingerprintCovers.FILE
-        assert before.snapshot is not None
-        assert after.snapshot is not None
-        assert before.snapshot.fingerprint == hashlib.sha256(original).hexdigest()
-        assert after.snapshot.fingerprint == hashlib.sha256(changed).hexdigest()
-        assert before.snapshot.fingerprint != after.snapshot.fingerprint
+            assert result.source is not None
+            assert result.source.fingerprint_kind is qa.FingerprintKind.SHA256
+            assert result.source.fingerprint_covers is qa.FingerprintCovers.FILE
+        assert before.source is not None
+        assert after.source is not None
+        assert before.source.fingerprint == hashlib.sha256(original).hexdigest()
+        assert after.source.fingerprint == hashlib.sha256(changed).hexdigest()
+        assert before.source.fingerprint != after.source.fingerprint
 
     def test_a_value_its_type_cannot_hold_makes_only_its_row_invalid(
         self, tmp_path: Path
@@ -174,10 +174,10 @@ class TestFileSource:
         assert undeclared.status is qa.Status.ERROR
         assert undeclared.error is not None
         assert "col('order_id') (string)" in undeclared.error.message
-        assert result.snapshot is not None
-        assert result.snapshot.source == str(path)
+        assert result.source is not None
+        assert result.source.name == str(path)
         assert (
-            result.snapshot.fingerprint == hashlib.sha256(path.read_bytes()).hexdigest()
+            result.source.fingerprint == hashlib.sha256(path.read_bytes()).hexdigest()
         )
         data = section(qa.report.to_text(result, width=300), "Data")
         assert data["Source"] == str(path)

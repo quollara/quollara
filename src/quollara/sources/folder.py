@@ -25,7 +25,7 @@ from quollara.core.result import (
     FingerprintKind,
     Found,
     Scalar,
-    SnapshotInfo,
+    SourceInfo,
     SourceKind,
 )
 from quollara.sources._fetch import (
@@ -296,9 +296,9 @@ class Folder:
             )
         _, read = first
         times = [e.modified_at for e in entries if e.modified_at is not None]
-        info = SnapshotInfo(
-            source=shown,
-            source_kind=SourceKind.FILE,
+        info = SourceInfo(
+            name=shown,
+            kind=SourceKind.FILE,
             taken_at=datetime.now(UTC),
             data_as_of=datetime.now(UTC),
             modified_at=max(times) if times else None,

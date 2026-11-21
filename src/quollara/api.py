@@ -50,7 +50,7 @@ from quollara.core.result import (
     HasCheckId,
     RunResult,
     Severity,
-    SnapshotInfo,
+    SourceInfo,
     Status,
     Step,
     checked_labels,
@@ -416,7 +416,7 @@ def _run(
 
     def result_of(
         checks: tuple[CheckResult, ...],
-        snapshot: SnapshotInfo | None,
+        snapshot: SourceInfo | None,
         row_count: int | None = None,
         *,
         error: ErrorInfo | None = None,
@@ -432,7 +432,7 @@ def _run(
             finished_at=_utc_now(),
             row_count=row_count,
             checks=checks,
-            snapshot=snapshot,
+            source=snapshot,
             error=error,
             where=None if selection is None else in_words(selection),
             slice=ir.slice_of(selection),
@@ -440,7 +440,7 @@ def _run(
             delivery=None if deciding is None else deciding.result(),
         )
 
-    def undelivered(snapshot: SnapshotInfo | None, rows: int | None) -> RunResult:
+    def undelivered(snapshot: SourceInfo | None, rows: int | None) -> RunResult:
         # No check runs on a delivery that is not as expected; each says why.
         assert deciding is not None
         problem = deciding.result().problem
@@ -452,7 +452,7 @@ def _run(
     def stopped(step: Step, exc: Exception) -> ErrorInfo:
         return _error_info(step, exc, suite.dataset, runtime)
 
-    snapshot: SnapshotInfo | None = None
+    snapshot: SourceInfo | None = None
     # Columns with invalid values, which every result keeps, whatever follows.
     read_warnings: tuple[ErrorInfo, ...] = ()
     # Where the run is, so a failure says where it stopped, whatever its class.
@@ -486,7 +486,7 @@ def _run(
                 if deciding is None or not _delivery_problem(deciding, exc):
                     raise
                 return undelivered(None, None)
-            snapshot = execution.snapshot
+            snapshot = execution.source
             step = Step.COMPUTE
             if deciding is not None:
                 held_rows, invalid = _counted(execution)

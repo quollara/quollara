@@ -30,9 +30,9 @@ class TestSQLServer:
             )
 
         assert result.status is qa.Status.PASSED
-        assert result.snapshot is not None
-        snapshot = result.snapshot
-        assert snapshot.source_kind is qa.SourceKind.TABLE
+        assert result.source is not None
+        snapshot = result.source
+        assert snapshot.kind is qa.SourceKind.TABLE
         assert snapshot.consistency is qa.Consistency.TRANSACTION
         assert snapshot.data_as_of is None
         assert snapshot.engine_version is not None

@@ -245,9 +245,9 @@ class TestRead:
         assert checked.required is not None
         assert checked.required.minimum == 1.0
         assert checked.required.maximum is None
-        assert restored.snapshot is not None
-        assert restored.snapshot.fingerprint == "ab" * 32
-        assert restored.snapshot.details == {"format": "csv", "encoding": "utf-8"}
+        assert restored.source is not None
+        assert restored.source.fingerprint == "ab" * 32
+        assert restored.source.details == {"format": "csv", "encoding": "utf-8"}
         assert restored.warnings[0].details["invalid"] == 2
 
     def test_accepts_a_live_result(self) -> None:

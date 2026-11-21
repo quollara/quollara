@@ -14,7 +14,7 @@ from quollara.core.result import (
     Consistency,
     FingerprintCovers,
     FingerprintKind,
-    SnapshotInfo,
+    SourceInfo,
     SourceKind,
 )
 from quollara.sources._fetch import described, fetched, file_name, location_of, look
@@ -146,9 +146,9 @@ class File:
         """
         with fetched(self._location) as copy:
             parsed = read_file(copy.path, file_name(self._location), self._reading)
-        info = SnapshotInfo(
-            source=described(self._location),
-            source_kind=SourceKind.FILE,
+        info = SourceInfo(
+            name=described(self._location),
+            kind=SourceKind.FILE,
             taken_at=_utc_now(),
             data_as_of=copy.copied_at,
             modified_at=copy.modified_at,
