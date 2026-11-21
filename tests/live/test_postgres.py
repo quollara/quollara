@@ -12,6 +12,7 @@ import psycopg
 import pytest
 from support.postgres import native_table
 from support.postgres import postgres_conninfo as postgres_conninfo
+from support.sources import table_columns
 
 import quollara as qa
 from quollara.core import ir
@@ -86,6 +87,11 @@ class TestPostgreSQL:
         assert result.status is qa.Status.FAILED
         assert result.row_count == 2
         assert result.checks[0].failing == 1
+        assert table_columns(result) == [
+            ("id", "int64"),
+            ("code", "string"),
+            ("file_date", "date32[day]"),
+        ]
         assert rows.for_check("not_null:code").column("id").to_pylist() == [2]
 
     def test_a_missing_table_is_not_there(self, postgres_conninfo: str) -> None:

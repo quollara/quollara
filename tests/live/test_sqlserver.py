@@ -2,6 +2,7 @@
 
 import mssql_python
 import pytest
+from support.sources import table_columns
 from support.sqlserver import native_table
 from support.sqlserver import sqlserver_connection_string as sqlserver_connection_string
 
@@ -40,6 +41,7 @@ class TestSQLServer:
         assert snapshot.fingerprint is None
         assert "consistency" not in snapshot.details
         assert "server_major_version" not in snapshot.details
+        assert table_columns(result) == [("id", "int32")]
 
     def test_server_numeric_errors_leave_unrelated_metrics_available(
         self, sqlserver_connection_string: str

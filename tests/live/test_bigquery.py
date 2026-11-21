@@ -10,6 +10,7 @@ import pyarrow as pa
 import pytest
 from google.cloud import bigquery
 from support.bigquery import native_table as native_table
+from support.sources import table_columns
 
 import quollara as qa
 from quollara.core import ir, typecheck
@@ -145,6 +146,12 @@ class TestBigQuery:
         assert result.source.fingerprint_covers is qa.FingerprintCovers.TABLE_METADATA
         assert result.source.consistency is qa.Consistency.TIME_TRAVEL
         assert result.source.engine_version is None
+        columns = dict(table_columns(result))
+        assert list(columns)[:5] == ["id", "sku", "status", "active", "n"]
+        assert (columns["amount"], columns["created"]) == (
+            "decimal128(10, 2)",
+            "date32[day]",
+        )
         assert (
             not {"consistency", "read_at", "table_etag"} & result.source.details.keys()
         )

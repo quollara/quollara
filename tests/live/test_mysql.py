@@ -11,6 +11,7 @@ from datetime import date
 import pytest
 from support.mysql import connect, native_table
 from support.mysql import mysql_url as mysql_url
+from support.sources import table_columns
 
 import quollara as qa
 from quollara.core import ir
@@ -80,6 +81,11 @@ class TestMySQL:
         assert result.status is qa.Status.FAILED
         assert result.row_count == 2
         assert rows.for_check("not_null:code").column("id").to_pylist() == [2]
+        assert table_columns(result) == [
+            ("id", "int64"),
+            ("code", "string"),
+            ("file_date", "date32[day]"),
+        ]
 
     def test_a_missing_table_is_not_there(self, mysql_url: str) -> None:
         result = qa.run(

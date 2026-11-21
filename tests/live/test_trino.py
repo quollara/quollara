@@ -8,6 +8,7 @@ from datetime import date
 from typing import Any
 
 import pytest
+from support.sources import table_columns
 from support.trino import native_table
 from support.trino import trino_connect as trino_connect
 
@@ -389,6 +390,7 @@ class TestTrinoRuntime:
 
         assert result.status is qa.Status.FAILED
         assert result.labels == {"pipeline": "daily"}
+        assert table_columns(result) == [("id", "int64"), ("n", "int64")]
         jobs = result.engine_jobs
         ids = ", ".join(f"'{job.job_id}'" for job in jobs)
         with trino_connect() as reader:
