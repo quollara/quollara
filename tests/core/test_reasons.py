@@ -55,6 +55,36 @@ class TestCatalogue:
             assert all(re.fullmatch(r"[a-z_]+", key) for key in entry.details)
 
 
+def _documented() -> list[tuple[str, ...]]:
+    """Each row of the docs page's tables: a code or kind, then its words."""
+    page = (_SOURCE.parents[1] / "docs" / "reasons.md").read_text(encoding="utf-8")
+    rows = []
+    for line in page.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("| `"):
+            rows.append(tuple(cells))
+    return rows
+
+
+class TestDocsPage:
+    def test_lists_every_code_with_its_meaning_and_details(self) -> None:
+        codes = [row for row in _documented() if len(row) == 3]
+
+        assert codes == [
+            (
+                f"`{entry.code}`",
+                entry.meaning,
+                ", ".join(f"`{key}`" for key in entry.details),
+            )
+            for entry in CATALOGUE
+        ]
+
+    def test_lists_every_mismatch_kind_with_its_meaning(self) -> None:
+        kinds = [row for row in _documented() if len(row) == 2]
+
+        assert kinds == [(f"`{entry.kind}`", entry.meaning) for entry in MISMATCHES]
+
+
 class TestMismatches:
     def test_holds_every_kind_the_schema_gives_and_no_other(self) -> None:
         text = (_SOURCE / "core" / "delivery.py").read_text(encoding="utf-8")

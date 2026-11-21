@@ -72,8 +72,11 @@ when it did not run, and `definition`, the definition itself, which
 A check is `PASSED` when the data keeps its rule. It is `FAILED` when the data
 breaks it, or `WARNED` when it breaks a check whose severity is a warning. It
 is `ERROR` when it could not decide, for example because its column is
-missing. Every check is `NOT_RUN` when the data could not be read or the
-checks could not be computed.
+missing. Every check is `NOT_RUN` when the data could not be read, the checks
+could not be computed, or the suite's delivery was not as expected. A check
+that did not run says what stopped it in `stopped_by`: the delivery step that
+failed, such as `"availability"`, or `"run"` when the run stopped before its
+checks.
 
 The run's own status follows from its checks and its error. `result.passed`
 is true only when no check failed or errored and the run has no error. In a
@@ -190,19 +193,29 @@ SQL Server that is not valid Unicode is an invalid value too.
 ## What the run read
 
 `result.source` records where the data came from and how it was read, with
-the same fields for every source. It is `None` when the read could not
-complete.
+the same fields for every source, and the columns it read, as the checks saw
+them. It is `None` when the run could not read its data.
 
 ```python
 source = result.source
 print(source.kind.value, source.consistency.value)
 print(source.fingerprint_kind, source.fingerprint)
+print([(c.column_name, c.ordinal_position, c.data_type) for c in source.columns])
 ```
 
 ```text
 in_memory shared_memory
 None None
+[('order_id', 1, 'int64'), ('quantity', 2, 'int64'), ('status', 3, 'string')]
 ```
+
+A file source also lists its files in `source.files`, each with its
+location, size, modified time and the SHA-256 of its bytes, so the same
+content can be recognized wherever and whenever it arrives. A folder lists
+each file it read. For a suite with a `delivery=`, a delivery that was found
+but could not be read keeps its source too: where the run looked, and the
+files it found, without digests, since their bytes were not read. Then
+`source.read` is false, and `taken_at` is `None`.
 
 `data_as_of` is when the data is as of: the time the source gives for its
 data, or else when the read completed, and `None` if unknown. `taken_at` is

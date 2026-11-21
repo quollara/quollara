@@ -97,7 +97,11 @@ A delivery is decided in four steps, each after the one before passed:
    an empty delivery fails; `min_rows=0` allows one.
 
 Each step that fails is a finding about the delivery, and the run is
-`FAILED`. A run that could not look at all, because it was not allowed to or
+`FAILED`. The step says why in words, and as a reason code, such as
+`file_missing` or `csv_rows_uneven`, with the facts in its `details`;
+[reason codes](reasons.md) lists them all. The steps after it are not
+decided, and each says what stopped it, as every check does: here, the step
+that failed. A run that could not look at all, because it was not allowed to or
 the network failed, is `ERROR`, as any run that could not read its data is:
 it says nothing about the delivery.
 

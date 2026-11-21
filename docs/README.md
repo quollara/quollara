@@ -32,6 +32,11 @@ Server and Trino.
 records about the data it read, and how to see the failing rows.
 [Reports and records](records.md) explains the reports, the JSON record of a
 run, and how many records become tables to follow quality over time.
+[Analysing records](analysis.md) answers a team's questions from those
+tables, query by query, with each result and how to read it, and
+[analysing records in BigQuery](analysis-bigquery.md) does the same on a
+real public dataset. [Reason codes](reasons.md) lists why a delivery step
+can fail.
 
 ## Beyond the basics
 

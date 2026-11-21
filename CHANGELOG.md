@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+- The run record is settled as the model for analysis. A record is a header
+  and lists of lines, each a table row once split. `run` holds the source's
+  facts under `source_` and the delivery's under `delivery_`, with
+  `delivery_key`, such as `file_date=2026-11-12`, naming which delivery a
+  run checked, so a rerun shares its first run's key. The lines are
+  `delivery_steps`, each with its statement, reason code and what stopped
+  it; `source_files`, each file of the source with its size, modified time
+  and SHA-256, so the same content sent again is recognized;
+  `source_columns`, every column the run read; and `schema_mismatches`,
+  each difference from the expected columns with its kind, column, expected
+  and observed type, and counts. `check_definitions` (was `definitions`)
+  and `delivery_definition` hold what was declared; `delivery_version` is
+  the SHA-256 of `delivery_definition`. The `delivery` object is gone.
+- `qa.records.to_tables()` returns the model: `runs`; the facts
+  `delivery_steps`, `check_results`, `source_files`, `source_columns`,
+  `schema_mismatches`, `warnings` and `engine_jobs`, each carrying its
+  run's `run_id`, `suite`, `delivery_key` and `started_at`; the dimensions
+  `check_definitions`, `check_columns`, `delivery_definitions` and
+  `expected_columns`; and the catalogues `reasons` and `mismatch_kinds`.
+  The `deliveries` table is gone. An error is flattened into `error_`
+  columns, and `source_details` is JSON text, as every map.
+- A check that did not run says what stopped it, in `stopped_by`: the
+  delivery step that failed, or `run`.
+- Results: `DeliveryStep`, `DeliveryDefinition`, `SchemaMismatch` and
+  `SourceFile` replace `Expectation`, `SchemaResult` and `Found`.
+  `DeliveryResult` has its steps, its `definition`, `key`, `failed_step`
+  and `schema_mismatches`; its files are `result.source.files` and its
+  columns `result.source.columns`. `Column` is `column_name`,
+  `ordinal_position` and `data_type`. `Schema.differences()` is
+  `Schema.mismatches()`, and `Delivery.describe()` is
+  `Delivery.statements()`. A delivery found but not read keeps its source:
+  where the run looked and the files it found, with `source.read` false.
+- Messages say "expected" where they said "agreed": "the delivery is not as
+  expected", "holds 0 rows; at least 1 row expected". The expected schema's
+  statement names its first five columns, then how many more.
+- A folder's `source.details` no longer counts its files; `source.files`
+  lists them.
+- New pages: [analysing records](docs/analysis.md), and
+  [reason codes](docs/reasons.md).
 - Regular expressions on every engine with one meaning. A pattern is parsed
   once and written in each engine's own regex syntax, so that `$` is only
   the end of the text, `.` never a newline, and every escape one character,

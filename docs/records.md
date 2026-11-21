@@ -106,10 +106,10 @@ never its value. Nothing is read from the source again.
 
 ## Records as tables
 
-`qa.records.to_tables()` turns many saved documents into Arrow tables: `runs`,
-one row per run; facts, one row per thing a run saw or decided, each carrying
-the run's `run_id`, `suite`, `delivery_key` and `started_at`; and dimensions,
-one row per version of what was declared.
+`qa.records.to_tables()` turns many saved documents into Arrow tables, the
+same tables every time, so they can be appended to a warehouse and queried
+over months. [Analysing records](analysis.md) answers a team's questions
+with them, query by query.
 
 ```python
 tables = qa.records.to_tables([saved])
@@ -134,18 +134,80 @@ reasons: 22 rows
 mismatch_kinds: 5 rows
 ```
 
-The tables have the same columns every time, even when empty, so they survive
-Parquet. Counts are integers. An observed or required value is exact text with
-its type, such as `"0.25"` and `"float"`, and times are in UTC. An error's
-`details` and a definition are JSON text, and so are `slice` and
-`slice_types`, with their keys sorted, so the runs of one day share one value
-of `slice` to group by, and `json_extract(slice, '$.day')` reads the day.
-`labels` is JSON text too, so `json_extract(labels, '$.pipeline')` reads a
-label.
+The tables follow one model. `runs` has one row per run: when it ran, how it
+ended, the source it read under `source_`, and the delivery it checked under
+`delivery_`, since a run reads one source and checks at most one delivery.
+The facts have one row per thing a run saw or decided, and every fact
+repeats its run's `run_id`, `suite`, `delivery_key` and `started_at`, so a
+question about one asset or one day reads one table, and a warehouse can
+partition every fact by date on its own. The dimensions describe what was
+declared, one row per version, shared by every run that used it. Two
+catalogues come with Quollara: `reasons`, why a delivery step failed, and
+`mismatch_kinds`, how columns can differ from those expected.
 
-The same run given twice in one call is kept once; two different documents
-with one run ID raise `ValueError`. Storing the tables, and keeping each run
-once across calls, is up to your application.
+```mermaid
+erDiagram
+    runs ||--o{ delivery_steps : "run_id"
+    runs ||--o{ check_results : "run_id"
+    runs ||--o{ source_files : "run_id"
+    runs ||--o{ source_columns : "run_id"
+    runs ||--o{ schema_mismatches : "run_id"
+    runs }o--o| delivery_definitions : "delivery_version"
+    delivery_definitions ||--o{ expected_columns : "delivery_version"
+    check_results }o--|| check_definitions : "check_version"
+    check_definitions ||--o{ check_columns : "check_version"
+    delivery_steps }o--o| reasons : "step, reason"
+    schema_mismatches }o--|| mismatch_kinds : "kind"
+```
+
+A delivery has no table of its own: it is the `suite` and the
+`delivery_key` that all its runs share, such as the first run of a day and
+its rerun. Which runs count, and which deliveries were expected, are the
+team's choices, so they are views and tables of the team's, built on these.
+
+| Table | One row per | Key |
+| --- | --- | --- |
+| `runs` | run | `run_id` |
+| `delivery_steps` | step of a run's delivery | `run_id`, `step` |
+| `check_results` | check in a run | `run_id`, `check_id` |
+| `source_files` | file of the run's source; none for a table | `run_id`, `location` |
+| `source_columns` | column the run read | `run_id`, `column_name` |
+| `schema_mismatches` | difference from the expected columns | `run_id`, `kind`, `column_name` |
+| `warnings` | warning of a run | `run_id`, `position` |
+| `engine_jobs` | piece of work an engine ran for a run | `run_id`, `position` |
+| `check_definitions` | version of a check | `check_version` |
+| `check_columns` | column a check version reads | `check_version`, `column_name` |
+| `delivery_definitions` | version of a delivery's declaration | `delivery_version` |
+| `expected_columns` | column a delivery version expects | `delivery_version`, `column_name` |
+| `reasons` | reason code | `step`, `code` |
+| `mismatch_kinds` | kind of schema mismatch | `kind` |
+
+Each table's `status` is its own row's: the run's in `runs`, the step's in
+`delivery_steps`, the check's in `check_results`. Times end in `_at` and are
+UTC timestamps with microseconds. Counts are integers. An observed or
+required value is exact text with its type, such as `"0.25"` and `"float"`.
+Maps are JSON text with sorted keys: `labels`, `slice`, `slice_types`,
+`source_details`, the delivery's parameters, and every `details`. So the
+runs of one day share one value of `slice` to group by,
+`json_extract(slice, '$.day')` reads the day, and
+`json_extract(labels, '$.pipeline')` reads a label. An error is flattened
+into columns starting with `error_`, such as `error_type` and
+`error_message`. The tables keep their columns when empty, so they survive
+Parquet.
+
+The same run given twice in one call is kept once, and two different
+documents with one run ID raise `ValueError`. Each dimension holds a version
+once, however many runs used it.
+
+### Loading the tables into a warehouse
+
+A record never changes once its run is over, so its rows are appended and
+never updated. Load each run's rows once, keyed by `run_id`, so that loading
+the same record again changes nothing. Partition the facts by the date of
+`started_at` and cluster them by `suite`, since most questions are about one
+asset over a period. Merge the dimensions on their version key: a new
+version adds a row, and a version already stored stays as it is. The
+catalogues can be replaced on each load, since they come with the SDK.
 
 ## Compare runs under the same rule
 
