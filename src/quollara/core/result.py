@@ -14,6 +14,7 @@ from typing import Any, Literal, Protocol, assert_never
 
 from quollara.core.definition import CheckDefinition, suite_version
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
+from quollara.core.reasons import check_code
 
 SCHEMA_VERSION = 1
 """The version of the run record's format, which the packaged schema describes."""
@@ -593,25 +594,47 @@ class Expectation:
             stopped before it.
         message: What was found, in words, or why it was not decided; None
             when there is nothing to add.
+        reason: Why it failed, as a code from :mod:`quollara.core.reasons`,
+            such as ``"file_missing"``; given exactly when it failed.
+        details: Facts about why it failed, under the keys the code's
+            catalogue entry lists; empty unless it failed.
     """
 
     status: Status
     message: str | None = None
+    reason: str | None = None
+    details: Mapping[str, Detail] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        """Validates the status.
+        """Validates the status, and that a failure says why.
 
         Raises:
             ValueError: If the status is ``WARNED`` or ``ERROR``, which a
-                delivery's expectations never have.
+                delivery's expectations never have; or a reason is given for
+                an outcome that did not fail, or missing for one that did, or
+                is not written as a code; or details are given without a
+                failure.
         """
         object.__setattr__(self, "status", Status(self.status))
         if self.status not in (Status.PASSED, Status.FAILED, Status.NOT_RUN):
             raise ValueError("an expectation is passed, failed or not run")
+        failed = self.status is Status.FAILED
+        if failed != (self.reason is not None):
+            raise ValueError("an expectation that failed says why, as a reason code")
+        if self.reason is not None:
+            check_code(self.reason)
+        if self.details and not failed:
+            raise ValueError("an expectation has details only when it failed")
+        object.__setattr__(self, "details", MappingProxyType(dict(self.details)))
 
     def to_dict(self) -> dict[str, Any]:
         """Returns the outcome as a JSON-compatible dictionary."""
-        return {"status": self.status.value, "message": self.message}
+        return {
+            "status": self.status.value,
+            "reason": self.reason,
+            "message": self.message,
+            "details": dict(self.details),
+        }
 
 
 @dataclass(frozen=True, slots=True)

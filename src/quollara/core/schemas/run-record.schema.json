@@ -302,6 +302,14 @@
                 "not_run"
               ]
             },
+            "reason": {
+              "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
+            },
             "message": {
               "type": [
                 "string",
@@ -340,6 +348,19 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "details": {
+              "description": "Facts about why it failed, under the keys its reason code lists.",
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
             }
           },
           "required": [
@@ -349,8 +370,10 @@
             "parameters",
             "parameter_types",
             "status",
+            "reason",
             "message",
-            "found"
+            "found",
+            "details"
           ],
           "additionalProperties": false
         },
@@ -365,16 +388,39 @@
                 "not_run"
               ]
             },
+            "reason": {
+              "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
+            },
             "message": {
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "details": {
+              "description": "Facts about why it failed, under the keys its reason code lists.",
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
             }
           },
           "required": [
             "status",
-            "message"
+            "reason",
+            "message",
+            "details"
           ],
           "additionalProperties": false
         },
@@ -391,6 +437,14 @@
                 "failed",
                 "not_run"
               ]
+            },
+            "reason": {
+              "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
             },
             "message": {
               "type": [
@@ -436,15 +490,30 @@
               "items": {
                 "type": "string"
               }
+            },
+            "details": {
+              "description": "Facts about why it failed, under the keys its reason code lists.",
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
             }
           },
           "required": [
             "status",
+            "reason",
             "message",
             "order",
             "extra",
             "columns",
-            "differences"
+            "differences",
+            "details"
           ],
           "additionalProperties": false
         },
@@ -482,6 +551,14 @@
                 "not_run"
               ]
             },
+            "reason": {
+              "description": "Why it failed, as a reason code (docs/reasons.md); null unless it failed.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$"
+            },
             "message": {
               "type": [
                 "string",
@@ -501,13 +578,28 @@
               ],
               "minimum": 0,
               "maximum": 9223372036854775807
+            },
+            "details": {
+              "description": "Facts about why it failed, under the keys its reason code lists.",
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
             }
           },
           "required": [
             "status",
+            "reason",
             "message",
             "min_rows",
-            "observed"
+            "observed",
+            "details"
           ],
           "additionalProperties": false
         }

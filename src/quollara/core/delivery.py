@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 import pyarrow as pa
@@ -23,7 +24,8 @@ import pyarrow as pa
 from quollara.core import ir
 from quollara.core.dataset import Dataset
 from quollara.core.definition import canonical_json
-from quollara.core.errors import SuiteDefinitionError
+from quollara.core.errors import Detail, SuiteDefinitionError
+from quollara.core.reasons import check_code
 from quollara.core.result import (
     Column,
     DeliveryResult,
@@ -57,6 +59,35 @@ class Deliverable(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class Finding:
+    """Why a delivery step failed: a reason code, words, and facts.
+
+    Attributes:
+        reason: A code from :mod:`quollara.core.reasons`, such as
+            ``"file_missing"``.
+        message: What was found, in words, for people.
+        details: Facts about it, under the keys the code's catalogue entry
+            lists, such as ``{"rows": 2}``.
+    """
+
+    reason: str
+    message: str
+    details: Mapping[str, Detail] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Validates the code and copies the details.
+
+        Raises:
+            ValueError: If the reason is not written as a code, or the
+                message is empty.
+        """
+        check_code(self.reason)
+        if not self.message:
+            raise ValueError("a finding says what was found")
+        object.__setattr__(self, "details", MappingProxyType(dict(self.details)))
+
+
+@dataclass(frozen=True, slots=True)
 class Looked:
     """What a source found where a delivery should be, before reading it.
 
@@ -65,22 +96,37 @@ class Looked:
         found: What is there, such as each file; empty if nothing is.
         missing: Why nothing is there, in words, such as ``"no file
             /data/orders.csv"``; None when something is.
+        reason: Why nothing is there, as a reason code, such as
+            ``"file_missing"``; given exactly when ``missing`` is.
     """
 
     looked_in: str
     found: tuple[Found, ...] = ()
     missing: str | None = None
+    reason: str | None = None
 
     def __post_init__(self) -> None:
         """Validates that it says why, exactly when nothing is there.
 
         Raises:
             ValueError: If ``missing`` is given with something found, or
-                missing with nothing found.
+                missing with nothing found; or ``reason`` is not given
+                exactly with ``missing``, or is not written as a code.
         """
         object.__setattr__(self, "found", tuple(self.found))
         if bool(self.found) == (self.missing is not None):
             raise ValueError("missing says why nothing is there, and only then")
+        if (self.reason is None) != (self.missing is None):
+            raise ValueError("a reason is given with missing, and only then")
+        if self.reason is not None:
+            check_code(self.reason)
+
+    @property
+    def finding(self) -> Finding | None:
+        """Why nothing is there, as a finding; None when something is."""
+        if self.missing is None or self.reason is None:
+            return None
+        return Finding(self.reason, self.missing)
 
     @property
     def there(self) -> bool:
@@ -210,16 +256,16 @@ class Availability(ABC):
         """
         return dataset.look() if isinstance(dataset, Lookable) else None
 
-    def judge(self, looked: Looked) -> str | None:
+    def judge(self, looked: Looked) -> Finding | None:
         """Decides from what was found; returns why it is not there, or None.
 
         Raises:
             SourceError: If what was found cannot decide it, such as a file
                 whose place does not say when it was written.
         """
-        return looked.missing
+        return looked.finding
 
-    def judge_rows(self, rows: int) -> str | None:
+    def judge_rows(self, rows: int) -> Finding | None:
         """Decides from the rows read; returns why it is not there, or None."""
         return None
 
@@ -562,7 +608,8 @@ class Deciding:
         self._dataset = dataset
         self._looked_at = looked_at
         self._found: tuple[Found, ...] = ()
-        self._outcomes: list[tuple[Status, str | None]] = []
+        # Each step decided so far: its status, and why it failed.
+        self._outcomes: list[tuple[Status, str | None, Finding | None]] = []
         self._differences: tuple[str, ...] = ()
         self._observed: tuple[Column, ...] | None = None
         self._rows: int | None = None
@@ -570,7 +617,7 @@ class Deciding:
     @property
     def failed(self) -> bool:
         """True once an expectation has failed."""
-        return any(status is Status.FAILED for status, _ in self._outcomes)
+        return any(status is Status.FAILED for status, _, _ in self._outcomes)
 
     def found(self, found: Sequence[Found]) -> None:
         """Keeps what was found where the delivery should be."""
@@ -582,15 +629,18 @@ class Deciding:
         The rest is decided once it is read; if the read stops the run, the
         rest stays ``NOT_RUN``.
         """
-        self._outcomes = [(Status.PASSED, None)]
+        self._outcomes = [(Status.PASSED, None, None)]
 
-    def not_there(self, reason: str) -> None:
+    def not_there(self, finding: Finding) -> None:
         """Decides that the delivery is not there, and why."""
-        self._outcomes = [(Status.FAILED, reason)]
+        self._outcomes = [(Status.FAILED, finding.message, finding)]
 
-    def unreadable(self, reason: str) -> None:
+    def unreadable(self, finding: Finding) -> None:
         """Decides that the delivery is there, but cannot be read, and why."""
-        self._outcomes = [(Status.PASSED, None), (Status.FAILED, reason)]
+        self._outcomes = [
+            (Status.PASSED, None, None),
+            (Status.FAILED, finding.message, finding),
+        ]
 
     def read(
         self,
@@ -612,23 +662,29 @@ class Deciding:
         self._observed = tuple(Column(f.name, str(f.type)) for f in schema)
         # Counted, so recorded even when the rows are not judged.
         self._rows = rows
-        reason = self._delivery.availability.judge_rows(rows)
-        if reason is not None:
-            self.not_there(reason)
+        finding = self._delivery.availability.judge_rows(rows)
+        if finding is not None:
+            self.not_there(finding)
             return
-        self._outcomes = [(Status.PASSED, None), (Status.PASSED, None)]
+        self._outcomes = [(Status.PASSED, None, None), (Status.PASSED, None, None)]
         if (agreed := self._delivery.expected_schema) is not None:
             self._differences = agreed.differences(
                 schema, invalid=invalid, ignored=ignored
             )
             if self._differences:
-                self._outcomes.append((Status.FAILED, "; ".join(self._differences)))
+                message = "; ".join(self._differences)
+                self._outcomes.append(
+                    (Status.FAILED, message, Finding("columns_differ", message))
+                )
                 return
-            self._outcomes.append((Status.PASSED, None))
-        enough = rows >= self._delivery.min_rows
-        least = _counted(self._delivery.min_rows)
-        held = f"holds {_counted(rows)}; at least {least} agreed"
-        self._outcomes.append((Status.PASSED if enough else Status.FAILED, held))
+            self._outcomes.append((Status.PASSED, None, None))
+        least = self._delivery.min_rows
+        held = f"holds {_counted(rows)}; at least {_counted(least)} agreed"
+        if rows >= least:
+            self._outcomes.append((Status.PASSED, held, None))
+        else:
+            too_few = Finding("rows_too_few", held, {"rows": rows, "min_rows": least})
+            self._outcomes.append((Status.FAILED, held, too_few))
 
     def result(self) -> DeliveryResult:
         """Returns the delivery as decided so far.
@@ -646,8 +702,15 @@ class Deciding:
         after: str | None = None
         for index in range(len(names)):
             if index < len(self._outcomes):
-                status, message = self._outcomes[index]
-                outcomes.append(Expectation(status, message))
+                status, message, finding = self._outcomes[index]
+                outcomes.append(
+                    Expectation(
+                        status,
+                        message,
+                        reason=None if finding is None else finding.reason,
+                        details={} if finding is None else finding.details,
+                    )
+                )
                 if status is Status.FAILED:
                     after = f"the delivery {names[index]}"
             else:

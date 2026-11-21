@@ -230,17 +230,17 @@ class TestFile:
         assert snapshot.table.column("quantity").to_pylist() == ["5", "12A"]
         assert typed(snapshot).column("quantity").to_pylist() == [5, None]
 
-    def test_a_declared_column_the_file_lacks_fails(self, tmp_path: Path) -> None:
+    def test_a_declared_column_the_file_lacks_is_read_without_it(
+        self, tmp_path: Path
+    ) -> None:
         path = write(tmp_path / "orders.csv", "code,quantity\nA,5\n")
 
-        with pytest.raises(
-            SourceError,
-            match="schema names column 'Quantity', which the file does not have; "
-            "its columns: code, quantity",
-        ) as failure:
-            File(path, format=Csv(schema={"Quantity": pa.int64()})).snapshot()
+        snapshot = File(path, format=Csv(schema={"Quantity": pa.int64()})).snapshot()
 
-        assert failure.value.error_type == ErrorType.INVALID_DATA
+        # The type applies to no column; an expected schema, or a check on
+        # the column, says that it is missing.
+        assert snapshot.table.column_names == ["code", "quantity"]
+        assert "Quantity" not in snapshot.declared
 
     def test_another_delimiter(self, tmp_path: Path) -> None:
         path = write(tmp_path / "orders.csv", "code;quantity\nA;5\n")

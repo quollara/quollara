@@ -48,6 +48,7 @@ from quollara.core.dataset import Dataset
 from quollara.core.delivery import (
     Availability,
     DeliveryKind,
+    Finding,
     Looked,
     Partitioned,
     partition_condition,
@@ -142,7 +143,7 @@ class FileChangedSince(Availability):
         """Returns ``"<dataset> was last written at or after <since>"``."""
         return f"{dataset} was last written at or after {self._since.isoformat()}"
 
-    def judge(self, looked: Looked) -> str | None:
+    def judge(self, looked: Looked) -> Finding | None:
         """Not there unless the file was last written at or after ``since``.
 
         Raises:
@@ -150,7 +151,7 @@ class FileChangedSince(Availability):
                 so that it cannot be decided.
         """
         if not looked.there:
-            return looked.missing
+            return looked.finding
         times = [item.modified_at for item in looked.found]
         if any(moment is None for moment in times):
             raise SourceError(
@@ -161,8 +162,10 @@ class FileChangedSince(Availability):
             )
         written = min(moment for moment in times if moment is not None)
         if written < self._since:
-            return (
-                f"last written {written.isoformat()}, before {self._since.isoformat()}"
+            return Finding(
+                "file_too_old",
+                f"last written {written.isoformat()}, before {self._since.isoformat()}",
+                {"modified_at": written.isoformat(), "since": self._since.isoformat()},
             )
         return None
 
@@ -365,6 +368,8 @@ class TablePartition(_Values):
         """Returns ``"<dataset> has rows where <values>"``."""
         return f"{dataset} has rows where {self._words()}"
 
-    def judge_rows(self, rows: int) -> str | None:
+    def judge_rows(self, rows: int) -> Finding | None:
         """Not there if no row has the values."""
-        return f"no rows where {self._words()}" if rows == 0 else None
+        if rows:
+            return None
+        return Finding("rows_missing", f"no rows where {self._words()}")

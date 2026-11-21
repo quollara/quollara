@@ -22,7 +22,7 @@ from quollara.core._declaration import record as record_definition
 from quollara.core.capture import FailingRows as CapturedFailingRows
 from quollara.core.dataset import Dataset
 from quollara.core.definition import CheckDefinition
-from quollara.core.delivery import Deciding, Delivery, Partitioned
+from quollara.core.delivery import Deciding, Deliverable, Delivery, Finding, Partitioned
 from quollara.core.errors import (
     DatasetNotFoundError,
     ErrorType,
@@ -36,6 +36,7 @@ from quollara.core.errors import (
     engine_code_of,
     error_type_of,
     helps_of,
+    reason_of,
 )
 from quollara.core.planning import (
     CheckKeys,
@@ -483,7 +484,7 @@ def _run(
                 if delivery is not None and str(exc).startswith("where="):
                     # The adapter chose the rows; say it, not where=.
                     raise _about_adapter(exc, delivery) from exc
-                if deciding is None or not _delivery_problem(deciding, exc):
+                if deciding is None or not _delivery_problem(deciding, exc, dataset):
                     raise
                 return undelivered(None, None)
             snapshot = execution.source
@@ -577,23 +578,35 @@ def _bound(
             log.step = Step.CLEAN_UP
 
 
-def _delivery_problem(deciding: Deciding, error: SourceError) -> bool:
+def _delivery_problem(deciding: Deciding, error: SourceError, dataset: Dataset) -> bool:
     """Decides a delivery from a read that failed, if the delivery is why.
 
-    Not there, or there and not readable, is a finding about the delivery.
-    Any other failure, such as a permission or a timeout, is not: the run
-    could not look, and stops with the error.
+    Not there, or there and not readable, is a finding about the delivery,
+    with the reason the error gives: what arrived is why. Any other failure,
+    such as a permission or a timeout, is not: the run could not look, and
+    stops with the error.
     """
-    reason = str(error).strip().rstrip(".") or type(error).__name__
+    message = str(error).strip().rstrip(".") or type(error).__name__
+    given = reason_of(error)
     if isinstance(error, DatasetNotFoundError):
-        deciding.not_there(reason)
+        kind = dataset.delivery_kind if isinstance(dataset, Deliverable) else "table"
+        deciding.not_there(Finding(given or _NOT_THERE[kind], message))
     elif error_type_of(error) is ErrorType.INVALID_DATA:
-        deciding.unreadable(reason)
+        details = {k: v for k, v in details_of(error).items() if k != "http_status"}
+        deciding.unreadable(Finding(given or "data_invalid", message, details))
     else:
         return False
     if cause_of(error) is not None:
-        _logger.warning("Delivery: %s", reason, exc_info=error)
+        _logger.warning("Delivery: %s", message, exc_info=error)
     return True
+
+
+# What is not there when a source says only that it is not, by what it holds.
+_NOT_THERE = {
+    "file": "file_missing",
+    "folder": "folder_missing",
+    "table": "table_missing",
+}
 
 
 def _about_adapter(error: SourceError, delivery: Delivery) -> SourceError:

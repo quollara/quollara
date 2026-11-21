@@ -65,6 +65,9 @@ class QuollaraError(Exception):
             the general advice for its type; otherwise None. It is also the
             error's note, so it is shown under the message wherever the
             error itself is shown, as in a traceback.
+        reason: Why the data could not be read or found, as a code from
+            :mod:`quollara.core.reasons`, such as ``"csv_rows_uneven"``, when
+            the raiser knows; otherwise None. A delivery records it.
     """
 
     error_type: ErrorType | None = None
@@ -76,6 +79,7 @@ class QuollaraError(Exception):
         engine_code: str | None = None,
         details: Mapping[str, Detail] | None = None,
         helps: str | None = None,
+        reason: str | None = None,
     ) -> None:
         """Initializes the error.
 
@@ -85,6 +89,8 @@ class QuollaraError(Exception):
             engine_code: The engine's or service's own code, if it gave one.
             details: Facts about the error; copied.
             helps: What helps, if the raiser knows better than the type.
+            reason: Why the data could not be read or found, as a reason
+                code, if the raiser knows.
         """
         super().__init__(*args)
         if error_type is not None:
@@ -93,6 +99,7 @@ class QuollaraError(Exception):
         # A plain dict, so the error can still be pickled.
         self.details: dict[str, Detail] = dict(details or {})
         self.helps = helps
+        self.reason = reason
         if helps is not None:
             self.add_note(helps)
 
@@ -249,6 +256,22 @@ def engine_code_of(error: BaseException) -> str | None:
     for link in causes(error):
         if isinstance(link, QuollaraError) and link.engine_code is not None:
             return link.engine_code
+    return None
+
+
+def reason_of(error: BaseException) -> str | None:
+    """Returns the reason code the Quollara errors in a chain give.
+
+    Args:
+        error: The error a run caught.
+
+    Returns:
+        The reason of the outermost Quollara error, following ``raise ...
+        from ...``, that gives one; None if none does.
+    """
+    for link in causes(error):
+        if isinstance(link, QuollaraError) and link.reason is not None:
+            return link.reason
     return None
 
 

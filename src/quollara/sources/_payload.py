@@ -104,6 +104,7 @@ def selected_payload(
         raise SourceError(
             f"the file is not a valid ZIP archive ({type(exc).__name__})",
             error_type=ErrorType.INVALID_DATA,
+            reason="zip_invalid",
         ) from exc
     except (OSError, ValueError) as exc:
         raise SourceError(
@@ -128,29 +129,45 @@ def selected_payload(
 
 
 def _selected(zipped: zipfile.ZipFile, member: str | None) -> zipfile.ZipInfo:
-    """Returns the member to read: the one named, or the archive's only file."""
+    """Returns the member to read: the one named, or the archive's only file.
+
+    What the archive holds is the data's to decide, so an archive without
+    the member, or with several files and no ``member=``, cannot be read: a
+    delivery records it as not readable, with its reason.
+    """
     entries = [entry for entry in zipped.infolist() if not entry.is_dir()]
     if member is None:
         if not entries:
             raise SourceError(
                 "ZIP archive has no file members",
-                error_type=ErrorType.NOT_FOUND,
+                error_type=ErrorType.INVALID_DATA,
+                reason="zip_member_missing",
             )
         if len(entries) > 1:
             names = ", ".join(repr(entry.filename) for entry in entries)
             raise SourceError(
                 f"ZIP archive has {len(entries)} file members: {names}",
-                error_type=ErrorType.INVALID_DEFINITION,
+                error_type=ErrorType.INVALID_DATA,
                 helps="Select one with member=.",
+                reason="zip_member_ambiguous",
+                details={"members": len(entries)},
             )
         return entries[0]
     matches = [entry for entry in entries if entry.filename == member]
-    if len(matches) != 1:
+    if not matches:
+        raise SourceError(
+            f"ZIP archive has no member {member!r}",
+            error_type=ErrorType.INVALID_DATA,
+            reason="zip_member_missing",
+        )
+    if len(matches) > 1:
         # Two members of one name cannot be told apart by any member=.
         raise SourceError(
             f"ZIP member {member!r} must identify exactly one file; "
             f"found {len(matches)} matches",
-            error_type=ErrorType.NOT_FOUND if not matches else ErrorType.INVALID_DATA,
+            error_type=ErrorType.INVALID_DATA,
+            reason="zip_member_ambiguous",
+            details={"members": len(matches)},
         )
     return matches[0]
 
@@ -176,6 +193,7 @@ def _copied(zipped: zipfile.ZipFile, selected: zipfile.ZipInfo, output: Path) ->
         raise SourceError(
             f"ZIP member {shown} is corrupt ({type(exc).__name__})",
             error_type=ErrorType.INVALID_DATA,
+            reason="zip_member_corrupt",
         ) from exc
     except (RuntimeError, NotImplementedError) as exc:
         # zipfile reads no encrypted member, and only some compression methods.
@@ -193,6 +211,8 @@ def _copied(zipped: zipfile.ZipFile, selected: zipfile.ZipInfo, output: Path) ->
             f"ZIP member {shown} is incomplete: {selected.file_size} bytes "
             f"expected, {size} received",
             error_type=ErrorType.INVALID_DATA,
+            reason="zip_member_incomplete",
+            details={"expected_bytes": selected.file_size, "received_bytes": size},
         )
     return digest.hexdigest()
 

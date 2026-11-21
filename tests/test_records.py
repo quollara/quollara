@@ -372,7 +372,7 @@ def _objects(value: object, path: str = "") -> dict[str, frozenset[str]]:
         return {}
     found = {path: frozenset(value)}
     for key, inner in value.items():
-        if key not in ("parameters", "parameter_types"):
+        if key not in ("parameters", "parameter_types", "details"):
             found |= _objects(inner, f"{path}.{key}")
     return found
 

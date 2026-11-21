@@ -285,11 +285,13 @@ class TestCsv:
         with pytest.raises(TypeError, match="which a CSV value cannot be read as"):
             Csv(schema={"x": kind})
 
-    def test_missing_declared_column_is_not_silently_ignored(
+    def test_a_declared_column_the_file_lacks_types_nothing(
         self, tmp_path: Path
     ) -> None:
         path = tmp_path / "payload"
         path.write_text("id\n001\n")
 
-        with pytest.raises(SourceError, match="schema names column 'quantity'"):
-            Csv(schema={"quantity": pa.int64()}).read(path)
+        result = Csv(schema={"quantity": pa.int64(), "id": pa.int64()}).read(path)
+
+        assert result.table.column_names == ["id"]
+        assert list(result.declared) == ["id"]

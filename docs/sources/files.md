@@ -41,6 +41,11 @@ declare the column's type to compare numbers. A
 never changes their types, so a column it agrees as a number is declared
 here too.
 
+A declared column the file does not have is not an error of reading: its
+type applies to no column, and the rest of the file is read. A delivery's
+agreed schema then says the column is missing, and a check on it is an
+`ERROR` that says so, as for any column the data lacks.
+
 The declared types are integers, floats, `decimal128`, `bool`, `date32`,
 timestamps with or without a time zone, times, and text. Any other type is
 refused when the reader is made. Parquet files keep their own types.
@@ -89,6 +94,12 @@ character.
 
 `member=` selects a file inside a ZIP archive. An archive that holds exactly
 one file needs no `member=`; one that holds several needs it.
+
+What an archive holds is the data's to decide, so an archive without the
+member, or with several files and no `member=`, cannot be read. The run's
+error is `invalid_data`, and a [delivery](../delivery.md) records that it
+cannot be read, with the reason `zip_member_missing` or
+`zip_member_ambiguous`.
 
 ```python
 archived = qa.sources.File(

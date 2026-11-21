@@ -355,7 +355,9 @@ def _delivery(row: Mapping[str, Any] | None) -> DeliveryResult | None:
 
 
 def _outcome(row: Mapping[str, Any]) -> Expectation:
-    return Expectation(Status(row["status"]), row["message"])
+    return Expectation(
+        Status(row["status"]), row["message"], row["reason"], row["details"]
+    )
 
 
 def _source(run: Mapping[str, Any]) -> SourceInfo | None:

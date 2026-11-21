@@ -6,7 +6,7 @@ import pytest
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset
-from quollara.core.delivery import Looked
+from quollara.core.delivery import Finding, Looked
 from quollara.core.errors import ErrorType, SourceError, SuiteDefinitionError
 from quollara.core.result import Found, Scalar
 from quollara.delivery import (
@@ -50,7 +50,9 @@ class FakeTable:
 class TestFile:
     def test_is_there_when_the_file_is(self) -> None:
         assert File().judge(looked(SINCE)) is None
-        assert File().judge(Looked("/a", missing="no file /a")) == "no file /a"
+        assert File().judge(
+            Looked("/a", missing="no file /a", reason="file_missing")
+        ) == Finding("file_missing", "no file /a")
 
     def test_applies_to_a_file_only(self) -> None:
         with pytest.raises(SuiteDefinitionError, match="applies to a file"):
@@ -77,7 +79,19 @@ class TestFileChangedSince:
     def test_is_there_when_written_at_or_after_the_time(
         self, modified: datetime, reason: str | None
     ) -> None:
-        assert FileChangedSince(SINCE).judge(looked(modified)) == reason
+        finding = FileChangedSince(SINCE).judge(looked(modified))
+
+        assert (finding and finding.message) == reason
+
+    def test_a_file_too_old_says_when_it_was_written(self) -> None:
+        finding = FileChangedSince(SINCE).judge(looked(SINCE - timedelta(seconds=1)))
+
+        assert finding is not None
+        assert finding.reason == "file_too_old"
+        assert dict(finding.details) == {
+            "modified_at": "2026-11-12T05:59:59+00:00",
+            "since": "2026-11-12T06:00:00+00:00",
+        }
 
     def test_compares_instants_across_time_zones(self) -> None:
         london_winter = timezone(timedelta(hours=0))
@@ -92,9 +106,9 @@ class TestFileChangedSince:
         )
 
     def test_not_there_is_not_there(self) -> None:
-        assert FileChangedSince(SINCE).judge(Looked("/a", missing="no file /a")) == (
-            "no file /a"
-        )
+        assert FileChangedSince(SINCE).judge(
+            Looked("/a", missing="no file /a", reason="file_missing")
+        ) == Finding("file_missing", "no file /a")
 
     def test_cannot_decide_without_the_time_the_file_was_written(self) -> None:
         with pytest.raises(SourceError) as refused:
@@ -179,8 +193,8 @@ class TestTablePartition:
         adapter = TablePartition(file_date=DAY, desk="rates")
 
         assert adapter.judge_rows(1) is None
-        assert adapter.judge_rows(0) == (
-            "no rows where desk is 'rates' and file_date is 2026-11-12"
+        assert adapter.judge_rows(0) == Finding(
+            "rows_missing", "no rows where desk is 'rates' and file_date is 2026-11-12"
         )
 
     def test_selects_its_rows(self) -> None:

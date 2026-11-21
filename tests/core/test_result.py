@@ -1308,17 +1308,41 @@ class TestExpectation:
         with pytest.raises(ValueError, match="passed, failed or not run"):
             Expectation(status)
 
+    def test_a_failure_says_why_as_a_code(self) -> None:
+        with pytest.raises(ValueError, match="says why, as a reason code"):
+            Expectation(Status.FAILED, "no file /a")
+        with pytest.raises(ValueError, match="says why, as a reason code"):
+            Expectation(Status.PASSED, reason="file_missing")
+        with pytest.raises(ValueError, match="snake_case"):
+            Expectation(Status.FAILED, "no file /a", reason="File missing")
+
+    def test_has_details_only_when_it_failed(self) -> None:
+        with pytest.raises(ValueError, match="details only when it failed"):
+            Expectation(Status.PASSED, details={"rows": 0})
+
+    def test_records_its_reason_and_details(self) -> None:
+        failed = Expectation(
+            Status.FAILED, "holds 0 rows", "rows_too_few", {"rows": 0, "min_rows": 1}
+        )
+
+        assert failed.to_dict() == {
+            "status": "failed",
+            "reason": "rows_too_few",
+            "message": "holds 0 rows",
+            "details": {"rows": 0, "min_rows": 1},
+        }
+
 
 class TestSchemaResult:
     def test_a_failed_schema_has_its_differences_and_only_it(self) -> None:
         with pytest.raises(ValueError, match="has its differences"):
-            SchemaResult(Expectation(Status.FAILED, "x"), COLUMNS)
+            SchemaResult(Expectation(Status.FAILED, "x", "columns_differ"), COLUMNS)
         with pytest.raises(ValueError, match="has its differences"):
             SchemaResult(PASSED, COLUMNS, differences=("missing column a",))
 
     def test_records_the_agreement_and_the_outcome(self) -> None:
         result = SchemaResult(
-            Expectation(Status.FAILED, "missing column quantity"),
+            Expectation(Status.FAILED, "missing column quantity", "columns_differ"),
             COLUMNS,
             "any",
             "allow",
@@ -1327,7 +1351,9 @@ class TestSchemaResult:
 
         assert result.to_dict() == {
             "status": "failed",
+            "reason": "columns_differ",
             "message": "missing column quantity",
+            "details": {},
             "order": "any",
             "extra": "allow",
             "columns": [
@@ -1363,7 +1389,7 @@ class TestDeliveryResult:
         self, failed: str, problem: str
     ) -> None:
         later = Expectation(Status.NOT_RUN, "after")
-        failure = Expectation(Status.FAILED, "x")
+        failure = Expectation(Status.FAILED, "x", "data_invalid")
         base = delivered()
         changes: dict[str, Any] = {"rows": later, "observed_rows": None}
         if failed == "readable":
@@ -1384,7 +1410,7 @@ class TestDeliveryResult:
         with pytest.raises(ValueError, match="decided in order"):
             replace(
                 delivered(),
-                availability=Expectation(Status.FAILED, "no file"),
+                availability=Expectation(Status.FAILED, "no file", "file_missing"),
             )
 
     @pytest.mark.parametrize(("observed", "min_rows"), [(0, 1), (None, 1)])
@@ -1410,7 +1436,9 @@ class TestDeliveryResult:
                 "parameters": {"file_date": "2026-11-12"},
                 "parameter_types": {"file_date": "date"},
                 "status": "passed",
+                "reason": None,
                 "message": None,
+                "details": {},
                 "found": [
                     {
                         "location": FOUND.location,
@@ -1419,10 +1447,17 @@ class TestDeliveryResult:
                     }
                 ],
             },
-            "readable": {"status": "passed", "message": None},
+            "readable": {
+                "status": "passed",
+                "reason": None,
+                "message": None,
+                "details": {},
+            },
             "expected_schema": {
                 "status": "passed",
+                "reason": None,
                 "message": None,
+                "details": {},
                 "order": "exact",
                 "extra": "fail",
                 "columns": [
@@ -1437,7 +1472,9 @@ class TestDeliveryResult:
             ],
             "rows": {
                 "status": "passed",
+                "reason": None,
                 "message": "holds 3 rows; at least 1 row agreed",
+                "details": {},
                 "min_rows": 1,
                 "observed": 3,
             },

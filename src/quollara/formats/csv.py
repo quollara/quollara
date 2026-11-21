@@ -107,8 +107,9 @@ class Csv:
             newlines are part of their field and do not add records.
 
         Raises:
-            SourceError: If decoding or syntax prevents a complete read, or a
-                declared column is missing.
+            SourceError: If decoding or syntax prevents a complete read. A
+                declared column the file lacks is not an error: its type
+                applies to nothing.
         """
         table = self._table(path)
         details = {
@@ -122,10 +123,13 @@ class Csv:
             details["schema"] = json.dumps(
                 {name: str(kind) for name, kind in self.schema.items()}, sort_keys=True
             )
+        # A column the file lacks is not read, so its type applies to
+        # nothing: a delivery's expected schema says it is missing, and a
+        # check on it errors as for any missing column. The rest is read.
         declared = {
             name: Declared(kind, helps=_HELPS)
             for name, kind in self.schema.items()
-            if not _is_text(kind)
+            if not _is_text(kind) and name in table.column_names
         }
         return ReadResult(table, details, declared)
 
@@ -135,16 +139,6 @@ class Csv:
         parse = pacsv.ParseOptions(delimiter=self.delimiter, newlines_in_values=True)
         read = pacsv.ReadOptions(encoding=self.encoding)
         names = _column_names(path, parse, read)
-        missing = [column for column in self.schema if column not in names]
-        if missing:
-            # The file was read; it is the file that lacks the column, so a
-            # delivery reads as not readable, not as a run that could not look.
-            raise SourceError(
-                f"schema names {_columns(missing)}, which the file does not have; "
-                f"its columns: {', '.join(names)}",
-                error_type=ErrorType.INVALID_DATA,
-                helps="Fix the file, or the column's name in schema=.",
-            )
         # Every column is text, so that no value is lost on the way; a run
         # reads the declared types, value by value.
         text = {
@@ -218,6 +212,7 @@ def _unreadable(exc: Exception, names: list[str], encoding: str) -> SourceError:
         return SourceError(
             "could not read the CSV: it has no header row",
             error_type=ErrorType.INVALID_DATA,
+            reason="csv_header_missing",
         )
     found = _NOT_UTF8.search(str(exc))
     if isinstance(exc, UnicodeError) or found:
@@ -231,6 +226,8 @@ def _unreadable(exc: Exception, names: list[str], encoding: str) -> SourceError:
             f"{where} is not valid {encoding}",
             error_type=ErrorType.INVALID_DATA,
             helps="If the file is in another encoding, give it with encoding=.",
+            reason="csv_encoding_invalid",
+            details={"encoding": encoding},
         )
     # Not every such failure is bad data: Arrow also refuses a valid field
     # longer than its block. The type is left to the error's class.
@@ -296,24 +293,29 @@ def _wrong_widths(
             f"could not read the CSV: a row does not have the header's {expected} "
             f"fields; it has {actual}",
             error_type=ErrorType.INVALID_DATA,
+            reason="csv_rows_uneven",
+            details={"fields": int(actual), "expected_fields": int(expected)},
         )
     shown = ", ".join(_row(number, width) for number, width in found[:3])
     more = f", and {len(found) - 3} more" if len(found) > 3 else ""
     rows = "1 row does" if len(found) == 1 else f"{len(found)} rows do"
+    first_row, fields = found[0]
     return SourceError(
         f"could not read the CSV: {rows} not have the header's {header} fields: "
         f"{shown}{more} (the header is row 1)",
         error_type=ErrorType.INVALID_DATA,
+        reason="csv_rows_uneven",
+        details={
+            "rows": len(found),
+            "first_row": first_row,
+            "fields": fields,
+            "expected_fields": header,
+        },
     )
 
 
 def _row(number: int | None, width: int) -> str:
     return f"row {number} has {width}" if number is not None else f"one has {width}"
-
-
-def _columns(names: list[str]) -> str:
-    quoted = ", ".join(repr(name) for name in names)
-    return f"column {quoted}" if len(names) == 1 else f"columns {quoted}"
 
 
 _WRONG_WIDTH = re.compile(r"Expected (\d+) columns, got (\d+)")

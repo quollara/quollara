@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import pyarrow as pa
 import pyarrow.compute as pc
 import pytest
+from support.archives import archive_bytes
 from support.datasets import CountingDataset, NameOnlyDataset
 from support.runtime import RecordingRuntime
 from support.sql import SQLiteDataset, SQLiteRuntime
@@ -23,7 +24,7 @@ from support.text_report import section
 import quollara as qa
 from quollara import ChecksFailedError, RunResult, Severity, Status, Suite, run
 from quollara import __version__ as version
-from quollara.core import engine_jobs, ir, record, typecheck
+from quollara.core import engine_jobs, ir, reasons, record, typecheck
 from quollara.core.dataset import Dataset, Snapshot, SnapshotDataset, take_snapshot
 from quollara.core.delivery import Looked
 from quollara.core.errors import (
@@ -2305,29 +2306,59 @@ class TestRun:
         assert typed.delivery.observed_schema is not None
         assert [c.type for c in typed.delivery.observed_schema] == ["string", "int64"]
 
-    def test_a_delivery_without_a_column_its_format_types_is_unreadable(
+    def test_a_column_its_format_types_but_the_file_lacks_is_not_as_agreed(
         self, tmp_path: Path
     ) -> None:
         path = tmp_path / "positions.csv"
         path.write_text("account,qty\nA1,5\n")
+        dataset = qa.sources.File(
+            path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+        )
+        agreed = qa.Schema([("account", pa.string()), ("quantity", pa.int64())])
         suite = qa.Suite(
             "positions",
-            dataset=qa.sources.File(
-                path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
+            dataset=dataset,
+            delivery=qa.Delivery(
+                availability=qa.delivery.File(), expected_schema=agreed
             ),
-            delivery=qa.Delivery(availability=qa.delivery.File()),
             checks=[NotNull("account")],
         )
 
         result = qa.run(suite)
 
+        # The file is read; the agreement says what it lacks.
         assert result.status is Status.FAILED
-        assert result.error is None
         assert result.delivery is not None
-        assert result.delivery.readable.message == (
-            "schema names column 'quantity', which the file does not have; "
-            "its columns: account, qty"
+        assert result.delivery.readable.status is Status.PASSED
+        schema = result.delivery.expected_schema
+        assert schema is not None
+        assert schema.outcome.reason == "columns_differ"
+        assert "missing column quantity" in schema.differences
+
+    def test_without_an_agreement_only_checks_on_the_lacking_column_error(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "positions.csv"
+        path.write_text("account,qty\nA1,5\n")
+        dataset = qa.sources.File(
+            path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
         )
+        suite = qa.Suite(
+            "positions",
+            dataset=dataset,
+            delivery=qa.Delivery(availability=qa.delivery.File()),
+            checks=[NotNull("account"), NotNull("quantity")],
+        )
+
+        result = qa.run(suite)
+
+        assert result.delivery is not None
+        assert result.delivery.status is Status.PASSED
+        assert result.check("not_null:account").status is Status.PASSED
+        missing = result.check("not_null:quantity")
+        assert missing.status is Status.ERROR
+        assert missing.error is not None
+        assert missing.error.type is ErrorType.NOT_FOUND
 
     def test_values_that_do_not_read_as_the_agreed_type_fail_the_schema(
         self, tmp_path: Path
@@ -2579,3 +2610,152 @@ class TestRun:
             "Could not read dataset 'trades': TablePartition: column 'file_date' "
             "not found."
         )
+
+    @pytest.mark.parametrize(
+        ("case", "step", "reason"),
+        [
+            ("no file", "availability", "file_missing"),
+            ("a folder where a file should be", "availability", "path_not_file"),
+            ("written before the time", "availability", "file_too_old"),
+            ("no folder", "availability", "folder_missing"),
+            ("an empty folder", "availability", "folder_empty"),
+            ("no file matching the pattern", "availability", "files_missing"),
+            ("no file for the day", "availability", "file_missing"),
+            ("no rows for the day", "availability", "rows_missing"),
+            ("no header", "readable", "csv_header_missing"),
+            ("a short row", "readable", "csv_rows_uneven"),
+            ("not utf-8", "readable", "csv_encoding_invalid"),
+            ("not parquet", "readable", "parquet_invalid"),
+            ("not a zip", "readable", "zip_invalid"),
+            ("no such member", "readable", "zip_member_missing"),
+            ("two members", "readable", "zip_member_ambiguous"),
+            ("files with other columns", "readable", "files_columns_differ"),
+            ("a file with the layout's column", "readable", "layout_column_in_file"),
+            ("a reader that names no reason", "readable", "data_invalid"),
+            ("columns not as agreed", "expected_schema", "columns_differ"),
+            ("only a header", "rows", "rows_too_few"),
+        ],
+    )
+    def test_a_delivery_that_fails_says_why_as_a_code(
+        self, tmp_path: Path, case: str, step: str, reason: str
+    ) -> None:
+        result = qa.run(_delivery_that_fails(case, tmp_path))
+
+        assert result.status is Status.FAILED, result.error
+        assert result.delivery is not None
+        steps = {
+            "availability": result.delivery.availability,
+            "readable": result.delivery.readable,
+            "rows": result.delivery.rows,
+        }
+        if result.delivery.expected_schema is not None:
+            steps["expected_schema"] = result.delivery.expected_schema.outcome
+        failed = steps[step]
+        assert (failed.status, failed.reason) == (Status.FAILED, reason)
+        # The catalogue lists every fact a code's details may hold.
+        assert set(failed.details) <= set(reasons.reason(reason).details)
+
+
+class _NoReason:
+    """A reader that fails on bad data without naming why."""
+
+    def read(self, path: Path) -> Any:
+        raise SourceError("the bytes are not ours", error_type=ErrorType.INVALID_DATA)
+
+
+def _delivery_that_fails(case: str, root: Path) -> qa.Suite:
+    """A suite whose delivery fails in the way the case names."""
+    day = date(2026, 11, 12)
+    csv = root / "a.csv"
+    folder = root / "folder"
+    agreed = qa.Schema([("id", pa.string())])
+    file_suite = qa.delivery.File()
+    dataset: Dataset
+    availability: Any = file_suite
+    match case:
+        case "no file":
+            dataset = qa.sources.File(csv)
+        case "a folder where a file should be":
+            folder.mkdir()
+            dataset = qa.sources.File(folder, format="csv")
+        case "written before the time":
+            csv.write_text("id\n1\n")
+            os.utime(csv, (0, 0))
+            dataset = qa.sources.File(csv)
+            availability = qa.delivery.FileChangedSince(
+                datetime(2026, 1, 1, tzinfo=UTC)
+            )
+        case "no folder":
+            dataset = qa.sources.Folder(folder, format="csv")
+            availability = qa.delivery.Folder()
+        case "an empty folder":
+            folder.mkdir()
+            dataset = qa.sources.Folder(folder, format="csv")
+            availability = qa.delivery.Folder()
+        case "no file matching the pattern":
+            folder.mkdir()
+            (folder / "notes.txt").write_text("x")
+            dataset = qa.sources.Folder(folder, format="csv", files="*.csv")
+            availability = qa.delivery.Folder()
+        case "no file for the day":
+            folder.mkdir()
+            dataset = qa.sources.Folder(
+                folder, format="csv", layout=qa.layouts.Names("p_{day:%Y%m%d}.csv")
+            )
+            availability = qa.delivery.FilePartition(day=day)
+        case "no rows for the day":
+            dataset = InMemory({"day": [date(2026, 11, 11)], "id": ["1"]}, name="t")
+            availability = qa.delivery.TablePartition(day=day)
+        case "no header" | "only a header" | "a short row" | "not utf-8":
+            content = {
+                "no header": b"",
+                "only a header": b"id\n",
+                "a short row": b"id,name\n1\n",
+                "not utf-8": b"id\n\xff\n",
+            }[case]
+            csv.write_bytes(content)
+            dataset = qa.sources.File(csv)
+        case "not parquet":
+            (root / "a.parquet").write_bytes(b"not parquet")
+            dataset = qa.sources.File(root / "a.parquet")
+        case "not a zip":
+            (root / "a.zip").write_bytes(b"not a zip")
+            dataset = qa.sources.File(root / "a.zip")
+        case "no such member" | "two members":
+            members = {"a.csv": b"id\n1\n", "b.csv": b"id\n2\n"}
+            (root / "a.zip").write_bytes(archive_bytes(members))
+            member = "c.csv" if case == "no such member" else None
+            dataset = qa.sources.File(root / "a.zip", member=member)
+        case "files with other columns":
+            folder.mkdir()
+            (folder / "a.csv").write_text("id\n1\n")
+            (folder / "b.csv").write_text("code\n2\n")
+            dataset = qa.sources.Folder(folder, format="csv")
+            availability = qa.delivery.Folder()
+        case "a file with the layout's column":
+            (folder / "day=2026-11-12").mkdir(parents=True)
+            (folder / "day=2026-11-12" / "a.csv").write_text("day,id\nx,1\n")
+            dataset = qa.sources.Folder(
+                folder, format="csv", layout=qa.layouts.Hive(day=pa.date32())
+            )
+            availability = qa.delivery.FilePartition(day=day)
+        case "a reader that names no reason":
+            csv.write_text("id\n1\n")
+            dataset = qa.sources.File(csv, format=_NoReason())
+        case "columns not as agreed":
+            csv.write_text("code\n1\n")
+            dataset = qa.sources.File(csv)
+            return qa.Suite(
+                "orders",
+                dataset=dataset,
+                delivery=qa.Delivery(availability=file_suite, expected_schema=agreed),
+                checks=[],
+            )
+        case _:
+            raise AssertionError(case)
+    return qa.Suite(
+        "orders",
+        dataset=dataset,
+        delivery=qa.Delivery(availability=availability),
+        checks=[],
+    )

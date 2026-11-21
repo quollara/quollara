@@ -193,11 +193,13 @@ def look(location: Location) -> Looked:
         try:
             stat = _stat(location)
         except FileNotFoundError:
-            return Looked(shown, missing=f"no file {shown}")
+            return Looked(shown, missing=f"no file {shown}", reason="file_missing")
         except OSError as exc:
             raise SourceError(f"{shown}: {exc.strerror or type(exc).__name__}") from exc
         if not location.is_file():
-            return Looked(shown, missing=f"{shown} is not a file")
+            return Looked(
+                shown, missing=f"{shown} is not a file", reason="path_not_file"
+            )
         modified_at = datetime.fromtimestamp(stat.st_mtime_ns / 1e9, UTC)
         return Looked(shown, (Found(shown, stat.st_size, modified_at),))
     try:
@@ -207,7 +209,11 @@ def look(location: Location) -> Looked:
     except httpx.HTTPError as exc:
         raise _unreachable(f"{shown}: could not reach the server", exc) from exc
     if response.status_code in (404, 410):
-        return Looked(shown, missing=f"no file {shown} (HTTP {response.status_code})")
+        return Looked(
+            shown,
+            missing=f"no file {shown} (HTTP {response.status_code})",
+            reason="file_missing",
+        )
     if response.status_code in (405, 501):
         return Looked(shown, (Found(shown),))
     if not response.is_success:
@@ -321,9 +327,9 @@ def _look_stored(location: Stored) -> Looked:
     except OSError as exc:
         raise store_error(f"{shown}: could not look", exc) from exc
     if info.type == pafs.FileType.NotFound:
-        return Looked(shown, missing=f"no file {shown}")
+        return Looked(shown, missing=f"no file {shown}", reason="file_missing")
     if info.type != pafs.FileType.File:
-        return Looked(shown, missing=f"{shown} is not a file")
+        return Looked(shown, missing=f"{shown} is not a file", reason="path_not_file")
     return Looked(shown, (stored_found(shown, info),))
 
 
@@ -333,7 +339,7 @@ def _copy_stored(location: Stored, target: Path) -> Fetched:
     try:
         before = filesystem.get_file_info(path)
         if before.type == pafs.FileType.NotFound:
-            raise DatasetNotFoundError(f"no file {shown}")
+            raise DatasetNotFoundError(f"no file {shown}", reason="file_missing")
         if before.type != pafs.FileType.File:
             raise SourceError(f"{shown} is not a file", error_type=ErrorType.NOT_FOUND)
         with filesystem.open_input_stream(path) as reader:
@@ -391,7 +397,7 @@ def _copy_local(source: Path, target: Path) -> Fetched:
             digest, copied = _store(chunks, target)
         after = _stat(source)
     except FileNotFoundError as exc:
-        raise DatasetNotFoundError(f"no file {source}") from exc
+        raise DatasetNotFoundError(f"no file {source}", reason="file_missing") from exc
     except OSError as exc:
         raise SourceError(f"{source}: {exc.strerror or type(exc).__name__}") from exc
     # A file being written while it is copied would give a torn snapshot.
@@ -416,6 +422,7 @@ def _download(url: str, target: Path) -> Fetched:
                 raise DatasetNotFoundError(
                     f"no file {shown} (HTTP {response.status_code})",
                     details={"http_status": response.status_code},
+                    reason="file_missing",
                 )
             if not response.is_success:
                 raise http_error(

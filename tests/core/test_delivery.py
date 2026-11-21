@@ -8,6 +8,7 @@ from quollara.core import ir
 from quollara.core.delivery import (
     Deciding,
     Delivery,
+    Finding,
     Looked,
     Schema,
     partition_condition,
@@ -268,7 +269,7 @@ class TestAvailability:
             Table().check(Opaque())
 
     def test_looks_where_the_source_can(self) -> None:
-        looked = Looked("/x", missing="no file /x")
+        looked = Looked("/x", missing="no file /x", reason="file_missing")
 
         assert File().look(FakeFile(looked)) == looked
         assert Table().look(FakeTable()) is None
@@ -277,7 +278,7 @@ class TestAvailability:
 class TestLooked:
     def test_is_there_when_something_was_found(self) -> None:
         assert Looked("/x", (Found("/x"),)).there
-        assert not Looked("/x", missing="no file /x").there
+        assert not Looked("/x", missing="no file /x", reason="file_missing").there
 
     @pytest.mark.parametrize(
         ("found", "missing"), [((), None), ((Found("/x"),), "no file /x")]
@@ -287,6 +288,18 @@ class TestLooked:
     ) -> None:
         with pytest.raises(ValueError, match="missing says why"):
             Looked("/x", found, missing)
+
+    def test_gives_a_reason_exactly_with_missing(self) -> None:
+        with pytest.raises(ValueError, match="reason is given with missing"):
+            Looked("/x", missing="no file /x")
+        with pytest.raises(ValueError, match="reason is given with missing"):
+            Looked("/x", (Found("/x"),), reason="file_missing")
+
+    def test_its_finding_is_why_nothing_is_there(self) -> None:
+        looked = Looked("/x", missing="no file /x", reason="file_missing")
+
+        assert looked.finding == Finding("file_missing", "no file /x")
+        assert Looked("/x", (Found("/x"),)).finding is None
 
 
 class TestPartitionCondition:
@@ -326,12 +339,13 @@ class TestDeciding:
         deciding = Deciding(
             Delivery(availability=File(), expected_schema=AGREED), "a.csv", LOOKED_AT
         )
-        deciding.not_there("no file /a.csv")
+        deciding.not_there(Finding("file_missing", "no file /a.csv"))
 
         result = deciding.result()
 
         assert deciding.failed
         assert result.availability.message == "no file /a.csv"
+        assert result.availability.reason == "file_missing"
         assert [(e.status, e.message) for e in result.expectations[1:]] == [
             (Status.NOT_RUN, "the delivery is not there")
         ] * 3
@@ -340,13 +354,17 @@ class TestDeciding:
     def test_unreadable_passes_availability_and_fails_readable(self) -> None:
         deciding = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT)
         deciding.found([Found("/a.csv", 10)])
-        deciding.unreadable("could not read the CSV")
+        deciding.unreadable(
+            Finding("csv_rows_uneven", "could not read the CSV", {"rows": 1})
+        )
 
         result = deciding.result()
 
         assert result.found == (Found("/a.csv", 10),)
         assert result.availability.status is Status.PASSED
         assert result.readable.status is Status.FAILED
+        assert result.readable.reason == "csv_rows_uneven"
+        assert dict(result.readable.details) == {"rows": 1}
         assert result.rows.message == "the delivery cannot be read"
 
     def test_schema_differences_fail_before_the_rows_are_judged(self) -> None:
@@ -359,6 +377,7 @@ class TestDeciding:
 
         assert result.expected_schema is not None
         assert result.expected_schema.differences == ("missing column quantity",)
+        assert result.expected_schema.outcome.reason == "columns_differ"
         assert result.rows.status is Status.NOT_RUN
         # Counted, though not judged.
         assert result.observed_rows == 5
@@ -394,6 +413,9 @@ class TestDeciding:
         assert result.rows.status is status
         assert result.observed_rows == rows
         assert result.status is status
+        if status is Status.FAILED:
+            assert result.rows.reason == "rows_too_few"
+            assert dict(result.rows.details) == {"rows": rows, "min_rows": min_rows}
 
     def test_an_adapter_that_decides_from_rows_fails_availability(self) -> None:
         deciding = Deciding(
@@ -406,6 +428,7 @@ class TestDeciding:
         result = deciding.result()
 
         assert result.availability.message == "no rows where day is 2026-11-13"
+        assert result.availability.reason == "rows_missing"
         assert result.readable.status is Status.NOT_RUN
         assert result.parameters == {"day": date(2026, 11, 13)}
         assert result.statement == "trades has rows where day is 2026-11-13"

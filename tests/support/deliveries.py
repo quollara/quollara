@@ -55,7 +55,9 @@ def not_there() -> DeliveryResult:
         parameters={"file_date": date(2026, 11, 12)},
         looked_at=LOOKED_AT,
         availability=Expectation(
-            Status.FAILED, "no folder /landing/holdings/file_date=2026-11-12/"
+            Status.FAILED,
+            "no folder /landing/holdings/file_date=2026-11-12/",
+            "folder_missing",
         ),
         readable=after,
         expected_schema=SchemaResult(after, COLUMNS),

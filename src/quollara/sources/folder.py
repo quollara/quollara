@@ -250,25 +250,29 @@ class Folder:
     def _look(self, values: Mapping[str, Scalar]) -> Looked:
         shown, entries, _, _ = self._list(values)
         if entries is None:
-            return Looked(shown, missing=f"no folder {shown}")
+            return Looked(shown, missing=f"no folder {shown}", reason="folder_missing")
         if not entries:
-            return Looked(shown, missing=self._nothing(shown, values))
+            reason, missing = self._nothing(shown, values)
+            return Looked(shown, missing=missing, reason=reason)
         found = tuple(Found(e.location, e.size, e.modified_at) for e in entries)
         return Looked(shown, found)
 
-    def _nothing(self, shown: str, values: Mapping[str, Scalar]) -> str:
+    def _nothing(self, shown: str, values: Mapping[str, Scalar]) -> tuple[str, str]:
+        """Why a folder that is there holds nothing to read: a code, and words."""
         named = None if self._layout is None else self._layout.name(values)
         if named is not None:
-            return f"no file {self._shown(named)}"
-        matching = "" if self._files == "*" else f" matching {self._files}"
-        return f"no files{matching} in {shown}"
+            return "file_missing", f"no file {self._shown(named)}"
+        if self._files != "*":
+            return "files_missing", f"no files matching {self._files} in {shown}"
+        return "folder_empty", f"no files in {shown}"
 
     def _snapshot(self, values: Mapping[str, Scalar]) -> Snapshot:
         shown, entries, filesystem, base = self._list(values)
         if entries is None:
-            raise DatasetNotFoundError(f"no folder {shown}")
+            raise DatasetNotFoundError(f"no folder {shown}", reason="folder_missing")
         if not entries:
-            raise DatasetNotFoundError(self._nothing(shown, values))
+            reason, missing = self._nothing(shown, values)
+            raise DatasetNotFoundError(missing, reason=reason)
         tables: list[pa.Table] = []
         digests: list[str] = []
         first: Any = None
@@ -364,6 +368,8 @@ def _same_columns(
         f"{entry.path} does not have the columns of {first.path}: "
         f"{'; '.join(differences)}",
         error_type=ErrorType.INVALID_DATA,
+        reason="files_columns_differ",
+        details={"file": entry.path, "first_file": first.path},
     )
 
 
@@ -376,6 +382,8 @@ def _with_values(
             raise SourceError(
                 f"{entry.path} has a column {name}, which the layout also names",
                 error_type=ErrorType.INVALID_DATA,
+                reason="layout_column_in_file",
+                details={"file": entry.path, "column": name},
             )
         repeated = pa.array([entry.values[name]] * table.num_rows, type=data_type)
         table = table.append_column(pa.field(name, data_type, nullable=False), repeated)

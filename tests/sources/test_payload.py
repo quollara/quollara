@@ -58,8 +58,10 @@ class TestReadFile:
         with pytest.raises(SourceError) as failure:
             File(path).snapshot()
 
+        # What arrived holds nothing to read: a finding about the data.
         assert str(failure.value) == "ZIP archive has no file members"
-        assert failure.value.error_type == ErrorType.NOT_FOUND
+        assert failure.value.error_type == ErrorType.INVALID_DATA
+        assert failure.value.reason == "zip_member_missing"
 
     def test_an_ambiguous_archive_fails_without_selecting(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.zip"
@@ -70,15 +72,17 @@ class TestReadFile:
 
         error = failure.value
         assert str(error) == "ZIP archive has 2 file members: 'a.csv', 'b.csv'"
-        assert (error.error_type, error.helps) == (
-            ErrorType.INVALID_DEFINITION,
+        assert (error.error_type, error.reason, error.details, error.helps) == (
+            ErrorType.INVALID_DATA,
+            "zip_member_ambiguous",
+            {"members": 2},
             "Select one with member=.",
         )
 
     def test_member_must_exist_and_be_unique(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.zip"
         path.write_bytes(archive_bytes({"a.csv": b"id\n1"}))
-        with pytest.raises(SourceError, match="found 0 matches") as missing:
+        with pytest.raises(SourceError, match=r"no member 'missing\.csv'") as missing:
             File(path, member="missing.csv").snapshot()
         with zipfile.ZipFile(path, "a") as archive, warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
@@ -87,8 +91,14 @@ class TestReadFile:
             File(path, member="a.csv").snapshot()
 
         # No member= can tell two members of one name apart.
-        assert missing.value.error_type == ErrorType.NOT_FOUND
-        assert duplicated.value.error_type == ErrorType.INVALID_DATA
+        assert (missing.value.error_type, missing.value.reason) == (
+            ErrorType.INVALID_DATA,
+            "zip_member_missing",
+        )
+        assert (duplicated.value.error_type, duplicated.value.reason) == (
+            ErrorType.INVALID_DATA,
+            "zip_member_ambiguous",
+        )
 
     def test_member_names_are_labels_not_extraction_paths(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.zip"
@@ -139,6 +149,7 @@ class TestReadFile:
         # zipfile's message names the member and its checksum.
         assert str(failure.value) == "ZIP member 'orders.csv' is corrupt (BadZipFile)"
         assert failure.value.error_type == ErrorType.INVALID_DATA
+        assert failure.value.reason == "zip_member_corrupt"
 
     def test_a_member_shorter_than_the_archive_lists_fails(
         self, tmp_path: Path
@@ -160,6 +171,8 @@ class TestReadFile:
             "ZIP member 'orders.csv' is incomplete: 8 bytes expected, 5 received"
         )
         assert failure.value.error_type == ErrorType.INVALID_DATA
+        assert failure.value.reason == "zip_member_incomplete"
+        assert failure.value.details == {"expected_bytes": 8, "received_bytes": 5}
 
     @pytest.mark.parametrize(
         ("field", "value", "cause"),
