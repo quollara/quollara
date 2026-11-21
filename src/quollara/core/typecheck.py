@@ -725,7 +725,74 @@ def _(node: ir.Col, bindings: Bindings) -> TypeFamily:
     matches = schema.names.count(node.name)
     if matches > 1:
         raise _ambiguous(node.name, matches)
-    return family_of(schema.field(node.name).type)
+    field = schema.field(node.name)
+    family = family_of(field.type)
+    if node.missing is not None:
+        _markers(node, field, family, bindings)
+    return family
+
+
+def from_text(field: pa.Field[pa.DataType]) -> bool:
+    """Reports whether a column was read from text, as a CSV's typed column."""
+    metadata = field.metadata
+    return metadata is not None and _FROM_TEXT in metadata
+
+
+_FROM_TEXT = b"quollara:from_text"
+
+
+def text_markers(markers: ir.Markers, field: pa.Field[pa.DataType]) -> tuple[str, ...]:
+    """Returns the markers compared with a column's text before it is read.
+
+    They are the text markers of a column read from text as another type,
+    such as ``"N/A"`` for a CSV's number column; empty for any other column.
+    """
+    if not from_text(field) or family_of(field.type) is TypeFamily.STRING:
+        return ()
+    return tuple(value for value in markers.values if isinstance(value, str))
+
+
+def _markers(
+    node: ir.Col, field: pa.Field[pa.DataType], family: TypeFamily, bindings: Bindings
+) -> None:
+    """Checks that each of a column's markers is a value its type can hold.
+
+    Raises:
+        IRTypeError: Naming the marker and the column's type.
+    """
+    assert node.missing is not None
+    text = text_markers(node.missing, field)
+    plain = ir.Col(node.name)
+    for value in node.missing.values:
+        if value in text:
+            continue
+        try:
+            _comparable(plain, ir.Lit(value), "missing=", bindings)
+        except IRTypeError:
+            raise IRTypeError(
+                f"missing= marks {written(value)} as missing in {node.name!r}, "
+                f"which holds {_type_of(plain, family, bindings)} values; a "
+                "marker must be a value of the column's type"
+            ) from None
+
+
+def marker_values(
+    markers: ir.Markers, field: pa.Field[pa.DataType], bindings: pa.Schema | Bindings
+) -> tuple[ir.Lit, ...]:
+    """Returns a column's markers compared with its values, read exactly as its type.
+
+    Text markers of a column that does not hold text are left out: in a
+    column read from text, they were compared with the text before it was
+    read, and in any other column the type check refuses them.
+    """
+    bound = _bound(bindings)
+    plain = ir.Col(field.name)
+    text = family_of(field.type) is TypeFamily.STRING
+    return tuple(
+        _comparable(plain, ir.Lit(value), "missing=", bound)[1]
+        for value in markers.values
+        if text or not isinstance(value, str)
+    )
 
 
 def _not_found(message: str) -> IRTypeError:

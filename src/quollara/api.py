@@ -45,10 +45,13 @@ from quollara.core.errors import (
     helps_of,
     reason_of,
 )
+from quollara.core.missing import Kind, Missing
 from quollara.core.planning import (
     CheckKeys,
     by_check_id,
     invalid_values_key,
+    marked_plan,
+    markers,
     plan_checks,
     row_expressions,
 )
@@ -128,6 +131,10 @@ class Suite:
         delivery: What the delivery the suite checks is expected to be, or
             None to check the rows alone. With a delivery, its adapter
             chooses the rows, so ``where=`` is refused.
+        missing: What counts as missing besides no value, for every check:
+            a list of kinds for every column, such as ``[qa.NAN]``, the
+            default, or ``qa.Missing(...)`` with each column's own markers.
+            ``[]`` makes a NaN a value. Stored as a ``qa.Missing``.
     """
 
     name: str
@@ -136,6 +143,7 @@ class Suite:
     checks: Sequence[Rule]
     where: ir.Expr | None = None
     delivery: Delivery | None = None
+    missing: Missing | Sequence[Kind] = field(default_factory=Missing)
     _declared_checks: tuple[CheckResult, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -151,10 +159,12 @@ class Suite:
                 if a revision or declaration cannot be recorded; or if the
                 delivery's adapter does not apply to the dataset, or comes
                 with a ``where``.
-            TypeError: If ``delivery`` is not a ``qa.Delivery``.
+            TypeError: If ``delivery`` is not a ``qa.Delivery``, or
+                ``missing`` is neither a list of kinds nor a ``qa.Missing``.
         """
         if not self.name:
             raise ValueError("suite name must be a non-empty string")
+        object.__setattr__(self, "missing", Missing.of(self.missing))
         if self.where is not None:
             _check_where(self.where)
         if self.delivery is not None:
@@ -188,9 +198,15 @@ class Suite:
                     "give one of them a name="
                 )
             first_index[check_id] = index
-            definition = _definition(check, index, check_id)
+            definition = _definition(check, index, check_id, self._missing)
             declared_checks.append(_not_run(check, definition))
         object.__setattr__(self, "_declared_checks", tuple(declared_checks))
+
+    @property
+    def _missing(self) -> Missing:
+        """What counts as missing, as the ``qa.Missing`` it is once created."""
+        assert isinstance(self.missing, Missing)
+        return self.missing
 
     def _validate_unchanged(self) -> None:
         """Refuses to run checks whose declaration changed after the suite.
@@ -205,7 +221,7 @@ class Suite:
             try:
                 unchanged = (
                     check.check_id == declared.check_id
-                    and record_definition(check) == declared.definition
+                    and record_definition(check, self._missing) == declared.definition
                 )
             except Exception:
                 unchanged = False
@@ -421,6 +437,14 @@ def _run(
     delivery = suite.delivery
     # With a delivery, its adapter chooses the rows; without, where= does.
     selection = suite.where if delivery is None else delivery.availability.selection()
+    # Every column reference sees the suite's markers as missing, so the rows
+    # read, every check and every condition agree about a row.
+    missing = suite._missing
+    reading = (
+        None
+        if selection is None
+        else ir.marked(selection, lambda name: markers(missing, name))
+    )
     deciding: Deciding | None = None
 
     def result_of(
@@ -447,6 +471,7 @@ def _run(
             slice=ir.slice_of(selection),
             labels=labels,
             delivery=None if deciding is None else deciding.result(),
+            missing=missing,
         )
 
     def undelivered(snapshot: SourceInfo | None, rows: int | None) -> RunResult:
@@ -491,7 +516,7 @@ def _run(
         with ExitStack() as held:
             try:
                 # bind() reads nothing; entering its context reads the data.
-                execution = held.enter_context(_bound(runtime, dataset, selection, log))
+                execution = held.enter_context(_bound(runtime, dataset, reading, log))
             except SourceError as exc:
                 if delivery is not None and str(exc).startswith("where="):
                     # The adapter chose the rows; say it, not where=.
@@ -501,9 +526,10 @@ def _run(
                 return undelivered(snapshot, None)
             # Every run lists the columns it read, as the checks see them.
             snapshot = replace(execution.source, columns=columns_of(execution.schema))
+            read_warnings = _unknown_columns(missing, execution.schema, suite.dataset)
             step = Step.COMPUTE
             if deciding is not None:
-                held_rows, invalid = _counted(execution)
+                held_rows, invalid = _counted(execution, missing)
                 # A folder's layout columns come from names, not the files.
                 added = (
                     frozenset(suite.dataset.partition_columns)
@@ -518,19 +544,25 @@ def _run(
             invalid_values = execution.invalid_values
             # Planned once the read says which columns can hold invalid
             # values, since those make rows invalid.
-            plan = plan_checks(
-                suite.checks,
-                failing_rows=failing_rows is not None,
-                limit=failing_rows.limit if failing_rows is not None else None,
-                failable=tuple(invalid_values),
-                where=selection,
+            plan = marked_plan(
+                plan_checks(
+                    suite.checks,
+                    failing_rows=failing_rows is not None,
+                    limit=failing_rows.limit if failing_rows is not None else None,
+                    failable=tuple(invalid_values),
+                    where=selection,
+                ),
+                missing,
             )
             # Type errors are found once, here, so they read the same on
             # every runtime; the runtime is handed only well-typed keys.
             checked = typecheck.check_plan(plan, execution.schema)
             computed = checked.completed(execution.compute(checked.plan))
-            read_warnings = _invalid_values(
-                computed, execution.schema, invalid_values, suite.dataset
+            read_warnings = (
+                *read_warnings,
+                *_invalid_values(
+                    computed, execution.schema, invalid_values, suite.dataset
+                ),
             )
             checks = tuple(
                 _check_result(index, check, computed, suite, runtime, selection)
@@ -632,18 +664,43 @@ def _about_adapter(error: SourceError, delivery: Delivery) -> SourceError:
     )
 
 
-def _counted(execution: Execution) -> tuple[int, dict[str, tuple[int, int, str]]]:
+def _unknown_columns(
+    missing: Missing, schema: pa.Schema, dataset: Dataset
+) -> tuple[ErrorInfo, ...]:
+    """A warning for each column ``missing=`` names that the data does not have."""
+    return tuple(
+        ErrorInfo(
+            Step.READ,
+            ErrorType.INVALID_DEFINITION,
+            type(dataset).__name__,
+            f"missing= says what is missing in {name!r}, which "
+            f"{dataset.name!r} does not have; check the column's name.",
+            details={"column": name},
+        )
+        for name in missing.columns
+        if name not in schema.names
+    )
+
+
+def _counted(
+    execution: Execution, missing: Missing
+) -> tuple[int, dict[str, tuple[int, int, str]]]:
     """Counts the delivery's rows, and the invalid values of each text column.
+
+    A marker, such as ``"N/A"``, is missing, so it is never invalid.
 
     Raises:
         QuollaraError: If the runtime cannot count them.
     """
     invalid_values = execution.invalid_values
-    plan = Plan(
-        metrics={
-            invalid_values_key(name): ir.count_where(ir.fails(ir.col(name)))
-            for name in invalid_values
-        }
+    plan = marked_plan(
+        Plan(
+            metrics={
+                invalid_values_key(name): ir.count_where(ir.fails(ir.col(name)))
+                for name in invalid_values
+            }
+        ),
+        missing,
     )
     checked = typecheck.check_plan(plan, execution.schema)
     computed = checked.completed(execution.compute(checked.plan))
@@ -859,9 +916,11 @@ def _check_ir(check: Rule, index: int) -> None:
         raise SuiteDefinitionError(message) from exc
 
 
-def _definition(check: Rule, index: int, check_id: str) -> CheckDefinition:
+def _definition(
+    check: Rule, index: int, check_id: str, missing: Missing
+) -> CheckDefinition:
     try:
-        return record_definition(check)
+        return record_definition(check, missing)
     except SuiteDefinitionError as exc:
         raise SuiteDefinitionError(
             f"checks[{index}] ({check_id}): {exc}",

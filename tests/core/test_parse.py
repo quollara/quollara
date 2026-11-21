@@ -211,6 +211,15 @@ class TestParseValue:
 
 
 class TestParseValues:
+    def test_a_missing_marker_is_missing_not_invalid(self) -> None:
+        values, invalid = parse_values(
+            pa.array(["5", "N/A", "n/a", None, "ten"]), pa.int64(), missing=["N/A"]
+        )
+
+        # Markers match exactly: "n/a" is text the type cannot hold.
+        assert values.to_pylist() == [5, None, None, None, None]
+        assert invalid.to_pylist() == [False, False, True, False, True]
+
     @given(
         items=st.lists(texts() | st.none(), max_size=8),
         data_type=st.sampled_from(READABLE),

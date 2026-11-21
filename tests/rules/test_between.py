@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+import quollara as qa
 from quollara.core import ir
 from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import Between
@@ -18,14 +19,41 @@ class TestBetween:
     )
     def test_bounds_choose_the_condition(self, rule: Between, failing: ir.Expr) -> None:
         assert rule.failing_rows() == failing
+        ward = ir.col("Ward")
+        numbers = ir.Col("Ward", missing=ir.Markers(nan=True))
+        nan = ir.IsNull(ward, nan_is_missing=True) & ~ward.is_null()
         assert rule.metrics() == {
             "rows": ir.row_count(),
-            "values": ir.count(ir.col("Ward")),
+            "values": ir.count(ward),
             "failing": ir.count_where(failing),
             "invalid": ir.count_invalid(),
-            "minimum": ir.minimum(ir.col("Ward")),
-            "maximum": ir.maximum(ir.col("Ward")),
+            "minimum": ir.minimum(numbers),
+            "maximum": ir.maximum(numbers),
+            "not_a_number": ir.count_where(failing & nan),
         }
+
+    @pytest.mark.parametrize(
+        ("missing", "message"),
+        [
+            (
+                [qa.NAN],
+                "1 of 2 values is outside [90, 100]; values range from 87.4 to 99.1",
+            ),
+            (
+                [],
+                "2 of 3 values are outside [90, 100]: 1 of them is not a number; "
+                "the numbers range from 87.4 to 99.1",
+            ),
+        ],
+    )
+    def test_a_message_names_a_nan_counted_as_a_value_in_words(
+        self, missing: list[qa.Kind], message: str
+    ) -> None:
+        rows = [{"price": p} for p in (99.1, float("nan"), None, 87.4)]
+
+        tried = qa.testing.evaluate(Between("price", 90, 100), rows, missing=missing)
+
+        assert tried.outcome.message == message
 
     def test_invalid_rows_count_against_the_share_and_never_pass(self) -> None:
         outcome = Between("Ward", 1, 25).evaluate(

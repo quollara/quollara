@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import os
 import re
 import subprocess
@@ -20,6 +21,7 @@ from support.definitions import (
 from quollara.core import ir
 from quollara.core._declaration import record
 from quollara.core.errors import SuiteDefinitionError
+from quollara.core.missing import NAN, Missing
 from quollara.core.result import Severity
 from quollara.core.rule import Outcome, Rule
 from quollara.rules import (
@@ -67,7 +69,7 @@ class TestRecord:
         [
             (
                 Between("quantity", 1, 100),
-                "5edb752ff5cad290c857ed3cee517c9980a6fc58a4df681131f175e920406059",
+                "f612c8d6ce0f5e0b640d2d87234952d29126b453b87ca5cab6479da14fa28db8",
             ),
             (
                 NotNull("quantity"),
@@ -103,7 +105,7 @@ class TestRecord:
             ),
             (
                 Between("quantity", low=0, include_low=False),
-                "337b1bd8dfa4a4fd91d532193219bd8239e4e50fc1a7333a734e5b276da20811",
+                "ba4798afecbb90827ec4c8974e7db9a26f957b662557859c907b7a2880a7bf1f",
             ),
             (
                 InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")]),
@@ -146,15 +148,20 @@ class TestRecord:
         assert record(Between("quantity", 1, 100)).to_dict() == between_definition()
         assert record(NotNull("quantity")).to_dict() == not_null_definition()
 
-    @pytest.mark.parametrize("kind", [Absent, NotNull])
-    def test_only_enabling_nan_as_missing_changes_the_version(
-        self, kind: type[Absent] | type[NotNull]
+    def test_what_is_missing_changes_only_the_versions_of_the_columns_it_names(
+        self,
     ) -> None:
-        original = kind("price")
-        opted_in = kind("price", nan_is_missing=True)
-        assert opted_in.check_id == original.check_id
-        assert version(original) == version(kind("price", nan_is_missing=False))
-        assert version(opted_in) != version(original)
+        price, isin = NotNull("price"), NotNull("isin")
+        marked = Missing([NAN], price=[NAN, -999])
+
+        assert record(price, Missing()).check_version == version(price)
+        assert record(price, marked).check_version != version(price)
+        assert record(isin, marked).check_version == version(isin)
+        assert record(isin, Missing([])).check_version != version(isin)
+        assert json.loads(record(price, marked).body)["missing"] == {
+            "price": [{"kind": "not_a_number"}, -999]
+        }
+        assert "missing" not in json.loads(record(price).body)
 
     @pytest.mark.parametrize(
         "kwargs",
@@ -394,8 +401,6 @@ class TestRecord:
                 expected.update(within=None)
             if kind is DateFormat:
                 expected["format"] = "%Y-%m-%d"
-            if kind in (NotNull, Absent):
-                expected["nan_is_missing"] = False
             assert defaults == {1: expected}[kind.revision]
             assert type(defaults["mostly"]) is float
 

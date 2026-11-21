@@ -23,7 +23,6 @@ class TestReading:
         "options",
         [
             {"schema": {}},
-            {"null_values": []},
             {"encoding": "utf-8"},
             {"delimiter": ","},
         ],

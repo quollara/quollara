@@ -101,7 +101,7 @@ class TestCheckDefinition:
         body = json.dumps(row["definition"], sort_keys=True, separators=(",", ":"))
         assert CheckDefinition("between", 1, body).check_version == BETWEEN_VERSION
         assert BETWEEN_VERSION == (
-            "5edb752ff5cad290c857ed3cee517c9980a6fc58a4df681131f175e920406059"
+            "f612c8d6ce0f5e0b640d2d87234952d29126b453b87ca5cab6479da14fa28db8"
         )
 
 

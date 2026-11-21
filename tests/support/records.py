@@ -25,6 +25,7 @@ def document() -> dict[str, Any]:
             "runtime": "polars",
             "quollara_version": "0.1.0",
             "error": None,
+            "missing": {"kinds": ["not_a_number"], "columns": {}},
             "source_name": "/orders.csv",
             "source_kind": "file",
             "source_taken_at": "2026-10-30T13:00:00.123456+00:00",

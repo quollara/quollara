@@ -61,8 +61,9 @@ def _value(
     nearest first, as ``ir.Element`` names them by depth.
     """
     match node:
-        case ir.Col(name):
-            return rows[index][name]
+        case ir.Col(name, missing=markers):
+            value = rows[index][name]
+            return None if markers is not None and _marked(value, markers) else value
         case ir.Lit(value):
             return value
         case ir.Field(operand, name):
@@ -267,6 +268,22 @@ def aggregate(node: ir.Agg, rows: list[Row]) -> Any:
 
 
 _NAN = object()  # every NaN is the same value under the total order
+
+
+def _marked(value: Any, markers: ir.Markers) -> bool:
+    """Whether a value is one of its column's markers, so it is missing."""
+    if value is None:
+        return False
+    if markers.nan and isinstance(value, float) and _is_nan(value):
+        return True
+    if markers.empty and value == "" and isinstance(value, str):
+        return True
+    # Text is never equal to a number; the type checker refuses the rest.
+    return any(
+        isinstance(marker, str) == isinstance(value, str)
+        and _compare(ir.CompareOp.EQ, value, marker) is True
+        for marker in markers.values
+    )
 
 
 def _is_nan(value: Any) -> bool:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import quote
@@ -90,7 +90,6 @@ class Ckan:
         *,
         name: str | None = None,
         schema: Mapping[str, pa.DataType] | None = None,
-        null_values: Sequence[str] | None = None,
         delimiter: str | None = None,
         encoding: str | None = None,
         member: str | None = None,
@@ -106,8 +105,6 @@ class Ckan:
                 ``{"amount": pa.float64()}``. Other columns of a file are
                 text; for a datastore table, these replace the portal's
                 types.
-            null_values: Text that means a missing value, besides an empty
-                field, such as ``["NA"]``.
             delimiter: The character between CSV fields; a comma by default.
                 A datastore table needs a comma, unless ``format`` is given.
             encoding: The text encoding; UTF-8 by default. A datastore table
@@ -128,15 +125,13 @@ class Ckan:
         Raises:
             ValueError: If ``resource_id`` or ``name`` is empty, or a format,
                 CSV, or member option is invalid.
-            TypeError: If a ``schema`` value is not a pyarrow type, or
-                ``null_values`` is a single string.
+            TypeError: If a ``schema`` value is not a pyarrow type.
         """
         if not resource_id:
             raise ValueError("resource_id must be a non-empty string")
         reading = Reading.of(
             format,
             schema=schema,
-            null_values=null_values,
             delimiter=delimiter,
             encoding=encoding,
             member=member,
@@ -321,9 +316,7 @@ class CkanResource:
                     error_type=ErrorType.INVALID_DEFINITION,
                     helps="Choose an explicit Csv format to read the dump differently.",
                 )
-            parser = CkanDatastore(
-                fields, schema=csv.schema, null_values=csv.null_values
-            )
+            parser = CkanDatastore(fields, schema=csv.schema)
         if isinstance(parser, Parquet):
             raise SourceError(
                 "a CKAN datastore dump is CSV, so a Parquet reader cannot read it",

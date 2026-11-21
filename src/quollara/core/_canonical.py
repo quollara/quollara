@@ -123,6 +123,14 @@ def encode(value: Any, path: str, active: frozenset[int] = frozenset()) -> Any:
     active = active | {id(value)}
     if kind in NODES:
         return _node(value, path, active)
+    if kind is ir.Markers:
+        # A rule's own markers, such as numbers without NaN; the suite's are
+        # recorded beside the definition's IR, not in it.
+        return {
+            "nan": value.nan,
+            "empty": value.empty,
+            "values": encode(value.values, f"{path}.values", active),
+        }
     if kind in (list, tuple):
         return [encode(item, f"{path}[]", active) for item in value]
     if kind in (set, frozenset):

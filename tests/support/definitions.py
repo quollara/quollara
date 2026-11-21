@@ -28,14 +28,25 @@ def between_definition(high: int = 100) -> dict[str, Any]:
             "high": {"node": "lit", "value": high},
         },
     }
+    # The range is of the numbers alone; a NaN counted as a value is counted.
+    numbers = {**column, "missing": {"nan": True, "empty": False, "values": []}}
+    nan = {
+        "node": "and",
+        "left": {"node": "is_null", "operand": column, "nan_is_missing": True},
+        "right": {"node": "not", "operand": {"node": "is_null", "operand": column}},
+    }
     definition = {
         "ir_revision": 1,
         "fields": {"column": "quantity", "low": 1, "high": high},
         "computes": {
             "failing": {"node": "count_where", "predicate": failure},
             "invalid": {"node": "count_invalid"},
-            "maximum": {"node": "maximum", "operand": column},
-            "minimum": {"node": "minimum", "operand": column},
+            "maximum": {"node": "maximum", "operand": numbers},
+            "minimum": {"node": "minimum", "operand": numbers},
+            "not_a_number": {
+                "node": "count_where",
+                "predicate": {"node": "and", "left": failure, "right": nan},
+            },
             "rows": {"node": "row_count"},
             "values": {"node": "count", "operand": column},
         },

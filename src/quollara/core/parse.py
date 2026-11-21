@@ -6,7 +6,7 @@ applies these rules to each value. Each value is decided once, and the first
 test that matches wins:
 
 1. **missing:** the source read no value (an empty field, or one of
-   ``null_values=``);
+   a marker the suite's ``missing=`` lists for the column);
 2. **valid:** the text follows the rule for the type, below;
 3. **invalid:** anything else. Reading it fails on that row.
 
@@ -58,7 +58,7 @@ from __future__ import annotations
 import math
 import re
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
@@ -80,7 +80,7 @@ class Declared:
         exact: For a float type, whether a value the float would change is
             invalid.
         helps: What helps when a value is invalid, as a sentence, such as
-            the source's advice to list a marker in ``null_values=``; None
+            the source's advice to list a marker in the suite's ``missing=``; None
             for the general advice.
     """
 
@@ -168,6 +168,7 @@ def parse_values(
     data_type: pa.DataType,
     *,
     exact: bool = False,
+    missing: Sequence[str] = (),
 ) -> tuple[pa.Array[Any], pa.Array[Any]]:
     """Reads text values as a type, by these rules, all at once.
 
@@ -179,6 +180,8 @@ def parse_values(
         data_type: The declared type, for which :func:`can_parse` is true.
         exact: For a float type, whether a value the float would change is
             invalid.
+        missing: Text that marks a missing value, such as ``"N/A"``, matched
+            exactly: a value written so is missing, not invalid.
 
     Returns:
         The values, of ``data_type``, null where missing or invalid; and a
@@ -191,6 +194,12 @@ def parse_values(
         raise TypeError(f"text cannot be read as {data_type}")
     combined = text.combine_chunks() if isinstance(text, pa.ChunkedArray) else text
     strings: Any = combined.cast(pa.large_string())
+    if missing:
+        marked = pc.fill_null(
+            pc.is_in(strings, value_set=pa.array(list(missing), pa.large_string())),
+            False,
+        )
+        strings = pc.if_else(marked, pa.scalar(None, pa.large_string()), strings)
     if _is_text(data_type):
         return strings.cast(data_type), pa.array([False] * len(strings), pa.bool_())
     pattern = _SHAPES[_family(data_type)](data_type)

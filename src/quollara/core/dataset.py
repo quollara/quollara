@@ -51,8 +51,15 @@ class Snapshot:
         return typed_schema(self.table.schema, self.declared)
 
 
+FROM_TEXT = b"quollara:from_text"
+"""Field metadata of a column read from text, such as a CSV's typed column:
+its missing-value markers can be text, compared before it is read."""
+
+
 def typed_schema(schema: pa.Schema, declared: Mapping[str, Declared]) -> pa.Schema:
     """Returns a schema with each declared column of its declared type.
+
+    Each declared column's field carries :data:`FROM_TEXT` in its metadata.
 
     Args:
         schema: The schema of the table as read.
@@ -62,11 +69,20 @@ def typed_schema(schema: pa.Schema, declared: Mapping[str, Declared]) -> pa.Sche
         The schema checks are typed against.
     """
     fields = [
-        field.with_type(declared[field.name].type) if field.name in declared else field
+        _from_text(field.with_type(declared[field.name].type))
+        if field.name in declared
+        else field
         for field in schema
     ]
     metadata: Any = schema.metadata
     return pa.schema(fields, metadata=metadata)
+
+
+def _from_text(field: pa.Field[pa.DataType]) -> pa.Field[pa.DataType]:
+    metadata: dict[bytes | str, bytes | str] = {FROM_TEXT: b"1"}
+    for key, value in (field.metadata or {}).items():
+        metadata[key] = value
+    return field.with_metadata(metadata)
 
 
 class Dataset(Protocol):

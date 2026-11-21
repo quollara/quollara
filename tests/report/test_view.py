@@ -60,12 +60,12 @@ class TestView:
         from support.definitions import SUITE_VERSION
 
         saved = document()
-        assert SUITE_VERSION.startswith("338f213020f5")
+        assert SUITE_VERSION.startswith("3f26c43d7e85")
         assert (
             section(qa.report.to_text(saved), "Summary")["Suite version"]
-            == "338f213020f5"
+            == "3f26c43d7e85"
         )
-        assert "338f213020f5" in qa.report.to_html(saved)
+        assert "3f26c43d7e85" in qa.report.to_html(saved)
         assert SUITE_VERSION not in qa.report.to_html(saved)
         assert (
             json.loads(qa.report.to_json(saved))["run"]["suite_version"]
@@ -297,6 +297,7 @@ class TestView:
             "Fingerprint": "etag Ab<token>& (table metadata)",
             "Consistency": "time travel",
             "Engine version": "<16.0>",
+            "Missing": "no value, or not a number",
         }
         html = qa.report.to_html(result)
         for label in (
@@ -420,6 +421,22 @@ class TestView:
         run = section(qa.report.to_text(run_result(check())), "Run")
 
         assert not any(name.startswith("Label") for name in run)
+
+
+class TestMissingView:
+    def test_the_data_section_says_what_counted_as_missing_once_per_column(
+        self,
+    ) -> None:
+        missing = qa.Missing([qa.NAN], price=[qa.NAN, -999], status=["N/A"])
+        result = replace(run_result(check()), missing=missing)
+
+        data = lines(qa.report.to_text(result, width=200), "Data")
+
+        assert data[-3:] == [
+            ("Missing", "no value, or not a number"),
+            ("Missing price", "no value, not a number, or -999"),
+            ("Missing status", "no value, or 'N/A'"),
+        ]
 
 
 class TestDeliveryView:

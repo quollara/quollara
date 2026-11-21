@@ -2,6 +2,7 @@ import math
 
 import pytest
 
+import quollara as qa
 from quollara.core import ir
 from quollara.core.result import Severity
 from quollara.core.rule import Outcome, Requirement, Unit
@@ -14,9 +15,16 @@ def _are(count: int) -> str:
 
 
 class TestNotNull:
-    def test_nan_policy_requires_a_boolean(self) -> None:
-        with pytest.raises(TypeError, match="nan_is_missing must be a bool"):
-            NotNull("price", nan_is_missing=1)  # type: ignore[arg-type]
+    @pytest.mark.parametrize(("missing", "failing"), [([qa.NAN], (0, 1)), ([], (0,))])
+    def test_a_nan_is_missing_unless_the_suite_counts_it_a_value(
+        self, missing: list[qa.Kind], failing: tuple[int, ...]
+    ) -> None:
+        rows = [{"price": p} for p in (None, float("nan"), 0.0, float("inf"))]
+
+        assert (
+            qa.testing.evaluate(NotNull("price"), rows, missing=missing).failing
+            == failing
+        )
 
     def test_metrics_count_rows_and_missing_values(self) -> None:
         assert NotNull("Ward").metrics() == {
@@ -82,10 +90,6 @@ class TestNotNull:
         ("rule", "description"),
         [
             (NotNull("Licence No."), "Licence No. has no missing values"),
-            (
-                NotNull("price", nan_is_missing=True),
-                "price has no missing values. NaN counts as missing.",
-            ),
             (NotNull("Ward", mostly=0.5), "Ward is present in at least 50% of rows"),
             (
                 NotNull("Ward", mostly=0.985),

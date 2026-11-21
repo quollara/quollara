@@ -21,7 +21,7 @@ class TestBigQueryDialect:
             BigQueryDialect(), pa.schema([("x", dtype)]), SqlQuery("`t`"), ("id",)
         )
         query = compiler.metric(
-            ir.count_where(ir.col("x").is_null(nan_is_missing=True))
+            ir.count_where(ir.IsNull(ir.col("x"), nan_is_missing=True))
         )
         assert "IS NULL" in query.text
         assert ("IS_NAN(" in query.text) is uses_is_nan

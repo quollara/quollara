@@ -1092,6 +1092,7 @@ class TestRunResult:
                 "rows_read": 160039,
                 "status": "failed",
                 "error": None,
+                "missing": {"kinds": ["not_a_number"], "columns": {}},
                 "source_name": None,
                 "source_kind": None,
                 "source_taken_at": None,
@@ -1153,7 +1154,7 @@ class TestRunResult:
             ],
         }
         assert list(data["run"]) == [
-            *list(data["run"])[:15],
+            *list(data["run"])[:16],
             *[key for key in data["run"] if key.startswith(("source_", "engine"))],
             *[key for key in data["run"] if key.startswith("delivery_")],
         ]

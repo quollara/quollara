@@ -20,7 +20,8 @@ from typing import Any
 import pyarrow as pa
 
 from quollara.core import arrow, ir, reference, typecheck
-from quollara.core.planning import CheckKeys, plan_checks
+from quollara.core.missing import NAN, Kind, Missing
+from quollara.core.planning import CheckKeys, marked_plan, plan_checks
 from quollara.core.rule import Outcome, Rule, validate_ir
 from quollara.core.words import statement, written
 
@@ -116,6 +117,7 @@ def evaluate(
     rows: Sequence[Mapping[str, Any]] | pa.Table,
     *,
     schema: Mapping[str, pa.DataType] | None = None,
+    missing: Missing | Sequence[Kind] = (NAN,),
 ) -> Evaluation:
     """Shows what a rule does with a few example rows, without data or an engine.
 
@@ -152,6 +154,8 @@ def evaluate(
         schema: Types for some columns of dict rows, such as
             ``{"created_at": pa.date32()}``. Other columns take their values'
             types.
+        missing: What counts as missing besides no value, as a suite's
+            ``missing=``: ``[qa.NAN]`` by default, as in a suite.
 
     Returns:
         Each row's verdict, the failing and skipped positions, and the rule's
@@ -169,7 +173,8 @@ def evaluate(
     validate_ir(rule, rule.metrics(), rule.failing_rows())
     # The rule is planned and type-checked as a run plans and checks it, so
     # its errors, and how it reads numbers, are a run's.
-    checked = typecheck.check_plan(plan_checks([rule], failing_rows=True), table.schema)
+    planned = marked_plan(plan_checks([rule], failing_rows=True), Missing.of(missing))
+    checked = typecheck.check_plan(planned, table.schema)
     plan, keys, errors = checked.plan, CheckKeys(0), checked.errors
     if errors:
         # A run's check has the first of its errors, as its reason.
@@ -216,8 +221,8 @@ def evaluate(
             verdicts.append(f"invalid: {reasons[position]}")
         elif position in failing:
             verdicts.append("fails")
-        elif (missing := _missing(rule, metrics, row, position)) is not None:
-            verdicts.append(f"skipped: {_either(missing)} is missing")
+        elif (lacking := _missing(rule, metrics, row, position)) is not None:
+            verdicts.append(f"skipped: {_either(lacking)} is missing")
             skipped.append(position)
         else:
             verdicts.append("passes")

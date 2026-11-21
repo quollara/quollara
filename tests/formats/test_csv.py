@@ -41,44 +41,40 @@ class TestCsv:
 
         result = Csv(
             schema={"quantity": pa.int64()},
-            null_values=["NA"],
             delimiter=";",
             encoding="windows-1252",
         ).read(path)
 
-        # Every column is text; quantity is declared, and NA is missing.
+        # Every column is text, as written; quantity is declared. NA is text:
+        # what marks a missing value is the suite's missing=.
         assert result.table.to_pylist() == [
             {"name": "café", "quantity": "5"},
-            {"name": "missing", "quantity": None},
+            {"name": "missing", "quantity": "NA"},
         ]
         assert result.declared == {
             "quantity": Declared(
                 pa.int64(),
-                helps="If one marks a missing value, list it in null_values=; "
-                "otherwise fix the data.",
+                helps="If it marks a missing value, list it for the column in "
+                "the suite's missing=; otherwise fix the data.",
             )
         }
         assert result.details["encoding"] == "cp1252"
         assert result.details["delimiter"] == ";"
         assert json.loads(result.details["schema"]) == {"quantity": "int64"}
-        assert json.loads(result.details["null_values"]) == ["NA"]
 
     def test_configuration_copies_mutable_inputs_and_cannot_be_changed(
         self,
         tmp_path: Path,
     ) -> None:
         schema: dict[str, pa.DataType] = {"quantity": pa.int64()}
-        null_values = ["NA"]
-        reader = Csv(schema=schema, null_values=null_values)
+        reader = Csv(schema=schema)
         schema["quantity"] = pa.string()
-        null_values.append("5")
         path = tmp_path / "payload"
-        path.write_text("quantity\n5\nNA\n")
+        path.write_text("quantity\n5\n\n")
 
         read = reader.read(path)
-        assert read.table["quantity"].to_pylist() == ["5", None]
+        assert read.table["quantity"].to_pylist() == ["5"]
         assert read.declared["quantity"].type == pa.int64()
-        assert reader.null_values == ("NA",)
         with pytest.raises(TypeError):
             reader.schema["quantity"] = pa.string()  # type: ignore[index]
         with pytest.raises(FrozenInstanceError):
@@ -91,8 +87,6 @@ class TestCsv:
             ({"delimiter": ";;"}, ValueError, "single character"),
             ({"encoding": "missing-codec"}, ValueError, "text encoding"),
             ({"encoding": "base64_codec"}, ValueError, "text encoding"),
-            ({"null_values": "NA"}, TypeError, "sequence of strings"),
-            ({"null_values": [None]}, TypeError, "contain strings"),
             ({"schema": {"quantity": int}}, TypeError, "not a pyarrow"),
             ({"schema": {1: pa.int64()}}, TypeError, "names must be strings"),
         ],

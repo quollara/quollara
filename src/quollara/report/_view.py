@@ -266,6 +266,11 @@ def _data(result: RunResult) -> Section:
             for key, value in snapshot.details.items()
             if not (reason and key == "fingerprint_unavailable_reason")
         )
+    # What "missing" means in the checks, in the suite's terms, once.
+    fields += [
+        Field(f"Missing {name}" if name else "Missing", words)
+        for name, words in result.missing.words()
+    ]
     fields.extend(_problems(result, data=True))
     return Section("Data", tuple(fields))
 

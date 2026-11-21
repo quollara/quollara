@@ -95,22 +95,17 @@ class Expr(Node):
         """Returns ``NOT self``, written ``~a``."""
         return Not(self)
 
-    def is_null(self, *, nan_is_missing: bool = False) -> IsNull:
-        """Tests for null, optionally also matching floating-point NaN.
+    def is_null(self) -> IsNull:
+        """Tests whether the value is missing.
 
-        Args:
-            nan_is_missing: Whether a floating-point NaN counts as missing.
-                For every other type only null matches.
+        What counts as missing besides no value, such as a NaN, is the
+        suite's ``missing=``, which a run gives every column it reads.
         """
-        return IsNull(self, nan_is_missing=nan_is_missing)
+        return IsNull(self)
 
-    def is_not_null(self, *, nan_is_missing: bool = False) -> Not:
-        """Tests for a present value using the same policy as ``is_null()``.
-
-        Args:
-            nan_is_missing: Whether a floating-point NaN counts as missing.
-        """
-        return Not(self.is_null(nan_is_missing=nan_is_missing))
+    def is_not_null(self) -> Not:
+        """Tests whether the value is present, as ``is_null()`` decides."""
+        return Not(self.is_null())
 
     def field(self, name: str) -> Field:
         """Selects a named struct field, preserving null parents.
@@ -435,24 +430,80 @@ class Expr(Node):
 
 
 @dataclass(frozen=True, slots=True)
+class Markers:
+    """What counts as missing in one column, besides no value.
+
+    A run gives each column reference its column's markers (:func:`marked`),
+    so every check, condition and calculation sees a marker as missing.
+
+    Attributes:
+        nan: Whether a floating-point NaN is missing; in float columns only.
+        empty: Whether empty text, ``""``, is missing; in text columns only.
+        values: Values that are missing. Each must be a value the column's
+            type can hold exactly, except text in a column read from text,
+            such as a CSV's typed column, which is compared with the text
+            before it is read as its type.
+    """
+
+    nan: bool = False
+    empty: bool = False
+    values: tuple[LiteralValue, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Validates the markers.
+
+        Raises:
+            TypeError: If a kind is not a boolean, or a value is not a
+                literal, or is a float NaN, which ``nan`` says.
+        """
+        if not isinstance(self.nan, bool) or not isinstance(self.empty, bool):
+            raise TypeError("nan and empty are booleans")
+        values = tuple(self.values)
+        for value in values:
+            if not isinstance(value, _LITERAL_TYPES):
+                raise TypeError(
+                    f"a marker is a literal value, got {type(value).__name__}"
+                )
+            if isinstance(value, float) and math.isnan(value):
+                raise TypeError("a NaN is a kind of value, not a marker: use nan=True")
+        object.__setattr__(self, "values", values)
+
+    @property
+    def any(self) -> bool:
+        """True if anything besides no value is missing."""
+        return self.nan or self.empty or bool(self.values)
+
+
+@dataclass(frozen=True, slots=True)
 class Col(Expr):
     """A reference to a column by name.
 
     Attributes:
         name: The column name, exactly as it appears in the dataset. Any
             non-empty string is allowed, including spaces and punctuation.
+        missing: What else counts as missing in the column, given by the run;
+            None when nothing else does.
     """
 
     name: str
+    missing: Markers | None = dataclass_field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         """Validates the column name.
 
         Raises:
             ValueError: If the name is empty.
+            TypeError: If ``missing`` is not :class:`Markers`.
         """
         if not self.name:
             raise ValueError("column name must be a non-empty string")
+        if self.missing is not None and not isinstance(self.missing, Markers):
+            raise TypeError("a column's missing values are Markers")
+
+    def __repr__(self) -> str:
+        """Shows the markers only when the column has some."""
+        markers = "" if self.missing is None else f", missing={self.missing!r}"
+        return f"Col(name={self.name!r}{markers})"
 
     def __str__(self) -> str:
         """Renders the node as the builder code that creates it."""
@@ -663,6 +714,8 @@ class IsNull(Expr):
     Attributes:
         operand: The expression to test.
         nan_is_missing: Whether a floating-point NaN also counts as missing.
+            Quollara sets it where it needs one, such as to tell a NaN apart;
+            a suite's ``missing=`` decides it for the checks.
     """
 
     operand: Expr
@@ -1843,6 +1896,51 @@ def referenced_columns(*nodes: Node) -> tuple[str, ...]:
         node.name for root in nodes for node in walk(root) if isinstance(node, Col)
     )
     return tuple(names)
+
+
+def marked[N: Node](node: N, markers: Callable[[str], Markers | None]) -> N:
+    """Returns ``node`` with each column reference given its column's markers.
+
+    Args:
+        node: An expression or aggregation.
+        markers: The markers of a column, by name; None for a column whose
+            only missing value is no value.
+
+    Returns:
+        The tree, each :class:`Col` carrying its markers. The original tree is
+        never changed.
+    """
+
+    def transform(child: Node) -> Node:
+        if isinstance(child, Col):
+            given = markers(child.name)
+            own = child.missing
+            if own is not None and given is not None:
+                # A rule's own markers, such as numbers without NaN, add to
+                # the column's.
+                given = Markers(
+                    nan=own.nan or given.nan,
+                    empty=own.empty or given.empty,
+                    values=(*own.values, *given.values),
+                )
+            elif given is None:
+                given = own
+            if given is None or not given.any:
+                return Col(child.name)
+            return Col(child.name, missing=given)
+        return rebuild(child, transform)
+
+    return typing.cast(N, transform(node))
+
+
+def column_markers(*nodes: Node) -> dict[str, Markers]:
+    """Returns the markers the column references in ``nodes`` carry, by name."""
+    return {
+        node.name: node.missing
+        for root in nodes
+        for node in walk(root)
+        if isinstance(node, Col) and node.missing is not None
+    }
 
 
 def slice_of(where: Expr | None) -> dict[str, LiteralValue] | None:

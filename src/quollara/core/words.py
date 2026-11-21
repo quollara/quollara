@@ -12,6 +12,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from quollara.core import ir
+from quollara.core._written import written as written
 
 if TYPE_CHECKING:
     from quollara.core.rule import Rule
@@ -38,26 +39,6 @@ _TURNED_ROUND = {
     ir.CompareOp.GT: ir.CompareOp.LT,
     ir.CompareOp.GE: ir.CompareOp.LE,
 }
-
-
-def written(value: object) -> str:
-    r"""Returns a value as a description shows it: as the user wrote it.
-
-    Text is quoted but never escaped, so a pattern such as ``^[0-9]{3}$`` reads
-    exactly as it was given, and can be copied back. Other values appear as
-    they print: ``2026-01-01``, ``12.50``, ``True``.
-
-    Args:
-        value: A pattern, an allowed value, or a bound.
-
-    Returns:
-        Text in single quotes (double quotes if it contains a single quote),
-        or any other value's string form.
-    """
-    if isinstance(value, str):
-        quote = '"' if "'" in value and '"' not in value else "'"
-        return f"{quote}{value}{quote}"
-    return str(value)
 
 
 _SINGULAR = {"are": "is", "have": "has", "do": "does"}
@@ -226,11 +207,7 @@ def _condition(node: ir.Expr, names: tuple[str, ...]) -> str | None:
         case ir.IsValidDate(operand) if (path := _path(operand, names)) is not None:
             return f"{path} is a date written {node.layout.written}"
         case ir.IsNull(operand) if (path := _path(operand, names)) is not None:
-            return (
-                f"{path} is missing (including NaN)"
-                if node.nan_is_missing
-                else f"{path} is missing"
-            )
+            return f"{path} is missing"
         case ir.Near(left, right, within):
             term = _sum(left, names)
             other = (
@@ -304,11 +281,7 @@ def _negated(operand: ir.Expr, names: tuple[str, ...]) -> str | None:
     # "~" in words: the negative of a simple condition, or "not (...)".
     match operand:
         case ir.IsNull(value) if (path := _path(value, names)) is not None:
-            return (
-                f"{path} is present (excluding NaN)"
-                if operand.nan_is_missing
-                else f"{path} is present"
-            )
+            return f"{path} is present"
         case ir.Compare(op, left, right) if op in _NEGATED:
             return _compared(_NEGATED[op], left, right, names)
         case ir.IsIn(value, values) if (term := _term(value, names)) is not None:

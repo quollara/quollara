@@ -15,6 +15,7 @@ from typing import Any, Literal, Protocol, assert_never
 
 from quollara.core.definition import CheckDefinition, canonical_json, suite_version
 from quollara.core.errors import ChecksFailedError, Detail, ErrorType
+from quollara.core.missing import Missing
 from quollara.core.reasons import (
     MISMATCHES,
     STOPPED_BY,
@@ -1232,6 +1233,8 @@ class RunResult:
         delivery: What the run found about the delivery, for a suite with
             a ``delivery=``; None otherwise. A delivery that is not as
             expected fails the run, and no check runs.
+        missing: What counted as missing besides no value, for every check:
+            the suite's ``missing=``.
         suite_version: The full hash of check IDs and versions, including for
             empty suites. Check order and suite where do not affect it.
         check_definitions: Unique immutable definitions, sorted by full version.
@@ -1254,6 +1257,7 @@ class RunResult:
     labels: Mapping[str, str] = field(default_factory=dict)
     engine_jobs: tuple[EngineJob, ...] = ()
     delivery: DeliveryResult | None = None
+    missing: Missing = field(default_factory=Missing)
 
     @property
     def suite_version(self) -> str:
@@ -1459,6 +1463,7 @@ class RunResult:
             "rows_read": self.row_count,
             "status": self.status.value,
             "error": None if self.error is None else self.error.to_dict(),
+            "missing": self.missing.to_dict(),
         }
         source = self.source
         if source is not None:

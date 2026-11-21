@@ -283,6 +283,7 @@ class TestToText:
             "Data as of": "2026-10-19T14:03:07+00:00",
             "Fingerprint": "sha256 3f9a1c2b4d5e" + "7" * 52 + " (file)",
             "Consistency": "copy",
+            "Missing": "no value, or not a number",
         }
 
     def test_the_data_section_identifies_unknown_provenance(self) -> None:
@@ -298,12 +299,16 @@ class TestToText:
             "Read completed": "2026-10-19T14:03:07+00:00",
             "Fingerprint": "unavailable",
             "Consistency": "unknown",
+            "Missing": "no value, or not a number",
         }
 
     def test_without_a_snapshot_the_data_section_names_the_dataset(self) -> None:
         text = qa.report.to_text(run_result(errored(), row_count=None))
 
-        assert section(text, "Data") == {"Dataset": "orders"}
+        assert section(text, "Data") == {
+            "Dataset": "orders",
+            "Missing": "no value, or not a number",
+        }
         assert section(text, "Summary")["Rows read"] == "unknown"
 
     def test_numbers_are_not_grouped(self) -> None:
@@ -332,7 +337,7 @@ class TestToText:
         starts = {
             len(line) - len(value) for line, value in zip(labeled, values, strict=True)
         }
-        assert len(labeled) == 15
+        assert len(labeled) == 16
         assert len(starts) == 1
 
     def test_a_run_without_checks_has_no_table(self) -> None:

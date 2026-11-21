@@ -106,8 +106,9 @@ class TestFileSource:
         # A wide report, so that each line is whole.
         text = qa.report.to_text(result, width=2000)
         assert result.warnings[0].message == (
-            "2 of 5 values in quantity are not a valid int64. If one marks a "
-            "missing value, list it in null_values=; otherwise fix the data."
+            "2 of 5 values in quantity are not a valid int64. If it marks a "
+            "missing value, list it for the column in the suite's missing=; "
+            "otherwise fix the data."
         )
         assert f"  Warning           {result.warnings[0].message}" in text
         assert "         2 rows invalid: quantity is not a valid int64" in text
@@ -123,17 +124,19 @@ class TestFileSource:
         invalid = failures.invalid("between:quantity")
         assert invalid.column("quantity").to_pylist() == ["N/A", "abc"]
 
-    def test_a_marker_in_null_values_is_missing_not_invalid(
+    def test_a_marker_the_suite_lists_is_missing_not_invalid(
         self, tmp_path: Path
     ) -> None:
         path = tmp_path / "orders.csv"
         path.write_text(ORDERS)
         source = qa.sources.File(
-            path,
-            format=qa.formats.Csv(schema={"quantity": pa.int64()}, null_values=["N/A"]),
+            path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
         )
         suite = qa.Suite(
-            "orders", dataset=source, checks=[qa.rules.Between("quantity", 1, 100)]
+            "orders",
+            dataset=source,
+            checks=[qa.rules.Between("quantity", 1, 100)],
+            missing=qa.Missing([qa.NAN], quantity=["N/A"]),
         )
 
         check = qa.run(suite).checks[0]
@@ -197,10 +200,9 @@ class TestFileSource:
         as_missing = qa.run(
             qa.Suite(
                 "s",
-                dataset=qa.sources.File(
-                    path, format=qa.formats.Csv(null_values=["None"])
-                ),
+                dataset=qa.sources.File(path),
                 checks=[rule],
+                missing=qa.Missing([qa.NAN], **{rule.column: ["None"]}),
             )
         )
 

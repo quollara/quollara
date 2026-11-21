@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from quollara.core.definition import CheckDefinition
 from quollara.core.errors import ErrorType
+from quollara.core.missing import Missing
 from quollara.core.result import (
     SCHEMA_VERSION,
     CheckResult,
@@ -217,6 +218,7 @@ def read(value: RecordInput) -> RunResult:
             labels=run["labels"],
             engine_jobs=tuple(jobs),
             delivery=delivery,
+            missing=_missing(run["missing"]),
         )
     if restored.status.value != run["status"]:
         _invalid("run/status", "disagrees with the checks and run error")
@@ -409,6 +411,11 @@ def _delivery(document: Mapping[str, Any]) -> DeliveryResult | None:
     if delivery.key != run["delivery_key"]:
         _invalid("run/delivery_key", "disagrees with its parameters")
     return delivery
+
+
+def _missing(row: Mapping[str, Any]) -> Missing:
+    with _fields("run/missing", "invalid kind or marker"):
+        return Missing.from_dict(row)
 
 
 def _column(row: Mapping[str, Any]) -> Column:

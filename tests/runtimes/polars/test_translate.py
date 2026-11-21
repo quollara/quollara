@@ -60,6 +60,29 @@ class TestTranslate:
             translate(node, pa.schema([]))
 
 
+class TestMarkedColumns:
+    def test_a_marker_is_missing_and_a_kind_applies_only_to_its_type(self) -> None:
+        table = pa.table(
+            {"price": [1.5, math.nan, -999.0, None], "status": ["a", "", "N/A", None]}
+        )
+        price = ir.Col(
+            "price", missing=ir.Markers(nan=True, empty=True, values=(-999,))
+        )
+        status = ir.Col(
+            "status", missing=ir.Markers(nan=True, empty=True, values=("N/A",))
+        )
+        frame = pl.from_arrow(table)
+        assert isinstance(frame, pl.DataFrame)
+
+        seen = frame.select(
+            translate(price.is_null(), table.schema).alias("price"),
+            translate(status.is_null(), table.schema).alias("status"),
+        )
+
+        assert seen["price"].to_list() == [False, True, True, True]
+        assert seen["status"].to_list() == [False, True, True, True]
+
+
 class TestToPolars:
     def test_concrete_nodes_are_discovered(self) -> None:
         assert ir.Col in CONCRETE_NODES

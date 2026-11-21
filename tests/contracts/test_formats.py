@@ -78,10 +78,10 @@ class TestFormatsAcrossSources:
         ("body", "reader", "expected"),
         [
             pytest.param(
-                b"code,qty\n001,2\n002,NA\n",
-                Csv(schema={"qty": pa.int64()}, null_values=("NA",)),
+                b"code,qty\n001,2\n002,\n",
+                Csv(schema={"qty": pa.int64()}),
                 [{"code": "001", "qty": 2}, {"code": "002", "qty": None}],
-                id="declared-types-and-nulls",
+                id="declared-types-and-empty-fields",
             ),
             pytest.param(
                 b"num\xe9ro;name\n001;caf\xe9\n",

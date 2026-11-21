@@ -27,7 +27,6 @@ class CkanDatastore:
         fields: Sequence[tuple[str, str]],
         *,
         schema: Mapping[str, pa.DataType] | None = None,
-        null_values: Sequence[str] = (),
     ) -> None:
         """Binds the default interpretation to metadata without reading data.
 
@@ -35,11 +34,9 @@ class CkanDatastore:
             fields: Column names and CKAN/PostgreSQL type names from the
                 datastore metadata, including ``_id`` when present.
             schema: Explicit types that override the declared defaults.
-            null_values: Additional CSV missing-value markers.
 
         Raises:
-            TypeError: If a schema type or missing-value configuration is
-                invalid for the shared CSV reader.
+            TypeError: If a schema type is invalid for the shared CSV reader.
         """
         declared = {name: _arrow_type(kind) for name, kind in fields}
         explicit = dict(schema or {})
@@ -51,7 +48,7 @@ class CkanDatastore:
             for name, kind in fields
             if kind.lower() == "numeric" and name not in explicit
         )
-        self._csv = Csv(schema=self._types, null_values=null_values)
+        self._csv = Csv(schema=self._types)
 
     def read(self, path: Path) -> ReadResult:
         """Reads a verified dump and removes CKAN's synthetic identifier.

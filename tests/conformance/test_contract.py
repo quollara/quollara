@@ -357,7 +357,7 @@ def _expression_cases() -> tuple[Case, ...]:
     cases += _held("float32:near", c("h").near(0.1))
     # Extremes of a condition are booleans on every engine.
     cases += _measured("int:gt:extremes", c("i").gt(c("j")))
-    cases += _held("float:is_nan_missing", c("f").is_null(nan_is_missing=True))
+    cases += _held("float:is_nan_missing", ir.IsNull(c("f"), nan_is_missing=True))
     cases += _held("float:is_null", c("f").is_null())
     cases += _held("text:is_null", c("s").is_null())
     cases += _held("bool:not", ~c("b"))

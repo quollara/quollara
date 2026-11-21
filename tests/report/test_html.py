@@ -130,6 +130,7 @@ class TestToHtml:
             "Data as of": "2026-10-19T14:03:07+00:00",
             "Fingerprint": "sha256 3f9a1c2b4d5e" + "7" * 52 + " (file)",
             "Consistency": "copy",
+            "Missing": "no value, or not a number",
         }
         assert texts(root, "Run") == {
             "Run ID": RUN_ID,

@@ -6,6 +6,7 @@ import math
 import zoneinfo
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 from conformance.strategies import (
@@ -84,11 +85,6 @@ class TestNodes:
         [
             (ir.col("Licence No."), "col('Licence No.')"),
             (a.is_null(), "col('a').is_null()"),
-            (a.is_null(nan_is_missing=True), "col('a').is_null(nan_is_missing=True)"),
-            (
-                a.is_not_null(nan_is_missing=True),
-                "col('a').is_not_null(nan_is_missing=True)",
-            ),
             (a.is_not_null(), "col('a').is_not_null()"),
             (~a, "~col('a')"),
             (~~a, "~~col('a')"),
@@ -202,7 +198,7 @@ class TestNodes:
 class TestExpr:
     def test_presence_predicates_require_a_boolean_nan_policy(self) -> None:
         with pytest.raises(TypeError, match="nan_is_missing must be a bool"):
-            a.is_not_null(nan_is_missing="false")  # type: ignore[arg-type]
+            ir.IsNull(a, nan_is_missing="false")  # type: ignore[arg-type]
 
     def test_null_tests_build_expected_trees(self) -> None:
         a = ir.col("a")
@@ -819,3 +815,64 @@ class TestCountInvalid:
     def test_reads_as_its_builder(self) -> None:
         assert ir.count_invalid() == ir.CountInvalid()
         assert str(ir.count_invalid()) == "count_invalid()"
+
+
+class TestMarkers:
+    def test_a_column_carries_them_only_when_given(self) -> None:
+        markers = ir.Markers(nan=True, values=(-999,))
+
+        assert ir.col("price").missing is None
+        assert ir.Col("price", missing=markers).missing == markers
+        assert repr(ir.col("price")) == "Col(name='price')"
+        assert ir.Col("price", missing=markers) != ir.col("price")
+
+    @pytest.mark.parametrize(
+        ("arguments", "message"),
+        [
+            ({"nan": 1}, "booleans"),
+            ({"values": (object(),)}, "a literal value"),
+            ({"values": (float("nan"),)}, "use nan=True"),
+        ],
+    )
+    def test_refuses_what_is_not_a_kind_or_a_literal(
+        self, arguments: dict[str, Any], message: str
+    ) -> None:
+        with pytest.raises(TypeError, match=message):
+            ir.Markers(**arguments)
+
+    def test_any_says_whether_anything_besides_no_value_is_missing(self) -> None:
+        assert not ir.Markers().any
+        assert ir.Markers(empty=True).any
+
+
+class TestMarked:
+    def test_gives_each_column_reference_its_columns_markers(self) -> None:
+        price = ir.Markers(nan=True, values=(-999,))
+        condition = ir.col("price").gt(0) & ir.col("isin").is_not_null()
+
+        marked = ir.marked(
+            condition, lambda name: price if name == "price" else ir.Markers()
+        )
+
+        assert (
+            marked
+            == ir.Col("price", missing=price).gt(0) & ir.col("isin").is_not_null()
+        )
+        assert condition == ir.col("price").gt(0) & ir.col("isin").is_not_null()
+
+    def test_adds_a_columns_markers_to_a_rules_own(self) -> None:
+        numbers = ir.maximum(ir.Col("price", missing=ir.Markers(nan=True)))
+
+        marked = ir.marked(numbers, lambda name: ir.Markers(values=(-999,)))
+
+        assert marked == ir.maximum(
+            ir.Col("price", missing=ir.Markers(nan=True, values=(-999,)))
+        )
+
+
+class TestColumnMarkers:
+    def test_finds_the_markers_each_column_reference_carries(self) -> None:
+        markers = ir.Markers(values=("N/A",))
+        node = ir.Col("status", missing=markers).eq("x") | ir.col("price").gt(0)
+
+        assert ir.column_markers(node) == {"status": markers}

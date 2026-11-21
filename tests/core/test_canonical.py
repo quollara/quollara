@@ -151,7 +151,7 @@ class TestEncode:
         price = ir.col("price")
         original = {"node": "is_null", "operand": {"node": "col", "name": "price"}}
         assert encode(price.is_null(), "x") == original
-        assert encode(price.is_null(nan_is_missing=True), "x") == {
+        assert encode(ir.IsNull(price, nan_is_missing=True), "x") == {
             **original,
             "nan_is_missing": True,
         }
@@ -256,6 +256,8 @@ class TestEncode:
         }
         assert {kind: fields for kind, fields in defaults.items() if fields} == {
             1: {
+                # A run gives columns their markers; definitions hold none.
+                "Col": {"missing": None},
                 "Element": {"depth": 0, "binding": None},
                 "IsNull": {"nan_is_missing": False},
                 "IsValidDate": {"format": "%Y-%m-%d"},

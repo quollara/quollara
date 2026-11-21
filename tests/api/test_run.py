@@ -287,7 +287,7 @@ class DeclaredColumns:
             "shipped": pa.date32(),
         }
         declared = {
-            name: Declared(types[name], helps="List it in null_values=.")
+            name: Declared(types[name], helps="List it in missing=.")
             for name in self.names
         }
         return Snapshot(
@@ -1180,8 +1180,7 @@ class TestRun:
                 Step.READ,
                 ErrorType.INVALID_DATA,
                 "DeclaredColumns",
-                "1 of 3 values in quantity is not a valid int64. List it in "
-                "null_values=.",
+                "1 of 3 values in quantity is not a valid int64. List it in missing=.",
                 details={
                     "column": "quantity",
                     "invalid": 1,
@@ -1194,7 +1193,7 @@ class TestRun:
                 ErrorType.INVALID_DATA,
                 "DeclaredColumns",
                 "2 of 3 values in shipped are not a valid date32[day]. List it in "
-                "null_values=.",
+                "missing=.",
                 details={
                     "column": "shipped",
                     "invalid": 2,
@@ -2573,6 +2572,54 @@ class TestRun:
         assert result.source is not None
         assert result.source.files == (SourceFile("prices.csv", 12),)
         assert result.checks[0].stopped_by == "run"
+
+    def test_a_marker_its_column_cannot_hold_errors_that_columns_checks_alone(
+        self,
+    ) -> None:
+        data = InMemory({"status": ["new", None], "price": [1.0, None]}, name="t")
+        suite = qa.Suite(
+            "t",
+            dataset=data,
+            checks=[NotNull("status"), NotNull("price")],
+            missing=qa.Missing([qa.NAN], status=[-999]),
+        )
+
+        result = qa.run(suite)
+
+        status, price = result.checks
+        assert status.status is Status.ERROR
+        assert status.error is not None
+        assert "missing= marks -999 as missing in 'status'" in status.error.message
+        assert price.status is Status.FAILED
+
+    def test_a_column_missing_names_that_the_data_lacks_is_a_warning(self) -> None:
+        data = InMemory({"price": [1.0, None]}, name="t")
+        suite = qa.Suite(
+            "t",
+            dataset=data,
+            checks=[NotNull("price")],
+            missing=qa.Missing([qa.NAN], pirce=[-999]),
+        )
+
+        result = qa.run(suite)
+
+        [warning] = result.warnings
+        assert warning.type is ErrorType.INVALID_DEFINITION
+        assert warning.details == {"column": "pirce"}
+        assert "'pirce'" in warning.message
+        assert result.checks[0].status is Status.FAILED
+
+    def test_what_counted_as_missing_is_in_the_record(self) -> None:
+        data = InMemory({"price": [1.0, None]}, name="t")
+        missing = qa.Missing([], price=[-999])
+
+        result = qa.run(qa.Suite("t", dataset=data, checks=[], missing=missing))
+
+        assert result.missing == missing
+        assert result.to_dict()["run"]["missing"] == {
+            "kinds": [],
+            "columns": {"price": [{"value": "-999", "type": "integer"}]},
+        }
 
     def test_every_run_lists_the_columns_it_read_as_the_checks_see_them(
         self, tmp_path: Path

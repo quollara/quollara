@@ -16,6 +16,7 @@ from support.definitions import (
 from support.deliveries import delivered, looked_source, not_there, read_source
 from support.records import document
 
+from quollara.core.missing import NAN, Missing
 from quollara.core.record import read, schema
 from quollara.core.result import (
     DeliveryResult,
@@ -38,7 +39,7 @@ class TestSchema:
         # same change. After the first release, it also raises the version.
         assert published["properties"]["schema_version"]["const"] == 1
         assert digest == (
-            "5c32d481836a81031f0d0a03ace1290477b53882a3a86819d42d01d3e09fe4ea"
+            "c354ca458a9e5633ea7a5ef942d713ac44e0be4813f3647811ffb1163b5dfe17"
         )
 
     def test_callers_cannot_change_the_packaged_contract(self) -> None:
@@ -513,6 +514,42 @@ def with_delivery(
     return replace(
         run, delivery=delivery, source=source, checks=checks, warnings=()
     ).to_dict()
+
+
+class TestReadMissing:
+    def test_restores_what_counted_as_missing(self) -> None:
+        saved = document()
+        saved["run"]["missing"] = {
+            "kinds": [],
+            "columns": {
+                "price": [
+                    {"kind": "not_a_number"},
+                    {"value": "-999", "type": "integer"},
+                ]
+            },
+        }
+
+        restored = read(saved)
+
+        assert restored.missing == Missing([], price=[NAN, -999])
+        assert restored.to_dict() == saved
+
+    @pytest.mark.parametrize(
+        "missing",
+        [
+            {"kinds": ["blank"], "columns": {}},
+            {"kinds": [], "columns": {"price": [{"value": "x", "type": "integer"}]}},
+        ],
+        ids=["unknown kind", "not its type"],
+    )
+    def test_refuses_what_is_not_a_kind_or_a_value(
+        self, missing: dict[str, Any]
+    ) -> None:
+        saved = document()
+        saved["run"]["missing"] = missing
+
+        with pytest.raises(ValueError, match="Invalid run record at run"):
+            read(saved)
 
 
 class TestReadDelivery:

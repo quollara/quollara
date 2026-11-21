@@ -53,6 +53,27 @@ class TestSqlCompiler:
             query.text, {p.name: p.value for p in query.parameters}
         ).fetchone() == (3, 0)
 
+    def test_a_columns_markers_are_missing_in_every_expression(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        status = ir.Col("status", missing=ir.Markers(values=("new",)))
+        query = compiler().metrics(
+            [
+                (ir.count_where(status.is_null()), None),
+                (ir.count_where(status.eq("paid")), None),
+                (ir.count(status), None),
+            ]
+        )
+
+        row = connection.execute(
+            query.text, {p.name: p.value for p in query.parameters}
+        ).fetchone()
+
+        # "new" is missing: null-tested, never equal, and not counted. Each
+        # metric is followed by its errors.
+        assert row is not None
+        assert row[::2] == (1, 3, 3)
+
     def test_scopes_are_applied_before_windows(
         self, connection: sqlite3.Connection
     ) -> None:

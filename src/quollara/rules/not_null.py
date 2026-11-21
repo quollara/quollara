@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from quollara.core import ir
@@ -28,25 +28,20 @@ class NotNull(Rule):
         column: The column to check.
         mostly: The share of rows that must have a value, from 0 to 1. The
             default of 1 requires every row to have one.
-        nan_is_missing: Whether floating-point NaNs also fail this check.
     """
 
     rule_type: ClassVar[str] = "not_null"
     revision: ClassVar[int] = 1
     column: str
     mostly: float = 1.0
-    nan_is_missing: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
-        """Validates the threshold and missing-value policy.
+        """Validates the threshold.
 
         Raises:
             ValueError: If ``mostly`` is not between 0 and 1.
-            TypeError: If ``nan_is_missing`` is not a boolean.
         """
         check_mostly(self.mostly)
-        if not isinstance(self.nan_is_missing, bool):
-            raise TypeError("nan_is_missing must be a bool")
 
     def metrics(self) -> Mapping[str, ir.Agg]:
         """Counts the valid rows, those missing the column, and the invalid rows."""
@@ -59,7 +54,7 @@ class NotNull(Rule):
 
     def failing_rows(self) -> ir.Expr:
         """Rows where the column is missing."""
-        return ir.col(self.column).is_null(nan_is_missing=self.nan_is_missing)
+        return ir.col(self.column).is_null()
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         """Passes if the share of rows with a value is at least ``mostly``.
@@ -100,6 +95,4 @@ class NotNull(Rule):
             statement = (
                 f"{self.column} is present in at least {self.mostly * 100:g}% of rows"
             )
-        return (
-            f"{statement}. NaN counts as missing." if self.nan_is_missing else statement
-        )
+        return statement

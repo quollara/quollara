@@ -93,7 +93,36 @@ def to_polars(node: ir.Node, bindings: _Bindings) -> pl.Expr:
 
 @to_polars.register
 def _(node: ir.Col, bindings: _Bindings) -> pl.Expr:
-    return pl.col(node.name)
+    value = pl.col(node.name)
+    if node.missing is None:
+        return value
+    marked = _marked(node, node.missing, value, bindings)
+    if marked is None:
+        return value
+    return pl.when(marked).then(None).otherwise(value)
+
+
+def _marked(
+    node: ir.Col, markers: ir.Markers, value: pl.Expr, bindings: _Bindings
+) -> pl.Expr | None:
+    """True where a column's value is one of its markers; None for no test.
+
+    A column read from text has had its text markers applied as it was
+    read, so only its typed markers are tested here.
+    """
+    field = bindings.types.schema.field(node.name)
+    family = typecheck.family_of(field.type)
+    plain = ir.Col(node.name)
+    tests = []
+    if markers.nan and family is typecheck.TypeFamily.FLOATING:
+        tests.append(value.is_nan())
+    if markers.empty and family is typecheck.TypeFamily.STRING:
+        tests.append(value.eq(pl.lit("")))
+    for literal in typecheck.marker_values(markers, field, bindings.types):
+        tests.append(to_polars(plain.eq(literal), bindings))
+    if not tests:
+        return None
+    return pl.any_horizontal(tests).fill_null(False)
 
 
 @to_polars.register

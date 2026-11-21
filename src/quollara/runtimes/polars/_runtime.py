@@ -14,6 +14,7 @@ import pyarrow.compute as pc
 from quollara.core import arrow, ir, parse, typecheck
 from quollara.core.capture import FailingRows, InMemoryRows
 from quollara.core.dataset import (
+    FROM_TEXT,
     Dataset,
     Snapshot,
     SnapshotDataset,
@@ -104,7 +105,8 @@ def _selected(snapshot: Snapshot, where: ir.Expr) -> Snapshot:
         problem = errors["where"]
         raise SourceError(typecheck.about_where(str(problem))) from problem
     columns = list(ir.referenced_columns(condition))
-    read, masks = _loadable(table, columns, snapshot.declared)
+    text = _text_markers(snapshot.schema, condition)
+    read, masks = _loadable(table, columns, snapshot.declared, text)
     keep = arrow.unused_name("_selected", read.column_names)
     try:
         predicate = to_predicate(condition, read.schema, masks)
@@ -198,7 +200,9 @@ def _compute(
     # Only the columns the plan reads are loaded, so no other column, of
     # whatever type, can stop the run.
     columns = _columns_read(scopes, metrics, conditions)
-    read, masks = _loadable(table, columns, declared)
+    read_nodes = (*scopes.values(), *metrics.values(), *conditions.values())
+    text = _text_markers(typed, *read_nodes)
+    read, masks = _loadable(table, columns, declared, text)
     frame = _load(read)
     schema = read.schema
 
@@ -573,8 +577,25 @@ def _columns_read(*keyed: Mapping[str, ir.Node]) -> list[str]:
     return list(dict.fromkeys(columns))
 
 
+def _text_markers(schema: pa.Schema, *nodes: ir.Node) -> dict[str, tuple[str, ...]]:
+    """The text markers of each column read from text that ``nodes`` read.
+
+    They are compared with the text as it is read, so ``"N/A"`` in a number
+    column is missing, not invalid.
+    """
+    found = {}
+    for name, markers in ir.column_markers(*nodes).items():
+        text = typecheck.text_markers(markers, schema.field(name))
+        if text:
+            found[name] = text
+    return found
+
+
 def _loadable(
-    table: pa.Table, columns: list[str], declared: Mapping[str, Declared]
+    table: pa.Table,
+    columns: list[str],
+    declared: Mapping[str, Declared],
+    text: Mapping[str, tuple[str, ...]] | None = None,
 ) -> tuple[pa.Table, dict[str, str]]:
     """Returns the columns as Polars can load them, converted exactly.
 
@@ -585,6 +606,12 @@ def _loadable(
     ``+05:30``; zoned literals are converted to UTC likewise. A run-end
     encoded column is decoded, and a ``decimal256`` of up to 38 digits
     becomes the ``decimal128`` of the same precision and scale.
+
+    Args:
+        table: The snapshot's table.
+        columns: The columns to load.
+        declared: The table's columns read as text, with their types.
+        text: For a declared column, the text that marks a missing value.
 
     Returns:
         The table, and for each declared column, the name of its column of
@@ -599,13 +626,20 @@ def _loadable(
         )
         if name in declared:
             how = declared[name]
-            column, invalid = parse.parse_values(column, how.type, exact=how.exact)
+            column, invalid = parse.parse_values(
+                column, how.type, exact=how.exact, missing=(text or {}).get(name, ())
+            )
             masks[name] = arrow.unused_name(
                 f"_invalid_{name}", [*table.column_names, *masks.values()]
             )
             loadable = loadable.append_column(masks[name], invalid)
         target = arrow.as_decimal128(arrow.in_utc(column.type))
-        loadable = loadable.set_column(index, name, column.cast(target))
+        loaded: pa.Field[pa.DataType] = pa.field(name, target)
+        if name in declared:
+            # Read from text: its markers can be text, which the type check
+            # allows here as when the run checked the plan.
+            loaded = loaded.with_metadata({FROM_TEXT: b"1"})
+        loadable = loadable.set_column(index, loaded, column.cast(target))
     return loadable, masks
 
 

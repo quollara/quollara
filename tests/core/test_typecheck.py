@@ -1,6 +1,7 @@
 import datetime
 import decimal
 from decimal import Decimal
+from typing import Any
 
 import pyarrow as pa
 import pytest
@@ -630,6 +631,29 @@ class TestCheck:
             typecheck.check(node, SCHEMA)
 
         assert str(excinfo.value) == message
+
+    @pytest.mark.parametrize(
+        ("field", "marker"),
+        [
+            (pa.field("status", pa.string()), -999),
+            (pa.field("price", pa.int64()), "N/A"),
+        ],
+    )
+    def test_a_marker_its_column_cannot_hold_is_refused_naming_both(
+        self, field: "pa.Field[pa.DataType]", marker: Any
+    ) -> None:
+        node = ir.Col(field.name, missing=ir.Markers(values=(marker,))).is_null()
+
+        with pytest.raises(IRTypeError, match="a marker must be a value of the column"):
+            typecheck.check(node, pa.schema([field]))
+
+    def test_a_text_marker_of_a_column_read_from_text_is_compared_with_the_text(
+        self,
+    ) -> None:
+        read = pa.field("price", pa.int64(), metadata={b"quollara:from_text": b"1"})
+        node = ir.Col("price", missing=ir.Markers(values=("N/A",))).is_null()
+
+        assert typecheck.check(node, pa.schema([read])) is typecheck.TypeFamily.BOOLEAN
 
 
 class TestCheckPredicate:
@@ -1406,3 +1430,45 @@ class TestListPredicates:
         assert literals == [Decimal("0.1")]
         assert isinstance(literals[0], Decimal)
         assert typecheck.check(resolved, schema) == typecheck.TypeFamily.BOOLEAN
+
+
+class TestMarkerValues:
+    def test_reads_numbers_exactly_as_the_columns_type(self) -> None:
+        schema = pa.schema([("price", pa.float64())])
+
+        values = typecheck.marker_values(
+            ir.Markers(values=(-999,)), schema.field("price"), schema
+        )
+
+        assert values == (ir.Lit(-999.0),)
+
+    def test_leaves_out_text_for_a_column_that_holds_no_text(self) -> None:
+        schema = pa.schema([("price", pa.float64())])
+
+        assert (
+            typecheck.marker_values(
+                ir.Markers(values=("N/A",)), schema.field("price"), schema
+            )
+            == ()
+        )
+
+
+class TestTextMarkers:
+    def test_are_text_markers_of_a_column_read_from_text_as_another_type(
+        self,
+    ) -> None:
+        markers = ir.Markers(values=("N/A", -999))
+        read = pa.field("price", pa.float64(), metadata={b"quollara:from_text": b"1"})
+
+        assert typecheck.text_markers(markers, read) == ("N/A",)
+        assert typecheck.text_markers(markers, pa.field("price", pa.float64())) == ()
+        text = pa.field("status", pa.string(), metadata={b"quollara:from_text": b"1"})
+        assert typecheck.text_markers(markers, text) == ()
+
+
+class TestFromText:
+    def test_reads_the_fields_metadata(self) -> None:
+        assert typecheck.from_text(
+            pa.field("a", pa.int64(), metadata={b"quollara:from_text": b"1"})
+        )
+        assert not typecheck.from_text(pa.field("a", pa.int64()))

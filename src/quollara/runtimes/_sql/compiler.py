@@ -508,6 +508,17 @@ class SqlCompiler:
                 arrow.value_type(field.type),
                 self.invalid.get(node.name, "FALSE"),
             )
+            test = None if node.missing is None else _marked(node, field)
+            if test is not None:
+                # A marker is missing: the value, or NULL where it is one.
+                marked = self._condition(self._lower(test))
+                operands = [value, marked]
+                predicate = self.dialect.predicate(marked.text)
+                value = SqlValue(
+                    f"CASE WHEN {predicate} THEN NULL ELSE {value.text} END",
+                    value.type,
+                    value.error,
+                )
         elif isinstance(node, ir.Element):
             value = self._elements[node.depth]
         elif isinstance(node, (ir.ListAll, ir.ListAny)):
@@ -697,3 +708,29 @@ class SqlCompiler:
             for i, stage in enumerate(self._ctes)
         )
         return SqlQuery(f"WITH {ctes}\n{select}", tuple(self._parameters))
+
+
+def _marked(node: ir.Col, field: pa.Field[pa.DataType]) -> ir.Expr | None:
+    """The condition true where a column's value is one of its markers.
+
+    Built from the IR every dialect lowers: a NaN test for a float column, an
+    equality for empty text and for each marker. None when no marker applies
+    to the column's type.
+    """
+    assert node.missing is not None
+    markers = node.missing
+    plain = ir.Col(node.name)
+    family = typecheck.family_of(field.type)
+    tests: list[ir.Expr] = []
+    if markers.nan and family is typecheck.TypeFamily.FLOATING:
+        tests.append(ir.IsNull(plain, nan_is_missing=True))
+    if markers.empty and family is typecheck.TypeFamily.STRING:
+        tests.append(plain.eq(""))
+    for value in typecheck.marker_values(markers, field, pa.schema([field])):
+        tests.append(plain.eq(value))
+    if not tests:
+        return None
+    marked = tests[0]
+    for test in tests[1:]:
+        marked = marked | test
+    return marked

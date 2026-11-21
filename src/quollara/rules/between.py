@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule
-from quollara.core.words import written
+from quollara.core.words import agreeing, written
 from quollara.rules._validity import (
     check_mostly,
     mostly_suffix,
@@ -79,13 +79,18 @@ class Between(Rule):
         message reports.
         """
         c = ir.col(self.column)
+        # The numbers alone give the range, and a NaN counted as a value is
+        # said in words; where a NaN is missing, there is none.
+        numbers = ir.Col(self.column, missing=ir.Markers(nan=True))
+        nan = ir.IsNull(c, nan_is_missing=True) & ~c.is_null()
         return {
             "rows": ir.row_count(),
             "values": ir.count(c),
             "failing": ir.count_where(self.failing_rows()),
             "invalid": ir.count_invalid(),
-            "minimum": ir.minimum(c),
-            "maximum": ir.maximum(c),
+            "minimum": ir.minimum(numbers),
+            "maximum": ir.maximum(numbers),
+            "not_a_number": ir.count_where(self.failing_rows() & nan),
         }
 
     def failing_rows(self) -> ir.Expr:
@@ -104,10 +109,8 @@ class Between(Rule):
             invalid=values.get("invalid", 0),
         )
         if values["failing"]:
-            lowest, highest = written(values["minimum"]), written(values["maximum"])
-            found = f"values range from {lowest} to {highest}"
             outcome = dataclasses.replace(
-                outcome, message=f"{outcome.message}; {found}"
+                outcome, message=f"{outcome.message}{_found(values)}"
             )
         return outcome
 
@@ -163,3 +166,23 @@ class Between(Rule):
             return f"{at} {written(low)}"
         at = "above" if self.include_high else "not less than"
         return f"{at} {written(high)}"
+
+
+def _found(values: Mapping[str, Any]) -> str:
+    """What the failing values were: those not a number, and the range of the rest.
+
+    Such as ``"; values range from 2 to 250"``, or, where a NaN counts as a
+    value, ``": it is not a number; the numbers range from 87.4 to 101.25"``.
+    """
+    failing, nan = values["failing"], values.get("not_a_number", 0)
+    said = ""
+    if nan:
+        if nan == failing:
+            said = ": it is not a number" if nan == 1 else ": they are not numbers"
+        else:
+            said = f": {nan} of them {agreeing(nan, 'are')} not a number"
+    if values["minimum"] is None:
+        return said
+    lowest, highest = written(values["minimum"]), written(values["maximum"])
+    which = "the numbers" if nan else "values"
+    return f"{said}; {which} range from {lowest} to {highest}"

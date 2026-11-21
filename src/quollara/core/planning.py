@@ -16,6 +16,7 @@ import pyarrow as pa
 
 from quollara.core import ir
 from quollara.core.capture import FailingRows
+from quollara.core.missing import EMPTY, NAN, Missing
 from quollara.core.rule import Rule
 from quollara.core.runtime import Plan
 
@@ -278,3 +279,29 @@ def by_check_id(checks: Sequence[Rule], captured: FailingRows | None) -> Failing
             merged = sorted(i for i in positions if i is not None)
             invalid[check.check_id] = pa.array(merged, pa.int64())
     return FailingRows(rows=captured.rows, indices=indices, invalid=invalid)
+
+
+def marked_plan(plan: Plan, missing: Missing) -> Plan:
+    """Returns a plan whose column references carry a suite's markers.
+
+    Every metric, condition and scope then sees what ``missing`` lists as
+    missing, so the checks of a suite, and the quick test, agree about a row.
+    """
+
+    def marked[N: ir.Node](node: N) -> N:
+        return ir.marked(node, lambda name: markers(missing, name))
+
+    return Plan(
+        metrics={key: marked(node) for key, node in plan.metrics.items()},
+        failing_rows={key: marked(node) for key, node in plan.failing_rows.items()},
+        failing_rows_limit=plan.failing_rows_limit,
+        scopes={key: marked(node) for key, node in plan.scopes.items()},
+    )
+
+
+def markers(missing: Missing, name: str) -> ir.Markers:
+    """A column's definition of missing, as the IR's column reference carries it."""
+    found = missing.of_column(name)
+    return ir.Markers(
+        nan=NAN in found, empty=EMPTY in found, values=missing.values(name)
+    )

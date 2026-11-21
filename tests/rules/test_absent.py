@@ -7,21 +7,25 @@ from quollara.rules import Absent
 
 
 class TestAbsent:
-    def test_nan_can_count_as_absent(self) -> None:
-        rule = Absent("price", mostly=0.5, nan_is_missing=True)
+    @pytest.mark.parametrize(
+        ("missing", "verdicts"),
+        [
+            ([qa.NAN], ("passes", "passes", "fails", "fails")),
+            ([], ("passes", "fails", "fails", "fails")),
+        ],
+    )
+    def test_a_nan_is_absent_unless_the_suite_counts_it_a_value(
+        self, missing: list[qa.Kind], verdicts: tuple[str, ...]
+    ) -> None:
+        rule = Absent("price", mostly=0.5)
         preview = qa.testing.evaluate(
-            rule, [{"price": p} for p in (None, float("nan"), 0.0, float("inf"))]
+            rule,
+            [{"price": p} for p in (None, float("nan"), 0.0, float("inf"))],
+            missing=missing,
         )
-        assert preview.verdicts == ("passes", "passes", "fails", "fails")
-        assert (preview.outcome.observed, preview.outcome.skipped) == (0.5, 0)
-        assert (
-            rule.describe()
-            == "price is missing in at least 50% of rows. NaN counts as missing."
-        )
-
-    def test_nan_policy_requires_a_boolean(self) -> None:
-        with pytest.raises(TypeError, match="nan_is_missing must be a bool"):
-            Absent("price", nan_is_missing="false")  # type: ignore[arg-type]
+        assert preview.verdicts == verdicts
+        assert preview.outcome.skipped == 0
+        assert rule.describe() == "price is missing in at least 50% of rows"
 
     def test_a_row_fails_where_the_column_has_a_value(self) -> None:
         rule = Absent("cancel_reason")

@@ -53,9 +53,16 @@ LICENCES = qa.sources.InMemory(
 )
 
 
-def run(*checks: Rule) -> tuple[qa.RunResult, qa.FailingRows]:
+def run(
+    *checks: Rule, missing: qa.Missing | None = None
+) -> tuple[qa.RunResult, qa.FailingRows]:
     failures = qa.FailingRows()
-    suite = qa.Suite("licences", dataset=LICENCES, checks=checks)
+    suite = qa.Suite(
+        "licences",
+        dataset=LICENCES,
+        checks=checks,
+        missing=qa.Missing() if missing is None else missing,
+    )
     return qa.run(suite, failing_rows=failures), failures
 
 
@@ -128,12 +135,26 @@ class TestBuiltInRules:
         )
         assert failures.for_check(rule).column("Ward").to_pylist() == [99, 0]
 
-    def test_between_treats_nan_as_the_largest_number(self) -> None:
+    def test_between_skips_a_nan_as_missing_by_default(self) -> None:
         rule = qa.rules.Between("Score", high=10.0)
 
-        result, failures = run(rule)
+        result, _ = run(rule)
 
-        assert result.check(rule).failing == 1
+        check = result.check(rule)
+        assert (check.failing, check.skipped) == (0, 2)
+        assert check.missing_columns == ("Score",)
+
+    def test_between_treats_a_nan_declared_a_value_as_the_largest_number(
+        self,
+    ) -> None:
+        rule = qa.rules.Between("Score", high=10.0)
+
+        result, failures = run(rule, missing=qa.Missing([]))
+
+        check = result.check(rule)
+        assert check.failing == 1
+        assert check.message is not None
+        assert ": it is not a number" in check.message
         (score,) = failures.for_check(rule).column("Score").to_pylist()
         assert isinstance(score, float)
         assert math.isnan(score)

@@ -27,7 +27,8 @@ class CheckDefinition:
         revision: The rule class's revision, from 1 to ``MAX_REVISION``.
         body: The definition as compact JSON text: an object with
             ``fields``, ``computes``, ``failing_rows`` and ``ir_revision``,
-            without spaces, its keys in the order they read best.
+            and ``missing`` when a column it reads has its own meaning of
+            missing, without spaces, its keys in the order they read best.
         check_version: The full SHA-256 of the rule type, revision and body,
             written with sorted keys, so it does not depend on their order.
 
@@ -55,7 +56,8 @@ class CheckDefinition:
             raise ValueError("a check definition's body must be JSON text") from None
         if not (
             isinstance(body, dict)
-            and body.keys() == _BODY_KEYS
+            and _BODY_KEYS <= body.keys() <= _BODY_KEYS | {"missing"}
+            and isinstance(body.get("missing", {}), dict)
             and type(body["ir_revision"]) is int
             and body["ir_revision"] >= 1
             and isinstance(body["fields"], dict)

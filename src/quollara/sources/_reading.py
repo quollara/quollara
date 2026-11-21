@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 from typing import Literal
@@ -83,7 +83,6 @@ class Reading:
         format: str | Format | None,
         *,
         schema: Mapping[str, pa.DataType] | None = None,
-        null_values: Sequence[str] | None = None,
         delimiter: str | None = None,
         encoding: str | None = None,
         member: str | None = None,
@@ -93,7 +92,6 @@ class Reading:
         Args:
             format: ``"csv"``, ``"parquet"``, a reader object, or None.
             schema: CSV column types; not with a reader object.
-            null_values: CSV missing-value markers; not with a reader object.
             delimiter: The CSV delimiter; not with a reader object.
             encoding: The CSV text encoding; not with a reader object.
             member: The ZIP member to read, or None.
@@ -111,16 +109,15 @@ class Reading:
         if format is not None and not isinstance(format, str):
             if isinstance(format, type) or not isinstance(format, Format):
                 raise TypeError("format must be 'csv', 'parquet', or a format reader")
-            if any(v is not None for v in (schema, null_values, delimiter, encoding)):
+            if any(v is not None for v in (schema, delimiter, encoding)):
                 raise ValueError(
-                    "put schema, null_values, delimiter, and encoding on the format "
+                    "put schema, delimiter, and encoding on the format "
                     "reader; do not also pass source-level CSV options"
                 )
             reading = cls(format, Csv(), member)
         else:
             csv = Csv(
                 schema={} if schema is None else schema,
-                null_values=() if null_values is None else null_values,
                 delimiter="," if delimiter is None else delimiter,
                 encoding="utf-8" if encoding is None else encoding,
             )
@@ -264,7 +261,7 @@ def _built_in(file_format: FormatName, csv: Csv) -> Format:
         return csv
     if csv != Csv():
         raise ReadingError(
-            "schema, null_values, delimiter, and encoding apply to CSV files "
+            "schema, delimiter, and encoding apply to CSV files "
             "only; Parquet files carry their own types",
             ErrorType.INVALID_DEFINITION,
         )

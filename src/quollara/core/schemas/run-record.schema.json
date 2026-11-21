@@ -110,6 +110,77 @@
             }
           ]
         },
+        "missing": {
+          "description": "What counts as missing besides no value, for every check: kinds for every column, and each column with a definition of its own.",
+          "type": "object",
+          "properties": {
+            "kinds": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "not_a_number",
+                  "empty_text"
+                ]
+              }
+            },
+            "columns": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "not_a_number",
+                            "empty_text"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "boolean",
+                            "integer",
+                            "float",
+                            "decimal",
+                            "string",
+                            "date",
+                            "datetime",
+                            "time",
+                            "duration"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "required": [
+            "kinds",
+            "columns"
+          ],
+          "additionalProperties": false
+        },
         "source_name": {
           "description": "Where the data was read from, or where the run looked for its delivery; null if it did neither.",
           "type": [
@@ -291,6 +362,7 @@
         "rows_read",
         "status",
         "error",
+        "missing",
         "source_name",
         "source_kind",
         "source_taken_at",
@@ -1006,6 +1078,13 @@
                   "object",
                   "null"
                 ]
+              },
+              "missing": {
+                "description": "For each column the check reads whose meaning of missing is not the default, what is missing in it besides no value: kinds as {\"kind\": code}, values in the definition's encoding.",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array"
+                }
               }
             },
             "required": [

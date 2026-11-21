@@ -39,6 +39,7 @@ from quollara.core.errors import (
     QuollaraError,
     SuiteDefinitionError,
 )
+from quollara.core.missing import EMPTY, NAN, Kind, Missing
 from quollara.core.result import (
     CheckResult,
     Column,
@@ -61,6 +62,8 @@ from quollara.core.result import (
 )
 
 __all__ = [
+    "EMPTY",
+    "NAN",
     "CheckDefinition",
     "CheckResult",
     "ChecksFailedError",
@@ -76,6 +79,8 @@ __all__ = [
     "FailingRows",
     "FingerprintCovers",
     "FingerprintKind",
+    "Kind",
+    "Missing",
     "MissingDependencyError",
     "QuollaraError",
     "RunResult",

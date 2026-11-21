@@ -6,7 +6,7 @@ import codecs
 import io
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -28,23 +28,21 @@ class Csv:
     The header maps to named columns. Every column is read as text, exactly
     as written; a declared type says how a run reads the values, by the
     rules of :mod:`quollara.core.parse`, so a value it cannot hold makes only
-    its row invalid. Only empty fields are missing values unless additional
-    markers are supplied. Records with the wrong number of fields fail the
+    its row invalid. An empty field has no value; other text that marks a
+    missing value, such as ``"N/A"``, is the suite's ``missing=``, for every
+    source alike. Records with the wrong number of fields fail the
     read, which counts and numbers them without quoting their values.
     Decoding is strict; read failures do not produce a partial table.
 
     Attributes:
         schema: Declared column types; other columns are text.
             Copied so later changes to the caller's mapping have no effect.
-        null_values: Additional missing-value markers, copied into an
-            immutable tuple.
         delimiter: One ASCII character between fields, excluding NUL and
             line endings.
         encoding: Text encoding, resolved to its canonical codec name.
     """
 
     schema: Mapping[str, pa.DataType] = field(default_factory=dict)
-    null_values: Sequence[str] = ()
     delimiter: str = ","
     encoding: str = "utf-8"
 
@@ -54,7 +52,7 @@ class Csv:
         Raises:
             ValueError: If the delimiter or encoding is invalid.
             TypeError: If schema values are not Arrow types text can be read
-                as, or missing-value markers are not a sequence of strings.
+                as.
         """
         if not isinstance(self.delimiter, str) or len(self.delimiter) != 1:
             raise ValueError("delimiter must be a single character")
@@ -70,11 +68,6 @@ class Csv:
             raise ValueError(
                 f"encoding {self.encoding!r} is not a text encoding"
             ) from exc
-        if isinstance(self.null_values, str):
-            raise TypeError("null_values must be a sequence of strings, such as ['NA']")
-        null_values = tuple(self.null_values)
-        if any(not isinstance(marker, str) for marker in null_values):
-            raise TypeError("null_values must contain strings")
         schema = dict(self.schema)
         for column, data_type in schema.items():
             if not isinstance(column, str):
@@ -91,7 +84,6 @@ class Csv:
                     "date32, timestamp, time or string type"
                 )
         object.__setattr__(self, "schema", MappingProxyType(schema))
-        object.__setattr__(self, "null_values", null_values)
         object.__setattr__(self, "encoding", encoding)
 
     def read(self, path: Path) -> ReadResult:
@@ -117,8 +109,6 @@ class Csv:
             "encoding": self.encoding,
             "delimiter": self.delimiter,
         }
-        if self.null_values:
-            details["null_values"] = json.dumps(self.null_values)
         if self.schema:
             details["schema"] = json.dumps(
                 {name: str(kind) for name, kind in self.schema.items()}, sort_keys=True
@@ -149,7 +139,7 @@ class Csv:
         }
         convert = pacsv.ConvertOptions(
             column_types=text,
-            null_values=["", *self.null_values],
+            null_values=[""],
             strings_can_be_null=True,
             quoted_strings_can_be_null=True,
         )
@@ -168,7 +158,8 @@ class Csv:
 
 
 _HELPS = (
-    "If one marks a missing value, list it in null_values=; otherwise fix the data."
+    "If it marks a missing value, list it for the column in the suite's "
+    "missing=; otherwise fix the data."
 )
 
 

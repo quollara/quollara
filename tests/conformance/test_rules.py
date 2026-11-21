@@ -2,13 +2,14 @@ import dataclasses
 import math
 
 import pyarrow as pa
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from support.runtime import holdable
 
 import quollara as qa
 from quollara.core import ir
-from quollara.core.planning import plan_checks
+from quollara.core.planning import marked_plan, plan_checks
 from quollara.core.rule import Rule
 from quollara.core.runtime import Runtime
 from quollara.rules import (
@@ -72,11 +73,7 @@ def row_rules(draw: st.DrawFn) -> RowRule:
         )
     )
     if kind == "not_null":
-        return NotNull(
-            draw(st.sampled_from(list(COLUMNS))),
-            mostly=mostly,
-            nan_is_missing=draw(st.booleans()),
-        )
+        return NotNull(draw(st.sampled_from(list(COLUMNS))), mostly=mostly)
     if kind == "unique":
         names = draw(
             st.lists(
@@ -174,11 +171,7 @@ def column_rules(draw: st.DrawFn) -> RowRule:
         )
         return AllOrNone(names, mostly=mostly)
     if kind == "absent":
-        return Absent(
-            draw(st.sampled_from(list(COLUMNS))),
-            mostly=mostly,
-            nan_is_missing=draw(st.booleans()),
-        )
+        return Absent(draw(st.sampled_from(list(COLUMNS))), mostly=mostly)
     (first, first_values), (second, second_values) = draw(
         st.lists(st.sampled_from(GROUPS), min_size=2, max_size=2)
     )
@@ -194,48 +187,81 @@ def column_rules(draw: st.DrawFn) -> RowRule:
 
 _any_rules = st.lists(row_rules() | column_rules(), min_size=1, max_size=3)
 
+# What a suite counts as missing: the default, NaN as a value, empty text too,
+# and markers of each kind of column.
+_missing = st.sampled_from(
+    [
+        qa.Missing(),
+        qa.Missing([]),
+        qa.Missing([qa.NAN, qa.EMPTY]),
+        qa.Missing(
+            [qa.NAN],
+            int=[0],
+            float=[qa.NAN, 0.5],
+            float32=[0.5],
+            str=["A", qa.EMPTY],
+            dict_str=["B"],
+            bool=[False],
+        ),
+    ]
+)
+
 
 class TestBuiltInRules:
+    @pytest.mark.parametrize(
+        ("missing", "ids", "share"),
+        [
+            (qa.Missing(), [0, 1, 2], 0.997),  # by default, a NaN is missing
+            (qa.Missing([]), [0], 0.999),  # declared a value, it is present
+            (qa.Missing([], price=[0.0]), [0, 3], 0.998),  # a marker of its own
+        ],
+    )
     def test_price_completeness_counts_and_exports_the_selected_missing_prices(
-        self, runtime: Runtime
+        self, runtime: Runtime, missing: qa.Missing, ids: list[int], share: float
     ) -> None:
         prices = [None, math.nan, math.nan, 0.0, math.inf, -math.inf] + [12.5] * 994
         table = pa.table({"id": range(1000), "price": prices})
-        strict_null = NotNull("price", mostly=0.995, name="null_only")
-        valid_price = NotNull("price", mostly=0.995, nan_is_missing=True)
+        rule = NotNull("price", mostly=0.995)
         failures = qa.FailingRows()
         suite = qa.Suite(
             "prices",
             dataset=qa.sources.InMemory(table),
-            checks=[strict_null, valid_price],
+            checks=[rule],
+            missing=missing,
         )
         result = qa.run(suite, runtime=runtime, failing_rows=failures)
 
-        for rule, ids, share in (
-            (strict_null, [0], 0.999),
-            (valid_price, [0, 1, 2], 0.997),
-        ):
-            check = result.check(rule)
-            assert check.status is qa.Status.PASSED
-            assert (check.failing, check.skipped, check.invalid, check.observed) == (
-                len(ids),
-                0,
-                0,
-                share,
-            )
-            assert failures.for_check(rule).column("id").to_pylist() == ids
-            assert qa.testing.evaluate(rule, table).failing == tuple(ids)
+        check = result.check(rule)
+        assert check.status is qa.Status.PASSED
+        assert (check.failing, check.skipped, check.invalid, check.observed) == (
+            len(ids),
+            0,
+            0,
+            share,
+        )
+        assert failures.for_check(rule).column("id").to_pylist() == ids
+        assert qa.testing.evaluate(rule, table, missing=missing).failing == tuple(ids)
 
-    @given(table=tables(), rules=_any_rules)
+    @given(table=tables(), rules=_any_rules, missing=_missing)
     def test_rules_capture_their_failing_rows_and_pass_by_mostly(
-        self, runtime: Runtime, table: pa.Table, rules: list[RowRule]
+        self,
+        runtime: Runtime,
+        table: pa.Table,
+        rules: list[RowRule],
+        missing: qa.Missing,
     ) -> None:
         checks = [
             dataclasses.replace(rule, name=f"check_{i}") for i, rule in enumerate(rules)
         ]
-        table = holdable(runtime, table, plan_checks(checks, failing_rows=True))
+        planned = marked_plan(plan_checks(checks, failing_rows=True), missing)
+        table = holdable(runtime, table, planned)
         failures = qa.FailingRows()
-        suite = qa.Suite("contract", dataset=qa.sources.InMemory(table), checks=checks)
+        suite = qa.Suite(
+            "contract",
+            dataset=qa.sources.InMemory(table),
+            checks=checks,
+            missing=missing,
+        )
 
         result = qa.run(suite, runtime=runtime, failing_rows=failures)
 
@@ -249,20 +275,30 @@ class TestBuiltInRules:
                 passed = check.status is qa.Status.PASSED
                 assert passed == (check.observed >= rule.mostly), rule
 
-    @given(table=tables(), rules=_any_rules)
+    @given(table=tables(), rules=_any_rules, missing=_missing)
     def test_every_row_is_in_one_count_as_the_reference_judges_it(
-        self, runtime: Runtime, table: pa.Table, rules: list[RowRule]
+        self,
+        runtime: Runtime,
+        table: pa.Table,
+        rules: list[RowRule],
+        missing: qa.Missing,
     ) -> None:
         checks = [
             dataclasses.replace(rule, name=f"check_{i}") for i, rule in enumerate(rules)
         ]
-        table = holdable(runtime, table, plan_checks(checks, failing_rows=False))
-        suite = qa.Suite("contract", dataset=qa.sources.InMemory(table), checks=checks)
+        planned = marked_plan(plan_checks(checks, failing_rows=False), missing)
+        table = holdable(runtime, table, planned)
+        suite = qa.Suite(
+            "contract",
+            dataset=qa.sources.InMemory(table),
+            checks=checks,
+            missing=missing,
+        )
 
         result = qa.run(suite, runtime=runtime)
 
         for rule, check in zip(checks, result.checks, strict=True):
-            verdicts = qa.testing.evaluate(rule, table).verdicts
+            verdicts = qa.testing.evaluate(rule, table, missing=missing).verdicts
             judged = [verdict for verdict in verdicts if verdict != "out of scope"]
             expected = (
                 len(judged),

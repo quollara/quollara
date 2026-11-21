@@ -273,6 +273,21 @@ class TestToTables:
         (other,) = tables["check_results" if target == "run" else "runs"].to_pylist()
         assert other["error_type"] is None
 
+    def test_what_counted_as_missing_is_json_text_with_sorted_keys(self) -> None:
+        saved = document()
+        saved["run"]["missing"] = {
+            "kinds": [],
+            "columns": {"price": [{"value": "-999", "type": "integer"}]},
+        }
+
+        (missing,) = to_tables([saved])["runs"]["missing"].to_pylist()
+
+        assert isinstance(missing, str)
+        assert json.loads(missing) == saved["run"]["missing"]
+        assert missing == (
+            '{"columns":{"price":[{"type":"integer","value":"-999"}]},"kinds":[]}'
+        )
+
     def test_labels_are_json_text_with_sorted_keys(self) -> None:
         labelled = document()
         labelled["run"]["labels"] = {"pipeline": "daily_orders", "commit": "a1b2c3d"}

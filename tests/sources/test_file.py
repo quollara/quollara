@@ -86,9 +86,7 @@ class TestFile:
         with pytest.raises(ValueError, match="unknown format 'xlsx'"):
             File("orders.xlsx", format="xlsx")  # type: ignore[arg-type]
 
-    @pytest.mark.parametrize(
-        "option", ["schema", "null_values", "delimiter", "encoding"]
-    )
+    @pytest.mark.parametrize("option", ["schema", "delimiter", "encoding"])
     def test_reading_options_belong_to_the_format(self, option: str) -> None:
         with pytest.raises(TypeError, match=option):
             File("orders.csv", **{option: None})
@@ -183,12 +181,13 @@ class TestFile:
 
         assert rows(dataset) == [{"a": None, "b": None, "c": "NA"}]
 
-    def test_null_values_add_markers_for_missing_values(self, tmp_path: Path) -> None:
+    def test_text_that_marks_a_missing_value_is_read_as_it_is(
+        self, tmp_path: Path
+    ) -> None:
+        # What marks a missing value is the suite's missing=, for every source.
         path = write(tmp_path / "orders.csv", "a,b,c\nNA,-,x\n")
 
-        assert rows(File(path, format=Csv(null_values=["NA", "-"]))) == [
-            {"a": None, "b": None, "c": "x"}
-        ]
+        assert rows(File(path, format=Csv())) == [{"a": "NA", "b": "-", "c": "x"}]
 
     def test_declared_columns_are_parsed_as_their_type(self, tmp_path: Path) -> None:
         path = write(

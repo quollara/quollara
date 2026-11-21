@@ -62,7 +62,8 @@ def to_tables(documents: Iterable[Mapping[str, Any]]) -> dict[str, pa.Table]:
     ``check_results``. Times end in ``_at`` and are UTC timestamps with
     microseconds. Counts are 64-bit integers; observed and required values
     stay exact text, with their types. Maps (``labels``, ``slice``,
-    ``details``, the delivery's parameters) are JSON text with sorted keys,
+    ``details``, the delivery's parameters, what counted as ``missing``) are
+    JSON text with sorted keys,
     so every engine reads them, and the same part of the data is one value
     to group by. An error is flattened into ``error_`` columns.
 
@@ -188,6 +189,7 @@ def _run(run: Mapping[str, Any]) -> dict[str, Any]:
         "source_details",
         "delivery_parameters",
         "delivery_parameter_types",
+        "missing",
     ):
         # Sorted keys: the same part of the data is the same text, to group by.
         if row[key] is not None:
@@ -330,6 +332,7 @@ _FIELDS: dict[str, list[pa.Field[pa.DataType]]] = {
         _time("finished_at", False),
         _count("rows_read"),
         _text("status", False),
+        _text("missing", False),
         _text("source_name"),
         _text("source_kind"),
         _time("source_taken_at"),

@@ -6,7 +6,14 @@ import pyarrow as pa
 
 from quollara.core import ir
 from quollara.core.capture import FailingRows
-from quollara.core.planning import CheckKeys, by_check_id, plan_checks
+from quollara.core.missing import EMPTY, NAN, Missing
+from quollara.core.planning import (
+    CheckKeys,
+    by_check_id,
+    marked_plan,
+    markers,
+    plan_checks,
+)
 from quollara.core.rule import Outcome, Rule
 from quollara.rules import NotNull
 
@@ -96,3 +103,28 @@ class TestByCheckId:
 
         assert rows.check_ids == ("check",)
         assert rows.invalid["check"].to_pylist() == [0, 2]
+
+
+class TestMarkers:
+    def test_a_columns_definition_becomes_the_irs_markers(self) -> None:
+        missing = Missing([NAN, EMPTY], price=[NAN, -999], status=["N/A"])
+
+        assert markers(missing, "price") == ir.Markers(nan=True, values=(-999,))
+        assert markers(missing, "status") == ir.Markers(values=("N/A",))
+        assert markers(missing, "isin") == ir.Markers(nan=True, empty=True)
+
+
+class TestMarkedPlan:
+    def test_every_metric_condition_and_scope_sees_the_suites_markers(self) -> None:
+        rule = NotNull("price", where=ir.col("status").eq("open"))
+        plan = plan_checks([rule], failing_rows=True)
+        missing = Missing([], price=[-999])
+
+        marked = marked_plan(plan, missing)
+
+        nodes = [*marked.metrics.values(), *marked.failing_rows.values()]
+        nodes += list(marked.scopes.values())
+        found = ir.column_markers(*nodes)
+        assert found == {"price": ir.Markers(values=(-999,))}
+        assert marked.failing_rows_limit == plan.failing_rows_limit
+        assert plan == plan_checks([rule], failing_rows=True)

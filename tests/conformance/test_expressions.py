@@ -126,7 +126,7 @@ class TestIsNull:
         assert_predicate(
             runtime,
             pa.table({"x": values}),
-            ir.col("x").is_null(nan_is_missing=True),
+            ir.IsNull(ir.col("x"), nan_is_missing=True),
             expected,
         )
 
