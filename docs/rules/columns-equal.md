@@ -29,7 +29,7 @@ Status   Check                                                         Observed 
 FAILED   columns_equal:billing_country,shipping_country                     50%       100%         1
          billing_country = shipping_country, where both are present.
          Rows with fewer than two present values are skipped.
-         1 of 2 rows have different values
+         1 of 2 rows has different values
          1 row skipped: shipping_country is missing
 ```
 

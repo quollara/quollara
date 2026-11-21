@@ -59,9 +59,9 @@ class TestBetween:
         [
             (
                 Between("Issued", low=date(2000, 1, 1)),
-                "1 of 4 values are below 2000-01-01",
+                "1 of 4 values is below 2000-01-01",
             ),
-            (Between("Grade", high="M"), "1 of 4 values are above 'M'"),
+            (Between("Grade", high="M"), "1 of 4 values is above 'M'"),
         ],
     )
     def test_one_sided_messages(self, rule: Between, message: str) -> None:
@@ -168,22 +168,22 @@ class TestBetween:
             (
                 Between("Fee", low=0, include_low=False),
                 "Fee is greater than 0. Rows missing Fee are skipped.",
-                "1 of 4 values are not greater than 0",
+                "1 of 4 values is not greater than 0",
             ),
             (
                 Between("Fee", high=10, include_high=False),
                 "Fee is less than 10. Rows missing Fee are skipped.",
-                "1 of 4 values are not less than 10",
+                "1 of 4 values is not less than 10",
             ),
             (
                 Between("Fee", 0, 10, include_high=False),
                 "Fee is at least 0 and less than 10. Rows missing Fee are skipped.",
-                "1 of 4 values are outside [0, 10)",
+                "1 of 4 values is outside [0, 10)",
             ),
             (
                 Between("Fee", 0, 10, include_low=False, include_high=False),
                 "Fee is greater than 0 and less than 10. Rows missing Fee are skipped.",
-                "1 of 4 values are outside (0, 10)",
+                "1 of 4 values is outside (0, 10)",
             ),
         ],
         ids=["low", "high", "half-open", "open"],

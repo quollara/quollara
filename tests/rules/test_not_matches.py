@@ -4,6 +4,12 @@ from quollara.core import ir
 from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import NotMatches
 
+
+def _match(count: int) -> str:
+    """The verb for a count, as the message writes it."""
+    return "matches" if count == 1 else "match"
+
+
 TEST = r"^TEST-"
 
 
@@ -39,7 +45,7 @@ class TestNotMatches:
             failing=failing,
             skipped=3,
             missing_columns=("coupon",),
-            message=f"{failing} of 50 values match '^TEST-'",
+            message=f"{failing} of 50 values {_match(failing)} '^TEST-'",
         )
 
     def test_no_present_values_passes_vacuously_skipping_every_row(self) -> None:

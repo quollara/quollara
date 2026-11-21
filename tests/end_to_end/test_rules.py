@@ -144,7 +144,7 @@ class TestBuiltInRules:
         result, _ = run(rule)
 
         assert result.check(rule).message == (
-            "1 of 4 values are below 2000-01-01; values range from 1999-12-31 to "
+            "1 of 4 values is below 2000-01-01; values range from 1999-12-31 to "
             "2021-05-01"
         )
 

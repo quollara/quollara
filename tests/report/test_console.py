@@ -534,7 +534,7 @@ class TestToText:
                     Status.WARNED,
                     observed=0.5,
                     failing=1,
-                    message="1 of 2 values do not match",
+                    message="1 of 2 values does not match",
                     skipped=1,
                     missing_columns=("sku",),
                 ),
@@ -615,14 +615,14 @@ class TestToText:
             Status.FAILED,
             observed=0.75,
             failing=1,
-            message="1 of 4 rows are missing amount",
+            message="1 of 4 rows is missing amount",
             skipped=0,
             applies_to=4,
         )
 
         lines = qa.report.to_text(run_result(scoped, row_count=8)).splitlines()
 
-        detail = lines.index("         1 of 4 rows are missing amount")
+        detail = lines.index("         1 of 4 rows is missing amount")
         assert lines[detail + 1] == "         applies to 4 of 8 rows"
 
     def test_the_applies_note_follows_the_skipped_note(self) -> None:

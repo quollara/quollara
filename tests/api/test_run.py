@@ -1012,7 +1012,7 @@ class TestRun:
             1,
         )
         assert check.required == Requirement(minimum=0.75)
-        assert check.message == "1 of 4 rows are missing Ward"
+        assert check.message == "1 of 4 rows is missing Ward"
         assert check.error is None
 
     def test_failing_check(self) -> None:

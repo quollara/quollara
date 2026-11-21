@@ -19,7 +19,7 @@ class TestColumnsEqual:
 
         assert (outcome.passed, outcome.failing, outcome.skipped) == (False, 1, 2)
         assert outcome.missing_columns == ("a",)
-        assert outcome.message == "1 of 4 rows have different values"
+        assert outcome.message == "1 of 4 rows has different values"
 
     def test_no_row_with_two_values_passes_vacuously(self) -> None:
         outcome = ColumnsEqual(["a", "b"]).evaluate(

@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule, Unit
+from quollara.core.words import agreeing
 from quollara.rules._validity import check_mostly
 
 
@@ -87,7 +88,8 @@ class NotNull(Rule):
             unit=Unit.SHARE,
             failing=missing,
             skipped=0,
-            message=f"{missing} of {rows} rows are missing {self.column}",
+            message=f"{missing} of {rows} rows {agreeing(missing, 'are')} missing "
+            f"{self.column}",
         )
 
     def describe(self) -> str:

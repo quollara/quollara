@@ -205,5 +205,5 @@ class TestFileSource:
         )
 
         assert as_value.check(rule).failing == 1
-        assert as_value.check(rule).message == "1 of 2 values do not match"
+        assert as_value.check(rule).message == "1 of 2 values does not match"
         assert as_missing.check(rule).failing == 0

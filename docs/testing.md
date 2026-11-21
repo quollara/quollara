@@ -30,7 +30,7 @@ row  status  amount  verdict
 2    —       —       out of scope
 3    'paid'  40.0    passes
 
-The check fails on these rows: 1 of 2 rows do not satisfy it
+The check fails on these rows: 1 of 2 rows does not satisfy it
 ```
 
 Row 1 shows that a missing amount is skipped, not failed. If it should fail,

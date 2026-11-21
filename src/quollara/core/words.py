@@ -60,6 +60,30 @@ def written(value: object) -> str:
     return str(value)
 
 
+_SINGULAR = {"are": "is", "have": "has", "do": "does"}
+
+
+def agreeing(count: int, phrase: str) -> str:
+    """Returns a phrase whose first word, a verb, agrees with a count.
+
+    Phrases are written for many, such as ``"are outside [0, 10]"`` or
+    ``"do not match"``; for a count of 1 the verb is singular: ``"is
+    outside [0, 10]"``, ``"does not match"``. Zero, like any other count,
+    takes the plural.
+
+    Args:
+        count: How many the phrase is about.
+        phrase: The phrase, its verb first, in the plural.
+    """
+    if count != 1:
+        return phrase
+    verb, _, rest = phrase.partition(" ")
+    singular = _SINGULAR.get(verb)
+    if singular is None:
+        singular = verb + ("es" if verb.endswith(("ch", "sh", "s", "x")) else "s")
+    return f"{singular} {rest}" if rest else singular
+
+
 LISTED = 5
 """How many values a statement lists before saying how many more."""
 

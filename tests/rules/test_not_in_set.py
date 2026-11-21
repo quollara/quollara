@@ -6,6 +6,12 @@ from quollara.core import ir
 from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import NotInSet
 
+
+def _are(count: int) -> str:
+    """The verb for a count, as the message writes it."""
+    return "is" if count == 1 else "are"
+
+
 PLACEHOLDERS = ["0000000000", "unknown"]
 
 
@@ -47,7 +53,7 @@ class TestNotInSet:
             failing=failing,
             skipped=4,
             missing_columns=("phone",),
-            message=f"{failing} of 100 values are forbidden",
+            message=f"{failing} of 100 values {_are(failing)} forbidden",
         )
 
     def test_invalid_rows_count_against_the_share(self) -> None:
@@ -126,7 +132,7 @@ class TestNotInSetOverColumns:
 
         assert (outcome.failing, outcome.skipped) == (1, 2)
         assert outcome.missing_columns == ("lat", "lon")
-        assert outcome.message == "1 of 3 rows are forbidden combinations"
+        assert outcome.message == "1 of 3 rows is forbidden combinations"
 
     @pytest.mark.parametrize(
         ("values", "description"),

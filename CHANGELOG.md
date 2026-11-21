@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A check's message counts in the right number: "1 of 3 values is outside
+  [0, 10]", "1 of 4 rows is missing x", "1 of 50 values does not match",
+  where it said "are", "do" or "match" for one.
 - The run record is settled as the model for analysis. A record is a header
   and lists of lines, each a table row once split. `run` holds the source's
   facts under `source_` and the delivery's under `delivery_`, with

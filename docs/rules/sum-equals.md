@@ -34,11 +34,11 @@ Status   Check                                                         Observed 
 FAILED   sum_equals:subtotal,tax,total                                   66.67%       100%         1
          subtotal + tax = total. Rows missing any of these values
          are skipped.
-         1 of 3 rows do not add up
+         1 of 3 rows does not add up
 FAILED   sum_equals:card_pct,gift_pct                                    66.67%       100%         1
          card_pct + gift_pct = 100. Rows missing any of these values
          are skipped.
-         1 of 3 rows do not add up
+         1 of 3 rows does not add up
 ```
 
 The third order's subtotal and tax add up to 2.83, a cent short of its total,

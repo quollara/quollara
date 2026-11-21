@@ -27,7 +27,7 @@ Status   Check                                                         Observed 
 FAILED   not_matches:coupon                                              66.67%       100%         1
          coupon does not match '^TEST-'. Rows missing coupon are
          skipped.
-         1 of 3 values match '^TEST-'
+         1 of 3 values matches '^TEST-'
          1 row skipped: coupon is missing
 ```
 

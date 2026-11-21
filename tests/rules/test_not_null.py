@@ -8,6 +8,11 @@ from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import NotNull
 
 
+def _are(count: int) -> str:
+    """The verb for a count, as the message writes it."""
+    return "is" if count == 1 else "are"
+
+
 class TestNotNull:
     def test_nan_policy_requires_a_boolean(self) -> None:
         with pytest.raises(TypeError, match="nan_is_missing must be a bool"):
@@ -44,7 +49,7 @@ class TestNotNull:
             required=Requirement(minimum=mostly),
             failing=missing,
             skipped=0,
-            message=f"{missing} of {rows} rows are missing Ward",
+            message=f"{missing} of {rows} rows {_are(missing)} missing Ward",
         )
 
     def test_message_prints_counts_without_locale_grouping(self) -> None:

@@ -56,7 +56,7 @@ class TestSumEquals:
 
         assert (outcome.passed, outcome.failing, outcome.skipped) == (False, 1, 2)
         assert outcome.missing_columns == ("total",)
-        assert outcome.message == "1 of 8 rows do not add up"
+        assert outcome.message == "1 of 8 rows does not add up"
 
     @pytest.mark.parametrize(
         ("rule", "description"),

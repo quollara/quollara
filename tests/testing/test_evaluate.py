@@ -352,7 +352,7 @@ class TestEvaluate:
             "2    —       —       out of scope\n"
             "3    'paid'  40.0    passes\n"
             "\n"
-            "The check fails on these rows: 1 of 2 rows do not satisfy it"
+            "The check fails on these rows: 1 of 2 rows does not satisfy it"
         )
         assert repr(tried) == str(tried)
 
@@ -382,7 +382,7 @@ class TestEvaluate:
             "Rows missing sku are skipped.</strong>" in shown
         )
         assert (
-            "<p>The check fails on these rows: 1 of 1 values are not in the set</p>"
+            "<p>The check fails on these rows: 1 of 1 values is not in the set</p>"
             in (shown)
         )
 

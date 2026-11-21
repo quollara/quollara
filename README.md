@@ -89,16 +89,16 @@ Status   Check                                                         Observed 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 FAILED   not_null:order_id                                                  75%       100%         1
          order_id has no missing values
-         1 of 4 rows are missing order_id
+         1 of 4 rows is missing order_id
 FAILED   between:quantity                                                   75%       100%         1
          quantity is between 1 and 100. Rows missing quantity are
          skipped.
-         1 of 4 values are outside [1, 100]; values range from 1 to
+         1 of 4 values is outside [1, 100]; values range from 1 to
          250
 FAILED   in_set:status                                                      75%       100%         1
          status is one of 'new', 'paid', 'shipped'. Rows missing
          status are skipped.
-         1 of 4 values are not in the set
+         1 of 4 values is not in the set
 
 Run
   Run ID            51d65795-8b68-4b67-bb25-f71dbb36318f
@@ -165,7 +165,7 @@ row  quantity  verdict
 1    250       fails
 2    —         skipped: quantity is missing
 
-The check fails on these rows: 1 of 2 values are outside [1, 100]; values range from 5 to 250
+The check fails on these rows: 1 of 2 values is outside [1, 100]; values range from 5 to 250
 ```
 
 The last row surprises some readers: a missing quantity is skipped, not

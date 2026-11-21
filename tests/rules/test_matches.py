@@ -6,6 +6,12 @@ from quollara.core import ir
 from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import Matches
 
+
+def _do(count: int) -> str:
+    """The verb for a count, as the message writes it."""
+    return "does" if count == 1 else "do"
+
+
 PHONE = r"^[0-9]{10}$"
 
 
@@ -45,7 +51,7 @@ class TestMatches:
             failing=failing,
             skipped=7,
             missing_columns=("p",),
-            message=f"{failing} of {values} values do not match",
+            message=f"{failing} of {values} values {_do(failing)} not match",
         )
 
     def test_rows_without_a_value_are_skipped_not_judged(self) -> None:

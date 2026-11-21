@@ -6,6 +6,12 @@ from quollara.core import ir
 from quollara.core.rule import Outcome, Requirement, Unit
 from quollara.rules import Satisfies
 
+
+def _do(count: int) -> str:
+    """The verb for a count, as the message writes it."""
+    return "does" if count == 1 else "do"
+
+
 c = ir.col
 
 
@@ -53,7 +59,7 @@ class TestSatisfies:
             failing=failing,
             skipped=10,
             missing_columns=("shipped_at",),
-            message=f"{failing} of 100 rows do not satisfy it",
+            message=f"{failing} of 100 rows {_do(failing)} not satisfy it",
         )
 
     def test_nothing_skipped_names_no_columns(self) -> None:

@@ -30,7 +30,7 @@ Status   Check                                                      Observed   R
 ─────────────────────────────────────────────────────────────────────────────────────────────────
 FAILED   all_or_none:promo_start,promo_end                            66.67%       100%         1
          promo_start and promo_end are all present or all missing
-         1 of 3 rows have some of the columns, not all
+         1 of 3 rows has some of the columns, not all
 ```
 
 Order 1 has a whole promotion and order 2 none, so both pass. Order 3 has a

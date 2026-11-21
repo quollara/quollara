@@ -31,11 +31,11 @@ Status   Check                                                         Observed 
 FAILED   not_in_set:email                                                66.67%       100%         1
          email is not 'none@example.org'. Rows missing email are
          skipped.
-         1 of 3 values are forbidden
+         1 of 3 values is forbidden
 FAILED   not_in_set:latitude,longitude                                   66.67%       100%         1
          (latitude, longitude) is not (0.0, 0.0). Rows missing any
          of these values are skipped.
-         1 of 3 rows are forbidden combinations
+         1 of 3 rows is forbidden combinations
 ```
 
 The second store has a placeholder email, and the third sits at `(0, 0)`. A

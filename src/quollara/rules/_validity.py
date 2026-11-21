@@ -7,6 +7,7 @@ from typing import Any
 
 from quollara.core import ir
 from quollara.core.rule import Outcome, Unit
+from quollara.core.words import agreeing
 
 
 def check_mostly(mostly: float) -> None:
@@ -59,7 +60,9 @@ def share_outcome(
         )
     share = (judged - failing) / (judged + invalid)
     message = (
-        f"{failing} of {judged} {unit} {problem}" if judged else f"no valid {unit}"
+        f"{failing} of {judged} {unit} {agreeing(failing, problem)}"
+        if judged
+        else f"no valid {unit}"
     )
     return Outcome.within(
         share,

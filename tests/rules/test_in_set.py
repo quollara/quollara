@@ -7,6 +7,12 @@ from quollara.core import ir
 from quollara.core.rule import Outcome
 from quollara.rules import InSet
 
+
+def _are(count: int) -> str:
+    """The verb for a count, as the message writes it."""
+    return "is" if count == 1 else "are"
+
+
 CATEGORIES = ["TOW TRUCK OWNER", "BUILDING RENOVATOR"]
 
 
@@ -42,7 +48,9 @@ class TestInSet:
 
         assert outcome.passed is passed
         assert outcome.failing == failing
-        assert outcome.message == f"{failing} of 100 values are not in the set"
+        assert (
+            outcome.message == f"{failing} of 100 values {_are(failing)} not in the set"
+        )
         assert (outcome.skipped, outcome.missing_columns) == (4, ("Category",))
 
     def test_no_present_values_passes_vacuously_skipping_every_row(self) -> None:
@@ -149,7 +157,7 @@ class TestInSetOverColumns:
 
         assert (outcome.passed, outcome.failing, outcome.skipped) == (False, 1, 2)
         assert outcome.missing_columns == ("currency",)
-        assert outcome.message == "1 of 8 rows are not allowed combinations"
+        assert outcome.message == "1 of 8 rows is not allowed combinations"
 
     def test_describe_lists_the_combinations(self) -> None:
         assert InSet(["country", "currency"], PAIRS).describe() == (

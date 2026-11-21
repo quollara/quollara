@@ -43,7 +43,7 @@ print(check.message)
 failed
 0.75 4 3 1
 0 0
-1 of 4 values are outside [1, 100]; values range from 1 to 250
+1 of 4 values is outside [1, 100]; values range from 1 to 250
 ```
 
 `observed` is the share of judged rows that passed. `applies_to` counts the

@@ -36,12 +36,12 @@ Status   Check                                                         Observed 
 FAILED   paid_amount                                                     66.67%       100%         1
          For rows where status is 'paid', amount > 0. Rows are
          skipped if a missing value leaves the condition undecided.
-         1 of 3 rows do not satisfy it
+         1 of 3 rows does not satisfy it
          applies to 3 of 4 rows
 FAILED   discount                                                           75%       100%         1
          discount ≤ amount. Rows are skipped if a missing value
          leaves the condition undecided.
-         1 of 4 rows do not satisfy it
+         1 of 4 rows does not satisfy it
 ```
 
 The second order is paid with an amount of 0, and the fourth has a discount

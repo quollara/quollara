@@ -3,7 +3,7 @@ from datetime import date, datetime
 import pytest
 
 from quollara.core import ir
-from quollara.core.words import in_words, written
+from quollara.core.words import agreeing, in_words, written
 
 c = ir.col
 
@@ -363,3 +363,22 @@ class TestInWords:
         condition = c("status").eq("paid") & ir.is_duplicated(c("sku"))
 
         assert in_words(condition) == "status is 'paid' and is_duplicated(col('sku'))"
+
+
+class TestAgreeing:
+    @pytest.mark.parametrize(
+        ("phrase", "one"),
+        [
+            ("are outside [0, 10]", "is outside [0, 10]"),
+            ("have a duplicate", "has a duplicate"),
+            ("do not match", "does not match"),
+            ("match 'A.*'", "matches 'A.*'"),
+            ("are", "is"),
+        ],
+    )
+    def test_one_takes_the_singular(self, phrase: str, one: str) -> None:
+        assert agreeing(1, phrase) == one
+
+    @pytest.mark.parametrize("count", [0, 2, 1000])
+    def test_any_other_count_keeps_the_plural(self, count: int) -> None:
+        assert agreeing(count, "are outside [0, 10]") == "are outside [0, 10]"

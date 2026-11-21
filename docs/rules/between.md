@@ -33,13 +33,13 @@ Status   Check                                                         Observed 
 FAILED   between:quantity                                                66.67%       100%         1
          quantity is between 1 and 100. Rows missing quantity are
          skipped.
-         1 of 3 values are outside [1, 100]; values range from 2 to
+         1 of 3 values is outside [1, 100]; values range from 2 to
          250
          1 row skipped: quantity is missing
 FAILED   between:amount                                                     75%       100%         1
          amount is greater than 0. Rows missing amount are skipped.
-         1 of 4 values are not greater than 0; values range from
-         0.00 to 10.00
+         1 of 4 values is not greater than 0; values range from 0.00
+         to 10.00
 ```
 
 The third quantity, 250, is out of range, and the report says what range the

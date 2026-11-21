@@ -31,7 +31,7 @@ Status   Check                                                         Observed 
 FAILED   absent:cancel_reason                                               50%       100%         1
          For rows where status is not 'cancelled', cancel_reason is
          missing
-         1 of 2 rows have cancel_reason
+         1 of 2 rows has cancel_reason
          applies to 2 of 3 rows
 ```
 
