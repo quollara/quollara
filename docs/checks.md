@@ -110,9 +110,69 @@ print(check.applies_to, check.passing, check.failing, check.skipped)
 
 To require a value, add `NotNull`, the rule whose promise is that the value is
 there. `Absent` and `AllOrNone` judge missing values too, so these three rules
-skip nothing. For `NotNull` and `Absent`, set `nan_is_missing=True` when a
-floating-point NaN should also count as missing for that check. A CSV reader
-can interpret text markers as missing for all checks (see [files](sources/files.md)).
+skip nothing.
+
+### What counts as missing
+
+A value is missing when there is none, or when it is not a number: a
+floating-point NaN, which data often holds where a number is not known. Every
+check of a suite agrees about a row, and a report only ever says "missing".
+Its Data section says once what counted, such as `Missing  no value, or not a
+number`.
+
+A suite's `missing=` says what counts, for every check. In data where a NaN
+is a real result, such as a calculation's, `missing=[]` makes it a value, and
+a report then names it in words: "it is not a number". A team that writes its
+own markers for an unknown value, such as `-999` for a price or `"N/A"` for a
+status, lists them with `qa.Missing`:
+
+```python
+prices = qa.sources.InMemory(
+    {"price": [101.25, float("nan"), None, -999.0], "status": ["new", "N/A", "", None]},
+    name="prices",
+)
+result = qa.run(
+    qa.Suite(
+        "prices",
+        dataset=prices,
+        missing=qa.Missing([qa.NAN], price=[qa.NAN, -999], status=["N/A"]),
+        checks=[qa.rules.NotNull("price"), qa.rules.NotNull("status")],
+    )
+)
+for check in result.checks:
+    print(check.message)
+print(qa.report.to_text(result).split("Data\n")[1].split("\n\n")[0])
+```
+
+```text
+3 of 4 rows are missing price
+2 of 4 rows are missing status
+  Dataset           prices
+  Source            in-memory dict
+  Source kind       in memory
+  Data as of        2026-11-21T20:49:16+00:00
+  Fingerprint       unavailable
+  Consistency       shared memory
+  Missing           no value, or not a number
+  Missing price     no value, not a number, or -999
+  Missing status    no value, or 'N/A'
+```
+
+The first list holds kinds of value, which count as missing in every column
+of their type: `qa.NAN`, not a number, in number columns, which is the
+default, and `qa.EMPTY`, text with no characters, in text columns, which is
+not. A value such as `-999` could be real data in another column, so it is
+listed only for the columns it means missing in, and a column's own list
+replaces the first for that column. Here the empty status counts as a value,
+since `qa.EMPTY` is not listed. A marker must be a value of its column's type:
+`-999` for a text column makes that column's checks an `ERROR` that says so,
+and the other checks run. In a column read from text, such as a CSV's
+declared number, a text marker such as `"N/A"` is compared with the text, so
+it is missing rather than invalid.
+
+What counts as missing in a column is part of the definition of every check
+that reads it, so changing it gives those checks a new version, and leaves
+the others as they are.
 
 ## Numbers in checks
 

@@ -66,7 +66,10 @@ it checked, where the data came from, and the run's error. The part checked is
 `where`, in words, and `slice`, as values: each column's exact text, such as
 `{"day": "2026-10-27"}`, with its type in `slice_types`, `{"day": "date"}`
 (see [checks on some of the rows](some-rows.md#the-record-of-the-rows-asked-for)).
-Its `labels` are those you gave `run()`, or `{}`. The source's facts are in
+Its `labels` are those you gave `run()`, or `{}`, and its `missing` what
+counted as missing besides no value: the kinds for every column, such as
+`not_a_number`, and each column's own markers (see
+[what counts as missing](checks.md#what-counts-as-missing)). The source's facts are in
 `run` under `source_`, and the delivery's under `delivery_`, for a suite with
 a `delivery=` (see [checks on the delivery](delivery.md#the-record-of-a-delivery)).
 
@@ -187,7 +190,7 @@ Each table's `status` is its own row's: the run's in `runs`, the step's in
 UTC timestamps with microseconds. Counts are integers. An observed or
 required value is exact text with its type, such as `"0.25"` and `"float"`.
 Maps are JSON text with sorted keys: `labels`, `slice`, `slice_types`,
-`source_details`, the delivery's parameters, and every `details`. So the
+`missing`, `source_details`, the delivery's parameters, and every `details`. So the
 runs of one day share one value of `slice` to group by,
 `json_extract(slice, '$.day')` reads the day, and
 `json_extract(labels, '$.pipeline')` reads a label. An error is flattened

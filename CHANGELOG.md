@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- What counts as missing is declared once, on the suite, and every check
+  agrees about a row. By default a value is missing when there is none or
+  when it is not a number, a floating-point NaN, so a report only ever says
+  "missing", and its Data section says what counted. `missing=[]` makes a
+  NaN a value, which a message then names in words ("it is not a number;
+  the numbers range from 87.4 to 101.25"). `qa.Missing([qa.NAN],
+  price=[qa.NAN, -999], status=["N/A"])` adds a team's own markers: kinds
+  (`qa.NAN`, `qa.EMPTY`) for every column, values for the columns named. A
+  marker its column cannot hold makes that column's checks an `ERROR`; one
+  for a column the data lacks is a warning. Conditions see the same, and
+  each check's definition records what is missing in the columns it reads,
+  so its version changes with it. The record keeps it in `run.missing`.
+- Removed `Csv(null_values=)`, and `null_values=` on sources: a CSV's empty
+  field still has no value, and other markers are the suite's, for every
+  source; a marker in a declared column is compared with the text before it
+  is read. Removed `nan_is_missing=` from `NotNull`, `Absent`, `is_null()`
+  and `is_not_null()`.
 - Reports show a delivery one fact per line: each step's status alone, such
   as "Expected schema  FAILED", then its reason code, then what was found,
   with each schema mismatch on a line of its own; each file's location,

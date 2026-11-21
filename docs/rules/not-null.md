@@ -37,25 +37,28 @@ passing.
 
 ## Missing values
 
-`NotNull` fails a row with a null. By default, a floating-point NaN counts
-as present. Set `nan_is_missing=True` when NaN also means a value is missing
-for this check. For example, a price feed may use either null or NaN for an
-unavailable quote.
+`NotNull` fails a row whose value is missing, as the suite counts it: a row
+with no value, and by default one whose value is not a number, a
+floating-point NaN, which a price feed may write for an unavailable quote. A
+suite with `missing=[]` counts a NaN as a value instead, and one with
+`qa.Missing(...)` adds markers of its own, such as `-999` (see
+[what counts as missing](../checks.md#what-counts-as-missing)).
 
 ```python
 prices = [{"price": p} for p in (12.5, None, float("nan"))]
-rule = qa.rules.NotNull("price", nan_is_missing=True)
+rule = qa.rules.NotNull("price")
 print(qa.testing.evaluate(rule, prices).verdicts)
+print(qa.testing.evaluate(rule, prices, missing=[]).verdicts)
 ```
 
 ```text
 ('passes', 'fails', 'fails')
+('passes', 'fails', 'passes')
 ```
 
-Zero, infinities, the text `"NaN"`, and an empty string all count as present.
-The CSV reader treats an empty field as missing. Use its [`null_values=`
-option](../sources/files.md#missing-values) for additional text markers that
-mean missing throughout the dataset.
+Zero, infinities, the text `"NaN"`, and an empty string all count as present,
+unless the suite lists them. The CSV reader treats an empty field as missing
+(see [files](../sources/files.md#missing-values)).
 
 ## Options
 

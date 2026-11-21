@@ -45,9 +45,10 @@ its reason is not judged.
 column is missing, and fails when it holds any value, an empty string
 included.
 
-A floating-point NaN counts as present by default. With
-`Absent("price", nan_is_missing=True)`, rows with null or NaN prices pass.
-Zero, infinities and text values still fail.
+Missing is what the suite counts as missing: by default no value, or a
+floating-point NaN, so rows with no price or a NaN price pass. Zero,
+infinities and text values still fail. A suite with `missing=[]` counts a
+NaN as a value (see [what counts as missing](../checks.md#what-counts-as-missing)).
 
 ## Options
 

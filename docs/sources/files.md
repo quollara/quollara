@@ -16,10 +16,16 @@ Path("orders.csv").write_text(
     "order_id,quantity,status\n1,5,new\n2,NA,paid\n3,ten,paid\n", encoding="utf-8"
 )
 orders = qa.sources.File(
-    "orders.csv",
-    format=qa.formats.Csv(schema={"quantity": pa.int64()}, null_values=["NA"]),
+    "orders.csv", format=qa.formats.Csv(schema={"quantity": pa.int64()})
 )
-result = qa.run(qa.Suite("orders", dataset=orders, checks=[qa.rules.Between("quantity", 1, 100)]))
+result = qa.run(
+    qa.Suite(
+        "orders",
+        dataset=orders,
+        checks=[qa.rules.Between("quantity", 1, 100)],
+        missing=qa.Missing([qa.NAN], quantity=["NA"]),
+    )
+)
 check = result.check("between:quantity")
 print(check.passing, check.skipped, check.invalid)
 print(result.warnings[0].message)
@@ -27,7 +33,7 @@ print(result.warnings[0].message)
 
 ```text
 1 1 1
-1 of 3 values in quantity is not a valid int64. If one marks a missing value, list it in null_values=; otherwise fix the data.
+1 of 3 values in quantity is not a valid int64. If it marks a missing value, list it for the column in the suite's missing=; otherwise fix the data.
 ```
 
 ## Columns are text unless you declare them
@@ -55,8 +61,8 @@ refused when the reader is made. Parquet files keep their own types.
 A run reads each declared column as its type, by Quollara's own rules
 (`quollara.core.parse`), which accept what Arrow's CSV reader accepts for
 valid data. Each value is then missing, valid, or invalid. In the example
-above, `NA` is missing because `null_values=` lists it, and `ten` is invalid
-because it is not an integer.
+above, `NA` is missing because the suite's `missing=` lists it for
+`quantity`, and `ten` is invalid because it is not an integer.
 
 A check counts the rows with an invalid value it reads as `invalid`, and
 judges every other row. The run adds one warning per column with invalid
@@ -67,8 +73,13 @@ rows as read, so a declared column holds its text there.
 
 ## Missing values
 
-Only an empty field is missing. Add other markers with `null_values=["NA"]`;
-what counts as missing is your decision, never Quollara's guess.
+An empty field has no value, since a CSV file has no other way to write one.
+Any other text that marks a missing value, such as `NA`, is your decision,
+never Quollara's guess, and it is the suite's, for every source alike: list
+it for its column in the suite's `missing=` (see
+[what counts as missing](../checks.md#what-counts-as-missing)). A marker in a
+declared column is compared with the text as written, before the text is read
+as the column's type, so it is missing, not invalid.
 
 ## Format readers
 
@@ -76,7 +87,7 @@ How a file's bytes are read is its reader's alone. A reader is made once and
 can be shared by every file and CKAN source:
 
 ```python
-csv = qa.formats.Csv(schema={"quantity": pa.int64()}, null_values=["NA"])
+csv = qa.formats.Csv(schema={"quantity": pa.int64()})
 orders = qa.sources.File("orders.csv", format=csv)
 parquet = qa.sources.File("orders.parquet", format=qa.formats.Parquet())
 ```

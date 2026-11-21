@@ -254,10 +254,13 @@ declared columns; a value that does not fit fails on its row.
 
 Integers and decimals are exact within their ranges. Floats follow IEEE 754
 arithmetic, so `0.1 + 0.2` is not `0.3`. Comparisons use the stored values,
-with no hidden tolerance; NaN equals NaN, and sorts above every other number.
-Use `ir.col("price").is_null(nan_is_missing=True)` to select both null and
-floating-point NaN prices. Its inverse, `.is_not_null(nan_is_missing=True)`,
-selects the present values, including zero and infinities.
+with no hidden tolerance. A condition sees what the suite counts as missing,
+as every check does (see [what counts as missing](checks.md#what-counts-as-missing)):
+by default a NaN is missing, so `ir.col("price").is_null()` is true for it,
+and `ir.col("price").gt(0)` is missing, as for an empty price. In a suite
+with `missing=[]`, a NaN is a value: it equals NaN, and sorts above every
+other number. `.is_not_null()` selects the present values, including zero
+and infinities.
 Only a mean is approximate: its allowed error grows with the number of values
 and their average size, as `ir.Mean` defines. The error usually stays in the
 last few digits, but large positive and negative values can cancel and lose a

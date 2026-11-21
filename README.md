@@ -74,7 +74,7 @@ orders: FAILED
 Summary
   Checks            0 passed, 0 warned, 3 failed, 0 errors (3 checks)
   Rows read         4
-  Suite version     cabb752f7ae6
+  Suite version     7fa4eeb992a8
 
 Data
   Dataset           orders
@@ -83,6 +83,7 @@ Data
   Data as of        2026-11-03T04:12:44+00:00
   Fingerprint       unavailable
   Consistency       shared memory
+  Missing           no value, or not a number
 
 Checks
 Status   Check                                                         Observed   Required   Failing
