@@ -168,7 +168,9 @@ since `qa.EMPTY` is not listed. A marker must be a value of its column's type:
 `-999` for a text column makes that column's checks an `ERROR` that says so,
 and the other checks run. In a column read from text, such as a CSV's
 declared number, a text marker such as `"N/A"` is compared with the text, so
-it is missing rather than invalid.
+it is missing rather than invalid. Failing rows keep the source's values, so
+a row that fails `NotNull("price")` because its price is `-999` shows the
+`-999` to fix.
 
 What counts as missing in a column is part of the definition of every check
 that reads it, so changing it gives those checks a new version, and leaves
