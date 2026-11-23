@@ -104,7 +104,7 @@ def selected_payload(
         raise SourceError(
             f"the file is not a valid ZIP archive ({type(exc).__name__})",
             error_type=ErrorType.INVALID_DATA,
-            reason="zip_invalid",
+            reason="data_invalid",
         ) from exc
     except (OSError, ValueError) as exc:
         raise SourceError(

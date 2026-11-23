@@ -535,7 +535,7 @@ class TestToTables:
             {
                 "run_id": unreadable.run_id,
                 "step": "readable",
-                "reason": "parquet_invalid",
+                "reason": "data_invalid",
                 "stopped_by": None,
             },
             {

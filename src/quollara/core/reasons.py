@@ -81,8 +81,6 @@ CATALOGUE: tuple[Reason, ...] = (
     ),
     Reason("availability", "table_missing", "no table or view by that name"),
     Reason("availability", "rows_missing", "the table has no rows with these values"),
-    Reason("readable", "parquet_invalid", "the file is not valid Parquet"),
-    Reason("readable", "zip_invalid", "the file is not a valid ZIP archive"),
     Reason(
         "readable", "zip_member_missing", "the ZIP archive does not hold the member"
     ),

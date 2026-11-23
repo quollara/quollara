@@ -37,8 +37,6 @@ failure.
 
 | Code | Meaning | Details |
 | --- | --- | --- |
-| `parquet_invalid` | the file is not valid Parquet |  |
-| `zip_invalid` | the file is not a valid ZIP archive |  |
 | `zip_member_missing` | the ZIP archive does not hold the member |  |
 | `zip_member_ambiguous` | the ZIP archive holds several files, and the member names none of them alone | `members` |
 | `zip_member_corrupt` | the ZIP member's bytes are damaged |  |
@@ -50,7 +48,9 @@ failure.
 A code names the kind of problem, and the message says which one it is. A
 CSV is not valid in its format when it has no header row, when its text is not
 valid in its encoding, when rows do not have the header's number of fields, or
-when a quoted field is never closed or has text after its closing quote. The
+when a quoted field is never closed or has text after its closing quote. A
+file that is not valid Parquet, or not a valid ZIP archive, is not valid in
+its format either. The
 `details` say where: `first_row` is the first row with the problem, counting
 the header as row 1.
 

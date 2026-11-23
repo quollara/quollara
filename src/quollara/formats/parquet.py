@@ -44,7 +44,7 @@ class Parquet:
             # Arrow reports a file cut short as an OSError.
             raise SourceError(
                 f"the file is not valid Parquet ({type(exc).__name__})",
-                reason="parquet_invalid",
+                reason="data_invalid",
                 error_type=ErrorType.INVALID_DATA,
             ) from exc
         return ReadResult(table, {"format": "parquet"})
