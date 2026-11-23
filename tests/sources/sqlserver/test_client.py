@@ -402,9 +402,9 @@ class TestOpenTable:
         # The driver cannot decode such text, so no query returns it: the
         # read has it missing, and a flag beside it says where it was.
         assert (name, invalid.values.expected) == ("x", "valid Unicode")
-        assert invalid.condition == "([_invalid_x] = 1)"
+        assert invalid.condition == "([_invalid_1] = 1)"
         assert "THEN NULL ELSE [x] END AS [x]" in source
-        assert "AS [_invalid_x]" in source
+        assert "AS [_invalid_1]" in source
 
     def test_text_that_is_valid_unicode_is_read_as_it_is(
         self, mock_connection: Any
@@ -415,7 +415,7 @@ class TestOpenTable:
 
         with SQLServer(connection_string="x").table("x").open_sql() as relation:
             assert relation.invalid_values == {}
-            assert "_invalid_x" not in relation.source.text
+            assert "_invalid_1" not in relation.source.text
 
     def test_release_failure_does_not_mask_an_existing_failure(
         self, mock_connection: Any

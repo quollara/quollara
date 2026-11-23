@@ -32,12 +32,18 @@ def unused_identifier(stem: str, names: Iterable[str]) -> str:
         names: Existing columns, including user names and other projections.
 
     Returns:
-        The stem with leading underscores added until it is distinct.
+        The stem if it is distinct; otherwise the stem with the smallest
+        number from 2 that makes it so, such as ``_value_2``. A generated
+        name stays short however many there are, since engines limit a
+        name's length, and PostgreSQL cuts a longer one without an error.
     """
     existing = {name.casefold() for name in names}
-    while stem.casefold() in existing:
-        stem = "_" + stem
-    return stem
+    if stem.casefold() not in existing:
+        return stem
+    number = 2
+    while f"{stem}_{number}".casefold() in existing:
+        number += 1
+    return f"{stem}_{number}"
 
 
 @dataclass(frozen=True)

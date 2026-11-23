@@ -222,8 +222,10 @@ def _without_invalid_text(
     """
     names = list(schema.names)
     flags = {}
-    for name, _ in found:
-        flags[name] = unused_identifier(f"_invalid_{name}", names)
+    for number, (name, _) in enumerate(found, start=1):
+        # Numbered, not named after the column, so a long name stays in the
+        # engine's limit.
+        flags[name] = unused_identifier(f"_invalid_{number}", names)
         names.append(flags[name])
     conditions = dict(found)
     columns = [

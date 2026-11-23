@@ -11,8 +11,23 @@ from quollara.core.sql import SqlQuery, SqlWhere, open_read, unused_identifier
 
 
 class TestUnusedIdentifier:
-    def test_case_folding_and_repeated_collisions_are_avoided(self) -> None:
-        assert unused_identifier("_value", ["_VALUE", "__value"]) == "___value"
+    def test_a_free_stem_is_kept(self) -> None:
+        assert unused_identifier("_value", ["value", "_values"]) == "_value"
+
+    def test_a_taken_stem_gets_the_smallest_free_number_ignoring_case(
+        self,
+    ) -> None:
+        taken = ["_VALUE", "_Value_2", "_value_4"]
+
+        assert unused_identifier("_value", taken) == "_value_3"
+
+    def test_many_names_from_one_stem_stay_distinct_and_short(self) -> None:
+        names: list[str] = []
+        for _ in range(1000):
+            names.append(unused_identifier("_sql_value", names))
+
+        assert len(set(names)) == 1000
+        assert max(map(len, names)) == len("_sql_value_1000")
 
 
 class Failing:

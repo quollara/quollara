@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from decimal import Decimal
 from typing import Any
@@ -196,6 +197,34 @@ class TestSqlCompiler:
             ("A", "new", 0, 1, 0),
             ("B", "paid", 1, 0, 1),
             ("B", "paid", 0, 0, 1),
+        ]
+
+    def test_many_conditions_keep_every_generated_name_short(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        # Names grew by a character each, until PostgreSQL's 63-byte cut made
+        # two of them one, and the failing rows of a large suite were lost.
+        conditions = {
+            f"check {i}": ir.col("odd name").eq("A" if i % 2 == 0 else "B")
+            for i in range(60)
+        }
+
+        query, flags = compiler().failing_rows(conditions, {}, limit=2)
+
+        names = re.findall(r'AS "([^"]+)"', query.text)
+        assert len(names) > 120
+        assert max(len(name.encode()) for name in names) <= 63
+        rows = connection.execute(
+            query.text, {p.name: p.value for p in query.parameters}
+        ).fetchall()
+        # The A rows meet the even conditions, the B rows the odd ones.
+        a, b = (1, 0) * 30, (0, 1) * 30
+        assert len(flags) == 60
+        assert rows == [
+            ("A", "paid", *a),
+            ("A", "new", *a),
+            ("B", "paid", *b),
+            ("B", "paid", *b),
         ]
 
     def test_unlimited_failing_rows_are_selected_without_stage_ordering(
