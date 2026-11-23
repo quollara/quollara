@@ -164,6 +164,12 @@ def read(value: RecordInput) -> RunResult:
                 "delivery_parameters",
             ):
                 break
+        if failure.validator == "required" and len(parts) == len(failure.absolute_path):
+            # The schema names the field, so naming it quotes no value.
+            absent = [
+                name for name in failure.validator_value if name not in failure.instance
+            ]
+            _invalid("/".join([*parts, absent[0]]), "missing")
         path = "/".join(parts) or "document"
         _invalid(path, f"does not satisfy {failure.validator}")
 

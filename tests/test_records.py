@@ -1,5 +1,7 @@
 import hashlib
 import json
+import re
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -87,10 +89,27 @@ class TestValidate:
         validate(saved)
         assert saved == original
 
-    def test_rejects_a_document_missing_a_required_field(self) -> None:
+    @pytest.mark.parametrize(
+        ("remove", "path"),
+        [
+            (lambda saved: saved["run"].pop("status"), "run/status"),
+            (
+                lambda saved: saved["checks"][0].pop("check_version"),
+                "checks/0/check_version",
+            ),
+            (lambda saved: saved.pop("run"), "run"),
+        ],
+        ids=["a run's field", "a check's field", "a whole section"],
+    )
+    def test_a_missing_field_is_named(
+        self, remove: Callable[[dict[str, Any]], object], path: str
+    ) -> None:
+        # From the 0.1.0 acceptance test, which saw only "at run".
         saved = document()
-        del saved["run"]["rows_read"]
-        with pytest.raises(ValueError, match="required"):
+        remove(saved)
+
+        expected = f"Invalid run record at {path}: missing."
+        with pytest.raises(ValueError, match=f"^{re.escape(expected)}$"):
             validate(saved)
 
 
