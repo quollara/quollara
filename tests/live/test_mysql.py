@@ -9,6 +9,8 @@ import threading
 from datetime import date
 
 import pytest
+from support import large_suite
+from support.large_suite import failing_rows_differ
 from support.mysql import connect, native_table
 from support.mysql import mysql_url as mysql_url
 from support.sources import table_columns
@@ -24,6 +26,13 @@ pytestmark = pytest.mark.mysql
 DECLARATION = "id BIGINT, code VARCHAR(8), file_date DATE"
 ROWS = [(1, "A", date(2026, 11, 12)), (2, None, date(2026, 11, 12))]
 ROWS += [(3, "C", date(2026, 11, 13))]
+
+
+# The large suite's columns (support.large_suite).
+LARGE_SUITE_COLUMNS = (
+    "rid int, a int, b int, c text, d text, e date, f date, "
+    "g numeric(12,2), h numeric(12,2), i numeric(12,2)"
+)
 
 
 class TestMySQL:
@@ -86,6 +95,14 @@ class TestMySQL:
             ("code", "string"),
             ("file_date", "date32[day]"),
         ]
+
+    def test_a_large_suite_returns_the_same_failing_rows_as_polars(
+        self, mysql_url: str
+    ) -> None:
+        with native_table(
+            mysql_url, LARGE_SUITE_COLUMNS, large_suite.ROWS, order_by=["rid"]
+        ) as table:
+            assert failing_rows_differ(table, MySQLRuntime()) == []
 
     def test_a_missing_table_is_not_there(self, mysql_url: str) -> None:
         result = qa.run(

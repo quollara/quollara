@@ -2,6 +2,8 @@
 
 import mssql_python
 import pytest
+from support import large_suite
+from support.large_suite import failing_rows_differ
 from support.sources import table_columns
 from support.sqlserver import native_table
 from support.sqlserver import sqlserver_connection_string as sqlserver_connection_string
@@ -16,7 +18,25 @@ from quollara.runtimes.sqlserver import SQLServerRuntime
 pytestmark = pytest.mark.sqlserver
 
 
+# The large suite's columns (support.large_suite).
+LARGE_SUITE_COLUMNS = (
+    "rid int, a int, b int, c nvarchar(10), d nvarchar(10), e date, f date, "
+    "g numeric(12,2), h numeric(12,2), i numeric(12,2)"
+)
+
+
 class TestSQLServer:
+    def test_a_large_suite_returns_the_same_failing_rows_as_polars(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        with native_table(
+            sqlserver_connection_string,
+            LARGE_SUITE_COLUMNS,
+            large_suite.ROWS,
+            order_by=["rid"],
+        ) as table:
+            assert failing_rows_differ(table, SQLServerRuntime()) == []
+
     def test_provenance_reports_the_engine_and_preserves_unknown_data_time(
         self, sqlserver_connection_string: str
     ) -> None:
