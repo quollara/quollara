@@ -101,7 +101,7 @@ A delivery is decided in four steps, each after the one before passed:
 
 Each step that fails is a finding about the delivery, and the run is
 `FAILED`. The step says why in words, and as a reason code, such as
-`file_missing` or `csv_rows_uneven`, with the facts in its `details`;
+`file_missing` or `data_invalid`, with the facts in its `details`;
 [reason codes](reasons.md) lists them all. The steps after it are not
 decided, and each says what stopped it, as every check does: here, the step
 that failed. A run that could not look at all, because it was not allowed to or

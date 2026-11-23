@@ -2727,9 +2727,10 @@ class TestRun:
             ("no file matching the pattern", "availability", "files_missing"),
             ("no file for the day", "availability", "file_missing"),
             ("no rows for the day", "availability", "rows_missing"),
-            ("no header", "readable", "csv_header_missing"),
-            ("a short row", "readable", "csv_rows_uneven"),
-            ("not utf-8", "readable", "csv_encoding_invalid"),
+            ("no header", "readable", "data_invalid"),
+            ("a short row", "readable", "data_invalid"),
+            ("not utf-8", "readable", "data_invalid"),
+            ("a quote never closed", "readable", "data_invalid"),
             ("not parquet", "readable", "parquet_invalid"),
             ("not a zip", "readable", "zip_invalid"),
             ("no such member", "readable", "zip_member_missing"),
@@ -2754,6 +2755,41 @@ class TestRun:
         assert {c.stopped_by for c in result.checks} <= {step}
         # The catalogue lists every fact a code's details may hold.
         assert set(failed.details) <= set(reasons.reason(reason).details)
+
+    def test_a_csv_whose_quote_never_closes_is_not_read_as_fewer_rows(
+        self, tmp_path: Path
+    ) -> None:
+        # From the 0.1.0 acceptance test: four records read as two, the rest
+        # swallowed into one value, and every step and check passed.
+        good, bad = tmp_path / "good.csv", tmp_path / "bad.csv"
+        good.write_text('id,status\n1,Pass\n2,"Pass"\n3,Pass\n4,Pass\n')
+        bad.write_text('id,status\n1,Pass\n2,"Pass\n3,Pass\n4,Pass\n')
+
+        def suite(path: Path, delivery: qa.Delivery | None) -> qa.Suite:
+            checks = [qa.rules.NotNull("id"), qa.rules.InSet("status", ["Pass"])]
+            dataset = qa.sources.File(path)
+            return qa.Suite("s", dataset=dataset, checks=checks, delivery=delivery)
+
+        delivery = qa.Delivery(availability=qa.delivery.File())
+        passed = qa.run(suite(good, delivery))
+        refused = qa.run(suite(bad, delivery))
+        without = qa.run(suite(bad, None))
+
+        assert (passed.status, passed.row_count) == (Status.PASSED, 4)
+        assert refused.status is Status.FAILED
+        assert refused.delivery is not None
+        assert refused.delivery.failed_step == "readable"
+        assert refused.delivery.readable.message == (
+            "could not read the CSV: the quoted field that starts in row 3 is "
+            "never closed"
+        )
+        assert refused.row_count is None
+        assert {c.status for c in refused.checks} == {Status.NOT_RUN}
+        # Without a delivery, the run could not read its data.
+        assert without.status is Status.ERROR
+        assert without.error is not None
+        assert without.error.type is ErrorType.INVALID_DATA
+        assert dict(without.error.details) == {"first_row": 3}
 
 
 class _NoReason:
@@ -2806,12 +2842,19 @@ def _delivery_that_fails(case: str, root: Path) -> qa.Suite:
         case "no rows for the day":
             dataset = InMemory({"day": [date(2026, 11, 11)], "id": ["1"]}, name="t")
             availability = qa.delivery.TablePartition(day=day)
-        case "no header" | "only a header" | "a short row" | "not utf-8":
+        case (
+            "no header"
+            | "only a header"
+            | "a short row"
+            | "not utf-8"
+            | "a quote never closed"
+        ):
             content = {
                 "no header": b"",
                 "only a header": b"id\n",
                 "a short row": b"id,name\n1\n",
                 "not utf-8": b"id\n\xff\n",
+                "a quote never closed": b'id,name\n1,"a\n2,b\n',
             }[case]
             csv.write_bytes(content)
             dataset = qa.sources.File(csv)

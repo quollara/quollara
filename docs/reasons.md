@@ -37,9 +37,6 @@ failure.
 
 | Code | Meaning | Details |
 | --- | --- | --- |
-| `csv_header_missing` | the CSV has no header row |  |
-| `csv_encoding_invalid` | the CSV's text is not valid in its encoding | `encoding` |
-| `csv_rows_uneven` | rows of the CSV do not have the header's number of fields | `rows`, `first_row`, `fields`, `expected_fields` |
 | `parquet_invalid` | the file is not valid Parquet |  |
 | `zip_invalid` | the file is not a valid ZIP archive |  |
 | `zip_member_missing` | the ZIP archive does not hold the member |  |
@@ -48,7 +45,14 @@ failure.
 | `zip_member_incomplete` | the ZIP member is shorter than its stated size | `expected_bytes`, `received_bytes` |
 | `files_columns_differ` | the delivery's files do not have the same columns | `file`, `first_file` |
 | `layout_column_in_file` | a file has a column that the folder's layout also names | `file`, `column` |
-| `data_invalid` | the data could not be read, for a reason the reader did not name |  |
+| `data_invalid` | the data is not valid in its format | `encoding`, `rows`, `first_row`, `fields`, `expected_fields` |
+
+A code names the kind of problem, and the message says which one it is. A
+CSV is not valid in its format when it has no header row, when its text is not
+valid in its encoding, when rows do not have the header's number of fields, or
+when a quoted field is never closed or has text after its closing quote. The
+`details` say where: `first_row` is the first row with the problem, counting
+the header as row 1.
 
 ### Are its columns as expected: `expected_schema`
 

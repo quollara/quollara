@@ -461,14 +461,14 @@ class TestDeciding:
     def test_unreadable_passes_availability_and_fails_readable(self) -> None:
         deciding = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT)
         deciding.unreadable(
-            Finding("csv_rows_uneven", "could not read the CSV", {"rows": 1})
+            Finding("data_invalid", "could not read the CSV", {"rows": 1})
         )
 
         result = deciding.result()
 
         assert result.availability.status is Status.PASSED
         assert result.readable.status is Status.FAILED
-        assert result.readable.reason == "csv_rows_uneven"
+        assert result.readable.reason == "data_invalid"
         assert dict(result.readable.details) == {"rows": 1}
         assert result.rows.message == "the delivery cannot be read"
         assert result.rows.stopped_by == "readable"

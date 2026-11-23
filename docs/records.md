@@ -133,7 +133,7 @@ check_definitions: 3 rows
 check_columns: 3 rows
 delivery_definitions: 0 rows
 expected_columns: 0 rows
-reasons: 22 rows
+reasons: 19 rows
 mismatch_kinds: 5 rows
 ```
 

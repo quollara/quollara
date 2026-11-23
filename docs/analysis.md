@@ -288,7 +288,7 @@ the copy into the landing folder.
 ## Why could a delivery not be used?
 
 A delivery step that failed says why, as a reason code from one catalogue,
-such as `file_missing` or `csv_rows_uneven`. Codes keep their meaning when
+such as `file_missing` or `data_invalid`. Codes keep their meaning when
 messages are reworded, so failures can be counted and grouped over months.
 The `reasons` table gives each code its meaning:
 
@@ -303,11 +303,11 @@ ORDER BY s.delivery_key, s.started_at
 ```
 
 ```text
-| delivery_key         | step            | reason          | meaning                                                   |
-|----------------------|-----------------|-----------------|-----------------------------------------------------------|
-| file_date=2026-11-03 | availability    | file_missing    | no file at the place                                      |
-| file_date=2026-11-05 | readable        | csv_rows_uneven | rows of the CSV do not have the header's number of fields |
-| file_date=2026-11-09 | expected_schema | columns_differ  | the columns are not as expected                           |
+| delivery_key         | step            | reason         | meaning                             |
+|----------------------|-----------------|----------------|-------------------------------------|
+| file_date=2026-11-03 | availability    | file_missing   | no file at the place                |
+| file_date=2026-11-05 | readable        | data_invalid   | the data is not valid in its format |
+| file_date=2026-11-09 | expected_schema | columns_differ | the columns are not as expected     |
 ```
 
 Each failure stopped at a different step. On 3 November the file was not

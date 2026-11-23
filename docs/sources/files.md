@@ -151,4 +151,7 @@ record and report.
 Reading is strict, so a file that cannot be read stops the run with a source
 error, and no check runs. A file whose rows have the wrong number of fields is
 one: the error counts those rows and gives their row numbers, without their
-values.
+values. A quoted field that is never closed, or has text after its closing
+quote, is another, since the rows after it could be read as part of its text;
+the error gives the row where the field starts. A quote inside a field that
+does not start with one, as in `12" pipe`, is part of the field's text.

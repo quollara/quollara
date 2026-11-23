@@ -108,10 +108,10 @@ class TestStoppedBy:
 
 class TestReason:
     def test_finds_a_code_in_the_catalogue(self) -> None:
-        entry = reason("csv_rows_uneven")
+        entry = reason("rows_too_few")
 
-        assert entry.step == "readable"
-        assert entry.details == ("rows", "first_row", "fields", "expected_fields")
+        assert entry.step == "rows"
+        assert entry.details == ("rows", "min_rows")
 
     def test_refuses_a_code_it_does_not_hold(self) -> None:
         with pytest.raises(KeyError):

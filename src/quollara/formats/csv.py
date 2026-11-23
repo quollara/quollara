@@ -6,7 +6,7 @@ import codecs
 import io
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -31,8 +31,9 @@ class Csv:
     its row invalid. An empty field has no value; other text that marks a
     missing value, such as ``"N/A"``, is the suite's ``missing=``, for every
     source alike. Records with the wrong number of fields fail the
-    read, which counts and numbers them without quoting their values.
-    Decoding is strict; read failures do not produce a partial table.
+    read, which counts and numbers them without quoting their values, as
+    does a quoted field that is never closed or has text after its closing
+    quote. Decoding is strict; read failures do not produce a partial table.
 
     Attributes:
         schema: Declared column types; other columns are text.
@@ -145,7 +146,7 @@ class Csv:
         )
         try:
             with _raw(path) as stream:
-                return pacsv.read_csv(
+                table = pacsv.read_csv(
                     stream,
                     read_options=read,
                     parse_options=parse,
@@ -155,6 +156,12 @@ class Csv:
             if _WRONG_WIDTH.search(str(exc)):
                 raise _wrong_widths(path, parse, read, exc) from exc
             raise _unreadable(exc, names, self.encoding) from exc
+        # Arrow reads a quote that never closes, or text after a closing
+        # quote, without an error, so a damaged file could lose its rows.
+        refused = _bad_quotes(path, self.delimiter, self.encoding)
+        if refused is not None:
+            raise refused
+        return table
 
 
 _HELPS = (
@@ -189,6 +196,12 @@ def _column_names(
     except (pa.ArrowInvalid, UnicodeError, OSError) as exc:
         if _WRONG_WIDTH.search(str(exc)):
             raise _wrong_widths(path, parse, read, exc) from exc
+        # A header whose quote never closes holds the whole file, so no
+        # header row ends: the quote is why.
+        if _EMPTY.search(str(exc)) and (
+            refused := _bad_quotes(path, parse.delimiter, read.encoding)
+        ):
+            raise refused from exc
         raise _unreadable(exc, [], read.encoding) from exc
 
 
@@ -203,7 +216,7 @@ def _unreadable(exc: Exception, names: list[str], encoding: str) -> SourceError:
         return SourceError(
             "could not read the CSV: it has no header row",
             error_type=ErrorType.INVALID_DATA,
-            reason="csv_header_missing",
+            reason="data_invalid",
         )
     found = _NOT_UTF8.search(str(exc))
     if isinstance(exc, UnicodeError) or found:
@@ -217,7 +230,7 @@ def _unreadable(exc: Exception, names: list[str], encoding: str) -> SourceError:
             f"{where} is not valid {encoding}",
             error_type=ErrorType.INVALID_DATA,
             helps="If the file is in another encoding, give it with encoding=.",
-            reason="csv_encoding_invalid",
+            reason="data_invalid",
             details={"encoding": encoding},
         )
     # Not every such failure is bad data: Arrow also refuses a valid field
@@ -232,8 +245,12 @@ def _wrong_widths(
 
     pyarrow's own message quotes the row, so the file is read again, as
     text, to count and number such rows; this runs only once the read has
-    failed.
+    failed. A quoted field that does not end where a field ends is the
+    usual cause, and the better explanation, so it is looked for first.
     """
+    refused = _bad_quotes(path, parse.delimiter, read.encoding)
+    if refused is not None:
+        return refused
     found: list[tuple[int | None, int]] = []
     header = 0
 
@@ -284,7 +301,7 @@ def _wrong_widths(
             f"could not read the CSV: a row does not have the header's {expected} "
             f"fields; it has {actual}",
             error_type=ErrorType.INVALID_DATA,
-            reason="csv_rows_uneven",
+            reason="data_invalid",
             details={"fields": int(actual), "expected_fields": int(expected)},
         )
     shown = ", ".join(_row(number, width) for number, width in found[:3])
@@ -295,7 +312,7 @@ def _wrong_widths(
         f"could not read the CSV: {rows} not have the header's {header} fields: "
         f"{shown}{more} (the header is row 1)",
         error_type=ErrorType.INVALID_DATA,
-        reason="csv_rows_uneven",
+        reason="data_invalid",
         details={
             "rows": len(found),
             "first_row": first_row,
@@ -303,6 +320,151 @@ def _wrong_widths(
             "expected_fields": header,
         },
     )
+
+
+def _bad_quotes(path: Path, delimiter: str, encoding: str) -> SourceError | None:
+    """Says where a quoted field does not end where a field ends, if one does.
+
+    A quoted field must close, and its closing quote must be followed by the
+    delimiter, a line ending, or the end of the file; inside it, a quote is
+    written twice. A quote inside a field that does not start with one is a
+    character of that field, as Arrow reads it. The file is scanned in
+    blocks, so memory stays bounded, and a stretch without quotes is only
+    searched for one.
+
+    Returns:
+        The error to raise, numbering the row where the field starts as
+        ``_wrong_widths`` numbers rows; None if every quoted field ends well,
+        or if the text cannot be decoded, which the read reports itself.
+    """
+    if delimiter == _QUOTE:
+        return None  # a field cannot be quoted, so every quote is text
+    patterns = _quoting(delimiter)
+    try:
+        found = _first_bad_row(path, encoding, patterns)
+        if found is None:
+            return None
+        offset, closed = found
+        row = 1 + _rows_before(path, encoding, patterns, offset)
+    except UnicodeError:
+        return None
+    problem = "has text after its closing quote" if closed else "is never closed"
+    return SourceError(
+        f"could not read the CSV: the quoted field that starts in row {row} {problem}",
+        error_type=ErrorType.INVALID_DATA,
+        reason="data_invalid",
+        details={"first_row": row},
+    )
+
+
+@dataclass(frozen=True)
+class _Quoting:
+    """Patterns of well-quoted records for one delimiter.
+
+    Possessive quantifiers never give back what they matched, so a pattern
+    never backtracks, and a match runs in time linear in the text.
+    """
+
+    rows: re.Pattern[str]  # complete records, each with its line ending
+    row: re.Pattern[str]  # one complete record
+    last: re.Pattern[str]  # a final record without a line ending
+    partial: re.Pattern[str]  # the start of a record, cut by a block's end
+    field: re.Pattern[str]  # a quoted field that closes
+
+
+def _quoting(delimiter: str) -> _Quoting:
+    d = re.escape(delimiter)
+    quoted = r'"(?:[^"]|"")*+"'
+    field = rf"(?:{quoted}|[^\"{d}\r\n][^{d}\r\n]*+|)"
+    fields = rf"{field}(?:{d}{field})*+"
+    row = rf"{fields}(?:\r\n|\n|\r)"
+    # A field cut by the block's end: quoted and still open, or not quoted.
+    cut = rf'(?:"(?:[^"]|"")*+"?|[^"{d}\r\n][^{d}\r\n]*+|)'
+    return _Quoting(
+        rows=re.compile(rf"(?:{row})*+"),
+        row=re.compile(row),
+        last=re.compile(rf"{fields}\Z"),
+        partial=re.compile(rf"(?:{field}{d})*+{cut}\Z"),
+        field=re.compile(rf"(?:{field}{d})*+{quoted}"),
+    )
+
+
+def _blocks(path: Path, encoding: str) -> Iterator[tuple[str, bool]]:
+    """Yields the file's text in blocks, and whether each is the last."""
+    decoder = codecs.getincrementaldecoder(encoding)()
+    with _raw(path) as stream:
+        while block := stream.read(_BLOCK):
+            yield decoder.decode(block), False
+    yield decoder.decode(b"", final=True), True
+
+
+def _first_bad_row(
+    path: Path, encoding: str, quoting: _Quoting
+) -> tuple[int, bool] | None:
+    """Finds the first record whose quoting is wrong.
+
+    Returns:
+        Where the record starts, in characters from the start of the file,
+        and whether its bad field closed (and has text after its quote) or
+        never did; None if every record is well quoted.
+    """
+    text = ""
+    start = 0  # where text starts in the file; text starts a record
+    for block, last in _blocks(path, encoding):
+        text += block
+        # A CRLF split between blocks reads as two line endings here, which
+        # only adds an empty record: it cannot change what is well quoted.
+        end = len(text)
+        quote = text.find(_QUOTE)
+        if quote < 0 and not last:
+            # Without quotes, each line ending ends a record.
+            cut = max(text.rfind("\n", 0, end), text.rfind("\r", 0, end)) + 1
+            start, text = start + cut, text[cut:]
+            continue
+        if quote > 0:
+            # Lines before the first quote are whole records too.
+            skip = max(text.rfind("\n", 0, quote), text.rfind("\r", 0, quote)) + 1
+            start, text, end = start + skip, text[skip:], end - skip
+        matched = quoting.rows.match(text, 0, end)
+        assert matched is not None  # it matches no record at least
+        good = matched.end()
+        if last:
+            if good == end or quoting.last.match(text, good):
+                return None
+        elif quoting.partial.match(text, good, end):
+            start, text = start + good, text[good:]
+            continue
+        return start + good, quoting.field.match(text, good) is not None
+    return None  # pragma: no cover - the last block always returns
+
+
+def _rows_before(path: Path, encoding: str, quoting: _Quoting, offset: int) -> int:
+    """Counts the records that start before ``offset``, a record's start.
+
+    Only a file already refused is read again, to number its bad row.
+    """
+    rows = 0
+    text = ""
+    start = 0
+    for block, last in _blocks(path, encoding):
+        text += block
+        # A CR at the end of a block may start a CRLF, so it waits.
+        end = len(text) - (not last and text.endswith("\r"))
+        position = 0
+        while start + position < offset:
+            found = quoting.row.match(text, position, end)
+            if found is None:
+                break  # the record continues in the next block
+            rows, position = rows + 1, found.end()
+        start, text = start + position, text[position:]
+        if start >= offset:
+            break
+    return rows
+
+
+_BLOCK = 1 << 22
+
+_QUOTE = '"'
 
 
 def _row(number: int | None, width: int) -> str:

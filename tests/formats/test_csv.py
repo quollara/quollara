@@ -1,4 +1,6 @@
+import csv
 import gzip
+import io
 import json
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -6,6 +8,8 @@ from typing import Any
 
 import pyarrow as pa
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from quollara.core.errors import ErrorType, SourceError
 from quollara.core.parse import Declared
@@ -289,3 +293,162 @@ class TestCsv:
 
         assert result.table.column_names == ["id"]
         assert list(result.declared) == ["id"]
+
+    @pytest.mark.parametrize(
+        ("raw", "message"),
+        [
+            ('id,s\n1,a\n2,"b\n3,c\n', "starts in row 3 is never closed"),
+            ('id,s\n1,a\n2,"b', "starts in row 3 is never closed"),
+            ('id,s\n1,"a"b\n2,c\n', "starts in row 2 has text after its closing quote"),
+            # The open quote runs to a later field's quote; the rest is text.
+            (
+                'id,s\n1,"a\n2,"b"\n3,c\n',
+                "starts in row 2 has text after its closing quote",
+            ),
+            # As above, with a comma the open field takes in: a width error
+            # in pyarrow, but the quote is why.
+            (
+                'id,s\n1,"a\n2,"b,c"\n',
+                "starts in row 2 has text after its closing quote",
+            ),
+            ('id,s\n1,"a""\n', "starts in row 2 is never closed"),
+            ('"id,s\n1,a\n', "starts in row 1 is never closed"),
+        ],
+        ids=[
+            "never closed",
+            "cut inside the last field",
+            "text after the closing quote",
+            "an open quote meets a later one",
+            "an open quote changes the width",
+            "a doubled quote does not close",
+            "in the header",
+        ],
+    )
+    def test_a_quoted_field_that_does_not_end_as_a_field_fails_the_read(
+        self, tmp_path: Path, raw: str, message: str
+    ) -> None:
+        path = tmp_path / "payload"
+        path.write_text(raw, newline="")
+
+        with pytest.raises(SourceError) as raised:
+            Csv().read(path)
+
+        assert str(raised.value) == (
+            f"could not read the CSV: the quoted field that {message}"
+        )
+        assert raised.value.error_type is ErrorType.INVALID_DATA
+        assert raised.value.reason == "data_invalid"
+        row = int(message.split()[3])
+        assert raised.value.details == {"first_row": row}
+
+    @pytest.mark.parametrize(
+        ("raw", "values"),
+        [
+            ('id,s\n1,"two\nlines"\n', ["two\nlines"]),
+            ('id,s\n1,"say ""hi"""\n', ['say "hi"']),
+            ('id,s\n1,12" pipe\n2,a"b"\n', ['12" pipe', 'a"b"']),
+            ('id,s\r\n1,"a"\r\n2,b\r\n', ["a", "b"]),
+            ('id,s\r1,"a\rb"\r2,c\r', ["a\rb", "c"]),
+            ('id,s\n1,""\n2,"a"', [None, "a"]),
+        ],
+        ids=[
+            "a quoted newline",
+            "doubled quotes",
+            "a quote inside an unquoted field",
+            "CRLF line endings",
+            "CR line endings",
+            "an empty quoted field and no final line ending",
+        ],
+    )
+    def test_well_quoted_fields_are_read(
+        self, tmp_path: Path, raw: str, values: list[str | None]
+    ) -> None:
+        path = tmp_path / "payload"
+        path.write_text(raw, newline="")
+
+        assert Csv().read(path).table.column("s").to_pylist() == values
+
+    @pytest.mark.parametrize(
+        ("delimiter", "encoding"),
+        [(";", "utf-8"), ("\t", "utf-16"), ("|", "shift_jis")],
+    )
+    def test_quotes_are_judged_in_the_files_delimiter_and_encoding(
+        self, tmp_path: Path, delimiter: str, encoding: str
+    ) -> None:
+        good, bad = tmp_path / "good", tmp_path / "bad"
+        good.write_bytes(
+            f'id{delimiter}s\n1{delimiter}"ソ{delimiter}x"\n'.encode(encoding)
+        )
+        bad.write_bytes(f'id{delimiter}s\n1{delimiter}"ソ"x\n'.encode(encoding))
+        reader = Csv(delimiter=delimiter, encoding=encoding)
+
+        assert reader.read(good).table.column("s").to_pylist() == [f"ソ{delimiter}x"]
+        with pytest.raises(SourceError, match="has text after its closing quote"):
+            reader.read(bad)
+
+    def test_a_quote_as_the_delimiter_is_only_a_delimiter(self, tmp_path: Path) -> None:
+        path = tmp_path / "payload"
+        path.write_text('id"s\n1"a\n')
+
+        assert Csv(delimiter='"').read(path).table.to_pylist() == [
+            {"id": "1", "s": "a"}
+        ]
+
+    @pytest.mark.parametrize("shift", [-1, 0, 1], ids=lambda s: f"{s:+d}")
+    @pytest.mark.parametrize("at", ["a quoted CRLF", "a row's CRLF"])
+    def test_quotes_are_judged_across_a_large_file(
+        self, tmp_path: Path, at: str, shift: int
+    ) -> None:
+        # The first 4 MiB are scanned before the rest; the boundary between
+        # them falls at, or next to, a CRLF in a quoted field or ending a row.
+        head = "id,s\r\n"
+        rows = "".join(f"{i:07d},plain\r\n" for i in range(2**22 // 15 - 10))
+        before = 4 if at == "a quoted CRLF" else -2  # from the quoted row
+        filler = "x" * (2**22 + shift - before - len(head) - len(rows) - 10)
+        start = f"{head}{rows}9999999,{filler}\r\n"
+        assert len(start) + before == 2**22 + shift
+        good, bad = tmp_path / "good", tmp_path / "bad"
+        good.write_bytes(f'{start}1,"a\r\nb"\r\n2,c\r\n'.encode())
+        bad.write_bytes(f'{start}1,"a\r\nb\r\n2,c\r\n'.encode())
+        # The header, the plain rows and the filler's row come before it.
+        quoted_row = 1 + len(rows) // 15 + 1 + 1
+
+        assert Csv().read(good).table.num_rows == quoted_row
+        with pytest.raises(SourceError) as raised:
+            Csv().read(bad)
+
+        assert raised.value.details == {"first_row": quoted_row}
+
+    @given(
+        st.text(alphabet=["a", ",", '"', "\n", "\r"], max_size=40).map(
+            lambda body: f"h1,h2\n{body}"
+        )
+    )
+    def test_refuses_quoting_exactly_when_a_strict_reader_does(self, raw: str) -> None:
+        # Python's strict reader is an independent judge of the same rule.
+        try:
+            list(csv.reader(io.StringIO(raw, newline=""), strict=True))
+            refused = False
+        except csv.Error:
+            refused = True
+        path = _payload(raw)
+
+        try:
+            Csv().read(path)
+            quoting = False
+        except SourceError as error:
+            quoting = "quoted field" in str(error)
+        finally:
+            path.unlink()
+
+        assert quoting == refused
+
+
+def _payload(text: str) -> Path:
+    """Writes text to a new file of its own, as hypothesis gives no tmp_path."""
+    import tempfile
+
+    handle, name = tempfile.mkstemp(suffix=".csv")
+    with open(handle, "w", newline="", encoding="utf-8") as file:
+        file.write(text)
+    return Path(name)

@@ -81,19 +81,6 @@ CATALOGUE: tuple[Reason, ...] = (
     ),
     Reason("availability", "table_missing", "no table or view by that name"),
     Reason("availability", "rows_missing", "the table has no rows with these values"),
-    Reason("readable", "csv_header_missing", "the CSV has no header row"),
-    Reason(
-        "readable",
-        "csv_encoding_invalid",
-        "the CSV's text is not valid in its encoding",
-        ("encoding",),
-    ),
-    Reason(
-        "readable",
-        "csv_rows_uneven",
-        "rows of the CSV do not have the header's number of fields",
-        ("rows", "first_row", "fields", "expected_fields"),
-    ),
     Reason("readable", "parquet_invalid", "the file is not valid Parquet"),
     Reason("readable", "zip_invalid", "the file is not a valid ZIP archive"),
     Reason(
@@ -127,7 +114,8 @@ CATALOGUE: tuple[Reason, ...] = (
     Reason(
         "readable",
         "data_invalid",
-        "the data could not be read, for a reason the reader did not name",
+        "the data is not valid in its format",
+        ("encoding", "rows", "first_row", "fields", "expected_fields"),
     ),
     Reason("expected_schema", "columns_differ", "the columns are not as expected"),
     Reason("rows", "rows_too_few", "fewer rows than expected", ("rows", "min_rows")),
