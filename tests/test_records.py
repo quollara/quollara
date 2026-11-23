@@ -15,6 +15,7 @@ from support.deliveries import DEFINITION, FILE, delivered, read_source
 from support.records import document
 
 import quollara as qa
+from quollara.core import ir
 from quollara.core.dataset import Snapshot
 from quollara.core.delivery import Availability, Looked
 from quollara.core.errors import ErrorType, SourceError
@@ -139,6 +140,18 @@ class TestToTables:
 
         assert tables["check_columns"].to_pylist() == [
             {"check_version": BETWEEN_VERSION, "column_name": "quantity"}
+        ]
+
+    def test_a_check_version_names_the_columns_its_where_reads(self) -> None:
+        check = qa.rules.Absent("fine", where=ir.col("phone").eq("None"))
+        data = qa.sources.InMemory({"fine": [1.0], "phone": ["x"]}, name="t")
+        result = qa.run(qa.Suite("s", dataset=data, checks=[check]))
+
+        tables = to_tables([json.loads(qa.report.to_json(result))])
+
+        assert tables["check_columns"].to_pylist() == [
+            {"check_version": result.checks[0].check_version, "column_name": name}
+            for name in ("fine", "phone")
         ]
 
     def test_accepts_a_read_only_document_mapping(self) -> None:

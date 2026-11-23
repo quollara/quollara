@@ -163,6 +163,18 @@ class TestRecord:
         }
         assert "missing" not in json.loads(record(price).body)
 
+    def test_what_is_missing_in_a_column_only_where_reads_changes_the_version(
+        self,
+    ) -> None:
+        # A marker there changes which rows the check applies to.
+        fine = Absent("fine", where=ir.col("phone").eq("None"))
+        marked = Missing([NAN], phone=["None"])
+        elsewhere = Missing([NAN], email=["None"])
+
+        assert record(fine, marked).check_version != version(fine)
+        assert json.loads(record(fine, marked).body)["missing"] == {"phone": ["None"]}
+        assert record(fine, elsewhere).check_version == version(fine)
+
     @pytest.mark.parametrize(
         "kwargs",
         [

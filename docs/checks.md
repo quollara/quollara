@@ -174,7 +174,8 @@ a row that fails `NotNull("price")` because its price is `-999` shows the
 
 What counts as missing in a column is part of the definition of every check
 that reads it, so changing it gives those checks a new version, and leaves
-the others as they are.
+the others as they are. A check reads the columns of its `where=` too: a
+marker there changes which rows the check applies to.
 
 ## Numbers in checks
 

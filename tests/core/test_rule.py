@@ -9,13 +9,14 @@ import pytest
 
 from quollara.core import ir
 from quollara.core.result import Severity
-from quollara.core.rule import Outcome, Requirement, Rule, Unit
+from quollara.core.rule import Outcome, Requirement, Rule, Unit, columns_read
 from quollara.rules import (
     Between,
     InSet,
     Matches,
     NotNull,
     Satisfies,
+    SumEquals,
     Unique,
 )
 
@@ -569,3 +570,13 @@ class TestRule:
     def test_the_description_is_keyword_only(self) -> None:
         with pytest.raises(TypeError):
             NotNull("a", 1.0, "every order has an ID")  # type: ignore[call-arg]
+
+
+class TestColumnsRead:
+    def test_lists_measured_columns_then_those_only_where_reads(self) -> None:
+        check = NotNull("fine", where=ir.col("phone").eq("None") & ir.col("fine").ne(0))
+
+        assert columns_read(check) == ("fine", "phone")
+
+    def test_a_check_without_where_reads_what_it_measures(self) -> None:
+        assert columns_read(SumEquals(["g", "h"], "i")) == ("g", "h", "i")

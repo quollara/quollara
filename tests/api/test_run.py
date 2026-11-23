@@ -46,7 +46,7 @@ from quollara.core.runtime import (
     Runtime,
 )
 from quollara.core.sql import SqlInvalidValues
-from quollara.rules import Between, NotNull, Satisfies
+from quollara.rules import Absent, Between, NotNull, Satisfies
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
 
@@ -1313,6 +1313,47 @@ class TestRun:
 
         assert counts(check) == (3, 2, 1, 0)
 
+    def test_a_marker_in_a_where_column_gives_the_check_a_version_of_its_own(
+        self,
+    ) -> None:
+        # From the 0.1.0 acceptance test: a failure became a pass while the
+        # check and suite versions stayed the same.
+        data = InMemory(
+            {
+                "fine": [None, 50.0, None, None],
+                "phone": ["None", "None", "4165550000", None],
+            },
+            name="inspections",
+        )
+        check = Absent("fine", where=ir.col("phone").eq("None"))
+
+        default = run(Suite("s", dataset=data, checks=[check]))
+        marked = run(
+            Suite(
+                "s",
+                dataset=data,
+                checks=[check],
+                missing=qa.Missing([qa.NAN], phone=["None"]),
+            )
+        )
+
+        before, after = default.checks[0], marked.checks[0]
+        # Two rows hold "None", one with a fine; marked missing, none applies.
+        assert (before.applies_to, before.failing, before.status) == (
+            2,
+            1,
+            Status.FAILED,
+        )
+        assert (after.applies_to, after.failing, after.status) == (
+            0,
+            0,
+            Status.PASSED,
+        )
+        assert before.check_version != after.check_version
+        assert default.suite_version != marked.suite_version
+        assert before.check_id == after.check_id == "absent:fine"
+        assert before.columns == after.columns == ("fine", "phone")
+
     def test_a_check_of_an_aggregate_applies_to_every_row_read(self) -> None:
         check = run_checks(AtMostRows()).checks[0]
 
@@ -1931,10 +1972,11 @@ class TestRun:
         assert second.description == "a paid order costs something"
         assert second.statement == expected
 
-    def test_the_filter_does_not_change_the_check_id_or_its_columns(self) -> None:
+    def test_the_filter_keeps_the_check_id_and_adds_its_columns_last(self) -> None:
         check = run_on_orders(qa.rules.NotNull("amount", where=PAID)).checks[0]
 
-        assert (check.check_id, check.columns) == ("not_null:amount", ("amount",))
+        assert check.check_id == "not_null:amount"
+        assert check.columns == ("amount", "status")
 
     def test_a_custom_rule_takes_where_too(self) -> None:
         whole = run_on_orders(AmountsAboveZero()).checks[0]

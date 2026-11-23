@@ -14,7 +14,7 @@ from quollara.core.definition import (
 )
 from quollara.core.errors import ErrorType, SuiteDefinitionError
 from quollara.core.missing import Kind, Missing
-from quollara.core.rule import Rule
+from quollara.core.rule import Rule, columns_read
 
 _TRUSTED_FACTORIES = (list, tuple, dict, set, frozenset)
 # Fields every rule has, such as severity, read best after the rule's own.
@@ -27,8 +27,8 @@ def record(rule: Rule, missing: Missing | None = None) -> CheckDefinition:
     The definition holds the rule's fields, except ``name`` and
     ``description``, and those at their default; the IR its ``metrics()``
     and ``failing_rows()`` return; the rule's and the IR's revisions; and,
-    for each column the check reads whose meaning of missing is not the
-    default, what is missing in it.
+    for each column the check reads, its ``where=`` included, whose meaning
+    of missing is not the default, what is missing in it.
 
     Args:
         rule: A frozen dataclass rule whose class declares its revision.
@@ -92,9 +92,9 @@ def record(rule: Rule, missing: Missing | None = None) -> CheckDefinition:
             "failing_rows": _canonical.encode(failing_rows, "failing_rows()"),
             "ir_revision": ir.REVISION,
         }
-        rows = () if failing_rows is None else (failing_rows,)
-        read = ir.referenced_columns(*metrics.values(), *rows)
-        marked = _missing(missing or Missing(), read)
+        # A marker on a column only where= reads changes which rows the
+        # check applies to, so it is part of the check too.
+        marked = _missing(missing or Missing(), columns_read(rule))
         if marked:
             body["missing"] = marked
         return CheckDefinition(rule.rule_type, revision, compact_json(body))

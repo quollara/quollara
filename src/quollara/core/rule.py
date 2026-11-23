@@ -459,6 +459,24 @@ class Rule(ABC):
         return f"{self.rule_type}:{','.join(columns)}" if columns else self.rule_type
 
 
+def columns_read(rule: Rule) -> tuple[str, ...]:
+    """Returns every column a check reads, so what is missing in it counts.
+
+    Args:
+        rule: The rule.
+
+    Returns:
+        The columns its metrics reference, in order of appearance, then any
+        that only its failing-row condition or its ``where=`` reads.
+    """
+    rows = rule.failing_rows()
+    return ir.referenced_columns(
+        *rule.metrics().values(),
+        *(() if rows is None else (rows,)),
+        *(() if rule.where is None else (rule.where,)),
+    )
+
+
 def validate_ir(rule: Rule, metrics: object, condition: object) -> None:
     """Checks that a rule's metrics, condition, and ``where=`` are IR.
 

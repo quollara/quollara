@@ -67,7 +67,7 @@ from quollara.core.result import (
     Step,
     checked_labels,
 )
-from quollara.core.rule import Outcome, Rule, validate_ir
+from quollara.core.rule import Outcome, Rule, columns_read, validate_ir
 from quollara.core.runtime import (
     ComputeResult,
     Execution,
@@ -1070,7 +1070,7 @@ def _not_run(check: Rule, definition: CheckDefinition) -> CheckResult:
         check_id=check.check_id,
         rule_type=check.rule_type,
         description=check.description or stated,
-        columns=check.referenced_columns,
+        columns=columns_read(check),
         severity=check.severity,
         status=Status.NOT_RUN,
         statement=stated,

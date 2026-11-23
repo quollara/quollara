@@ -179,7 +179,7 @@ team's choices, so they are views and tables of the team's, built on these.
 | `warnings` | warning of a run | `run_id`, `position` |
 | `engine_jobs` | piece of work an engine ran for a run | `run_id`, `position` |
 | `check_definitions` | version of a check | `check_version` |
-| `check_columns` | column a check version reads | `check_version`, `column_name` |
+| `check_columns` | column a check version reads, its `where=` included | `check_version`, `column_name` |
 | `delivery_definitions` | version of a delivery's declaration | `delivery_version` |
 | `expected_columns` | column a delivery version expects | `delivery_version`, `column_name` |
 | `reasons` | reason code | `step`, `code` |
@@ -231,7 +231,8 @@ between 1
 ```
 
 The version changes with the rule's fields, such as a bound, `mostly=`,
-`severity=` or its own `where=`; with what it computes; and with the rule's
+`severity=` or its own `where=`; with what it computes; with what counts as
+missing in a column it reads, its `where=` included; and with the rule's
 revision. Changing the bound from 100 to 200 gives a new version. The version
 stays the same when only the check's `name=` or `description=` changes, the
 order of `InSet`'s values, the suite's name or `where=`, or the Quollara
