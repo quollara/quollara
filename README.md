@@ -288,8 +288,10 @@ for row in checks.to_pylist():
 {'check_id': 'in_set:status', 'status': 'passed', 'failing': 0}
 ```
 
-Saved records become five tables with the same columns every time, ready for
-any tool that reads Arrow or Parquet. Each check's row keeps its words and the
+Saved records become tables with the same columns every time, ready for any
+tool that reads Arrow or Parquet: one for the runs, one for the check results,
+one for the delivery's steps, and others for what each run read and each
+check's definition. Each check's row keeps its words and the
 version of its definition. If someone relaxes a check, its version changes, so
 a pass because the check was relaxed stays apart from a pass because the data
 was repaired. [Reports and records](docs/records.md) shows how to save, reopen
@@ -302,7 +304,7 @@ flowchart LR
     suite["Suite<br/>a dataset and its checks"]
     rules["Rules<br/>say what to compute"]
     plan["One plan<br/>type-checked once"]
-    runtime["Runtime<br/>Polars, Spark, BigQuery,<br/>SQL Server or Trino"]
+    runtime["Runtime<br/>Polars, or the engine<br/>that holds the table"]
     source["Source<br/>reads the data"]
     decide["Each rule decides<br/>from its computed values"]
     record["Run result<br/>the record of the run"]
@@ -321,9 +323,9 @@ engine runs it.
 
 The runtime chooses how the data is read, and the source reads it. Data in
 memory, files and CKAN tables are read once into a snapshot, which Polars
-computes on in your process. Tables in BigQuery, SQL Server and Trino, and
-DataFrames in Spark, are checked inside their engine, which holds one
-consistent read of them for the whole run.
+computes on in your process. Tables in BigQuery, PostgreSQL, MySQL, SQL
+Server, Snowflake and Trino, and DataFrames in Spark, are checked inside their
+engine, which holds one consistent read of them for the whole run.
 
 Quollara defines in plain Python what each expression means. That definition
 is what `qa.testing.evaluate` runs, and every runtime is tested against it on

@@ -1,8 +1,11 @@
 # Results
 
 `qa.run()` returns a result that holds every check's outcome, what the run
-read, and any error, in fields a program can act on. It never raises: whatever
-fails, and wherever, the result says so.
+read, and any error, in fields a program can act on. Nothing that goes wrong
+with the data, its source or the engine raises: whatever fails, and wherever,
+the result says so. Only arguments that cannot make a run raise, when `run()`
+is called and before anything is read, such as a label that is not text (see
+[pipelines](pipelines.md)).
 
 The examples on this page use the quick start's checks:
 

@@ -411,6 +411,7 @@ def run(
         TypeError: If ``labels`` is not a mapping, or a label's name or value
             is not text. Nothing has run.
         ValueError: If a label's name is empty. Nothing has run.
+        ValueError: If a label's name is empty. Nothing has run.
     """
     given = dict(checked_labels({} if labels is None else labels))
     if runtime is None:

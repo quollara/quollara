@@ -255,27 +255,27 @@ Four deliveries were not usable when due. 3 November failed its first run,
 though it passed later. 6 November has no run at all: the calendar expected
 it and nobody checked it, which is a gap in the scheduling, not in the data.
 
-## How late did it arrive?
+## How late was it written?
 
 Each file the run found is a row of `source_files`, with the time the
-storage says it was written. Against the calendar's due time, it says how
-late a file arrived:
+storage says it was last written. Against the calendar's due time, it says
+which files were written late:
 
 ```python
 query("""
-SELECT delivery_key, arrived_at, arrived_at - due_at AS late_by
+SELECT delivery_key, written_at, written_at - due_at AS late_by
 FROM (
-    SELECT c.delivery_key, c.due_at, MIN(f.modified_at) AS arrived_at
+    SELECT c.delivery_key, c.due_at, MIN(f.modified_at) AS written_at
     FROM calendar AS c
     JOIN source_files AS f
         ON f.suite = c.asset AND f.delivery_key = c.delivery_key
     GROUP BY c.delivery_key, c.due_at)
-WHERE arrived_at > due_at
+WHERE written_at > due_at
 """)
 ```
 
 ```text
-| delivery_key         | arrived_at              | late_by |
+| delivery_key         | written_at              | late_by |
 |----------------------|-------------------------|---------|
 | file_date=2026-11-03 | 2026-11-03 09:15:00 UTC | 2h 15m  |
 ```
@@ -284,6 +284,15 @@ The file of 3 November was written at 09:15, two and a quarter hours after it
 was due. Every other file was written before 07:00. A late file is the
 vendor's; a file written on time and still not there when due would point at
 the copy into the landing folder.
+
+The time written is not the time the file arrived. A copy that keeps the
+file's times, as `cp -p`, `rsync -t` and many transfer tools do, lands a file
+with the vendor's time on it, however late the copy ran. What a run saw is
+the evidence of arrival: a run that found the file shows it was there when
+the run looked, and one that did not shows it was not, which is the question
+[was each delivery there when it was due](#was-each-delivery-there-when-it-was-due)
+answers. For the exact moment, keep the landing system's own receipt, such as
+a storage event, beside the records.
 
 ## Why could a delivery not be used?
 
