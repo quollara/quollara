@@ -7,9 +7,9 @@ such as a cloud account. A ``text`` block right after a Python block is that
 block's output and must match what it prints, apart from run IDs, times,
 durations and the Quollara version, and the report's "Read completed" line,
 which is shown only when the read ends in a later second than it started.
-After ``<!-- excerpt -->`` the text block is part of the output: each of its
-lines must appear, in order. A page that holds ``<!-- live -->`` reads data
-over the network, and runs only with ``--live``.
+An output is always whole: no page cuts one, so ``<!-- excerpt -->`` is
+refused. A page that holds ``<!-- live -->`` reads data over the network, and
+runs only with ``--live``.
 """
 
 import contextlib
@@ -53,7 +53,6 @@ class _Block:
     line: int
     skip: str | None
     output: str | None
-    excerpt: bool
 
 
 def _fenced(lines: list[str], start: int) -> tuple[str, int]:
@@ -86,21 +85,13 @@ def _blocks(text: str) -> Iterator[_Block]:
             skip = None
             continue
         output: str | None = None
-        excerpt = False
-        # The output follows, after blank lines and an optional excerpt mark.
+        # The output follows, after blank lines.
         ahead = index
         while ahead < len(lines) and not lines[ahead].strip():
             ahead += 1
-        if ahead < len(lines) and lines[ahead] == _EXCERPT:
-            excerpt = True
-            ahead += 1
-            while ahead < len(lines) and not lines[ahead].strip():
-                ahead += 1
         if ahead < len(lines) and lines[ahead] == "```text":
             output, index = _fenced(lines, ahead)
-        else:
-            excerpt = False
-        yield _Block(body, start, skip, output, excerpt)
+        yield _Block(body, start, skip, output)
         skip = None
 
 
@@ -121,12 +112,6 @@ def _anchor(heading: str) -> str:
     """Returns the anchor GitHub gives a heading."""
     plain = re.sub(r"[^\w\- ]", "", heading.lower())
     return plain.replace(" ", "-")
-
-
-def _in_order(wanted: list[str], printed: list[str]) -> bool:
-    """Whether every wanted line appears in the printed lines, in order."""
-    remaining = iter(printed)
-    return all(any(line == seen for seen in remaining) for line in wanted)
 
 
 def _page(page: Path) -> object:
@@ -157,17 +142,17 @@ class TestDocumentationCode:
             if block.output is None:
                 continue
             wanted = _normalized(block.output)
-            actual = _normalized(printed.getvalue())
-            if block.excerpt:
-                assert _in_order(wanted, actual), (where, actual)
-            else:
-                assert actual == wanted, where
+            assert _normalized(printed.getvalue()) == wanted, where
 
 
 @pytest.mark.parametrize(
     "page", _PAGES, ids=[str(page.relative_to(_ROOT)) for page in _PAGES]
 )
 class TestDocumentation:
+    def test_never_cuts_an_output(self, page: Path) -> None:
+        # A cut output would no longer be compared with what the code prints.
+        assert _EXCERPT not in page.read_text(encoding="utf-8").splitlines()
+
     def test_every_output_follows_the_code_that_prints_it(self, page: Path) -> None:
         # Output is compared only right after its block: with prose between,
         # it would go unchecked. After a block that does not run, it is an
@@ -224,7 +209,6 @@ class TestBlocks:
         (block,) = _blocks(page)
 
         assert block.output == "1\n"
-        assert not block.excerpt
 
     def test_skip_mark_applies_to_the_next_block_only(self) -> None:
         page = (
@@ -238,13 +222,6 @@ class TestBlocks:
 
         assert first.skip == "needs a server"
         assert second.skip is None
-
-    def test_excerpt_mark_makes_output_a_part(self) -> None:
-        page = "```python\nprint(1)\n```\n<!-- excerpt -->\n```text\n1\n```\n"
-
-        (block,) = _blocks(page)
-
-        assert block.excerpt
 
     def test_text_block_after_prose_is_not_output(self) -> None:
         page = "```python\nx = 1\n```\n\nA tree:\n\n```text\nsrc/\n```\n"
@@ -286,14 +263,3 @@ class TestNormalized:
         assert _normalized("FAILED   between:quantity   75%   1\n") == [
             "FAILED   between:quantity   75%   1"
         ]
-
-
-class TestInOrder:
-    @pytest.mark.parametrize(
-        ("wanted", "matches"),
-        [(["a", "c"], True), (["c", "a"], False), (["a", "x"], False), ([], True)],
-    )
-    def test_requires_every_line_in_order(
-        self, wanted: list[str], matches: bool
-    ) -> None:
-        assert _in_order(wanted, ["a", "b", "c"]) is matches
