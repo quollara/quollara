@@ -69,10 +69,11 @@ reads.
 Rules, conditions, results and failing rows work as with Polars, and the
 runtime computes the same meaning for missing values, NaN, exact arithmetic
 and the accuracy of a mean. Declared decimal precision and scale are kept.
-Unparameterized BIGNUMERIC, GEOGRAPHY, JSON and INTERVAL have no exact
-equivalent in this release: a check that uses one is an `ERROR`, the other
-checks run, and failing rows with such a column cannot be loaded, which the
-run says.
+`JSON` is read as [JSON](README.md#json-columns). Unparameterized
+BIGNUMERIC, GEOGRAPHY and INTERVAL have no exact equivalent in this release:
+they are [types Quollara cannot read](README.md#columns-quollara-cannot-read),
+so a check that uses one is an `ERROR`, the other checks run, and failing
+rows leave such a column out.
 
 ## Failing rows
 

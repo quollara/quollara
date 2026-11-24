@@ -11,7 +11,7 @@ from typing import Any
 
 import pyarrow as pa
 
-from quollara.core import ir, typecheck
+from quollara.core import arrow, ir, typecheck
 from quollara.core.dataset import Dataset
 from quollara.core.errors import ExecutionError
 from quollara.core.result import SourceInfo
@@ -185,7 +185,9 @@ class SQLiteRelation:
         rows = self.query(query)
         # Columns the query adds beside the declared ones are its flags.
         extras = [n for n in (rows[0] if rows else {}) if n not in self.schema.names]
-        schema = pa.schema([*self.schema, *(pa.field(n, pa.int64()) for n in extras)])
+        # As every source: a column Quollara cannot read is never sent.
+        declared = arrow.readable(self.schema)
+        schema = pa.schema([*declared, *(pa.field(n, pa.int64()) for n in extras)])
         return pa.Table.from_pylist(rows, schema=schema)
 
 

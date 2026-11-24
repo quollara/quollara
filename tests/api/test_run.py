@@ -2232,6 +2232,42 @@ class TestRun:
             qa.run(suite)  # type: ignore[call-arg]
         assert dataset.snapshots == 0
 
+    def test_a_json_column_is_checked_for_missing_values_and_never_compared(
+        self,
+    ) -> None:
+        events = pa.table({"payload": pa.array(['{"a": 1}', None, "null"], pa.json_())})
+        suite = qa.Suite(
+            "events",
+            dataset=qa.sources.InMemory(events, name="events"),
+            checks=[NotNull("payload"), qa.rules.Unique("payload")],
+            delivery=qa.Delivery(
+                availability=qa.delivery.Table(),
+                expected_schema=qa.Schema([("payload", pa.json_())]),
+            ),
+        )
+        failures = qa.FailingRows()
+
+        result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
+
+        assert result.delivery is not None
+        assert result.delivery.status is Status.PASSED
+        missing, unique = result.checks
+        # A JSON null is a value; only the row with no value is missing.
+        assert (missing.status, missing.failing) == (Status.FAILED, 1)
+        assert failures.for_check(missing).column("payload").to_pylist() == [None]
+        assert failures.for_check(missing).schema.field("payload").type == pa.json_()
+        assert unique.status is Status.ERROR
+        assert unique.error is not None
+        assert unique.error.message == (
+            "Could not compute the check: payload is json, and Quollara does not "
+            "yet compare JSON values. To check a field inside it, select the "
+            "field as a column in a view, and check the view."
+        )
+        assert result.source is not None
+        assert [(c.column_name, c.data_type) for c in result.source.columns] == [
+            ("payload", "json")
+        ]
+
     def test_a_runtime_without_engine_ids_records_no_engine_jobs(self) -> None:
         suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
 

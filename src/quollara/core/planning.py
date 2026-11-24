@@ -278,7 +278,12 @@ def by_check_id(checks: Sequence[Rule], captured: FailingRows | None) -> Failing
             positions = {i for array in found for i in array.to_pylist()}
             merged = sorted(i for i in positions if i is not None)
             invalid[check.check_id] = pa.array(merged, pa.int64())
-    return FailingRows(rows=captured.rows, indices=indices, invalid=invalid)
+    return FailingRows(
+        rows=captured.rows,
+        indices=indices,
+        invalid=invalid,
+        left_out=captured.left_out,
+    )
 
 
 def marked_plan(plan: Plan, missing: Missing) -> Plan:

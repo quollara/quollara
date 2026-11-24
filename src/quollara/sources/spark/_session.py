@@ -199,15 +199,6 @@ class _Relation:
             ) from exc
 
     def fetch(self, query: SqlQuery) -> pa.Table:
-        unsupported = [
-            field.name
-            for field in self.schema
-            if field.metadata and b"quollara:unsupported" in field.metadata
-        ]
-        if unsupported:
-            raise ExecutionError(
-                f"cannot export unsupported Spark logical types: {unsupported}"
-            )
         return self._execute(query)
 
 

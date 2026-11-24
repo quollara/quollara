@@ -11,6 +11,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core.arrow import readable
 from quollara.core.errors import (
     DatasetNotFoundError,
     ErrorType,
@@ -189,15 +190,6 @@ class _Relation:
         return bool(state[0]["s"] != 1)
 
     def fetch(self, query: SqlQuery) -> pa.Table:
-        unsupported = [
-            f.name
-            for f in self.schema
-            if f.metadata and b"quollara:unsupported" in f.metadata
-        ]
-        if unsupported:
-            raise ExecutionError(
-                f"cannot export unsupported SQL Server types: {unsupported}"
-            )
         rows = self.query(query)
         # Source fields use declared types, even when every returned value is
         # null. Internal identity/membership columns are always explicitly typed.
@@ -206,7 +198,9 @@ class _Relation:
             extras = [
                 pa.field(n, pa.int64()) for n in rows[0] if n not in self.schema.names
             ]
-        return pa.Table.from_pylist(rows, schema=pa.schema([*self.schema, *extras]))
+        return pa.Table.from_pylist(
+            rows, schema=pa.schema([*readable(self.schema), *extras])
+        )
 
 
 def _without_invalid_text(

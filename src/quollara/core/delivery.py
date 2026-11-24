@@ -20,7 +20,7 @@ from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 import pyarrow as pa
 
-from quollara.core import ir
+from quollara.core import arrow, ir
 from quollara.core.dataset import Dataset
 from quollara.core.errors import Detail, SuiteDefinitionError
 from quollara.core.reasons import StoppedBy, check_code
@@ -359,7 +359,10 @@ class Schema:
         more there are, as rules list their values; the record keeps every
         column in the delivery's definition.
         """
-        named = listed(self.columns, write=lambda column: f"{column[0]} ({column[1]})")
+        named = listed(
+            self.columns,
+            write=lambda column: f"{column[0]} ({arrow.type_name(column[1])})",
+        )
         ordered = "in this order" if self.order == "exact" else "in any order"
         others = "and no others" if self.extra == "fail" else "and maybe others"
         return f"has the columns {named}, {ordered}, {others}"
@@ -394,7 +397,7 @@ class Schema:
                 "column_missing",
                 f"missing column {name}",
                 name,
-                expected=str(kind),
+                expected=arrow.type_name(kind),
             )
             for name, kind in expected.items()
             if name not in names
@@ -405,21 +408,35 @@ class Schema:
                     "column_extra",
                     f"extra column {name}",
                     name,
-                    observed=str(observed.field(name).type),
+                    observed=arrow.field_type_name(observed.field(name)),
                 )
                 for name in names
                 if name not in expected
             ]
         for name in found:
-            seen = observed.field(name).type
-            if not same_type(seen, expected[name]):
+            column = observed.field(name)
+            seen = column.type
+            wanted = arrow.type_name(expected[name])
+            if not arrow.is_readable(column):
+                # Its placeholder type is not what it holds: it matches none.
                 problems.append(
                     SchemaMismatch(
                         "column_type_differs",
-                        f"{name} is {seen}, not {expected[name]}",
+                        f"{name} is {_engine_type(column)}, which Quollara "
+                        f"cannot read exactly, not {wanted}",
                         name,
-                        expected=str(expected[name]),
-                        observed=str(seen),
+                        expected=wanted,
+                        observed=arrow.field_type_name(column),
+                    )
+                )
+            elif not same_type(seen, expected[name]):
+                problems.append(
+                    SchemaMismatch(
+                        "column_type_differs",
+                        f"{name} is {arrow.type_name(seen)}, not {wanted}",
+                        name,
+                        expected=wanted,
+                        observed=arrow.type_name(seen),
                     )
                 )
             elif name in invalid and invalid[name][0]:
@@ -430,7 +447,7 @@ class Schema:
                         "column_values_invalid",
                         f"{name}: {count} of {values} values {verb} not {valid}",
                         name,
-                        expected=str(expected[name]),
+                        expected=wanted,
                         invalid=count,
                         values=values,
                     )
@@ -458,24 +475,30 @@ def columns_of(
     Args:
         columns: ``(name, type)`` pairs, or an Arrow schema.
     """
-    pairs = (
-        [(f.name, f.type) for f in columns]
+    names = (
+        [(f.name, arrow.field_type_name(f)) for f in columns]
         if isinstance(columns, pa.Schema)
-        else columns
+        else [(name, arrow.type_name(data_type)) for name, data_type in columns]
     )
     return tuple(
-        Column(name, position, str(data_type))
-        for position, (name, data_type) in enumerate(pairs, start=1)
+        Column(name, position, data_type)
+        for position, (name, data_type) in enumerate(names, start=1)
     )
+
+
+def _engine_type(field: pa.Field[pa.DataType]) -> str:
+    # "unsupported: int4[]" names it in a record; a message says "int4[]".
+    return arrow.field_type_name(field).removeprefix("unsupported: ")
 
 
 def same_type(observed: pa.DataType, expected: pa.DataType) -> bool:
     """Reports whether two types hold the same values, however they are stored.
 
-    Text, binary data and lists are the same in any of their layouts,
+    Text, JSON, binary data and lists are the same in any of their layouts,
     dictionary-encoded or not; timestamps in any unit, with the same time
     zone. Everything else must be equal, including widths, precision, scale
-    and time zones.
+    and time zones. JSON is not text. A column Quollara cannot read matches
+    no type, whatever its placeholder: the schema step checks that first.
     """
     return bool(_meaning(observed) == _meaning(expected))
 
@@ -484,6 +507,8 @@ def _meaning(data_type: Any) -> Any:
     types = pa.types
     if types.is_dictionary(data_type):
         return _meaning(data_type.value_type)
+    if arrow.is_json(data_type):
+        return pa.json_()
     if _is_text(data_type):
         return pa.string()
     if types.is_binary(data_type) or types.is_large_binary(data_type):

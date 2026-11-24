@@ -3,6 +3,7 @@
 import mssql_python
 import pytest
 from support import large_suite
+from support.json_columns import check_unreadable
 from support.large_suite import failing_rows_differ
 from support.sources import table_columns
 from support.sqlserver import native_table
@@ -252,6 +253,16 @@ class TestSQLServer:
                 assert result.failing_rows.materialize().rows["n"].to_pylist() == [1, 1]
             with pytest.raises(ExecutionError, match="released"):
                 result.failing_rows.materialize()
+
+    def test_a_column_quollara_cannot_read(
+        self, sqlserver_connection_string: str
+    ) -> None:
+        # SQL Server has no JSON type before 2025; xml is one it cannot read.
+        rows = [(i, f"<shape n='{i}'/>") for i in range(1, 4)]
+        with native_table(
+            sqlserver_connection_string, "id bigint, shape xml", rows
+        ) as table:
+            check_unreadable(table, SQLServerRuntime(), "xml")
 
     def test_unsupported_and_overflow_checks_leave_other_keys_running(
         self, sqlserver_connection_string: str

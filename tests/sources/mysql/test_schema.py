@@ -1,6 +1,7 @@
 import pyarrow as pa
 import pytest
 
+from quollara.core.arrow import field_type_name
 from quollara.sources.mysql._schema import declared_schema
 
 
@@ -36,6 +37,7 @@ class TestDeclaredSchema:
             ("date", "date", pa.date32()),
             ("datetime", "datetime(6)", pa.timestamp("us")),
             ("timestamp", "timestamp(6)", pa.timestamp("us", "UTC")),
+            ("json", "json", pa.json_()),
         ],
     )
     def test_maps_each_type_exactly(
@@ -60,7 +62,7 @@ class TestDeclaredSchema:
             ("time", "time(6)"),
             ("year", "year"),
             ("enum", "enum('a','b')"),
-            ("json", "json"),
+            ("geometry", "geometry"),
             ("bit", "bit(1)"),
         ],
     )
@@ -73,3 +75,4 @@ class TestDeclaredSchema:
         assert field.metadata[b"quollara:unsupported"].decode() == (
             f"mysql column 'c' has type {declared}, which Quollara cannot read exactly"
         )
+        assert field_type_name(field) == f"unsupported: {declared}"

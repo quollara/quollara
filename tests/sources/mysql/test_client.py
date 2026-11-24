@@ -210,14 +210,27 @@ class TestRelation:
                 relation.query(SqlQuery("SELECT * FROM t"))
         assert failed.value.error_type is ErrorType.UNAVAILABLE
 
-    def test_never_fetches_a_column_it_cannot_read(self, server: FakeMySQL) -> None:
-        server.columns.append({**server.columns[0], "name": "doc", "type": "json"})
+    def test_leaves_out_a_column_it_cannot_read(self, server: FakeMySQL) -> None:
+        shape = {"type": "geometry", "column_type": "geometry"}
+        server.columns.append({**server.columns[0], "name": "shape", **shape})
+        # The failing rows' query selects only the columns it can read.
+        server.rows = [{"id": 1, "price": 2.5, "_flag": 1}]
 
-        with (
-            table(server).open_sql() as relation,
-            pytest.raises(ExecutionError, match=r"unsupported types: \['doc'\]"),
-        ):
-            relation.fetch(SqlQuery("SELECT * FROM t"))
+        with table(server).open_sql() as relation:
+            fetched = relation.fetch(SqlQuery("SELECT * FROM t"))
+
+        assert fetched.column_names == ["id", "price", "_flag"]
+
+    def test_fetches_json_as_its_text(self, server: FakeMySQL) -> None:
+        doc = {"type": "json", "column_type": "json"}
+        server.columns.append({**server.columns[0], "name": "doc", **doc})
+        server.rows = [{"id": 1, "price": 2.5, "doc": '{"a": 1}', "_flag": 1}]
+
+        with table(server).open_sql() as relation:
+            fetched = relation.fetch(SqlQuery("SELECT * FROM t"))
+
+        assert fetched.schema.field("doc").type == pa.json_()
+        assert fetched.column("doc").to_pylist() == ['{"a": 1}']
 
     def test_fetches_rows_with_their_declared_types(self, server: FakeMySQL) -> None:
         server.rows = [{"id": 1, "price": 2.5, "_flag": 1}]

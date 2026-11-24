@@ -51,11 +51,14 @@ def native_table(
     *,
     order_by: Sequence[str] = (),
     casts: Sequence[str] | None = None,
+    values: Sequence[str] | None = None,
 ) -> Iterator[TrinoTable]:
     """Create and drop a uniquely named native fixture with declared types.
 
     ``casts`` gives each value's declared type, for values whose parameter
     type Trino does not insert into the column implicitly, such as REAL.
+    ``values`` instead gives each value's SQL, with ``?`` for its parameter,
+    such as ``json_parse(?)``: a cast to JSON would make text a JSON string.
     """
     name = "test_" + uuid.uuid4().hex
     with connect() as connection:
@@ -68,7 +71,11 @@ def native_table(
                 placeholders = ", ".join(
                     "("
                     + ",".join(
-                        "?" if casts is None else f"CAST(? AS {casts[i]})"
+                        values[i]
+                        if values is not None
+                        else "?"
+                        if casts is None
+                        else f"CAST(? AS {casts[i]})"
                         for i in range(len(row))
                     )
                     + ")"

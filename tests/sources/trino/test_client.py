@@ -462,18 +462,6 @@ class TestOpenTable:
             assert table.schema == relation.schema
             assert table["n"].to_pylist() == ([] if empty else [None])
 
-    def test_unsupported_types_do_not_silently_round_during_export(
-        self, mock_connection: Any
-    ) -> None:
-        mock_connection.columns = [("precise", "timestamp(9)")]
-        with (
-            _source(mock_connection)
-            .table("x", catalog="c", schema="s")
-            .open_sql() as relation,
-            pytest.raises(ExecutionError, match="cannot export"),
-        ):
-            relation.fetch(SqlQuery("SELECT test"))
-
     @pytest.mark.parametrize("boundary", ["drop", "close"])
     def test_cleanup_failure_is_reported_without_masking_existing_failure(
         self, mock_connection: Any, boundary: str

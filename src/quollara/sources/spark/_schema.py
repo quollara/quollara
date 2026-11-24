@@ -9,6 +9,8 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import arrow
+
 
 def declared_schema(schema: Mapping[str, Any]) -> pa.Schema:
     """Maps a Spark StructType JSON description to exact logical Arrow types.
@@ -34,7 +36,11 @@ def _field(field: Mapping[str, Any]) -> pa.Field[pa.DataType]:
     if original.get("__COLLATIONS"):
         problem = "spark collated strings do not have portable binary string semantics"
     if problem:
-        metadata[b"quollara:unsupported"] = problem.encode()
+        metadata[arrow.UNSUPPORTED] = problem.encode()
+        kind = field["type"]
+        metadata[arrow.ENGINE_TYPE] = str(
+            kind if isinstance(kind, str) else kind["type"]
+        ).encode()
     return pa.field(
         field["name"],
         dtype,

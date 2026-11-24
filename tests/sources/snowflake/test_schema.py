@@ -35,6 +35,9 @@ class TestDeclaredSchema:
             (column("TIMESTAMP_TZ", fraction=3), pa.timestamp("us", "UTC")),
             (column("TIMESTAMP_LTZ", fraction=6), pa.timestamp("us", "UTC")),
             (column("TIME", fraction=6), pa.time64("us")),
+            (column("VARIANT"), pa.json_()),
+            (column("OBJECT"), pa.json_()),
+            (column("ARRAY"), pa.json_()),
         ],
     )
     def test_maps_each_type_exactly(
@@ -58,7 +61,7 @@ class TestDeclaredSchema:
         assert "BETWEEN -9223372036854775808" in guards["c"].condition
         assert guards["t"].valid == "a time to the microsecond"
 
-    @pytest.mark.parametrize("kind", ["VARIANT", "OBJECT", "ARRAY", "GEOGRAPHY"])
+    @pytest.mark.parametrize("kind", ["GEOGRAPHY", "VECTOR", "FILE"])
     def test_marks_a_type_it_cannot_read_with_the_reason(self, kind: str) -> None:
         schema, _ = declared_schema([column(kind)])
 

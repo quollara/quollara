@@ -28,6 +28,7 @@ class TestDeclaredSchema:
             ("timestamp(3) with time zone", pa.timestamp("us", tz="UTC")),
             ("time(6)", pa.time64("us")),
             ("time", pa.time64("us")),
+            ("json", pa.json_()),
         ],
     )
     def test_preserves_declared_types(self, kind: str, expected: pa.DataType) -> None:
@@ -44,7 +45,7 @@ class TestDeclaredSchema:
             "time(6) with time zone",
             "char(4)",
             "uuid",
-            "json",
+            "ipaddress",
             "map(varchar, bigint)",
             "interval year to month",
             "row(bigint)",

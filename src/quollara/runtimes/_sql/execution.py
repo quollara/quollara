@@ -15,7 +15,7 @@ from typing import Any
 
 import pyarrow as pa
 
-from quollara.core import ir, typecheck
+from quollara.core import arrow, ir, typecheck
 from quollara.core.capture import FailingRows
 from quollara.core.dataset import Dataset
 from quollara.core.errors import (
@@ -311,7 +311,13 @@ class _PendingRows:
         engine = execution.engine
         if not execution.active:
             raise ExecutionError(f"{engine.title} read has been released")
-        schema = execution.schema
+        # Columns Quollara cannot read are left out, and the rows say why.
+        left_out = {
+            field.name: reason
+            for field in execution.schema
+            if (reason := arrow.unreadable_reason(field)) is not None
+        }
+        schema = pa.schema(f for f in execution.schema if f.name not in left_out)
         conditions = {
             key: self._plan.failing_rows[key]
             for key, count in self._counts.items()
@@ -321,6 +327,7 @@ class _PendingRows:
             return FailingRows(
                 pa.Table.from_batches([], schema=schema),
                 {key: pa.array([], pa.int64()) for key in self._counts},
+                left_out=left_out,
             )
         try:
             query, flags = execution.compiler().failing_rows(
@@ -345,4 +352,4 @@ class _PendingRows:
         }
         if any(len(indices[key]) != count for key, count in self._counts.items()):
             raise ExecutionError(f"{engine.name} returned incomplete failing rows")
-        return FailingRows(rows, indices)
+        return FailingRows(rows, indices, left_out=left_out)

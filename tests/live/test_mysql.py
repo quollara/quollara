@@ -10,6 +10,7 @@ from datetime import date
 
 import pytest
 from support import large_suite
+from support.json_columns import PAYLOADS, check_json, check_unreadable
 from support.large_suite import failing_rows_differ
 from support.mysql import connect, native_table
 from support.mysql import mysql_url as mysql_url
@@ -36,6 +37,13 @@ LARGE_SUITE_COLUMNS = (
 
 
 class TestMySQL:
+    def test_json_and_a_column_quollara_cannot_read(self, mysql_url: str) -> None:
+        declaration = "id bigint, payload json, shape enum('a','b')"
+        rows = [(i, payload, "a") for i, payload in enumerate(PAYLOADS, start=1)]
+        with native_table(mysql_url, declaration, rows, order_by=["id"]) as table:
+            check_json(table, MySQLRuntime())
+            check_unreadable(table, MySQLRuntime(), "enum('a','b')")
+
     def test_a_run_reads_one_snapshot_while_others_write(self, mysql_url: str) -> None:
         with native_table(mysql_url, DECLARATION, ROWS, order_by=["id"]) as table:
             blocked = threading.Event()

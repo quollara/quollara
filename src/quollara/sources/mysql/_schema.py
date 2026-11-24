@@ -5,6 +5,8 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import arrow
+
 _SIGNED: dict[str, pa.DataType] = {
     "tinyint": pa.int16(),
     "smallint": pa.int16(),
@@ -37,6 +39,8 @@ _TYPES: dict[str, pa.DataType] = {
     "datetime": pa.timestamp("us"),
     # Kept in UTC, and read in a UTC session.
     "timestamp": pa.timestamp("us", "UTC"),
+    # Sent as MySQL writes it: normalized, with keys sorted.
+    "json": pa.json_(),
 }
 
 
@@ -67,13 +71,13 @@ def declared_schema(columns: Sequence[Mapping[str, Any]]) -> pa.Schema:
             dtype = pa.decimal128(precision, scale) if precision <= 38 else None
         else:
             dtype = _TYPES.get(kind)
-        metadata = None
+        nullable = str(column["nullable"]).upper() == "YES"
         if dtype is None:
             reason = (
                 f"mysql column {name!r} has type {declared}, which Quollara "
                 "cannot read exactly"
             )
-            metadata = {b"quollara:unsupported": reason.encode()}
-        nullable = str(column["nullable"]).upper() == "YES"
-        fields.append(pa.field(name, dtype or pa.string(), nullable, metadata))
+            fields.append(arrow.unsupported(name, declared, reason, nullable=nullable))
+        else:
+            fields.append(pa.field(name, dtype, nullable))
     return pa.schema(fields)

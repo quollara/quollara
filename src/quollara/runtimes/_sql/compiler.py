@@ -349,9 +349,9 @@ class SqlCompiler:
             limit: The most rows each condition selects; None for all.
 
         Returns:
-            The query, selecting the declared columns and then the flags in
-            read order, and each key's flag column. A flag is 1 for the rows
-            its condition selected and 0 for the others.
+            The query, selecting the declared columns Quollara can read and
+            then the flags in read order, and each key's flag column. A flag
+            is 1 for the rows its condition selected and 0 for the others.
 
         Raises:
             ValueError: If there are no conditions, or the limit is negative.
@@ -388,7 +388,12 @@ class SqlCompiler:
             key: unused_identifier(f"_check_{number}", names)
             for number, key in enumerate(selected)
         }
-        columns = [self.dialect.quote(name) for name in self.schema.names]
+        # A column Quollara cannot read cannot be sent either: it is left out.
+        columns = [
+            self.dialect.quote(field.name)
+            for field in self.schema
+            if arrow.is_readable(field)
+        ]
         columns += [
             f"CASE WHEN {selected[key]} THEN 1 ELSE 0 END AS {self.dialect.quote(flag)}"
             for key, flag in flags.items()

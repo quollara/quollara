@@ -31,11 +31,14 @@ class FailingRows:
             that were invalid for it, in read order; runs fill it in for
             the checks whose expressions can fail. Runtimes leave it empty:
             to them, these are conditions like any other, in ``indices``.
+        left_out: The dataset's columns that ``rows`` leaves out, each with
+            why: a column Quollara cannot read exactly cannot be sent.
     """
 
     rows: pa.Table
     indices: Mapping[str, pa.Array[Any]]
     invalid: Mapping[str, pa.Array[Any]] = field(default_factory=dict)
+    left_out: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def none(cls) -> FailingRows:

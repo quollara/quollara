@@ -8,6 +8,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import arrow
 from quollara.core.errors import ErrorType, SourceError
 
 
@@ -56,7 +57,8 @@ def _field(name: str, kind: str) -> pa.Field[pa.DataType]:
     dtype, problem = _type(kind)
     metadata = {b"quollara:trino_type": kind.encode()}
     if problem:
-        metadata[b"quollara:unsupported"] = problem.encode()
+        metadata[arrow.UNSUPPORTED] = problem.encode()
+        metadata[arrow.ENGINE_TYPE] = kind.encode()
     return pa.field(name, dtype, metadata=metadata)
 
 
@@ -73,6 +75,8 @@ def _type(kind: str) -> tuple[pa.DataType, str | None]:
         "varchar": pa.string(),
         "varbinary": pa.binary(),
         "date": pa.date32(),
+        # Sent as Trino writes it as JSON text.
+        "json": pa.json_(),
     }
     if kind in primitive:
         return primitive[kind], None

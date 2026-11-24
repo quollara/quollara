@@ -131,8 +131,12 @@ Other sources translate their own types. A database table's types come
 from its catalog, so an empty table keeps them. In PostgreSQL, `integer` is
 `int32`, `bigint` is `int64`, and `timestamp with time zone` is
 `timestamp("us", "UTC")`. In BigQuery, `INT64` is `int64`, `TIMESTAMP` is
-`timestamp("us", "UTC")`, and `DATETIME` is `timestamp("us")`. Each [source's page](sources/README.md) lists the types
-it reads exactly.
+`timestamp("us", "UTC")`, and `DATETIME` is `timestamp("us")`. A JSON column
+is `pa.json_()`, which is not text: `pa.string()` does not match it. Each
+[source's page](sources/README.md) lists the types it reads exactly. A
+column of a type Quollara
+[cannot read](sources/README.md#columns-quollara-cannot-read) matches no
+type, so the schema step says so rather than pass it.
 
 So an expected schema describes one source, as Quollara reads it, and the
 same agreed columns can have other types on another engine. A SQL Server

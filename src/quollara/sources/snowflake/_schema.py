@@ -6,6 +6,8 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import arrow
+
 
 @dataclass(frozen=True, slots=True)
 class Guard:
@@ -40,6 +42,10 @@ _TYPES: dict[str, pa.DataType] = {
     "TIMESTAMP_TZ": pa.timestamp("us", "UTC"),
     "TIMESTAMP_LTZ": pa.timestamp("us", "UTC"),
     "TIME": pa.time64("us"),
+    # Semi-structured values, sent as Snowflake writes them as JSON.
+    "VARIANT": pa.json_(),
+    "OBJECT": pa.json_(),
+    "ARRAY": pa.json_(),
 }
 
 
@@ -77,13 +83,13 @@ def declared_schema(
             fraction = column.get("datetime_precision")
             if dtype is not None and fraction is not None and int(fraction) > 6:
                 guards[name] = _MICROSECONDS
-        metadata = None
+        nullable = str(column["nullable"]).upper() == "YES"
         if dtype is None:
             reason = (
                 f"snowflake column {name!r} has type {kind}, which Quollara "
                 "cannot read exactly"
             )
-            metadata = {b"quollara:unsupported": reason.encode()}
-        nullable = str(column["nullable"]).upper() == "YES"
-        fields.append(pa.field(name, dtype or pa.string(), nullable, metadata))
+            fields.append(arrow.unsupported(name, kind, reason, nullable=nullable))
+        else:
+            fields.append(pa.field(name, dtype, nullable))
     return pa.schema(fields), guards

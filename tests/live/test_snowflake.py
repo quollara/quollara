@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from support.json_columns import check_json, check_unreadable
 from support.snowflake import native_table, quote
 from support.snowflake import snowflake_connect as snowflake_connect
 
@@ -82,6 +83,27 @@ class TestSnowflake:
         assert result.error is not None
         assert result.error.type is ErrorType.NOT_SUPPORTED
         assert "without Time Travel" in result.error.message
+
+    def test_json_and_a_column_quollara_cannot_read(
+        self, snowflake_connect: Callable[[], Any]
+    ) -> None:
+        declaration = "id NUMBER(19,0), payload VARIANT, shape GEOGRAPHY"
+        with native_table(snowflake_connect, declaration, [], order_by=["id"]) as table:
+            # PARSE_JSON cannot be in VALUES, so the rows come from a SELECT.
+            connection = snowflake_connect()
+            try:
+                connection.cursor().execute(
+                    f"INSERT INTO {quote(table.table_name)} "
+                    'SELECT 1, PARSE_JSON(\'{"b": 1, "a": 2}\'), '
+                    "TO_GEOGRAPHY('POINT(1 1)') UNION ALL "
+                    "SELECT 2, NULL, TO_GEOGRAPHY('POINT(2 2)') UNION ALL "
+                    "SELECT 3, PARSE_JSON('null'), TO_GEOGRAPHY('POINT(3 3)')"
+                )
+            finally:
+                connection.close()
+
+            check_json(table, SnowflakeRuntime())
+            check_unreadable(table, SnowflakeRuntime(), "GEOGRAPHY")
 
     def test_a_missing_table_is_not_there(
         self, snowflake_connect: Callable[[], Any]

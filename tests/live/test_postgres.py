@@ -11,6 +11,7 @@ from datetime import date
 import psycopg
 import pytest
 from support import large_suite
+from support.json_columns import PAYLOADS, check_json, check_unreadable
 from support.large_suite import failing_rows_differ
 from support.postgres import native_table
 from support.postgres import postgres_conninfo as postgres_conninfo
@@ -110,6 +111,18 @@ class TestPostgreSQL:
             postgres_conninfo, LARGE_SUITE_COLUMNS, large_suite.ROWS, order_by=["rid"]
         ) as table:
             assert failing_rows_differ(table, PostgreSQLRuntime()) == []
+
+    @pytest.mark.parametrize("json_type", ["json", "jsonb"])
+    def test_json_and_a_column_quollara_cannot_read(
+        self, postgres_conninfo: str, json_type: str
+    ) -> None:
+        declaration = f"id bigint, payload {json_type}, shape int4[]"
+        rows = [(i, payload, [i]) for i, payload in enumerate(PAYLOADS, start=1)]
+        with native_table(
+            postgres_conninfo, declaration, rows, order_by=["id"]
+        ) as table:
+            check_json(table, PostgreSQLRuntime())
+            check_unreadable(table, PostgreSQLRuntime(), "int4[]")
 
     def test_a_missing_table_is_not_there(self, postgres_conninfo: str) -> None:
         missing = qa.sources.PostgreSQL(postgres_conninfo).table("no_such_table")

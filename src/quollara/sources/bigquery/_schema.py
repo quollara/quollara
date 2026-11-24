@@ -7,6 +7,8 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import arrow
+
 
 def declared_schema(fields: Sequence[Mapping[str, Any]]) -> pa.Schema:
     """Maps declared field metadata to exact Arrow types.
@@ -40,6 +42,8 @@ def _field(field: Mapping[str, Any]) -> pa.Field[pa.DataType]:
         "TIME": pa.time64("us"),
         "DATETIME": pa.timestamp("us"),
         "TIMESTAMP": pa.timestamp("us", tz="UTC"),
+        # Sent as BigQuery writes it as JSON text.
+        "JSON": pa.json_(),
     }
     dtype: pa.DataType
     if kind in types:
@@ -48,12 +52,15 @@ def _field(field: Mapping[str, Any]) -> pa.Field[pa.DataType]:
         children = [_field(child) for child in field.get("fields", [])]
         dtype = pa.struct(children)
         unsupported = [
-            child.metadata[b"quollara:unsupported"]
+            child.metadata[arrow.UNSUPPORTED]
             for child in children
-            if child.metadata and b"quollara:unsupported" in child.metadata
+            if child.metadata and arrow.UNSUPPORTED in child.metadata
         ]
         if unsupported:
-            metadata = {b"quollara:unsupported": b"; ".join(unsupported)}
+            metadata = {
+                arrow.UNSUPPORTED: b"; ".join(unsupported),
+                arrow.ENGINE_TYPE: kind.encode(),
+            }
     elif kind in ("NUMERIC", "BIGNUMERIC") and (
         kind == "NUMERIC" or "precision" in field
     ):
@@ -70,7 +77,10 @@ def _field(field: Mapping[str, Any]) -> pa.Field[pa.DataType]:
             f"bigquery column {name!r} has unsupported logical type {kind}; "
             "no exact portable Arrow representation is available"
         )
-        metadata = {b"quollara:unsupported": reason.encode()}
+        metadata = {
+            arrow.UNSUPPORTED: reason.encode(),
+            arrow.ENGINE_TYPE: kind.encode(),
+        }
     repeated = field.get("mode") == "REPEATED"
     if repeated:
         # Preserve unsupported logical metadata on the element too, so an

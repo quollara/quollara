@@ -1,6 +1,7 @@
 import pyarrow as pa
 import pytest
 
+from quollara.core.arrow import field_type_name
 from quollara.sources.postgres._schema import declared_schema
 
 
@@ -30,6 +31,8 @@ class TestDeclaredSchema:
             ("timestamp", 6, pa.timestamp("us")),
             ("timestamptz", 6, pa.timestamp("us", "UTC")),
             ("time", 6, pa.time64("us")),
+            ("json", -1, pa.json_()),
+            ("jsonb", -1, pa.json_()),
             ("numeric", numeric(10, 2), pa.decimal128(10, 2)),
             ("numeric", numeric(38, 0), pa.decimal128(38, 0)),
         ],
@@ -49,8 +52,7 @@ class TestDeclaredSchema:
             ("numeric", numeric(39, 0), "numeric without a precision"),
             ("numeric", numeric(5, -2), "numeric without a precision"),
             ("bpchar", 14, "character(n), whose values are padded with spaces"),
-            ("jsonb", -1, "jsonb"),
-            ("_int4", -1, "_int4"),
+            ("_int4", -1, "int4[]"),
             ("user-defined mood", -1, "user-defined mood"),
         ],
     )
@@ -63,6 +65,22 @@ class TestDeclaredSchema:
         said = field.metadata[b"quollara:unsupported"].decode()
         assert said.startswith("postgres column 'c' has type ")
         assert reason in said
+
+    @pytest.mark.parametrize(
+        ("kind", "typmod", "named"),
+        [
+            ("_int4", -1, "unsupported: int4[]"),
+            ("bpchar", 14, "unsupported: character"),
+            ("numeric", -1, "unsupported: numeric"),
+            ("user-defined mood", -1, "unsupported: user-defined mood"),
+        ],
+    )
+    def test_names_a_type_it_cannot_read_as_postgres_does(
+        self, kind: str, typmod: int, named: str
+    ) -> None:
+        field = declared_schema([column(kind, typmod)]).field("c")
+
+        assert field_type_name(field) == named
 
     def test_keeps_order_and_nullability(self) -> None:
         schema = declared_schema(

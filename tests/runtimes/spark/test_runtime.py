@@ -189,8 +189,9 @@ class TestSparkRuntime:
             assert result.values == {"good": 1}
             assert "unsupported" in result.errors
             assert result.failing_rows is not None
-            with pytest.raises(ExecutionError, match="unsupported Spark logical"):
-                result.failing_rows.materialize()
+            rows = result.failing_rows.materialize()
+            assert rows.rows.column_names == ["id"]
+            assert "interval" in rows.left_out["interval"]
 
     def test_unrepresentable_python_scalar_is_isolated_from_other_metrics(
         self, spark_session: SparkSession

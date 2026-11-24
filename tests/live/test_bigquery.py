@@ -10,6 +10,7 @@ import pyarrow as pa
 import pytest
 from google.cloud import bigquery
 from support.bigquery import native_table as native_table
+from support.json_columns import check_json, check_unreadable
 from support.sources import table_columns
 
 import quollara as qa
@@ -233,6 +234,35 @@ class TestBigQuery:
                 "application": "quollara",
                 "quollara_run_id": result.run_id,
             }
+
+    def test_json_and_a_column_quollara_cannot_read(
+        self, native_table: BigQueryTable
+    ) -> None:
+        client = native_table.source.client
+        table_id = native_table.table_id + "_json"
+        config = bigquery.QueryJobConfig(maximum_bytes_billed=50 * 1024**2)
+        # Made from literal rows: the statement reads no table, so bills nothing.
+        client.query(
+            f"CREATE TABLE `{table_id}` OPTIONS(expiration_timestamp="
+            "TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)) AS "
+            'SELECT 1 AS id, JSON \'{"b": 1, "a": 2}\' AS payload, '
+            "ST_GEOGPOINT(1, 1) AS shape UNION ALL "
+            "SELECT 2, CAST(NULL AS JSON), ST_GEOGPOINT(2, 2) UNION ALL "
+            "SELECT 3, JSON 'null', ST_GEOGPOINT(3, 3)",
+            job_config=config,
+        ).result(timeout=60)
+        try:
+            table = qa.sources.BigQuery(
+                project=client.project,
+                location=client.location,
+                client=client,
+                maximum_bytes_billed=50 * 1024**2,
+            ).table(table_id, name="events", order_by=["id"])
+
+            check_json(table, BigQueryRuntime())
+            check_unreadable(table, BigQueryRuntime(), "GEOGRAPHY")
+        finally:
+            client.delete_table(table_id, not_found_ok=True)
 
     def test_a_suite_where_reads_a_table_that_requires_a_partition_filter(
         self, native_table: BigQueryTable

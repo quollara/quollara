@@ -62,7 +62,11 @@ the run only.
 ## Types and expressions
 
 Column types come from the table's declared schema, including for an empty
-table and a column with only missing values. Text is compared exactly, by its
+table and a column with only missing values. A column of a type Quollara
+cannot read exactly, such as `xml`, `sql_variant` or SQL Server 2025's
+`json`, is [one Quollara cannot read](README.md#columns-quollara-cannot-read):
+the checks that read it are an `ERROR` that names the type, while the other
+checks run. Text is compared exactly, by its
 Unicode characters, whatever the database's rules for case, accents and
 trailing spaces.
 

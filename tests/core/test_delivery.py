@@ -1,10 +1,11 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 import pyarrow as pa
 import pytest
 
-from quollara.core import ir
+from quollara.core import arrow, ir
 from quollara.core.delivery import (
     Deciding,
     Delivery,
@@ -29,6 +30,8 @@ from quollara.delivery import File, Table, TablePartition
 
 LOOKED_AT = datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC)
 EXPECTED = Schema([("account_id", pa.string()), ("quantity", pa.int64())])
+TAGS = arrow.unsupported("tags", "int4[]", "postgres column 'tags' is int4[]")
+"""A column Quollara cannot read, held as text in its place."""
 
 
 def observed(*fields: tuple[str, pa.DataType]) -> pa.Schema:
@@ -181,6 +184,50 @@ class TestSchema:
             ("column_extra", "Account_ID"),
         ]
 
+    def test_json_is_its_own_type(self) -> None:
+        schema = Schema([("payload", pa.json_())])
+
+        assert schema.mismatches(observed(("payload", pa.json_()))) == ()
+        assert schema.mismatches(observed(("payload", pa.string()))) == (
+            SchemaMismatch(
+                "column_type_differs",
+                "payload is string, not json",
+                "payload",
+                expected="json",
+                observed="string",
+            ),
+        )
+
+    @pytest.mark.parametrize("expected", [pa.string(), pa.json_(), pa.int64()])
+    def test_a_column_it_cannot_read_matches_no_type(
+        self, expected: pa.DataType
+    ) -> None:
+        # Its placeholder is text, so text was what passed before.
+        schema = Schema([("tags", expected)])
+
+        assert schema.mismatches(pa.schema([TAGS])) == (
+            SchemaMismatch(
+                "column_type_differs",
+                f"tags is int4[], which Quollara cannot read exactly, not "
+                f"{arrow.type_name(expected)}",
+                "tags",
+                expected=arrow.type_name(expected),
+                observed="unsupported: int4[]",
+            ),
+        )
+
+    def test_an_extra_column_it_cannot_read_is_named_by_its_engines_type(
+        self,
+    ) -> None:
+        fields: list[pa.Field[Any]] = [
+            pa.field("account_id", pa.string()),
+            pa.field("quantity", pa.int64()),
+            TAGS,
+        ]
+        [extra] = EXPECTED.mismatches(pa.schema(fields))
+
+        assert extra.observed == "unsupported: int4[]"
+
     def test_says_what_it_expects(self) -> None:
         assert EXPECTED.statement() == (
             "has the columns account_id (string), quantity (int64), in this order, "
@@ -215,6 +262,15 @@ class TestColumnsOf:
             Column("n", 2, "int8"),
         )
 
+    def test_names_json_and_columns_it_cannot_read_plainly(self) -> None:
+        schema = pa.schema([pa.field("payload", pa.json_()), TAGS])
+
+        assert columns_of(schema) == (
+            Column("payload", 1, "json"),
+            Column("tags", 2, "unsupported: int4[]"),
+        )
+        assert columns_of([("payload", pa.json_())]) == (Column("payload", 1, "json"),)
+
 
 class TestSameType:
     @pytest.mark.parametrize(
@@ -227,6 +283,7 @@ class TestSameType:
             (pa.large_list(pa.large_string()), pa.list_(pa.string())),
             (pa.timestamp("ns", tz="UTC"), pa.timestamp("us", tz="UTC")),
             (pa.timestamp("ms"), pa.timestamp("s")),
+            (pa.json_(pa.large_string()), pa.json_()),
             (
                 pa.struct([("a", pa.large_string())]),
                 pa.struct([("a", pa.string())]),
@@ -249,6 +306,8 @@ class TestSameType:
             (pa.timestamp("us", tz="UTC"), pa.timestamp("us", tz="Europe/London")),
             (pa.string(), pa.binary()),
             (pa.date32(), pa.timestamp("us")),
+            (pa.json_(), pa.string()),
+            (pa.string(), pa.json_()),
         ],
     )
     def test_counts_width_precision_and_time_zone(

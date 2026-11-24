@@ -272,17 +272,31 @@ class TestRelation:
         assert fetched.schema.field("key").type == pa.string()
         assert fetched.column("_flag").type == pa.int64()
 
-    def test_never_fetches_a_column_it_cannot_read(self, server: FakePostgres) -> None:
+    def test_fetches_json_as_its_text(self, server: FakePostgres) -> None:
         server.columns.append(
             {"name": "doc", "type": "jsonb", "typmod": -1, "nullable": True}
         )
+        server.rows = [{"id": 1, "key": None, "doc": '{"a": 1}', "_flag": 1}]
 
-        unsupported = r"unsupported types: \['doc'\]"
-        with (
-            table(server).open_sql() as relation,
-            pytest.raises(ExecutionError, match=unsupported),
-        ):
-            relation.fetch(SqlQuery("SELECT * FROM t"))
+        with table(server).open_sql() as relation:
+            source = relation.source.text
+            fetched = relation.fetch(SqlQuery("SELECT * FROM t"))
+
+        assert '"doc"::text AS "doc"' in source
+        assert fetched.schema.field("doc").type == pa.json_()
+        assert fetched.column("doc").to_pylist() == ['{"a": 1}']
+
+    def test_leaves_out_a_column_it_cannot_read(self, server: FakePostgres) -> None:
+        server.columns.append(
+            {"name": "tags", "type": "_int4", "typmod": -1, "nullable": True}
+        )
+        # The failing rows' query selects only the columns it can read.
+        server.rows = [{"id": 1, "key": None, "_flag": 1}]
+
+        with table(server).open_sql() as relation:
+            fetched = relation.fetch(SqlQuery("SELECT * FROM t"))
+
+        assert fetched.column_names == ["id", "key", "_flag"]
 
     def test_is_released_after_the_read(self, server: FakePostgres) -> None:
         with table(server).open_sql() as relation:

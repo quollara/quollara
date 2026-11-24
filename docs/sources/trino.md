@@ -66,9 +66,11 @@ addition, conditions, duplicates, strict patterns and dates, nested ROW and
 ARRAY values, and aggregates with the same accuracy as every runtime. It
 supports booleans, integers, REAL and DOUBLE, VARCHAR, VARBINARY, DECIMAL up to
 precision 38, DATE, TIME without a time zone, and TIMESTAMP with or without a
-time zone up to six fractional digits, and ROW and ARRAY of them. CHAR, MAP,
-JSON, UUID, intervals, TIME WITH TIME ZONE and finer time precision are not
-supported: a check that uses one is an `ERROR`, the others run, and failing
-rows with such a column cannot be loaded, which the run says. A working copy
+time zone up to six fractional digits, and ROW and ARRAY of them. JSON is
+read as [JSON](README.md#json-columns). CHAR, MAP, UUID, intervals, TIME WITH
+TIME ZONE and finer time precision are
+[types Quollara cannot read](README.md#columns-quollara-cannot-read): a check
+that uses one is an `ERROR`, the others run, and failing rows leave such a
+column out. A working copy
 that would change a column's type is refused while reading. This integration
 is tested on Trino 484.

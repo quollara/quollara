@@ -284,6 +284,16 @@ class FailingRows:
         """
         return () if self._rows is None else self._rows.check_ids
 
+    @property
+    def left_out(self) -> Mapping[str, str]:
+        """The dataset's columns the rows leave out, each with why.
+
+        A column Quollara cannot read exactly, such as a PostgreSQL array,
+        cannot be sent, so its rows come without it. Empty when every
+        column is there, and before a run loads rows.
+        """
+        return {} if self._rows is None else dict(self._rows.left_out)
+
     def all(self) -> pa.Table:
         """Returns every captured row once, with the checks it failed.
 

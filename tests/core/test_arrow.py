@@ -191,3 +191,105 @@ class TestAsDecimal128:
         self, arrow_type: pa.DataType, expected: pa.DataType
     ) -> None:
         assert arrow.as_decimal128(arrow_type) == expected
+
+
+ARRAY_OF_INT4 = arrow.unsupported("tags", "int4[]", "postgres column 'tags' is int4[]")
+
+
+class TestUnsupported:
+    def test_holds_text_in_place_of_the_column_and_says_why(self) -> None:
+        assert ARRAY_OF_INT4.type == pa.string()
+        assert ARRAY_OF_INT4.metadata == {
+            arrow.UNSUPPORTED: b"postgres column 'tags' is int4[]",
+            arrow.ENGINE_TYPE: b"int4[]",
+        }
+
+
+class TestIsReadable:
+    @pytest.mark.parametrize(
+        "field",
+        [
+            pa.field("a", pa.int64()),
+            pa.field("a", pa.json_()),
+            pa.field("a", pa.struct([("b", pa.string())])),
+        ],
+        ids=str,
+    )
+    def test_reads_a_column_with_no_mark(self, field: "pa.Field[Any]") -> None:
+        assert arrow.is_readable(field)
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            ARRAY_OF_INT4,
+            pa.field("s", pa.struct([ARRAY_OF_INT4])),
+            pa.field("l", pa.list_(ARRAY_OF_INT4)),
+            pa.field("m", pa.map_(pa.field("k", pa.string(), False), ARRAY_OF_INT4)),  # type: ignore[call-overload]
+        ],
+        ids=["column", "struct field", "list item", "map value"],
+    )
+    def test_cannot_read_a_marked_column_or_one_that_holds_it(
+        self, field: "pa.Field[Any]"
+    ) -> None:
+        assert not arrow.is_readable(field)
+        assert arrow.unreadable_reason(field) == "postgres column 'tags' is int4[]"
+
+    def test_has_no_reason_for_a_column_it_reads(self) -> None:
+        assert arrow.unreadable_reason(pa.field("a", pa.int64())) is None
+
+
+class TestReadable:
+    def test_keeps_the_columns_it_can_read_in_order(self) -> None:
+        schema = pa.schema(
+            [pa.field("a", pa.int64()), ARRAY_OF_INT4, pa.field("b", pa.json_())]
+        )
+
+        assert [f.name for f in arrow.readable(schema)] == ["a", "b"]
+
+
+class TestIsJson:
+    @pytest.mark.parametrize(
+        ("arrow_type", "json"),
+        [
+            (pa.json_(), True),
+            (pa.json_(pa.large_string()), True),
+            (pa.dictionary(pa.int32(), pa.json_()), True),  # type: ignore[call-overload]
+            (pa.string(), False),
+            (pa.struct([("a", pa.json_())]), False),
+        ],
+        ids=str,
+    )
+    def test_is_arrows_json_type_alone(
+        self, arrow_type: pa.DataType, json: bool
+    ) -> None:
+        assert arrow.is_json(arrow_type) is json
+
+
+class TestTypeName:
+    @pytest.mark.parametrize(
+        ("arrow_type", "name"),
+        [
+            (pa.json_(), "json"),
+            (pa.list_(pa.json_()), "list<item: json>"),
+            (pa.int64(), "int64"),
+            (pa.timestamp("us", "UTC"), "timestamp[us, tz=UTC]"),
+        ],
+        ids=str,
+    )
+    def test_is_arrows_name_with_json_as_json(
+        self, arrow_type: pa.DataType, name: str
+    ) -> None:
+        assert arrow.type_name(arrow_type) == name
+
+
+class TestFieldTypeName:
+    def test_names_a_column_it_reads_by_its_type(self) -> None:
+        assert arrow.field_type_name(pa.field("p", pa.json_())) == "json"
+
+    def test_names_a_column_it_cannot_read_by_its_engines_type(self) -> None:
+        assert arrow.field_type_name(ARRAY_OF_INT4) == "unsupported: int4[]"
+
+    def test_names_a_container_without_an_engine_type_by_its_arrow_type(self) -> None:
+        field = pa.field("s", pa.struct([ARRAY_OF_INT4]))
+
+        assert arrow.field_type_name(field) == "unsupported: struct<tags: string>"

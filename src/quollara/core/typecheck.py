@@ -101,6 +101,8 @@ class TypeFamily(StrEnum):
     TIME = "time"
     DURATION = "duration"
     NESTED = "nested"
+    JSON = "json"
+    """JSON text, which only a missing-value test reads."""
     NULL = "null"
     """A column with no type, containing only missing values."""
     OTHER = "other"
@@ -125,6 +127,7 @@ def _is_binary(arrow_type: pa.DataType) -> bool:
 
 _FAMILIES: list[tuple[Callable[[pa.DataType], bool], TypeFamily]] = [
     (pa.types.is_null, TypeFamily.NULL),
+    (arrow.is_json, TypeFamily.JSON),
     (pa.types.is_boolean, TypeFamily.BOOLEAN),
     (pa.types.is_integer, TypeFamily.INTEGER),
     (pa.types.is_floating, TypeFamily.FLOATING),
@@ -1090,6 +1093,8 @@ def _expect(
     family = _infer(operand, bindings)
     if family in families or family is TypeFamily.NULL:
         return family
+    if family is TypeFamily.JSON:
+        raise _json_not_compared(operand)
     actual = _type_of(operand, family, bindings)
     raise IRTypeError(f"{operator} expects {expected}, but {operand} is {actual}")
 
@@ -1103,6 +1108,8 @@ def _comparable[L: ir.Expr, R: ir.Expr](
     as a value of that type; every other operand is returned as it is.
     """
     a, b = _infer(left, bindings), _infer(right, bindings)
+    if TypeFamily.JSON in (a, b):
+        raise _json_not_compared(left if a is TypeFamily.JSON else right)
     if TypeFamily.NULL in (a, b):
         return left, right
     described = (
@@ -1337,6 +1344,20 @@ def _between_bounds(node: ir.Between, bindings: Bindings) -> tuple[ir.Lit, ir.Li
     return low, high
 
 
+def _json_not_compared(operand: ir.Expr) -> IRTypeError:
+    # Engines disagree on when two JSON values are equal, and some cannot
+    # compare them at all; a missing-value test is the one use they share.
+    shown = operand.name if isinstance(operand, ir.Col) else str(operand)
+    return IRTypeError(
+        f"{shown} is json, and Quollara does not yet compare JSON values",
+        error_type=ErrorType.NOT_SUPPORTED,
+        helps=(
+            "To check a field inside it, select the field as a column in a "
+            "view, and check the view."
+        ),
+    )
+
+
 def _shown(operand: ir.Expr) -> str:
     """Renders an operand as the user wrote it; literals as plain values.
 
@@ -1349,7 +1370,7 @@ def _shown(operand: ir.Expr) -> str:
 def _type_of(operand: ir.Expr, family: TypeFamily, bindings: Bindings) -> str:
     """Names an operand's type: a column's Arrow type, otherwise its family."""
     if isinstance(operand, (ir.Col, ir.Field, ir.ListGet, ir.Element)):
-        return str(access_field(operand, bindings).type)
+        return arrow.type_name(access_field(operand, bindings).type)
     if family is TypeFamily.TIMESTAMP and isinstance(operand, ir.Lit):
         aware = _has_time_zone(operand, bindings)
         return (

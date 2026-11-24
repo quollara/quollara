@@ -68,10 +68,13 @@ Column types come from the table's declared schema, so an empty table and a
 column with only missing values keep their types. Booleans, integers,
 `real` and `double precision`, `numeric(p, s)` of up to 38 digits, `text`
 and `varchar`, `uuid` (as text), `bytea`, `date`, `time`, and `timestamp`
-with or without a time zone are read exactly. A column of another type, such
-as `numeric` without a precision, `character(n)`, `json`, an array or an
-enum, makes the checks that read it an `ERROR` that names the type, while the
-other checks run.
+with or without a time zone are read exactly. `json` and `jsonb` are read as
+[JSON](README.md#json-columns); failing rows show `jsonb` as PostgreSQL
+normalizes it, and `json` as it was written. A column of another type, such
+as `numeric` without a precision, `character(n)`, an array or an enum, is
+[one Quollara cannot read](README.md#columns-quollara-cannot-read): the
+checks that read it are an `ERROR` that names the type, while the other
+checks run.
 
 Text is compared by its Unicode code points, whatever the database's
 collation, so `"A"` and `"a"` differ and sort as the other runtimes sort

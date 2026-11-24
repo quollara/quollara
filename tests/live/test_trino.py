@@ -8,6 +8,7 @@ from datetime import date
 from typing import Any
 
 import pytest
+from support.json_columns import PAYLOADS, check_json, check_unreadable
 from support.sources import table_columns
 from support.trino import native_table
 from support.trino import trino_connect as trino_connect
@@ -218,6 +219,23 @@ class TestTrinoRuntime:
             "The full error is in the 'quollara' log."
         )
         assert set(error.details) == {"query_id"}
+
+    def test_json_and_a_column_quollara_cannot_read(
+        self, trino_connect: Callable[[], Any]
+    ) -> None:
+        rows = [
+            (i, payload, f"00000000-0000-0000-0000-00000000000{i}")
+            for i, payload in enumerate(PAYLOADS, start=1)
+        ]
+        with native_table(
+            trino_connect,
+            "id bigint, payload json, shape uuid",
+            rows,
+            order_by=["id"],
+            values=["?", "json_parse(?)", "CAST(? AS uuid)"],
+        ) as table:
+            check_json(table, TrinoRuntime())
+            check_unreadable(table, TrinoRuntime(), "uuid")
 
     def test_unsupported_columns_leave_other_checks_running(
         self, trino_connect: Callable[[], Any]

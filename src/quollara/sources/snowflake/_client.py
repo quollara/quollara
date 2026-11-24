@@ -12,6 +12,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core.arrow import readable
 from quollara.core.errors import (
     DatasetNotFoundError,
     ErrorType,
@@ -174,23 +175,16 @@ class _Relation:
             raise _failure(exc) from exc
 
     def fetch(self, query: SqlQuery) -> pa.Table:
-        """Transfers rows with their declared types."""
-        unsupported = [
-            f.name
-            for f in self.schema
-            if f.metadata and b"quollara:unsupported" in f.metadata
-        ]
-        if unsupported:
-            raise ExecutionError(
-                f"cannot transfer Snowflake columns of unsupported types: {unsupported}"
-            )
+        """Transfers rows with their declared types, leaving out unreadable columns."""
         rows = self.query(query)
         extras = []
         if rows:
             extras = [
                 pa.field(n, pa.int64()) for n in rows[0] if n not in self.schema.names
             ]
-        return pa.Table.from_pylist(rows, schema=pa.schema([*self.schema, *extras]))
+        return pa.Table.from_pylist(
+            rows, schema=pa.schema([*readable(self.schema), *extras])
+        )
 
 
 def _connect(dataset: SnowflakeTable) -> Any:

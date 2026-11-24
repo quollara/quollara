@@ -65,9 +65,13 @@ reads only that day's rows; see [checks on the delivery](../delivery.md).
 Column types come from the table's declared schema. Integers (an unsigned
 one one size larger), `FLOAT` and `DOUBLE`, `DECIMAL` of up to 38 digits,
 text of every kind, binary values, `DATE`, `DATETIME`, and `TIMESTAMP` (as a
-moment in UTC) are read exactly. A column of another type, such as `BIGINT
-UNSIGNED`, `TIME`, `YEAR`, `ENUM`, `SET`, `BIT` or `JSON`, makes the checks
-that read it an `ERROR` that names the type, while the other checks run.
+moment in UTC) are read exactly. `JSON` is read as
+[JSON](README.md#json-columns), and failing rows show it as MySQL writes it,
+with its keys sorted. A column of another type, such as `BIGINT UNSIGNED`,
+`TIME`, `YEAR`, `ENUM`, `SET` or `BIT`, is
+[one Quollara cannot read](README.md#columns-quollara-cannot-read): the
+checks that read it are an `ERROR` that names the type, while the other
+checks run.
 MySQL has no boolean type: a `TINYINT(1)` column is read as the integer it
 holds.
 

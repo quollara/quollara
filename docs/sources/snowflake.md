@@ -82,9 +82,11 @@ and `TIMESTAMP_LTZ` as moments in UTC) are read exactly. Where a column can
 hold a value its type in Quollara cannot, such as a whole number beyond
 Int64 in a `NUMBER(38,0)`, or a time with digits beyond the microsecond, that
 value makes its row invalid for the checks that read it, as an unreadable
-value in a file does. A column of another type, such as `VARIANT`, `OBJECT`,
-`ARRAY` or `GEOGRAPHY`, makes the checks that read it an `ERROR` that names
-the type, while the other checks run.
+value in a file does. `VARIANT`, `OBJECT` and `ARRAY` are read as
+[JSON](README.md#json-columns). A column of another type, such as
+`GEOGRAPHY`, is [one Quollara cannot read](README.md#columns-quollara-cannot-read):
+the checks that read it are an `ERROR` that names the type, while the other
+checks run.
 
 Text is compared by its Unicode code points, whatever the column's collation.
 Floats keep NaN and the infinities, which Snowflake orders as Quollara does.

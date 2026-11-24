@@ -5,6 +5,8 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import arrow
+
 
 def declared_schema(columns: Sequence[Mapping[str, Any]]) -> pa.Schema:
     """Map catalog columns to exact portable types, marking unsupported types.
@@ -47,14 +49,13 @@ def declared_schema(columns: Sequence[Mapping[str, Any]]) -> pa.Schema:
             dtype = pa.timestamp("us")
         elif kind == "time" and scale <= 6:
             dtype = pa.time64("us")
-        metadata = None
+        nullable = bool(column["nullable"])
         if dtype is None:
             reason = (
                 f"sqlserver column {name!r} has unsupported logical type "
                 f"{kind} (scale {scale}); no verified exact portable transport"
             )
-            metadata = {b"quollara:unsupported": reason.encode()}
-        fields.append(
-            pa.field(name, dtype or pa.string(), bool(column["nullable"]), metadata)
-        )
+            fields.append(arrow.unsupported(name, kind, reason, nullable=nullable))
+        else:
+            fields.append(pa.field(name, dtype, nullable))
     return pa.schema(fields)

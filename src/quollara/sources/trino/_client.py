@@ -203,15 +203,6 @@ class _Relation:
         return [dict(zip(names, row, strict=True)) for row in rows]
 
     def fetch(self, query: SqlQuery) -> pa.Table:
-        unsupported = [
-            field.name
-            for field in self.schema
-            if field.metadata and b"quollara:unsupported" in field.metadata
-        ]
-        if unsupported:
-            raise ExecutionError(
-                f"cannot export unsupported Trino types: {unsupported}"
-            )
         columns, rows = self._execute(query)
         downloaded = declared_schema(columns)
         fields = [

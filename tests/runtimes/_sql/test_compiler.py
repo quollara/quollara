@@ -7,7 +7,7 @@ import pyarrow as pa
 import pytest
 from support.sql import SQLiteDialect
 
-from quollara.core import ir
+from quollara.core import arrow, ir
 from quollara.core.sql import SqlQuery
 from quollara.runtimes._sql.compiler import SqlCompiler, UnsupportedSqlError
 
@@ -198,6 +198,22 @@ class TestSqlCompiler:
             ("B", "paid", 1, 0, 1),
             ("B", "paid", 0, 0, 1),
         ]
+
+    def test_failing_rows_leave_out_columns_quollara_cannot_read(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        status = arrow.unsupported("status", "status_enum", "status is an enum")
+        query, _ = SqlCompiler(
+            SQLiteDialect(),
+            pa.schema([pa.field("odd name", pa.string()), status]),
+            SqlQuery('"data"'),
+            ("_id",),
+        ).failing_rows({"a": ir.col("odd name").eq("A")}, {}, limit=None)
+
+        rows = connection.execute(
+            query.text, {p.name: p.value for p in query.parameters}
+        ).fetchall()
+        assert rows == [("A", 1), ("A", 1)]
 
     def test_many_conditions_keep_every_generated_name_short(
         self, connection: sqlite3.Connection

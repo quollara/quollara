@@ -255,16 +255,6 @@ class _Relation:
         return [dict(row.items()) for row in self._job(query)]
 
     def fetch(self, query: SqlQuery) -> pa.Table:
-        unsupported = [
-            field
-            for field in self.schema
-            if field.metadata and b"quollara:unsupported" in field.metadata
-        ]
-        if unsupported:
-            raise ExecutionError(
-                "cannot export unsupported BigQuery logical types: "
-                + ", ".join(field.name for field in unsupported)
-            )
         result = self._job(query)
         return cast(
             pa.Table,

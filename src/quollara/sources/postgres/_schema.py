@@ -5,6 +5,8 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import arrow
+
 _TYPES: dict[str, pa.DataType] = {
     "bool": pa.bool_(),
     "int2": pa.int16(),
@@ -21,10 +23,14 @@ _TYPES: dict[str, pa.DataType] = {
     "timestamp": pa.timestamp("us"),
     "timestamptz": pa.timestamp("us", "UTC"),
     "time": pa.time64("us"),
+    "json": pa.json_(),
+    "jsonb": pa.json_(),
 }
 
 # Types read as text: their values are kept exactly as PostgreSQL writes them.
-AS_TEXT = frozenset({"uuid", "name"})
+# JSON is sent as its text: jsonb's as PostgreSQL normalizes it, json's as
+# it was written.
+AS_TEXT = frozenset({"uuid", "name", "json", "jsonb"})
 
 
 def declared_schema(columns: Sequence[Mapping[str, Any]]) -> pa.Schema:
@@ -45,16 +51,17 @@ def declared_schema(columns: Sequence[Mapping[str, Any]]) -> pa.Schema:
         dtype = _TYPES.get(kind)
         if kind == "numeric":
             dtype = _numeric(int(column["typmod"]))
-        metadata = None
+        nullable = bool(column["nullable"])
         if dtype is None:
             reason = (
                 f"postgres column {name!r} has type {_described(kind)}, which "
                 "Quollara cannot read exactly"
             )
-            metadata = {b"quollara:unsupported": reason.encode()}
-        fields.append(
-            pa.field(name, dtype or pa.string(), bool(column["nullable"]), metadata)
-        )
+            fields.append(
+                arrow.unsupported(name, _named(kind), reason, nullable=nullable)
+            )
+        else:
+            fields.append(pa.field(name, dtype, nullable))
     return pa.schema(fields)
 
 
@@ -72,9 +79,16 @@ def _numeric(typmod: int) -> pa.DataType | None:
     return pa.decimal128(precision, scale)
 
 
+def _named(kind: str) -> str:
+    # The catalog names an array of int4 _int4, and character(n) bpchar.
+    if kind.startswith("_"):
+        return f"{kind[1:]}[]"
+    return "character" if kind == "bpchar" else kind
+
+
 def _described(kind: str) -> str:
     if kind == "numeric":
         return "numeric without a precision of at most 38 digits"
     if kind == "bpchar":
         return "character(n), whose values are padded with spaces"
-    return kind
+    return _named(kind)

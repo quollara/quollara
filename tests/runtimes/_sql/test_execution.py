@@ -7,7 +7,7 @@ from support.errors import messages, typed
 from support.sql import SQLITE, SQLiteDataset, SQLiteRuntime
 
 import quollara as qa
-from quollara.core import ir
+from quollara.core import arrow, ir
 from quollara.core.errors import (
     ErrorType,
     ExecutionError,
@@ -277,6 +277,23 @@ class TestBind:
             "a": [0],
             "big b": [1],
         }
+
+    def test_failing_rows_leave_out_a_column_quollara_cannot_read_and_say_why(
+        self,
+    ) -> None:
+        tags = arrow.unsupported("tags", "int4[]", "postgres column 'tags' is int4[]")
+        data = pa.table(
+            {"n": [1, 5], "tags": ["{1}", "{2}"]},
+            schema=pa.schema([pa.field("n", pa.int64()), tags]),
+        )
+        plan = Plan({}, failing_rows={"small": ir.col("n").lt(3)})
+        with bind(SQLITE, SQLiteDataset(data)) as execution:
+            result = execution.compute(plan)
+            assert result.failing_rows is not None
+            rows = result.failing_rows.materialize()
+
+        assert rows.rows.to_pylist() == [{"n": 1}]
+        assert rows.left_out == {"tags": "postgres column 'tags' is int4[]"}
 
     def test_a_limit_of_zero_transfers_nothing(self) -> None:
         dataset = SQLiteDataset(numbers())

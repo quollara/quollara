@@ -541,30 +541,6 @@ class TestRelation:
                 create_bqstorage_client=False, timeout=60
             )
 
-    @pytest.mark.parametrize(
-        "field",
-        [
-            bigquery.SchemaField("geo", "GEOGRAPHY"),
-            bigquery.SchemaField(
-                "geo",
-                "RECORD",
-                mode="REPEATED",
-                fields=[bigquery.SchemaField("value", "GEOGRAPHY")],
-            ),
-        ],
-    )
-    def test_unsupported_types_fail_export_explicitly(
-        self, mock_client: Any, field: bigquery.SchemaField
-    ) -> None:
-        mock_client.get_table.return_value.schema = [field]
-        with (
-            BigQuery(client=mock_client)
-            .table("project.dataset.table")
-            .open_sql() as relation,
-            pytest.raises(ExecutionError, match="unsupported BigQuery"),
-        ):
-            relation.fetch(SqlQuery("SELECT geo"))
-
 
 class TestParameter:
     @pytest.mark.parametrize(

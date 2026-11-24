@@ -375,17 +375,16 @@ class TestOpenTable:
                 [("n", pa.int64())]
             )
 
-    def test_columns_of_unsupported_types_cannot_be_exported(
+    def test_columns_of_unsupported_types_are_left_out_of_a_transfer(
         self, mock_connection: Any
     ) -> None:
         mock_connection.catalog = [
             dict(name="x", type="xml", precision=0, scale=0, nullable=True)
         ]
-        with (
-            SQLServer(connection_string="x").table("x").open_sql() as relation,
-            pytest.raises(ExecutionError, match="cannot export"),
-        ):
-            relation.fetch(SqlQuery("SELECT test"))
+        with SQLServer(connection_string="x").table("x").open_sql() as relation:
+            fetched = relation.fetch(SqlQuery("SELECT test"))
+
+        assert "x" not in fetched.column_names
 
     def test_text_that_is_not_unicode_is_invalid_and_read_as_missing(
         self, mock_connection: Any

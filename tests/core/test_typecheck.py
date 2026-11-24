@@ -234,6 +234,7 @@ class TestFamilyOf:
             (pa.list_(pa.int64()), TypeFamily.NESTED),
             (pa.struct([("a", pa.int64())]), TypeFamily.NESTED),
             (pa.null(), TypeFamily.NULL),
+            (pa.json_(), TypeFamily.JSON),
             (pa.month_day_nano_interval(), TypeFamily.OTHER),
         ],
         ids=str,
@@ -266,7 +267,55 @@ class TestLiteralFamily:
         assert typecheck.literal_family(value) is family  # type: ignore[arg-type]
 
 
+JSON = pa.schema([("payload", pa.json_()), ("other", pa.json_())])
+NOT_COMPARED = "payload is json, and Quollara does not yet compare JSON values"
+
+
 class TestCheck:
+    @pytest.mark.parametrize(
+        "node",
+        [ir.col("payload").is_null(), ir.count(ir.col("payload"))],
+        ids=str,
+    )
+    def test_json_can_be_tested_for_missing_values(self, node: ir.Node) -> None:
+        typecheck.check(node, JSON)
+
+    @pytest.mark.parametrize(
+        "node",
+        [
+            ir.col("payload").eq("{}"),
+            ir.col("other").eq(ir.col("payload")),
+            ir.col("payload").is_in(["{}"]),
+            ir.col("payload").between("a", "b"),
+            ir.col("payload").str_len(),
+            ir.col("payload").matches("a"),
+            ir.n_unique(ir.col("payload")),
+            ir.is_duplicated(ir.col("payload")),
+            ir.maximum(ir.col("payload")),
+        ],
+        ids=str,
+    )
+    def test_json_is_never_compared_and_says_what_to_do_now(
+        self, node: ir.Node
+    ) -> None:
+        with pytest.raises(IRTypeError) as refused:
+            typecheck.check(node, JSON)
+
+        assert " is json, and Quollara does not yet compare JSON values" in str(
+            refused.value
+        )
+        assert refused.value.error_type is ErrorType.NOT_SUPPORTED
+        assert refused.value.helps == (
+            "To check a field inside it, select the field as a column in a "
+            "view, and check the view."
+        )
+
+    def test_json_names_the_column_it_cannot_compare(self) -> None:
+        with pytest.raises(IRTypeError) as refused:
+            typecheck.check(ir.col("payload").eq("{}"), JSON)
+
+        assert str(refused.value).splitlines()[0] == NOT_COMPARED
+
     @pytest.mark.parametrize(
         "dtype", [pa.int64(), pa.decimal128(7, 2), pa.string(), pa.bool_()]
     )

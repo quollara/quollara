@@ -225,3 +225,91 @@ def _without_views(t: pa.DataType) -> pa.DataType:
     if pa.types.is_map(t):
         return pa.map_(_without_views(t.key_type), _without_views(t.item_type))
     return t
+
+
+UNSUPPORTED = b"quollara:unsupported"
+"""Field metadata marking a column Quollara cannot read exactly, with why.
+
+Its value is the reason. The column holds a placeholder type, and is never
+compared, computed or transferred as if it held that type.
+"""
+
+ENGINE_TYPE = b"quollara:engine_type"
+"""Field metadata naming an unsupported column's type in its engine."""
+
+
+def unsupported(
+    name: str,
+    engine_type: str,
+    reason: str,
+    *,
+    nullable: bool = True,
+    placeholder: pa.DataType | None = None,
+) -> pa.Field[pa.DataType]:
+    """Returns a field for a column Quollara cannot read exactly.
+
+    Args:
+        name: The column's name.
+        engine_type: Its type as the engine names it, such as ``int4[]``.
+        reason: Why Quollara cannot read it, as errors say it.
+        nullable: Whether it can hold missing values.
+        placeholder: The type the field holds in its place; text by default.
+    """
+    metadata = {UNSUPPORTED: reason.encode(), ENGINE_TYPE: engine_type.encode()}
+    return pa.field(name, placeholder or pa.string(), nullable, metadata)
+
+
+def is_readable(field: pa.Field[pa.DataType]) -> bool:
+    """Reports whether Quollara reads a field exactly, nested fields included."""
+    if field.metadata and UNSUPPORTED in field.metadata:
+        return False
+    return all(is_readable(child) for child in _children(field.type))
+
+
+def unreadable_reason(field: pa.Field[pa.DataType]) -> str | None:
+    """Returns why Quollara cannot read a field, or None if it can."""
+    if field.metadata and UNSUPPORTED in field.metadata:
+        return field.metadata[UNSUPPORTED].decode()
+    reasons = [r for child in _children(field.type) if (r := unreadable_reason(child))]
+    return "; ".join(reasons) or None
+
+
+def _children(arrow_type: pa.DataType) -> list[pa.Field[pa.DataType]]:
+    arrow_type = value_type(arrow_type)
+    if pa.types.is_struct(arrow_type):
+        return list(arrow_type.fields)
+    if is_list(arrow_type):
+        # Every list type has one; is_list does not narrow the type.
+        listed: Any = arrow_type
+        return [listed.value_field]
+    if pa.types.is_map(arrow_type):
+        return [arrow_type.key_field, arrow_type.item_field]
+    return []
+
+
+def is_json(arrow_type: pa.DataType) -> bool:
+    """Reports whether a type is JSON text: Arrow's ``arrow.json`` type."""
+    return isinstance(value_type(arrow_type), pa.JsonType)
+
+
+def type_name(arrow_type: pa.DataType) -> str:
+    """Names a type as messages and records say it: Arrow's name, JSON as json."""
+    return str(arrow_type).replace("extension<arrow.json>", "json")
+
+
+def field_type_name(field: pa.Field[pa.DataType]) -> str:
+    """Names a column's type as messages and records say it.
+
+    A column Quollara cannot read is named ``unsupported: `` and its type in
+    its engine, such as ``unsupported: int4[]``.
+    """
+    if is_readable(field):
+        return type_name(field.type)
+    metadata = field.metadata or {}
+    engine = metadata.get(ENGINE_TYPE)
+    return f"unsupported: {engine.decode() if engine else type_name(field.type)}"
+
+
+def readable(schema: pa.Schema) -> list[pa.Field[pa.DataType]]:
+    """Returns the fields Quollara reads exactly, in order: those it can send."""
+    return [field for field in schema if is_readable(field)]

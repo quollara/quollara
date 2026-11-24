@@ -3,6 +3,7 @@ from typing import Any
 import pyarrow as pa
 import pytest
 
+from quollara.core.arrow import field_type_name
 from quollara.sources.bigquery._schema import declared_schema
 
 
@@ -74,12 +75,18 @@ class TestDeclaredSchema:
         )
 
     @pytest.mark.parametrize(
-        "kind", ["GEOGRAPHY", "JSON", "INTERVAL", "BIGNUMERIC", "FUTURE_TYPE"]
+        "kind", ["GEOGRAPHY", "INTERVAL", "BIGNUMERIC", "FUTURE_TYPE"]
     )
     def test_unrepresentable_types_carry_an_explicit_reason(self, kind: str) -> None:
         field = declared_schema([{"name": "x", "type": kind}]).field("x")
         assert field.metadata is not None
         assert kind.encode() in field.metadata[b"quollara:unsupported"]
+        assert field_type_name(field) == f"unsupported: {kind}"
+
+    def test_json_is_read_as_json(self) -> None:
+        field = declared_schema([{"name": "payload", "type": "JSON"}]).field("payload")
+        assert field.type == pa.json_()
+        assert field.metadata is None
 
     def test_nested_unsupported_types_mark_the_containing_column(self) -> None:
         field = declared_schema(
@@ -92,19 +99,19 @@ class TestDeclaredSchema:
                         {
                             "name": "payload",
                             "type": "RECORD",
-                            "fields": [{"name": "value", "type": "JSON"}],
+                            "fields": [{"name": "value", "type": "GEOGRAPHY"}],
                         }
                     ],
                 }
             ]
         ).field("records")
         assert field.metadata is not None
-        assert b"JSON" in field.metadata[b"quollara:unsupported"]
+        assert b"GEOGRAPHY" in field.metadata[b"quollara:unsupported"]
 
     def test_repeated_unsupported_values_keep_element_metadata(self) -> None:
         field = declared_schema(
-            [{"name": "items", "type": "JSON", "mode": "REPEATED"}]
+            [{"name": "items", "type": "GEOGRAPHY", "mode": "REPEATED"}]
         ).field("items")
         metadata = field.type.value_field.metadata
         assert metadata is not None
-        assert b"JSON" in metadata[b"quollara:unsupported"]
+        assert b"GEOGRAPHY" in metadata[b"quollara:unsupported"]

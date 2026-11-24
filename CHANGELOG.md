@@ -51,6 +51,15 @@ check exactly, the check reports an error instead of a different answer. A
 source whose extra is missing raises `qa.MissingDependencyError` with the
 command that installs it.
 
+Column types are Arrow types on every source. JSON columns, such as
+PostgreSQL's `jsonb`, BigQuery's `JSON` and Snowflake's `VARIANT`, are read
+as JSON: a check can find where they are missing, and failing rows show them
+as text. This release does not compare JSON values or read fields inside
+them, so a check that would is an error that says so. A column of a type
+Quollara cannot read exactly, such as a PostgreSQL array, never stops a run:
+the checks that read it are errors, an expected schema never matches it, and
+failing rows leave it out, saying why.
+
 ### Results, reports and records
 
 Every run names the runtime that computes it, such as
