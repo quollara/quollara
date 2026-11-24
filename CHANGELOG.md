@@ -11,9 +11,11 @@ one of fifteen built-in rules: `NotNull`, `Absent`, `Unique`, `InSet`,
 `NotInSet`, `Between`, `LengthBetween`, `Matches`, `NotMatches`,
 `DateFormat`, `AllOrNone`, `ColumnsEqual`, `ColumnsAscending`, `SumEquals`
 and `Satisfies`, which takes a condition of your own across columns, nested
-values, dates and arithmetic. A suite is validated when it is defined, so a
-check that names an unknown column or compares the wrong types fails before
-any data is read.
+values, dates and arithmetic. A check's own definition, such as a range
+whose bounds are reversed, is refused when the check or its suite is
+created. Once a run has read the data, a check that names a column the data
+does not have, or compares values of the wrong type, is an error for that
+check alone, with the reason, and the other checks still run.
 
 Every check can allow some failing rows with a tolerance, can warn instead
 of fail with a severity, and can apply to some of the rows with `where=`. A

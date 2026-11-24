@@ -1,8 +1,14 @@
 # Quollara user guide
 
 This guide explains each part of Quollara in depth. The
-[README](../README.md) introduces it with a quick start and the story of one
-team's checks; read that first.
+[README](../README.md) says why you might use it, and has a quick start.
+
+## Start here
+
+[Your first real run](getting-started.md) checks a month of New York taxi
+trips from start to finish: where the data is, the checks, the report and the
+failing rows. [How it fits together](concepts.md) names the parts of
+Quollara, explains what happens during a run, and the promises it keeps.
 
 ## Checks
 

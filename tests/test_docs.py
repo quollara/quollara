@@ -5,8 +5,11 @@ what an earlier one defined, and in an empty working folder. A block right
 after ``<!-- skip: reason -->`` does not run; the reason says what it needs,
 such as a cloud account. A ``text`` block right after a Python block is that
 block's output and must match what it prints, apart from run IDs, times,
-durations and the Quollara version. After ``<!-- excerpt -->`` the text
-block is part of the output: each of its lines must appear, in order.
+durations and the Quollara version, and the report's "Read completed" line,
+which is shown only when the read ends in a later second than it started.
+After ``<!-- excerpt -->`` the text block is part of the output: each of its
+lines must appear, in order. A page that holds ``<!-- live -->`` reads data
+over the network, and runs only with ``--live``.
 """
 
 import contextlib
@@ -26,6 +29,9 @@ _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
 _SKIP = re.compile(r"^<!-- skip: (.+) -->$")
 _EXCERPT = "<!-- excerpt -->"
+_LIVE = "<!-- live -->"
+# A report line that is there or not depending on how long the read took.
+_SOMETIMES = re.compile(r"^\s*Read completed\s")
 
 # What changes from one run to the next, and nothing else.
 _VARIES = (
@@ -102,7 +108,8 @@ def _normalized(text: str) -> list[str]:
     """Returns the lines of an output, without what varies between runs."""
     for pattern, replacement in _VARIES:
         text = pattern.sub(replacement, text)
-    return [line.rstrip() for line in text.strip("\n").splitlines()]
+    lines = text.strip("\n").splitlines()
+    return [line.rstrip() for line in lines if not _SOMETIMES.match(line)]
 
 
 def _prose(text: str) -> str:
@@ -122,11 +129,19 @@ def _in_order(wanted: list[str], printed: list[str]) -> bool:
     return all(any(line == seen for seen in remaining) for line in wanted)
 
 
-@pytest.mark.parametrize(
-    "page", _PAGES, ids=[str(page.relative_to(_ROOT)) for page in _PAGES]
-)
-class TestDocumentation:
-    def test_code_runs_and_prints_what_the_page_shows(
+def _page(page: Path) -> object:
+    """Returns a page as a test parameter, marked live if it reads the network."""
+    live = _LIVE in page.read_text(encoding="utf-8").splitlines()
+    return pytest.param(
+        page,
+        id=str(page.relative_to(_ROOT)),
+        marks=[pytest.mark.live] if live else [],
+    )
+
+
+@pytest.mark.parametrize("page", [_page(page) for page in _PAGES])
+class TestDocumentationCode:
+    def test_runs_and_prints_what_the_page_shows(
         self, page: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
@@ -148,6 +163,11 @@ class TestDocumentation:
             else:
                 assert actual == wanted, where
 
+
+@pytest.mark.parametrize(
+    "page", _PAGES, ids=[str(page.relative_to(_ROOT)) for page in _PAGES]
+)
+class TestDocumentation:
     def test_every_output_follows_the_code_that_prints_it(self, page: Path) -> None:
         # Output is compared only right after its block: with prose between,
         # it would go unchecked. After a block that does not run, it is an
@@ -248,6 +268,18 @@ class TestNormalized:
             "  Started at        <time>",
             "  Duration          <duration>",
             "  Quollara version  <version>",
+        ]
+
+    def test_leaves_out_the_read_completed_line(self) -> None:
+        printed = (
+            "  Data as of        2026-11-24T15:31:44+00:00\n"
+            "  Read completed    2026-11-24T15:31:45+00:00\n"
+            "  Modified at       2024-03-21T15:35:45+00:00\n"
+        )
+
+        assert _normalized(printed) == [
+            "  Data as of        <time>",
+            "  Modified at       <time>",
         ]
 
     def test_keeps_counts_and_words(self) -> None:
