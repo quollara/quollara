@@ -10,8 +10,8 @@ SQL, showing the query, its result, and how to read it.
 The queries run on Polars SQL, which comes with Quollara, so the page runs
 as it is. The tables are plain Arrow tables, so the same queries run in
 DuckDB, BigQuery or any warehouse with small changes;
-[analysing records in BigQuery](analysis-bigquery.md) does it on a real
-public dataset.
+[a year of records](analysis-taxi.md) does it on thirteen months of a real
+public feed.
 
 ## A history to analyse
 

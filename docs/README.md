@@ -42,8 +42,8 @@ records about the data it read, and how to see the failing rows.
 run, and how many records become tables to follow quality over time.
 [Analysing records](analysis.md) answers a team's questions from those
 tables, query by query, with each result and how to read it, and
-[analysing records in BigQuery](analysis-bigquery.md) does the same on a
-real public dataset. [Reason codes](reasons.md) lists why a delivery step
+[a year of records](analysis-taxi.md) does the same for thirteen months of
+the TLC's taxi trips. [Reason codes](reasons.md) lists why a delivery step
 can fail.
 
 ## Beyond the basics
