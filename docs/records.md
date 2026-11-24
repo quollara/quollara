@@ -72,7 +72,7 @@ counted as missing besides no value: the kinds for every column, such as
 `not_a_number`, and each column's own markers (see
 [what counts as missing](checks.md#what-counts-as-missing)). The source's facts are in
 `run` under `source_`, and the delivery's under `delivery_`, for a suite with
-a `delivery=` (see [checks on the delivery](delivery.md#the-record-of-a-delivery)).
+a `delivery=` (see [checking the delivery](delivery.md#the-record-of-a-delivery)).
 
 The rest are lists of lines. `delivery_steps` has one line per step of the
 delivery, `source_files` one per file of the source, with its digest,

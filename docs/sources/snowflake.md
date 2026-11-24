@@ -63,7 +63,7 @@ run.
 A table that is not there, or that the role cannot see, is a finding when the
 suite checks its delivery, as with `qa.delivery.Table()` or
 `TablePartition(file_date=...)`, which reads only that day's rows; see
-[checks on the delivery](../delivery.md).
+[checking the delivery](../delivery.md).
 
 ## What it costs
 

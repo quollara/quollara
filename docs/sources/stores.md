@@ -4,7 +4,7 @@ A [file](files.md) or a [folder](folders.md) does not have to be on the
 machine that runs the checks. Give its location as a URI, and Quollara reads
 it from where it is kept: Amazon S3 or a store that speaks S3's protocol,
 Google Cloud Storage, or an SFTP server. The source, the formats, the layouts
-and the [checks on the delivery](../delivery.md) are the same as for a local
+and the [checking the delivery](../delivery.md) are the same as for a local
 file; only the location changes.
 
 | Where | Location | Credentials | Install |

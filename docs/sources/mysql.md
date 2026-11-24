@@ -58,7 +58,7 @@ run.
 
 A table that is not there is a finding when the suite checks its delivery,
 as with `qa.delivery.Table()` or `TablePartition(file_date=...)`, which
-reads only that day's rows; see [checks on the delivery](../delivery.md).
+reads only that day's rows; see [checking the delivery](../delivery.md).
 
 ## Types and expressions
 

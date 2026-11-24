@@ -59,7 +59,7 @@ limits them by name, as in `files="*.parquet"`. Names starting with `.` or
 
 ## One delivery at a time
 
-With a [delivery](../delivery.md#a-folder-for-each-day),
+With a [delivery](../delivery.md#a-folder-for-each-month),
 `qa.delivery.FilePartition(file_date=run_date)` lists only the folder or
 files that the layout names for those values, and reads only them.
 
