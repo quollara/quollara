@@ -231,8 +231,12 @@ check on rows would fail.
 A delivery says what each month's file must be before any check runs. Here
 `qa.delivery.File()` says the file must be there, and `qa.Schema` lists the
 columns the team agreed on, in order, with their types: the twenty columns
-January 2024 has. The suite is built for one month, because the file's name
-holds the month.
+January 2024 has. The types are [Arrow](https://arrow.apache.org/) types,
+written with `pyarrow`, which is how Quollara names column types on every
+source; here they are the types the Parquet file stores.
+[Which types to write](delivery.md#which-types-to-write) explains how other
+sources, such as a database table, translate theirs. The suite is built for
+one month, because the file's name holds the month.
 
 ```python
 from datetime import date

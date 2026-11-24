@@ -114,10 +114,53 @@ it says nothing about the delivery.
 
 `qa.Schema` lists the columns a delivery is expected to have, in order, with
 their types. Names are exact. Types are compared by what they hold, not by
-how they are stored, so `string` and `large_string` are the same, while
-`int32` and `int64` are not. By default the columns must be in this order,
-and no other column may be there; `order="any"` and `extra="allow"` relax
-that.
+how they are stored. The size of a number, a decimal's precision and scale,
+and a timestamp's time zone count, so `int32` and `int64` differ. How the
+values are stored does not count, so `string` and `large_string` are the same,
+and so are timestamps in milliseconds and in microseconds. By default the
+columns must be in this order, and no other column may be there;
+`order="any"` and `extra="allow"` relax that.
+
+### Which types to write
+
+The types in a `qa.Schema` are [Arrow](https://arrow.apache.org/) types,
+written with `pyarrow`, such as `pa.int64()` or `pa.timestamp("us")`. Arrow
+is how Quollara names column types, whatever the source. A Parquet file
+stores Arrow types already, so its columns have the types the file says.
+Other sources translate their own types. A database table's types come
+from its catalog, so an empty table keeps them. In PostgreSQL, `integer` is
+`int32`, `bigint` is `int64`, and `timestamp with time zone` is
+`timestamp("us", "UTC")`. In BigQuery, `INT64` is `int64`, `TIMESTAMP` is
+`timestamp("us", "UTC")`, and `DATETIME` is `timestamp("us")`. Each [source's page](sources/README.md) lists the types
+it reads exactly.
+
+So an expected schema describes one source, as Quollara reads it, and the
+same agreed columns can have other types on another engine. A SQL Server
+`int` is `int32`; moved to BigQuery as `INT64`, the same column is `int64`.
+The expected schema written for SQL Server reports the difference on
+BigQuery as `quantity is int64, not int32`, because the column did get wider.
+
+You do not have to work the types out by hand. Every run records the columns
+it read, with their types, in `result.source.columns`, whether or not the
+suite has a delivery. Run once, then write down what it read:
+
+```python
+for column in result.source.columns:
+    print(column.column_name, column.data_type)
+```
+
+```text
+isin string
+price double
+currency string
+```
+
+The types are printed with Arrow's names. Most are the names you write, as
+in `int64` and `pa.int64()`, but a few are not: `double` is `pa.float64()`,
+`float` is `pa.float32()`, and `timestamp[us, tz=UTC]` is
+`pa.timestamp("us", "UTC")`.
+
+### The schema never changes what is read
 
 The expected schema only checks: it never changes how the delivery is read,
 so the checks see the same columns with or without it. A CSV file has no
