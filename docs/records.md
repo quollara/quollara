@@ -114,7 +114,8 @@ never its value. Nothing is read from the source again.
 same tables every time, so they can be appended to a warehouse and queried
 over months. [Analysing records](analysis.md) answers a team's questions
 with them, query by query, and [a year of records](analysis-taxi.md) does it
-for thirteen months of the TLC's taxi trips.
+for fifteen months of the TLC's taxi trips, also in
+[Snowflake](analysis-snowflake.md) and [BigQuery](analysis-bigquery.md).
 
 ```python
 tables = qa.records.to_tables([saved])
