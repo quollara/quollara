@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.core import ir
 from quollara.core.rule import Outcome, Rule, Unit
 
@@ -46,7 +47,7 @@ class Positive(Rule):
 
 
 orders = qa.sources.InMemory({"quantity": [5, 0, None]}, name="orders")
-check = qa.run(qa.Suite("orders", dataset=orders, checks=[Positive("quantity")])).checks[0]
+check = qa.run(qa.Suite("orders", dataset=orders, checks=[Positive("quantity")]), runtime=PolarsRuntime()).checks[0]
 print(check.check_id, check.status.value, check.failing, check.skipped)
 ```
 

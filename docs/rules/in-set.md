@@ -11,6 +11,7 @@ currency:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -23,7 +24,7 @@ orders = qa.sources.InMemory(
 known_status = qa.rules.InSet("status", ["new", "paid", "shipped"])
 billing = qa.rules.InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")])
 suite = qa.Suite("orders", dataset=orders, checks=[known_status, billing])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -64,7 +65,7 @@ The failing rows are the rows whose value, or combination, is not allowed:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(billing).to_pylist():
     print(row)
 ```

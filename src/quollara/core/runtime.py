@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 import pyarrow as pa
 
@@ -190,6 +190,7 @@ class Execution(Protocol):
         ...
 
 
+@runtime_checkable
 class Runtime(Protocol):
     """An execution engine that computes metrics on a dataset.
 

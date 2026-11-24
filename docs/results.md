@@ -11,6 +11,7 @@ The examples on this page use the quick start's checks:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -29,7 +30,7 @@ suite = qa.Suite(
         qa.rules.InSet("status", ["new", "paid", "shipped"]),
     ],
 )
-result = qa.run(suite)
+result = qa.run(suite, runtime=PolarsRuntime())
 ```
 
 ## A check's result
@@ -102,7 +103,7 @@ wrong, and why. Here the file is missing:
 
 ```python
 missing = qa.sources.File("missing.csv")
-failed = qa.run(qa.Suite("orders", dataset=missing, checks=[qa.rules.NotNull("order_id")]))
+failed = qa.run(qa.Suite("orders", dataset=missing, checks=[qa.rules.NotNull("order_id")]), runtime=PolarsRuntime())
 error = failed.error
 print(error.step.value, error.type.value, error.raised_by, error.cause)
 print(failed.checks[0].status.value)
@@ -162,7 +163,7 @@ customers = qa.run(qa.Suite(
     "orders",
     dataset=no_customer,
     checks=[qa.rules.NotNull("order_id"), qa.rules.NotNull("customer")],
-))
+), runtime=PolarsRuntime())
 error = customers.check("not_null:customer").error
 print(error.step.value, error.type.value, error.raised_by)
 print(customers.check("not_null:order_id").status.value)
@@ -271,7 +272,7 @@ view:
 
 ```python
 failures = qa.FailingRows(limit=100)
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 print(failures.for_check("between:quantity").to_pylist())
 print(failures.check_ids)
 ```

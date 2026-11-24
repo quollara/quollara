@@ -10,6 +10,7 @@ column or to a number. It suits amounts that must reconcile, such as
 from decimal import Decimal
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -24,7 +25,7 @@ orders = qa.sources.InMemory(
 reconciles = qa.rules.SumEquals(["subtotal", "tax"], "total")
 shares = qa.rules.SumEquals(["card_pct", "gift_pct"], 100)
 suite = qa.Suite("orders", dataset=orders, checks=[reconciles, shares])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -61,7 +62,7 @@ weights = qa.sources.InMemory(
     name="shipments",
 )
 weighed = qa.rules.SumEquals(["item_kg", "box_kg"], "shipped_kg", within=0.01)
-check = qa.run(qa.Suite("shipments", dataset=weights, checks=[weighed])).check(weighed)
+check = qa.run(qa.Suite("shipments", dataset=weights, checks=[weighed]), runtime=PolarsRuntime()).check(weighed)
 print(check.passing, check.failing)
 ```
 
@@ -91,7 +92,7 @@ The failing rows are the rows that do not add up:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(reconciles).to_pylist():
     print(row["subtotal"], row["tax"], row["total"])
 ```

@@ -3,6 +3,7 @@ import pytest
 from support.s3 import LocalS3
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import File
 from quollara.sources.stores import S3
 
@@ -29,7 +30,7 @@ class TestS3:
             checks=[],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.delivery is not None
         assert result.delivery.availability.message == (

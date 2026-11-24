@@ -10,6 +10,7 @@ A SKU is three capital letters, a hyphen and four digits:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 products = qa.sources.InMemory(
     {"sku": ["ABC-1234", "abc-1234", "ABC-12345", None]},
@@ -17,7 +18,7 @@ products = qa.sources.InMemory(
 )
 sku = qa.rules.Matches("sku", "^[A-Z]{3}-[0-9]{4}$", description="sku is a catalog code")
 suite = qa.Suite("products", dataset=products, checks=[sku])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -72,7 +73,7 @@ tickets = qa.sources.InMemory(
 approved = qa.rules.Matches(
     "note", "(?m)^Approved: [A-Z]{2}$", description="note has a sign-off line"
 )
-qa.report.show(qa.run(qa.Suite("tickets", dataset=tickets, checks=[approved])))
+qa.report.show(qa.run(qa.Suite("tickets", dataset=tickets, checks=[approved]), runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -110,7 +111,7 @@ The failing rows are the rows whose value does not match:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(sku).to_pylist():
     print(row)
 ```

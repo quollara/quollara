@@ -8,6 +8,7 @@ import pyarrow.parquet as pq
 from support.text_report import section
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 
 class TestReports:
@@ -35,7 +36,7 @@ class TestReports:
                 checks=[qa.rules.Between("quantity", 1, high, description=description)],
             )
             path = tmp_path / f"{label}.json"
-            path.write_text(qa.report.to_json(qa.run(suite)))
+            path.write_text(qa.report.to_json(qa.run(suite, runtime=PolarsRuntime())))
             saved.append(json.loads(path.read_text()))
         source.unlink()
         assert [row["checks"][0]["check_version"] for row in saved] == expected_versions
@@ -106,7 +107,7 @@ class TestReports:
             ),
             checks=[qa.rules.Between("quantity", 1, 100)],
         )
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
         before_text = qa.report.to_text(result)
         before_html = qa.report.to_html(result)
         saved = tmp_path / "run.json"
@@ -144,7 +145,7 @@ class TestReports:
             dataset=qa.sources.File(tmp_path / "missing.csv"),
             checks=[qa.rules.NotNull("quantity")],
         )
-        document = json.loads(qa.report.to_json(qa.run(suite)))
+        document = json.loads(qa.report.to_json(qa.run(suite, runtime=PolarsRuntime())))
         tables = qa.records.to_tables([document])
 
         assert tables["runs"]["rows_read"].to_pylist() == [None]
@@ -180,7 +181,7 @@ class TestReports:
                 qa.rules.Matches("sku", r"^[A-Z]{3}-[0-9]{4}$"),
             ],
         )
-        result = qa.run(suite, failing_rows=qa.FailingRows())
+        result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=qa.FailingRows())
 
         text = qa.report.to_text(result)
         lines = text.splitlines()
@@ -210,7 +211,9 @@ class TestReports:
             checks=[qa.rules.NotNull("order_id"), qa.rules.Unique("order_id")],
         )
 
-        html = qa.report.to_html(qa.run(suite, failing_rows=qa.FailingRows()))
+        html = qa.report.to_html(
+            qa.run(suite, runtime=PolarsRuntime(), failing_rows=qa.FailingRows())
+        )
 
         assert html.startswith("<!DOCTYPE html>")
         assert "<title>orders: FAILED · Quollara report</title>" in html
@@ -228,7 +231,7 @@ class TestReports:
                 qa.rules.Matches("sku", pattern, description="sku is a catalog code")
             ],
         )
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         text = qa.report.to_text(result, width=200)
         html = qa.report.to_html(result)

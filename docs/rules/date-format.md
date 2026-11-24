@@ -10,6 +10,7 @@ Order dates are written day first, as `DD/MM/YYYY`:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {"order_date": ["01/09/2026", "31/09/2026", " 01/09/2026", "2026-09-01", None]},
@@ -17,7 +18,7 @@ orders = qa.sources.InMemory(
 )
 written = qa.rules.DateFormat("order_date", "%d/%m/%Y")
 suite = qa.Suite("orders", dataset=orders, checks=[written])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -68,7 +69,7 @@ format:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(written).to_pylist():
     print(row)
 ```

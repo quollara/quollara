@@ -13,6 +13,7 @@ from quollara.core.errors import DatasetNotFoundError, ErrorType, SourceError
 from quollara.core.result import FingerprintCovers, SourceFile
 from quollara.formats import Csv
 from quollara.layouts import Hive, Names
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import Folder
 
 DAY = date(2026, 11, 12)
@@ -264,7 +265,8 @@ class TestStoredFolder:
                     availability=qa.delivery.FilePartition(file_date=DAY)
                 ),
                 checks=[qa.rules.NotNull("account_id")],
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
         missing = qa.run(
             qa.Suite(
@@ -274,7 +276,8 @@ class TestStoredFolder:
                     availability=qa.delivery.FilePartition(file_date=date(2026, 11, 13))
                 ),
                 checks=[qa.rules.NotNull("account_id")],
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
 
         assert there.status is qa.Status.PASSED
@@ -306,7 +309,7 @@ class TestFolderDelivery:
             checks=[qa.rules.NotNull("account_id")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.status is qa.Status.PASSED
         assert result.slice == {"file_date": DAY}
@@ -326,7 +329,7 @@ class TestFolderDelivery:
             checks=[],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.delivery is not None
         assert result.delivery.readable.message == (

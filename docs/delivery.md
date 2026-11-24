@@ -45,7 +45,9 @@ The file is not there yet, so the run fails. The report says what was
 expected, when the run looked, and why the checks did not run:
 
 ```python
-result = qa.run(prices_suite(date(2026, 11, 12)))
+from quollara.runtimes.polars import PolarsRuntime
+
+result = qa.run(prices_suite(date(2026, 11, 12)), runtime=PolarsRuntime())
 qa.report.show(result)
 ```
 
@@ -76,7 +78,7 @@ from pathlib import Path
 Path("prices_20261112.csv").write_text(
     "isin,price,currency\nXS0001,101.25,EUR\nXS0002,99.80,EUR\n"
 )
-result = qa.run(prices_suite(date(2026, 11, 12)))
+result = qa.run(prices_suite(date(2026, 11, 12)), runtime=PolarsRuntime())
 print(result.status, result.delivery.status, result.row_count)
 ```
 
@@ -129,7 +131,7 @@ file has its columns in another order, and one price that is not a number:
 Path("prices_20261113.csv").write_text(
     "isin,currency,price\nXS0001,EUR,101.25\nXS0002,EUR,n/a\n"
 )
-result = qa.run(prices_suite(date(2026, 11, 13)))
+result = qa.run(prices_suite(date(2026, 11, 13)), runtime=PolarsRuntime())
 print(result.delivery.expected_schema.message)
 ```
 
@@ -161,7 +163,7 @@ for day in (date(2026, 11, 12), date(2026, 11, 13)):
         delivery=qa.Delivery(availability=qa.delivery.TablePartition(file_date=day)),
         checks=[qa.rules.Between("quantity", 1, None)],
     )
-    result = qa.run(suite)
+    result = qa.run(suite, runtime=PolarsRuntime())
     print(day, result.status, result.row_count, result.delivery.availability.message)
 ```
 
@@ -213,7 +215,7 @@ def holdings_suite(run_date: date) -> qa.Suite:
 
 
 for run_date in (date(2026, 11, 12), date(2026, 11, 13)):
-    result = qa.run(holdings_suite(run_date))
+    result = qa.run(holdings_suite(run_date), runtime=PolarsRuntime())
     message = result.delivery.availability.message or ""
     # The message names the full path; shown here from this folder.
     print(run_date, result.status, message.replace(str(Path.cwd()), "."))
@@ -257,7 +259,7 @@ for since in (
         delivery=qa.Delivery(availability=qa.delivery.FileChangedSince(since)),
         checks=[qa.rules.NotNull("isin")],
     )
-    result = qa.run(suite)
+    result = qa.run(suite, runtime=PolarsRuntime())
     print(result.status, result.delivery.availability.message)
 ```
 

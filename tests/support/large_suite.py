@@ -19,6 +19,7 @@ import pyarrow as pa
 import quollara as qa
 from quollara.core.dataset import Dataset
 from quollara.core.runtime import Runtime
+from quollara.runtimes.polars import PolarsRuntime
 
 NAMES = ("rid", "a", "b", "c", "d", "e", "f", "g", "h", "i")
 
@@ -91,6 +92,7 @@ def failing_rows_differ(dataset: Dataset, runtime: Runtime) -> list[str]:
     expected = qa.FailingRows(limit=100)
     qa.run(
         qa.Suite("large", dataset=qa.sources.InMemory(table), checks=CHECKS),
+        runtime=PolarsRuntime(),
         failing_rows=expected,
     )
     return [

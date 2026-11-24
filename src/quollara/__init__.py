@@ -3,18 +3,19 @@
 Example::
 
     import quollara as qa
+    from quollara.runtimes.polars import PolarsRuntime
 
     suite = qa.Suite(
         "orders",
         dataset=qa.sources.InMemory(df, name="orders"),
         checks=[qa.rules.NotNull("order_id")],
     )
-    result = qa.run(suite)
+    result = qa.run(suite, runtime=PolarsRuntime())
     qa.report.show(result)  # a table of every check, in the terminal or notebook
     result.raise_for_failures()
 
     failures = qa.FailingRows()
-    qa.run(suite, failing_rows=failures)
+    qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
     failures.all()  # every failing row once, with the checks it failed
 """
 

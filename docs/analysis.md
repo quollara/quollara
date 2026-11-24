@@ -30,6 +30,7 @@ import polars as pl
 import pyarrow as pa
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 landing = os.path.join("landing", "prices")
 os.makedirs(landing)
@@ -78,7 +79,7 @@ def check(day: date, mostly: float = 0.98) -> dict:
             qa.rules.Between("price", 0, 1000),
         ],
     )
-    return qa.run(suite).to_dict()
+    return qa.run(suite, runtime=PolarsRuntime()).to_dict()
 
 
 records = []

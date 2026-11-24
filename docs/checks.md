@@ -7,6 +7,7 @@ The examples on this page check this table:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -20,7 +21,7 @@ orders = qa.sources.InMemory(
 
 def checked(*checks):
     """Runs the checks on the orders, and returns the result."""
-    return qa.run(qa.Suite("orders", dataset=orders, checks=list(checks)))
+    return qa.run(qa.Suite("orders", dataset=orders, checks=list(checks)), runtime=PolarsRuntime())
 ```
 
 ## Tolerance
@@ -137,7 +138,7 @@ result = qa.run(
         dataset=prices,
         missing=qa.Missing([qa.NAN], price=[qa.NAN, -999], status=["N/A"]),
         checks=[qa.rules.NotNull("price"), qa.rules.NotNull("status")],
-    )
+    ), runtime=PolarsRuntime()
 )
 for check in result.checks:
     print(check.message)

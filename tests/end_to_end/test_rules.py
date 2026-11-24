@@ -9,6 +9,7 @@ import pytest
 import quollara as qa
 from quollara.core import ir
 from quollara.core.rule import Rule
+from quollara.runtimes.polars import PolarsRuntime
 
 # Patterns are user policy, defined here as a user would define them.
 PHONE = (
@@ -63,7 +64,7 @@ def run(
         checks=checks,
         missing=qa.Missing() if missing is None else missing,
     )
-    return qa.run(suite, failing_rows=failures), failures
+    return qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures), failures
 
 
 class TestBuiltInRules:
@@ -99,6 +100,7 @@ class TestBuiltInRules:
                     ),
                 ],
             ),
+            runtime=PolarsRuntime(),
             failing_rows=failures,
         )
         assert [check.status for check in result.checks] == [qa.Status.FAILED] * 3
@@ -370,7 +372,9 @@ class TestRulesAcrossColumns:
         failures = qa.FailingRows()
         suite = qa.Suite("orders", dataset=ORDERS, checks=[rule])
 
-        check = qa.run(suite, failing_rows=failures).check(rule)
+        check = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures).check(
+            rule
+        )
 
         assert check.status is qa.Status.FAILED
         assert (check.failing, check.skipped) == (len(failing), skipped)
@@ -398,6 +402,7 @@ class TestRulesOnNumbersAndDates:
 
         result = qa.run(
             qa.Suite("parcels", dataset=data, checks=[exact, rounded]),
+            runtime=PolarsRuntime(),
             failing_rows=failures,
         )
 
@@ -425,7 +430,9 @@ class TestRulesOnNumbersAndDates:
         failures = qa.FailingRows()
 
         check = qa.run(
-            qa.Suite("orders", dataset=data, checks=[rule]), failing_rows=failures
+            qa.Suite("orders", dataset=data, checks=[rule]),
+            runtime=PolarsRuntime(),
+            failing_rows=failures,
         ).check(rule)
 
         assert (check.failing, check.skipped) == (2, 1)

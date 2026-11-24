@@ -7,6 +7,7 @@ from support.text_report import section
 
 import quollara as qa
 from quollara.core import ir
+from quollara.runtimes.polars import PolarsRuntime
 
 ORDERS = (
     "order_id,quantity,shipped\n"
@@ -33,9 +34,9 @@ class TestFileSource:
         )
 
         path.write_bytes(original)
-        before = qa.run(suite)
+        before = qa.run(suite, runtime=PolarsRuntime())
         path.write_bytes(changed)
-        after = qa.run(suite)
+        after = qa.run(suite, runtime=PolarsRuntime())
 
         # An out-of-scope row changes the file version, not these check counts.
         for result in (before, after):
@@ -73,7 +74,7 @@ class TestFileSource:
         )
         failures = qa.FailingRows()
 
-        result = qa.run(suite, failing_rows=failures)
+        result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 
         counts = {
             check.check_id: (check.passing, check.failing, check.skipped, check.invalid)
@@ -139,7 +140,7 @@ class TestFileSource:
             missing=qa.Missing([qa.NAN], quantity=["N/A"]),
         )
 
-        check = qa.run(suite).checks[0]
+        check = qa.run(suite, runtime=PolarsRuntime()).checks[0]
 
         # A row moves between counts, never into two.
         assert (check.passing, check.failing, check.skipped, check.invalid) == (
@@ -167,7 +168,7 @@ class TestFileSource:
             ],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         # Leading zeros survive because undeclared columns are text.
         assert result.check("matches:postal_code").status is qa.Status.PASSED
@@ -196,14 +197,18 @@ class TestFileSource:
         path.write_bytes(b"phone\n4165550100\nNone\n\n")
         rule = qa.rules.Matches("phone", "^[0-9]{10}$")
 
-        as_value = qa.run(qa.Suite("s", dataset=qa.sources.File(path), checks=[rule]))
+        as_value = qa.run(
+            qa.Suite("s", dataset=qa.sources.File(path), checks=[rule]),
+            runtime=PolarsRuntime(),
+        )
         as_missing = qa.run(
             qa.Suite(
                 "s",
                 dataset=qa.sources.File(path),
                 checks=[rule],
                 missing=qa.Missing([qa.NAN], **{rule.column: ["None"]}),
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
 
         assert as_value.check(rule).failing == 1

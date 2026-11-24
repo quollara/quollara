@@ -45,6 +45,7 @@ raises `qa.MissingDependencyError` with the command that installs it.
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -64,7 +65,7 @@ suite = qa.Suite(
     ],
 )
 
-result = qa.run(suite)
+result = qa.run(suite, runtime=PolarsRuntime())
 qa.report.show(result)
 ```
 
@@ -220,7 +221,7 @@ for run_date in (date(2026, 11, 12), date(2026, 11, 13)):
         delivery=qa.Delivery(availability=qa.delivery.TablePartition(day=run_date)),
         checks=suite.checks,
     )
-    delivered = qa.run(day_suite)
+    delivered = qa.run(day_suite, runtime=PolarsRuntime())
     print(run_date, delivered.status, delivered.delivery.availability.message)
 ```
 
@@ -240,7 +241,7 @@ failed, ask the run for them.
 
 ```python
 failures = qa.FailingRows(limit=100)
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.all().to_pylist():
     print(row)
 ```
@@ -270,7 +271,7 @@ fixed = qa.sources.InMemory(
     },
     name="orders",
 )
-next_day = qa.run(qa.Suite("orders", dataset=fixed, checks=suite.checks))
+next_day = qa.run(qa.Suite("orders", dataset=fixed, checks=suite.checks), runtime=PolarsRuntime())
 
 saved = [json.loads(qa.report.to_json(run)) for run in (result, next_day)]
 tables = qa.records.to_tables(saved)

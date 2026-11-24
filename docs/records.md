@@ -11,6 +11,7 @@ The examples on this page use the quick start's checks:
 import json
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -29,7 +30,7 @@ suite = qa.Suite(
         qa.rules.InSet("status", ["new", "paid", "shipped"]),
     ],
 )
-result = qa.run(suite)
+result = qa.run(suite, runtime=PolarsRuntime())
 ```
 
 ## Reports

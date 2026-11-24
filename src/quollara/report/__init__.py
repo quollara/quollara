@@ -6,7 +6,7 @@ Saved documents are validated and rendered without reading their sources.
 
 Example::
 
-    result = qa.run(suite)
+    result = qa.run(suite, runtime=PolarsRuntime())
     qa.report.show(result)                 # in a terminal, or as HTML in a notebook
     logger.info("%s", qa.report.to_text(result))
     report = qa.report.to_json(result)     # a versioned JSON document

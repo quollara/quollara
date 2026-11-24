@@ -84,7 +84,7 @@ def run_capturing(
     *checks: Rule, failures: qa.FailingRows, dataset: Dataset = LICENCES_WITH_PHONES
 ) -> qa.RunResult:
     suite = qa.Suite("business_licences", dataset=dataset, checks=checks)
-    return qa.run(suite, failing_rows=failures)
+    return qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 
 
 class UnavailableDataset:
@@ -353,7 +353,7 @@ def run_checks(
     *checks: Rule, dataset: Dataset = LICENCES, runtime: Runtime | None = None
 ) -> RunResult:
     suite = Suite("business_licences", dataset=dataset, checks=checks)
-    return run(suite, runtime=runtime)
+    return run(suite, runtime=PolarsRuntime() if runtime is None else runtime)
 
 
 ORDERS = InMemory({"quantity": [1, 2], "status": ["paid", "lost"]}, name="orders")
@@ -378,7 +378,9 @@ PAID_ORDERS = ORDER_TABLE.filter(pc.equal(ORDER_TABLE["status"], pa.scalar("paid
 
 def run_on_orders(*checks: Rule, data: pa.Table = ORDER_TABLE) -> qa.RunResult:
     dataset = qa.sources.InMemory(data, name="orders")
-    return qa.run(qa.Suite("orders", dataset=dataset, checks=checks))
+    return qa.run(
+        qa.Suite("orders", dataset=dataset, checks=checks), runtime=PolarsRuntime()
+    )
 
 
 @dataclass(frozen=True)
@@ -517,7 +519,7 @@ class TestRun:
         dataset = CountingDataset({"quantity": [1, 2]})
         rule = MutableRule()
         suite = Suite("orders", dataset=dataset, checks=[rule])
-        before = run(suite)
+        before = run(suite, runtime=PolarsRuntime())
         assert before.status is Status.FAILED
         assert dataset.snapshots == 1
         rule.thresholds[0] = 10
@@ -543,7 +545,9 @@ class TestRun:
             "No check ran."
         )
         # An explicitly new suite captures the changed declaration and can run.
-        revised = run(Suite("orders", dataset=dataset, checks=[rule]))
+        revised = run(
+            Suite("orders", dataset=dataset, checks=[rule]), runtime=PolarsRuntime()
+        )
         assert revised.status is Status.PASSED
         assert revised.suite_version != before.suite_version
 
@@ -560,7 +564,7 @@ class TestRun:
         suite = Suite("orders", dataset=dataset, checks=[check])
         if stage == "read":
             suite = Suite("orders", dataset=FailingDataset(OSError()), checks=[check])
-            result = run(suite)
+            result = run(suite, runtime=PolarsRuntime())
         elif stage == "compute":
             suite = dataclasses.replace(suite, dataset=InMemory({"quantity": [150]}))
             result = run(suite, runtime=FailingRuntime())
@@ -611,10 +615,11 @@ class TestRun:
             checks=[Between("Ward", 1, 25), NotNull("Ward")],
             where=ir.col("Ward").gt(1),
         )
-        second = run(suite)
+        second = run(suite, runtime=PolarsRuntime())
         assert first.suite_version == second.suite_version
         third = run(
-            dataclasses.replace(suite, checks=[NotNull("Ward", name="renamed")])
+            dataclasses.replace(suite, checks=[NotNull("Ward", name="renamed")]),
+            runtime=PolarsRuntime(),
         )
         assert first.checks[0].check_version == third.checks[0].check_version
         assert first.suite_version != third.suite_version
@@ -916,6 +921,7 @@ class TestRun:
                     qa.rules.NotNull("name"),
                 ],
             ),
+            runtime=PolarsRuntime(),
             failing_rows=failures,
         )
         assert [check.status for check in result.checks] == [
@@ -947,6 +953,7 @@ class TestRun:
 
         result = qa.run(
             qa.Suite("scoped", dataset=qa.sources.InMemory(table), checks=[check]),
+            runtime=PolarsRuntime(),
             failing_rows=failures,
         )
 
@@ -1327,14 +1334,15 @@ class TestRun:
         )
         check = Absent("fine", where=ir.col("phone").eq("None"))
 
-        default = run(Suite("s", dataset=data, checks=[check]))
+        default = run(Suite("s", dataset=data, checks=[check]), runtime=PolarsRuntime())
         marked = run(
             Suite(
                 "s",
                 dataset=data,
                 checks=[check],
                 missing=qa.Missing([qa.NAN], phone=["None"]),
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
 
         before, after = default.checks[0], marked.checks[0]
@@ -1706,6 +1714,7 @@ class TestRun:
 
         result = qa.run(
             qa.Suite("s", dataset=InMemory(table), checks=[never]),
+            runtime=PolarsRuntime(),
             failing_rows=failures,
         )
 
@@ -1850,7 +1859,7 @@ class TestRun:
             "orders", dataset=qa.sources.InMemory(ORDER_TABLE), checks=[rule]
         )
 
-        qa.run(suite, failing_rows=failures)
+        qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 
         assert failures.for_check(rule).column("order_id").to_pylist() == [2]
 
@@ -1939,7 +1948,8 @@ class TestRun:
                     qa.rules.NotNull("status", where=ir.col("quantity").matches("^1")),
                     qa.rules.NotNull("quantity", where=paid),
                 ],
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
 
         own, scoped, fine = result.checks
@@ -2002,7 +2012,7 @@ class TestRun:
         dataset = qa.sources.InMemory(ORDER_TABLE, name="orders")
         suite = qa.Suite("orders", dataset=dataset, where=PAID, checks=[rule])
 
-        selected = qa.run(suite)
+        selected = qa.run(suite, runtime=PolarsRuntime())
         on_subset = run_on_orders(rule, data=PAID_ORDERS)
 
         assert selected.row_count == on_subset.row_count == 4
@@ -2019,7 +2029,8 @@ class TestRun:
                 dataset=qa.sources.InMemory(ORDER_TABLE, name="orders"),
                 where=where,
                 checks=[rule],
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
         on_sql = qa.run(
             qa.Suite(
@@ -2044,7 +2055,7 @@ class TestRun:
             checks=[qa.rules.NotNull("amount")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.status is qa.Status.ERROR
         assert result.row_count is None
@@ -2065,7 +2076,7 @@ class TestRun:
             checks=[qa.rules.NotNull("amount")],
         )
 
-        assert qa.run(suite).slice == selected
+        assert qa.run(suite, runtime=PolarsRuntime()).slice == selected
 
     def test_failing_rows_come_from_the_rows_a_suite_where_selects(self) -> None:
         failures = qa.FailingRows()
@@ -2073,7 +2084,7 @@ class TestRun:
         dataset = qa.sources.InMemory(ORDER_TABLE, name="orders")
         suite = qa.Suite("orders", dataset=dataset, where=PAID, checks=[rule])
 
-        qa.run(suite, failing_rows=failures)
+        qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 
         assert failures.for_check(rule).column("order_id").to_pylist() == [2]
 
@@ -2082,7 +2093,7 @@ class TestRun:
         rule = qa.rules.NotNull("amount")
         suite = qa.Suite("orders", dataset=dataset, where=PAID, checks=[rule])
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
         every_row = run_on_orders(rule)
 
         assert (result.where, every_row.where) == ("status is 'paid'", None)
@@ -2116,7 +2127,7 @@ class TestRun:
         rule = qa.rules.NotNull("amount")
         suite = qa.Suite("orders", dataset=dataset, where=where, checks=[rule])
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.error is not None
         assert result.error.message == (
@@ -2134,14 +2145,18 @@ class TestRun:
     def test_labels_are_recorded_with_the_run(self) -> None:
         suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
 
-        result = qa.run(suite, labels={"pipeline": "daily_orders", "commit": "a1b2"})
+        result = qa.run(
+            suite,
+            runtime=PolarsRuntime(),
+            labels={"pipeline": "daily_orders", "commit": "a1b2"},
+        )
 
         assert result.labels == {"commit": "a1b2", "pipeline": "daily_orders"}
         assert result.to_dict()["run"]["labels"] == {
             "commit": "a1b2",
             "pipeline": "daily_orders",
         }
-        assert qa.run(suite).labels == {}
+        assert qa.run(suite, runtime=PolarsRuntime()).labels == {}
 
     def test_labels_are_kept_when_the_read_fails(self) -> None:
         suite = qa.Suite(
@@ -2150,7 +2165,9 @@ class TestRun:
             checks=[NotNull("quantity")],
         )
 
-        result = qa.run(suite, labels={"pipeline": "daily_orders"})
+        result = qa.run(
+            suite, runtime=PolarsRuntime(), labels={"pipeline": "daily_orders"}
+        )
 
         assert result.status is Status.ERROR
         assert result.labels == {"pipeline": "daily_orders"}
@@ -2167,13 +2184,58 @@ class TestRun:
         suite = qa.Suite("orders", dataset=dataset, checks=[NotNull("quantity")])
 
         with pytest.raises(error, match="labels"):
-            qa.run(suite, labels=labels)
+            qa.run(suite, runtime=PolarsRuntime(), labels=labels)
+        assert dataset.snapshots == 0
+
+    @pytest.mark.parametrize(
+        ("arguments", "message"),
+        [
+            (
+                {"runtime": 5},
+                "runtime must be a runtime, such as PolarsRuntime(), got int",
+            ),
+            (
+                {"runtime": PolarsRuntime},
+                "runtime must be a runtime, such as PolarsRuntime(), "
+                "got the class PolarsRuntime",
+            ),
+            (
+                {"runtime": PolarsRuntime(), "failing_rows": 5},
+                "failing_rows must be a qa.FailingRows, got int",
+            ),
+        ],
+        ids=["runtime not a runtime", "runtime class", "failing rows not a view"],
+    )
+    def test_arguments_of_the_wrong_kind_are_refused_before_anything_is_read(
+        self, arguments: dict[str, Any], message: str
+    ) -> None:
+        dataset = CountingDataset({"quantity": [1, 2]})
+        suite = qa.Suite("orders", dataset=dataset, checks=[NotNull("quantity")])
+
+        with pytest.raises(TypeError) as raised:
+            qa.run(suite, **arguments)
+
+        assert str(raised.value) == message
+        assert dataset.snapshots == 0
+
+    def test_a_suite_of_the_wrong_kind_is_refused(self) -> None:
+        with pytest.raises(TypeError) as raised:
+            qa.run("orders", runtime=PolarsRuntime())  # type: ignore[arg-type]
+
+        assert str(raised.value) == "suite must be a qa.Suite, got str"
+
+    def test_a_run_must_name_its_runtime(self) -> None:
+        dataset = CountingDataset({"quantity": [1, 2]})
+        suite = qa.Suite("orders", dataset=dataset, checks=[NotNull("quantity")])
+
+        with pytest.raises(TypeError, match="runtime"):
+            qa.run(suite)  # type: ignore[call-arg]
         assert dataset.snapshots == 0
 
     def test_a_runtime_without_engine_ids_records_no_engine_jobs(self) -> None:
         suite = qa.Suite("orders", dataset=ORDERS, checks=[NotNull("quantity")])
 
-        result = qa.run(suite, failing_rows=qa.FailingRows())
+        result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=qa.FailingRows())
 
         assert result.engine_jobs == ()
         assert result.to_dict()["engine_jobs"] == []
@@ -2245,7 +2307,7 @@ class TestRun:
             checks=[NotNull("price")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.status is Status.FAILED
         assert result.error is None
@@ -2273,9 +2335,13 @@ class TestRun:
                 dataset=dataset,
                 delivery=qa.Delivery(availability=qa.delivery.File()),
                 checks=checks,
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
-        undeclared = qa.run(qa.Suite("positions", dataset=dataset, checks=checks))
+        undeclared = qa.run(
+            qa.Suite("positions", dataset=dataset, checks=checks),
+            runtime=PolarsRuntime(),
+        )
 
         assert delivered.status is Status.FAILED
         assert delivered.delivery is not None
@@ -2307,7 +2373,7 @@ class TestRun:
             checks=[NotNull("account")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.status is status
         assert result.delivery is not None
@@ -2333,13 +2399,14 @@ class TestRun:
                 checks=[Between("quantity", 1, 100)],
             )
 
-        as_text = qa.run(suite(qa.sources.File(path)))
+        as_text = qa.run(suite(qa.sources.File(path)), runtime=PolarsRuntime())
         typed = qa.run(
             suite(
                 qa.sources.File(
                     path, format=qa.formats.Csv(schema={"quantity": pa.int64()})
                 )
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
 
         assert as_text.delivery is not None
@@ -2372,7 +2439,7 @@ class TestRun:
             checks=[NotNull("account")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         # The file is read; the agreement says what it lacks.
         assert result.status is Status.FAILED
@@ -2400,7 +2467,7 @@ class TestRun:
             checks=[NotNull("account"), NotNull("quantity")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.delivery is not None
         assert result.delivery.status is Status.PASSED
@@ -2427,7 +2494,7 @@ class TestRun:
             checks=[NotNull("account")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.delivery is not None
         assert result.delivery.expected_schema is not None
@@ -2458,7 +2525,7 @@ class TestRun:
             checks=[],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.delivery is not None
         assert result.delivery.expected_schema is not None
@@ -2489,7 +2556,7 @@ class TestRun:
             checks=[Between("quantity", 0, None)],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.status is Status.PASSED
         assert result.row_count == 2
@@ -2571,7 +2638,7 @@ class TestRun:
             checks=[NotNull("price")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.status is Status.ERROR
         assert result.error is not None
@@ -2601,7 +2668,7 @@ class TestRun:
             checks=[NotNull("price")],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.status is Status.ERROR
         assert result.delivery is not None
@@ -2626,7 +2693,7 @@ class TestRun:
             missing=qa.Missing([qa.NAN], status=[-999]),
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         status, price = result.checks
         assert status.status is Status.ERROR
@@ -2643,7 +2710,7 @@ class TestRun:
             missing=qa.Missing([qa.NAN], pirce=[-999]),
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         [warning] = result.warnings
         assert warning.type is ErrorType.INVALID_DEFINITION
@@ -2655,7 +2722,10 @@ class TestRun:
         data = InMemory({"price": [1.0, None]}, name="t")
         missing = qa.Missing([], price=[-999])
 
-        result = qa.run(qa.Suite("t", dataset=data, checks=[], missing=missing))
+        result = qa.run(
+            qa.Suite("t", dataset=data, checks=[], missing=missing),
+            runtime=PolarsRuntime(),
+        )
 
         assert result.missing == missing
         assert result.to_dict()["run"]["missing"] == {
@@ -2672,9 +2742,12 @@ class TestRun:
         trades = InMemory({"day": [date(2026, 11, 12)], "n": [1.5]}, name="trades")
 
         from_file = qa.run(
-            qa.Suite("p", dataset=qa.sources.File(path, format=typed), checks=[])
+            qa.Suite("p", dataset=qa.sources.File(path, format=typed), checks=[]),
+            runtime=PolarsRuntime(),
         )
-        in_memory = qa.run(qa.Suite("t", dataset=trades, checks=[]))
+        in_memory = qa.run(
+            qa.Suite("t", dataset=trades, checks=[]), runtime=PolarsRuntime()
+        )
 
         assert from_file.source is not None
         assert [
@@ -2697,7 +2770,8 @@ class TestRun:
                 dataset=qa.sources.File(tmp_path / "positions.csv"),
                 delivery=qa.Delivery(availability=qa.delivery.File()),
                 checks=[NotNull("account")],
-            )
+            ),
+            runtime=PolarsRuntime(),
         )
 
         assert result.source is not None
@@ -2721,7 +2795,8 @@ class TestRun:
                         availability=qa.delivery.FileChangedSince(since)
                     ),
                     checks=[NotNull("isin")],
-                )
+                ),
+                runtime=PolarsRuntime(),
             )
 
         late = outcome(since)
@@ -2749,7 +2824,7 @@ class TestRun:
             checks=[],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.error is not None
         assert result.error.type is ErrorType.NOT_FOUND
@@ -2787,7 +2862,7 @@ class TestRun:
     def test_a_delivery_that_fails_says_why_as_a_code(
         self, tmp_path: Path, case: str, step: str, reason: str
     ) -> None:
-        result = qa.run(_delivery_that_fails(case, tmp_path))
+        result = qa.run(_delivery_that_fails(case, tmp_path), runtime=PolarsRuntime())
 
         assert result.status is Status.FAILED, result.error
         assert result.delivery is not None
@@ -2813,9 +2888,9 @@ class TestRun:
             return qa.Suite("s", dataset=dataset, checks=checks, delivery=delivery)
 
         delivery = qa.Delivery(availability=qa.delivery.File())
-        passed = qa.run(suite(good, delivery))
-        refused = qa.run(suite(bad, delivery))
-        without = qa.run(suite(bad, None))
+        passed = qa.run(suite(good, delivery), runtime=PolarsRuntime())
+        refused = qa.run(suite(bad, delivery), runtime=PolarsRuntime())
+        without = qa.run(suite(bad, None), runtime=PolarsRuntime())
 
         assert (passed.status, passed.row_count) == (Status.PASSED, 4)
         assert refused.status is Status.FAILED

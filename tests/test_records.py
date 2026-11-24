@@ -26,6 +26,7 @@ from quollara.core.result import SourceFile
 from quollara.delivery import File, FilePartition, TablePartition
 from quollara.layouts import Hive
 from quollara.records import schema, to_tables, validate
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import Folder, InMemory
 
 HEAD = ["run_id", "suite", "delivery_key", "started_at"]
@@ -164,7 +165,9 @@ class TestToTables:
     def test_a_check_version_names_the_columns_its_where_reads(self) -> None:
         check = qa.rules.Absent("fine", where=ir.col("phone").eq("None"))
         data = qa.sources.InMemory({"fine": [1.0], "phone": ["x"]}, name="t")
-        result = qa.run(qa.Suite("s", dataset=data, checks=[check]))
+        result = qa.run(
+            qa.Suite("s", dataset=data, checks=[check]), runtime=PolarsRuntime()
+        )
 
         tables = to_tables([json.loads(qa.report.to_json(result))])
 
@@ -491,7 +494,10 @@ class TestToTables:
         assert kinds[0]["meaning"] == "an expected column is not in the source"
 
     def test_records_of_every_outcome_load_into_one_model(self, tmp_path: Path) -> None:
-        records = [qa.run(suite).to_dict() for suite in _every_outcome(tmp_path)]
+        records = [
+            qa.run(suite, runtime=PolarsRuntime()).to_dict()
+            for suite in _every_outcome(tmp_path)
+        ]
 
         tables = to_tables(records)
 
@@ -512,7 +518,10 @@ class TestToTables:
 
     def test_real_runs_record_each_file_with_its_digest(self, tmp_path: Path) -> None:
         suites = _every_outcome(tmp_path)
-        passed, unreadable = qa.run(suites[0]), qa.run(suites[4])
+        passed, unreadable = (
+            qa.run(suites[0], runtime=PolarsRuntime()),
+            qa.run(suites[4], runtime=PolarsRuntime()),
+        )
 
         tables = to_tables([passed.to_dict(), unreadable.to_dict()])
 
@@ -574,7 +583,7 @@ class TestToTables:
     def test_a_real_schema_mismatch_is_a_row_with_its_facts(
         self, tmp_path: Path
     ) -> None:
-        mismatched = qa.run(_every_outcome(tmp_path)[2])
+        mismatched = qa.run(_every_outcome(tmp_path)[2], runtime=PolarsRuntime())
 
         tables = to_tables([mismatched.to_dict()])
 

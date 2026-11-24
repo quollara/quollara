@@ -8,6 +8,7 @@ country.
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -19,7 +20,7 @@ orders = qa.sources.InMemory(
 )
 same_country = qa.rules.ColumnsEqual(["billing_country", "shipping_country"])
 suite = qa.Suite("orders", dataset=orders, checks=[same_country])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -60,7 +61,7 @@ The failing rows are the rows whose values disagree:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(same_country).to_pylist():
     print(row)
 ```

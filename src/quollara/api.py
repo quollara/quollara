@@ -239,7 +239,7 @@ class FailingRows:
     Example::
 
         failures = qa.FailingRows(limit=100)
-        result = qa.run(suite, failing_rows=failures)
+        result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
         failures.all()                                   # every failing row once
         failures.for_check("not_null:customer_email")    # one check's rows
 
@@ -352,7 +352,7 @@ class FailingRows:
 def run(
     suite: Suite,
     *,
-    runtime: Runtime | None = None,
+    runtime: Runtime,
     failing_rows: FailingRows | None = None,
     labels: Mapping[str, str] | None = None,
 ) -> RunResult:
@@ -386,13 +386,14 @@ def run(
     Example::
 
         failures = qa.FailingRows()
-        result = qa.run(suite, failing_rows=failures)
+        result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
         failures.all()
 
     Args:
         suite: The suite to run.
-        runtime: The runtime that computes the checks; a new
-            :class:`~quollara.runtimes.polars.PolarsRuntime` by default.
+        runtime: The runtime that reads the data and computes the checks,
+            such as :class:`~quollara.runtimes.polars.PolarsRuntime` for
+            files, or the runtime of the engine that holds the table.
         failing_rows: An in-memory view to load from the same read. Every
             check with a row-level condition captures its rows, whatever its
             status. If loading them fails, the run is ``ERROR`` and records
@@ -408,21 +409,49 @@ def run(
         loading the failing rows.
 
     Raises:
-        TypeError: If ``labels`` is not a mapping, or a label's name or value
-            is not text. Nothing has run.
-        ValueError: If a label's name is empty. Nothing has run.
+        TypeError: If ``suite`` is not a :class:`Suite`, ``runtime`` is not a
+            runtime (a runtime class is not one: make one from it),
+            ``failing_rows`` is not a :class:`FailingRows`, ``labels`` is not
+            a mapping, or a label's name or value is not text. Nothing has
+            run.
         ValueError: If a label's name is empty. Nothing has run.
     """
+    _check_arguments(suite, runtime, failing_rows)
     given = dict(checked_labels({} if labels is None else labels))
-    if runtime is None:
-        # Imported here, so that importing Quollara does not load Polars.
-        from quollara.runtimes.polars import PolarsRuntime
-
-        runtime = PolarsRuntime()
     run_id = str(uuid.uuid4())
     with engine_jobs.recording(run_id) as log:
         result = _run(suite, runtime, failing_rows, run_id, given, log)
     return replace(result, engine_jobs=log.jobs)
+
+
+def _check_arguments(suite: object, runtime: object, failing_rows: object) -> None:
+    """Refuses arguments that cannot make a run, before anything runs.
+
+    Args:
+        suite: What the caller gave as the suite.
+        runtime: What the caller gave as the runtime.
+        failing_rows: What the caller gave as the failing rows' view.
+
+    Raises:
+        TypeError: If an argument is not of the kind :func:`run` takes. The
+            message names the argument, what it takes and the type given.
+    """
+    if not isinstance(suite, Suite):
+        raise TypeError(f"suite must be a qa.Suite, got {type(suite).__name__}")
+    if isinstance(runtime, type):
+        raise TypeError(
+            f"runtime must be a runtime, such as {runtime.__name__}(), "
+            f"got the class {runtime.__name__}"
+        )
+    if not isinstance(runtime, Runtime):
+        raise TypeError(
+            "runtime must be a runtime, such as PolarsRuntime(), "
+            f"got {type(runtime).__name__}"
+        )
+    if failing_rows is not None and not isinstance(failing_rows, FailingRows):
+        raise TypeError(
+            f"failing_rows must be a qa.FailingRows, got {type(failing_rows).__name__}"
+        )
 
 
 def _run(

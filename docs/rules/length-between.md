@@ -10,6 +10,7 @@ A SKU has exactly 8 characters, and a name between 1 and 20:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 products = qa.sources.InMemory(
     {
@@ -21,7 +22,7 @@ products = qa.sources.InMemory(
 sku = qa.rules.LengthBetween("sku", 8, 8)
 name = qa.rules.LengthBetween("name", low=1, high=20)
 suite = qa.Suite("products", dataset=products, checks=[sku, name])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -63,7 +64,7 @@ The failing rows are the rows whose value has another length:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(sku).to_pylist():
     print(row)
 ```

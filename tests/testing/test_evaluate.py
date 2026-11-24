@@ -13,6 +13,7 @@ import quollara as qa
 from quollara.core import ir
 from quollara.core.errors import IRTypeError
 from quollara.core.rule import Outcome, Rule
+from quollara.runtimes.polars import PolarsRuntime
 
 c = ir.col
 
@@ -152,7 +153,10 @@ class TestEvaluate:
         )
         preview = qa.testing.evaluate(rule, rows)
         dataset = qa.sources.InMemory(pa.Table.from_pylist(rows), name="positions")
-        run = qa.run(qa.Suite("positions", dataset=dataset, checks=[rule]))
+        run = qa.run(
+            qa.Suite("positions", dataset=dataset, checks=[rule]),
+            runtime=PolarsRuntime(),
+        )
         record = run.to_dict()["checks"][0]
 
         assert rule.describe() == expected
@@ -181,7 +185,7 @@ class TestEvaluate:
         failures = qa.FailingRows()
         dataset = qa.sources.InMemory(pa.Table.from_pylist(ORDERS), name="orders")
         suite = qa.Suite("orders", dataset=dataset, checks=[rule])
-        check = qa.run(suite, failing_rows=failures).checks[0]
+        check = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures).checks[0]
 
         tried = qa.testing.evaluate(rule, ORDERS)
 
@@ -537,7 +541,9 @@ class TestEvaluate:
     ) -> None:
         rows = [{"amount": "12.50", "status": "paid"}]
         dataset = qa.sources.InMemory(pa.Table.from_pylist(rows))
-        check = qa.run(qa.Suite("s", dataset=dataset, checks=[rule])).checks[0]
+        check = qa.run(
+            qa.Suite("s", dataset=dataset, checks=[rule]), runtime=PolarsRuntime()
+        ).checks[0]
         assert check.error is not None
 
         with pytest.raises(IRTypeError) as excinfo:
@@ -658,6 +664,7 @@ class TestEvaluate:
         failures = qa.FailingRows()
         result = qa.run(
             qa.Suite("s", dataset=qa.sources.InMemory(table), checks=[rule]),
+            runtime=PolarsRuntime(),
             failing_rows=failures,
         ).checks[0]
         tried = qa.testing.evaluate(rule, table)
@@ -710,7 +717,8 @@ class TestEvaluate:
         self, rule: Rule, table: pa.Table
     ) -> None:
         result = qa.run(
-            qa.Suite("s", dataset=qa.sources.InMemory(table), checks=[rule])
+            qa.Suite("s", dataset=qa.sources.InMemory(table), checks=[rule]),
+            runtime=PolarsRuntime(),
         ).checks[0]
 
         assert result.status is qa.Status.ERROR

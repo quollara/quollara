@@ -11,6 +11,7 @@ An order ID appears once, and a customer places at most one order a day:
 from datetime import date
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -23,7 +24,7 @@ orders = qa.sources.InMemory(
 one_id = qa.rules.Unique("order_id")
 one_a_day = qa.rules.Unique(["customer_id", "order_date"])
 suite = qa.Suite("orders", dataset=orders, checks=[one_id, one_a_day])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -64,7 +65,7 @@ The failing rows are every row of every repeated key:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(one_id).to_pylist():
     print(row)
 ```

@@ -10,12 +10,13 @@ fails the task. When a run should be retried, your scheduler retries it.
 import logging
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory({"order_id": [1, 2, 3]}, name="orders")
 suite = qa.Suite("orders", dataset=orders, checks=[qa.rules.Unique("order_id")])
 
 logger = logging.getLogger("orders")
-result = qa.run(suite, labels={"pipeline": "daily_orders", "commit": "a1b2c3d"})
+result = qa.run(suite, runtime=PolarsRuntime(), labels={"pipeline": "daily_orders", "commit": "a1b2c3d"})
 logger.info("%s", qa.report.to_text(result))
 result.raise_for_failures()
 ```

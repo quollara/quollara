@@ -18,6 +18,7 @@ import pytest
 
 import quollara as qa
 from quollara.layouts import Hive
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import File, Folder
 
 pytestmark = pytest.mark.gcs
@@ -97,7 +98,8 @@ class TestGcs:
                         availability=qa.delivery.FilePartition(file_date=day)
                     ),
                     checks=[qa.rules.NotNull("account_id")],
-                )
+                ),
+                runtime=PolarsRuntime(),
             )
 
         there, missing = delivered(date(2026, 11, 12)), delivered(date(2026, 11, 13))
@@ -123,7 +125,8 @@ class TestGcs:
                         availability=qa.delivery.FileChangedSince(since)
                     ),
                     checks=[qa.rules.NotNull("isin")],
-                )
+                ),
+                runtime=PolarsRuntime(),
             )
 
         there = delivered(f"gs://{prefix}/prices.csv")

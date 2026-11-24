@@ -9,6 +9,7 @@ as a placeholder email, a test account, or a location of `(0, 0)`.
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 stores = qa.sources.InMemory(
     {
@@ -21,7 +22,7 @@ stores = qa.sources.InMemory(
 real_email = qa.rules.NotInSet("email", ["none@example.org"])
 real_place = qa.rules.NotInSet(["latitude", "longitude"], [(0.0, 0.0)])
 suite = qa.Suite("stores", dataset=stores, checks=[real_email, real_place])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -61,7 +62,7 @@ The failing rows are the rows whose value, or combination, is forbidden:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(real_place).to_pylist():
     print(row)
 ```

@@ -22,6 +22,7 @@ import pytest
 import quollara as qa
 from quollara.core.errors import ErrorType, SourceError
 from quollara.layouts import Hive
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import File, Folder
 from quollara.sources.stores import sftp_filesystem
 
@@ -132,7 +133,8 @@ class TestSftp:
                         availability=qa.delivery.FilePartition(file_date=day)
                     ),
                     checks=[qa.rules.NotNull("account_id")],
-                )
+                ),
+                runtime=PolarsRuntime(),
             )
 
         prices = File(server.uri("prices.csv")).snapshot()

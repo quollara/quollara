@@ -38,6 +38,7 @@ from datetime import date
 from decimal import Decimal
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.core import ir
 
 orders = qa.sources.InMemory(
@@ -64,7 +65,7 @@ suite = qa.Suite(
         qa.rules.Absent("cancel_reason", where=ir.col("status").ne("cancelled")),
     ],
 )
-for check in qa.run(suite).checks:
+for check in qa.run(suite, runtime=PolarsRuntime()).checks:
     print(f"{check.check_id}: {check.failing} failing")
 ```
 

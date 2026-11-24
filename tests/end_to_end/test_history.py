@@ -20,6 +20,7 @@ import pytest
 
 import quollara as qa
 from quollara.core import ir
+from quollara.runtimes.polars import PolarsRuntime
 
 DELIVERIES = {
     # day: rows of (order_id, quantity, status)
@@ -60,7 +61,7 @@ def run(
         ],
         where=ir.col("day").eq(date.fromisoformat(day)),
     )
-    return json.loads(qa.report.to_json(qa.run(suite)))
+    return json.loads(qa.report.to_json(qa.run(suite, runtime=PolarsRuntime())))
 
 
 @pytest.fixture(scope="module")

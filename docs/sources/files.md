@@ -11,6 +11,7 @@ from pathlib import Path
 import pyarrow as pa
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 Path("orders.csv").write_text(
     "order_id,quantity,status\n1,5,new\n2,NA,paid\n3,ten,paid\n", encoding="utf-8"
@@ -24,7 +25,7 @@ result = qa.run(
         dataset=orders,
         checks=[qa.rules.Between("quantity", 1, 100)],
         missing=qa.Missing([qa.NAN], quantity=["NA"]),
-    )
+    ), runtime=PolarsRuntime()
 )
 check = result.check("between:quantity")
 print(check.passing, check.skipped, check.invalid)

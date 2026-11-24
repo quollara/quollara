@@ -10,6 +10,7 @@ No coupon in production data is a test coupon:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {"coupon": ["SPRING10", "TEST-1", "WINTER5", None]},
@@ -17,7 +18,7 @@ orders = qa.sources.InMemory(
 )
 no_test = qa.rules.NotMatches("coupon", "^TEST-")
 suite = qa.Suite("orders", dataset=orders, checks=[no_test])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -55,7 +56,7 @@ The failing rows are the rows whose value matches:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(no_test).to_pylist():
     print(row)
 ```

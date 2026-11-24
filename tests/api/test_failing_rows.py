@@ -2,6 +2,7 @@ import pyarrow as pa
 import pytest
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import InMemory
 
 WARDS_WITH_A_GAP = InMemory({"Ward": [5, None, 25]}, name="wards")
@@ -9,7 +10,7 @@ WARDS_WITH_A_GAP = InMemory({"Ward": [5, None, 25]}, name="wards")
 
 def run_not_null(dataset: InMemory, failures: qa.FailingRows) -> qa.RunResult:
     suite = qa.Suite("wards", dataset=dataset, checks=[qa.rules.NotNull("Ward")])
-    return qa.run(suite, failing_rows=failures)
+    return qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 
 
 class TestFailingRows:

@@ -36,7 +36,7 @@ from quollara.runtimes.polars._translate import rust_pattern, to_predicate, tran
 
 
 class PolarsRuntime:
-    """Computes checks in memory with Polars; the default runtime.
+    """Computes checks in memory with Polars.
 
     Each run takes one snapshot of the dataset, and computes every check on
     it together. A suite's ``where=`` condition filters the snapshot, so the

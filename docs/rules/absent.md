@@ -9,6 +9,7 @@ was not cancelled.
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.core import ir
 
 orders = qa.sources.InMemory(
@@ -21,7 +22,7 @@ orders = qa.sources.InMemory(
 )
 check = qa.rules.Absent("cancel_reason", where=ir.col("status").ne("cancelled"))
 suite = qa.Suite("orders", dataset=orders, checks=[check])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -63,7 +64,7 @@ The failing rows are the rows in scope that hold a value:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(check).to_pylist():
     print(row)
 ```

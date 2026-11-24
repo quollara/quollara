@@ -12,6 +12,7 @@ amount:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.core import ir
 
 orders = qa.sources.InMemory(
@@ -26,7 +27,7 @@ paid = ir.col("status").eq("paid")
 positive = qa.rules.Satisfies(ir.col("amount").gt(0), where=paid, name="paid_amount")
 discounted = qa.rules.Satisfies(ir.col("discount").le(ir.col("amount")), name="discount")
 suite = qa.Suite("orders", dataset=orders, checks=[positive, discounted])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -76,7 +77,7 @@ The failing rows are the rows that do not satisfy the condition:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(discounted).to_pylist():
     print(row)
 ```

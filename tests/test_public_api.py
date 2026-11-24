@@ -1,6 +1,7 @@
 import pytest
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 
 class TestPublicApi:
@@ -84,7 +85,7 @@ class TestPublicApi:
             ],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.status is qa.Status.FAILED
         assert result.check("not_null:Licence No.").status is qa.Status.FAILED

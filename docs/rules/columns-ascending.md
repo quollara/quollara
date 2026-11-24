@@ -13,6 +13,7 @@ An order is created, then paid, then shipped:
 from datetime import date
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -25,7 +26,7 @@ orders = qa.sources.InMemory(
 )
 in_order = qa.rules.ColumnsAscending(["created_at", "paid_at", "shipped_at"])
 suite = qa.Suite("orders", dataset=orders, checks=[in_order])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -70,7 +71,7 @@ The failing rows are the rows whose values go down somewhere:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(in_order).to_pylist():
     print(row["order_id"])
 ```

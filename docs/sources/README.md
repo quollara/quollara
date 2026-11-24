@@ -4,12 +4,11 @@ A source says where data lives. Creating one reads nothing, so you can define
 suites where your scheduler imports them. Each run reads the source once, so a
 run always checks the data as it is at that moment, and records what it read.
 
-How the data is read depends on the runtime that runs the checks. The default
-runtime, Polars, reads data in memory, files, folders and CKAN tables into a snapshot in
-your process. The runtimes of BigQuery, Snowflake, SQL Server, Trino, PostgreSQL, MySQL and
-Spark check
-their own tables inside the engine, without moving the data; each needs its
-extra, as the [README](../../README.md#install) explains.
+How the data is read depends on the runtime each run names. `PolarsRuntime()`
+reads data in memory, files, folders and CKAN tables into a snapshot in your
+process. The runtimes of BigQuery, Snowflake, SQL Server, Trino, PostgreSQL,
+MySQL and Spark check their own tables inside the engine, without moving the
+data; each needs its extra, as the [README](../../README.md#install) explains.
 
 | Source | Page | Runtime |
 | --- | --- | --- |

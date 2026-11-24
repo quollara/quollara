@@ -12,6 +12,7 @@ A quantity is between 1 and 100, and an amount is greater than 0:
 from decimal import Decimal
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -23,7 +24,7 @@ orders = qa.sources.InMemory(
 quantity = qa.rules.Between("quantity", 1, 100)
 amount = qa.rules.Between("amount", low=0, include_low=False)
 suite = qa.Suite("orders", dataset=orders, checks=[quantity, amount])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -91,7 +92,7 @@ The failing rows are the rows whose value is out of range:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(quantity).to_pylist():
     print(row)
 ```

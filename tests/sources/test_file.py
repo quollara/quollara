@@ -29,6 +29,7 @@ from quollara.core.result import (
     SourceKind,
 )
 from quollara.formats import Csv
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import File
 
 MODIFIED = datetime(2026, 10, 17, 6, 11, 21, tzinfo=UTC)
@@ -873,9 +874,9 @@ class TestStoredFile:
             checks=[qa.rules.NotNull("code")],
         )
 
-        before = qa.run(suite)
+        before = qa.run(suite, runtime=PolarsRuntime())
         put(s3, bucket, "prices_20261112.csv", CSV)
-        after = qa.run(suite)
+        after = qa.run(suite, runtime=PolarsRuntime())
 
         assert before.status is qa.Status.FAILED
         assert before.delivery is not None

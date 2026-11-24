@@ -10,6 +10,7 @@ Every order needs a customer email:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -20,7 +21,7 @@ orders = qa.sources.InMemory(
 )
 check = qa.rules.NotNull("customer_email")
 suite = qa.Suite("orders", dataset=orders, checks=[check])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -74,7 +75,7 @@ cancellations = qa.sources.InMemory(
     {"status": ["paid", "cancelled"], "cancel_reason": [None, None]}, name="orders"
 )
 reason = qa.rules.NotNull("cancel_reason", where=ir.col("status").eq("cancelled"))
-checked = qa.run(qa.Suite("orders", dataset=cancellations, checks=[reason]))
+checked = qa.run(qa.Suite("orders", dataset=cancellations, checks=[reason]), runtime=PolarsRuntime())
 print(checked.check(reason).statement)
 print(checked.check(reason).failing)
 ```
@@ -93,7 +94,7 @@ The failing rows are the rows where the column is missing:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(check).to_pylist():
     print(row)
 ```

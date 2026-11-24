@@ -12,6 +12,7 @@ must be between 1 and 100, while other orders are not judged:
 
 ```python
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 from quollara.core import ir
 
 orders = qa.sources.InMemory(
@@ -31,7 +32,7 @@ paid_orders = qa.Suite(
         qa.rules.Between("quantity", 1, 100, where=paid),
     ],
 )
-check = qa.run(paid_orders).check("between:quantity")
+check = qa.run(paid_orders, runtime=PolarsRuntime()).check("between:quantity")
 print(check.status.value, check.applies_to)
 ```
 
@@ -83,7 +84,7 @@ def daily_events(day: date) -> qa.Suite:
     )
 
 
-today = qa.run(daily_events(date(2026, 10, 27)))
+today = qa.run(daily_events(date(2026, 10, 27)), runtime=PolarsRuntime())
 print(today.row_count)
 print(today.where)
 print(today.slice)
@@ -151,7 +152,7 @@ recent = qa.Suite(
         )
     ],
 )
-print(qa.run(recent).check("new_ids_are_new").failing)
+print(qa.run(recent, runtime=PolarsRuntime()).check("new_ids_are_new").failing)
 ```
 
 ```text

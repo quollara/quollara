@@ -51,9 +51,11 @@ command that installs it.
 
 ### Results, reports and records
 
-`qa.run` never raises for a problem with the data or the engine: the result
-says what passed, failed or could not be decided, with typed errors that say
-which step failed and why. `RunResult.raise_for_failures()` raises
+Every run names the runtime that computes it, such as
+`qa.run(suite, runtime=PolarsRuntime())`. `qa.run` raises only for arguments
+that cannot make a run, before anything is read, and never for a problem
+with the data or the engine: the result says what passed, failed or could
+not be decided, with typed errors that say which step failed and why. `RunResult.raise_for_failures()` raises
 `qa.ChecksFailedError` for a scheduled task that should fail. Results never
 hold your rows; `qa.FailingRows` collects the failing rows when you ask for
 them.

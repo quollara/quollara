@@ -10,6 +10,7 @@ promotion's start and end, or the parts of an address.
 from datetime import date
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory(
     {
@@ -21,7 +22,7 @@ orders = qa.sources.InMemory(
 )
 both_or_neither = qa.rules.AllOrNone(["promo_start", "promo_end"])
 suite = qa.Suite("orders", dataset=orders, checks=[both_or_neither])
-qa.report.show(qa.run(suite))
+qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
 <!-- excerpt -->
@@ -54,7 +55,7 @@ The failing rows are the rows with some of the values but not all:
 
 ```python
 failures = qa.FailingRows()
-qa.run(suite, failing_rows=failures)
+qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(both_or_neither).to_pylist():
     print(row)
 ```

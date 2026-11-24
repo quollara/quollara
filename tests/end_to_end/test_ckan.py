@@ -3,6 +3,7 @@ from support.ckan import FakeCkanPortal
 from support.text_report import section
 
 import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
 pytestmark = pytest.mark.ckan
 
@@ -26,7 +27,7 @@ class TestCkanSource:
             checks=[qa.rules.NotNull("Licence No."), qa.rules.Between("Ward", 1, 25)],
         )
 
-        result = qa.run(suite)
+        result = qa.run(suite, runtime=PolarsRuntime())
 
         assert result.dataset == "Licences data"
         assert result.check("not_null:Licence No.").failing == 1
