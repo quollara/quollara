@@ -23,7 +23,10 @@ shipments = qa.sources.InMemory(
     name="shipments",
 )
 shipped_after = qa.rules.Satisfies(ir.col("shipped_at").ge(ir.col("created_at")))
-shipped = qa.run(qa.Suite("shipments", dataset=shipments, checks=[shipped_after]), runtime=PolarsRuntime())
+shipped = qa.run(
+    qa.Suite("shipments", dataset=shipments, checks=[shipped_after]),
+    runtime=PolarsRuntime(),
+)
 check = shipped.check(shipped_after)
 print(check.statement)
 print(check.failing, check.skipped)
@@ -155,7 +158,9 @@ one. A value that is not a valid date fails; a missing value is skipped, and
 ```python
 dates = qa.sources.InMemory({"evaluated_on": ["2024-02-29", "2025-02-30", None]})
 valid_date = qa.rules.Satisfies(ir.col("evaluated_on").is_valid_date())
-check = qa.run(qa.Suite("dates", dataset=dates, checks=[valid_date]), runtime=PolarsRuntime()).check(valid_date)
+check = qa.run(
+    qa.Suite("dates", dataset=dates, checks=[valid_date]), runtime=PolarsRuntime()
+).check(valid_date)
 print(check.failing, check.skipped)
 ```
 
@@ -187,7 +192,9 @@ scores = qa.sources.InMemory(
 reconciles = qa.rules.Satisfies(
     ir.col("current").eq(ir.col("proactive") + ir.col("reactive"))
 )
-check = qa.run(qa.Suite("scores", dataset=scores, checks=[reconciles]), runtime=PolarsRuntime()).check(reconciles)
+check = qa.run(
+    qa.Suite("scores", dataset=scores, checks=[reconciles]), runtime=PolarsRuntime()
+).check(reconciles)
 print(check.failing)
 ```
 
@@ -210,7 +217,9 @@ priced = qa.rules.Satisfies(
     (ir.col("quantity") * ir.col("price")).near(ir.col("market_value"), within=0.005)
 )
 print(priced.describe())
-check = qa.run(qa.Suite("positions", dataset=positions, checks=[priced]), runtime=PolarsRuntime()).check(priced)
+check = qa.run(
+    qa.Suite("positions", dataset=positions, checks=[priced]), runtime=PolarsRuntime()
+).check(priced)
 print(check.failing)
 ```
 

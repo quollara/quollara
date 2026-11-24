@@ -276,7 +276,10 @@ another order than expected:
 from pathlib import Path
 
 Path("taxi_zones.csv").write_text(
-    "LocationID,Borough,Zone\n1,EWR,Newark Airport\n2,Queens,Jamaica Bay\nN/A,Unknown,\n"
+    "LocationID,Borough,Zone\n"
+    "1,EWR,Newark Airport\n"
+    "2,Queens,Jamaica Bay\n"
+    "N/A,Unknown,\n"
 )
 zones = qa.Suite(
     "taxi_zones",
@@ -286,7 +289,11 @@ zones = qa.Suite(
     delivery=qa.Delivery(
         availability=qa.delivery.File(),
         expected_schema=qa.Schema(
-            [("LocationID", pa.int32()), ("Zone", pa.string()), ("Borough", pa.string())]
+            [
+                ("LocationID", pa.int32()),
+                ("Zone", pa.string()),
+                ("Borough", pa.string()),
+            ]
         ),
     ),
     checks=[qa.rules.NotNull("LocationID")],

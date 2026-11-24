@@ -96,7 +96,10 @@ records.append(check(date(2026, 11, 5)))
 # 6 November: the scheduler was down, so nobody checked.
 deliver(date(2026, 11, 6), prices(date(2026, 11, 6)))
 # 9 November: the vendor added a column, and wrote one price as text.
-deliver(date(2026, 11, 9), "isin,price,currency,venue\nXS0000,101.09,EUR,X\nXS0001,n/a,EUR,X\n")
+deliver(
+    date(2026, 11, 9),
+    "isin,price,currency,venue\nXS0000,101.09,EUR,X\nXS0001,n/a,EUR,X\n",
+)
 records.append(check(date(2026, 11, 9)))
 # 10 November: two prices are missing, and one is 100 times too big.
 text = prices(date(2026, 11, 10), missing=2).replace("149.10", "14910.00")

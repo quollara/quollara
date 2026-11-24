@@ -36,7 +36,7 @@ result = qa.run(suite, runtime=PolarsRuntime())
 ## Reports
 
 ```python
-qa.report.show(result)              # the terminal, a log, or the HTML report in a notebook
+qa.report.show(result)              # a terminal, a log, or HTML in a notebook
 text = qa.report.to_text(result)    # the same, as plain text for a logger
 data = qa.report.to_json(result)    # the record, a versioned JSON document
 page = qa.report.to_html(result)    # one self-contained HTML page
@@ -113,7 +113,8 @@ never its value. Nothing is read from the source again.
 `qa.records.to_tables()` turns many saved documents into Arrow tables, the
 same tables every time, so they can be appended to a warehouse and queried
 over months. [Analysing records](analysis.md) answers a team's questions
-with them, query by query.
+with them, query by query, and [a year of records](analysis-taxi.md) does it
+for thirteen months of the TLC's taxi trips.
 
 ```python
 tables = qa.records.to_tables([saved])

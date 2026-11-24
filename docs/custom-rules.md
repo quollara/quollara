@@ -37,17 +37,27 @@ class Positive(Rule):
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
         bad, missing = values["not_positive"], values["missing"]
         return Outcome.within(
-            bad, maximum=0, unit=Unit.COUNT, failing=bad, skipped=missing,
+            bad,
+            maximum=0,
+            unit=Unit.COUNT,
+            failing=bad,
+            skipped=missing,
             missing_columns=[self.column] if missing else [],
             message=f"{bad} values are not positive",
         )
 
     def describe(self) -> str:
-        return f"{self.column} is greater than zero. Rows missing {self.column} are skipped."
+        return (
+            f"{self.column} is greater than zero. "
+            f"Rows missing {self.column} are skipped."
+        )
 
 
 orders = qa.sources.InMemory({"quantity": [5, 0, None]}, name="orders")
-check = qa.run(qa.Suite("orders", dataset=orders, checks=[Positive("quantity")]), runtime=PolarsRuntime()).checks[0]
+check = qa.run(
+    qa.Suite("orders", dataset=orders, checks=[Positive("quantity")]),
+    runtime=PolarsRuntime(),
+).checks[0]
 print(check.check_id, check.status.value, check.failing, check.skipped)
 ```
 

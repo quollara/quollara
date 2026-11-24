@@ -8,7 +8,10 @@ import quollara as qa
 from quollara.runtimes.polars import PolarsRuntime
 
 orders = qa.sources.InMemory({"order_id": [1, 2, 3]}, name="orders")
-result = qa.run(qa.Suite("orders", dataset=orders, checks=[qa.rules.Unique("order_id")]), runtime=PolarsRuntime())
+result = qa.run(
+    qa.Suite("orders", dataset=orders, checks=[qa.rules.Unique("order_id")]),
+    runtime=PolarsRuntime(),
+)
 print(result.source.kind.value, result.source.consistency.value)
 ```
 

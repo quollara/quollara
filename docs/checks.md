@@ -21,7 +21,9 @@ orders = qa.sources.InMemory(
 
 def checked(*checks):
     """Runs the checks on the orders, and returns the result."""
-    return qa.run(qa.Suite("orders", dataset=orders, checks=list(checks)), runtime=PolarsRuntime())
+    return qa.run(
+        qa.Suite("orders", dataset=orders, checks=list(checks)), runtime=PolarsRuntime()
+    )
 ```
 
 ## Tolerance

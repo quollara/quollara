@@ -1,5 +1,7 @@
 # Results
 
+<!-- live -->
+
 `qa.run()` returns a result that holds every check's outcome, what the run
 read, and any error, in fields a program can act on. Nothing that goes wrong
 with the data, its source or the engine raises: whatever fails, and wherever,
@@ -103,7 +105,10 @@ wrong, and why. Here the file is missing:
 
 ```python
 missing = qa.sources.File("missing.csv")
-failed = qa.run(qa.Suite("orders", dataset=missing, checks=[qa.rules.NotNull("order_id")]), runtime=PolarsRuntime())
+failed = qa.run(
+    qa.Suite("orders", dataset=missing, checks=[qa.rules.NotNull("order_id")]),
+    runtime=PolarsRuntime(),
+)
 error = failed.error
 print(error.step.value, error.type.value, error.raised_by, error.cause)
 print(failed.checks[0].status.value)
@@ -216,7 +221,33 @@ None None
 A file source also lists its files in `source.files`, each with its
 location, size, modified time and the SHA-256 of its bytes, so the same
 content can be recognized wherever and whenever it arrives. A folder lists
-each file it read. For a suite with a `delivery=`, a delivery that was found
+each file it read. Here is what a run records about the green taxi trips of
+January 2024, which New York City's Taxi and Limousine Commission publishes
+as a Parquet file, the data of [your first real run](getting-started.md):
+
+```python
+trips = qa.sources.File(
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
+)
+trips_suite = qa.Suite(
+    "green_taxi_trips", dataset=trips, checks=[qa.rules.NotNull("VendorID")]
+)
+read = qa.run(trips_suite, runtime=PolarsRuntime()).source
+print(read.kind.value, read.consistency.value, read.fingerprint_kind)
+for file in read.files:
+    print(file.location)
+    print(file.size, file.modified_at, file.sha256)
+```
+
+```text
+file copy sha256
+https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet
+1362284 2024-03-21 15:35:45+00:00 1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad
+```
+
+The run read a copy of the file, so every check saw the same bytes, and the
+fingerprint is the SHA-256 of that copy. The modified time is the server's
+`Last-Modified`. For a suite with a `delivery=`, a delivery that was found
 but could not be read keeps its source too: where the run looked, and the
 files it found, without digests, since their bytes were not read. Then
 `source.read` is false, and `taken_at` is `None`.
@@ -237,7 +268,8 @@ second than the data time, or the data time is unknown.
 | File, or CKAN file resource | the copy completed, before parsing | `copy` | SHA-256 of the whole file or archive |
 | CKAN datastore | the download completed | `row_count_checked` | SHA-256 of the download |
 | BigQuery | the server time every query used | `time_travel` | `etag` of the table's metadata |
-| SQL Server | unknown; when the read completed is recorded | `transaction` | none |
+| Snowflake | the moment every query read, by Time Travel | `time_travel` | none |
+| SQL Server, PostgreSQL, MySQL | unknown; when the read completed is recorded | `transaction` | none |
 | Trino, Iceberg or Delta Lake | when the table version was pinned | `table_version` | the pinned snapshot ID or version |
 | Trino, other relations | the working copy completed | `working_copy` | none |
 | Spark | the checkpoint completed | `checkpoint` | optional `spark_rows_v1` digest of the selected rows |
@@ -289,7 +321,11 @@ A check that passed within its tolerance still has its failing rows captured.
 
 Each check's rows keep the source's columns and types. `all()` gives every
 failing row once and adds a `failed_checks` column, with leading underscores
-if that name is taken; identical source rows stay separate. `invalid(check)`
+if that name is taken; identical source rows stay separate. A column of a
+type Quollara
+[cannot read exactly](sources/README.md#columns-quollara-cannot-read) cannot
+be sent, so the rows leave it out, and `left_out` names each such column,
+with why. `invalid(check)`
 gives the rows a check counted as invalid. `run_id` is the run whose rows the
 view holds, and `check_ids` lists the captured checks in suite order,
 including checks with no failing rows.
