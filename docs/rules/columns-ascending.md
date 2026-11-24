@@ -18,7 +18,7 @@ from quollara.runtimes.polars import PolarsRuntime
 orders = qa.sources.InMemory(
     {
         "order_id": [1, 2, 3, 4],
-        "created_at": [date(2026, 10, 1), date(2026, 10, 2), date(2026, 10, 3), date(2026, 10, 4)],
+        "created_at": [date(2026, 10, day) for day in (1, 2, 3, 4)],
         "paid_at": [date(2026, 10, 1), None, date(2026, 10, 2), None],
         "shipped_at": [date(2026, 10, 3), date(2026, 10, 1), None, None],
     },
@@ -29,8 +29,24 @@ suite = qa.Suite("orders", dataset=orders, checks=[in_order])
 qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
-<!-- excerpt -->
 ```text
+orders: FAILED
+
+Summary
+  Checks            0 passed, 0 warned, 1 failed, 0 errors (1 check)
+  Rows read         4
+  Suite version     0fdf48f87c39
+
+Data
+  Dataset           orders
+  Source            in-memory dict
+  Source kind       in memory
+  Data as of        2026-11-24T20:03:13+00:00
+  Fingerprint       unavailable
+  Consistency       shared memory
+  Missing           no value, or not a number
+
+Checks
 Status   Check                                                         Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 FAILED   columns_ascending:created_at,paid_at,shipped_at                 33.33%       100%         2
@@ -38,6 +54,13 @@ FAILED   columns_ascending:created_at,paid_at,shipped_at                 33.33% 
          Rows with fewer than two present values are skipped.
          2 of 3 rows are out of order
          1 row skipped: paid_at or shipped_at is missing
+
+Run
+  Run ID            70b48110-669e-4ad9-b604-5cc1f3b2b182
+  Started at        2026-11-24T20:03:13+00:00
+  Duration          0.01 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
 Order 2 shipped before it was created. Its payment date is missing, but the

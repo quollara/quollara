@@ -1,40 +1,66 @@
 # NotNull
 
+<!-- live -->
+
 `NotNull(column)` checks that a column has a value in every row. A row
 fails this check when the column is missing. Use it alongside a rule such
 as `InSet` when the value must be both present and allowed.
 
 ## Example
 
-Every order needs a customer email:
+Every taxi trip should record how many passengers it carried. This checks
+the green taxi trips of January 2024, which New York City's Taxi and
+Limousine Commission (TLC) publishes as a Parquet file, the data of
+[your first real run](../getting-started.md):
 
 ```python
 import quollara as qa
 from quollara.runtimes.polars import PolarsRuntime
 
-orders = qa.sources.InMemory(
-    {
-        "order_id": [1, 2, 3, 4],
-        "customer_email": ["a@example.org", None, "c@example.org", None],
-    },
-    name="orders",
+trips = qa.sources.File(
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
 )
-check = qa.rules.NotNull("customer_email")
-suite = qa.Suite("orders", dataset=orders, checks=[check])
+check = qa.rules.NotNull("passenger_count")
+suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[check])
 qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
-<!-- excerpt -->
 ```text
-Status   Check                                    Observed   Required   Failing
-───────────────────────────────────────────────────────────────────────────────
-FAILED   not_null:customer_email                       50%       100%         2
-         customer_email has no missing values
-         2 of 4 rows are missing customer_email
+green_taxi_trips: FAILED
+
+Summary
+  Checks            0 passed, 0 warned, 1 failed, 0 errors (1 check)
+  Rows read         56551
+  Suite version     2b58343d675f
+
+Data
+  Dataset           green_tripdata_2024-01.parquet
+  Source            https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet
+  Source kind       file
+  Data as of        2026-11-24T20:03:15+00:00
+  Modified at       2024-03-21T15:35:45+00:00
+  Fingerprint       sha256 1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad (file)
+  Consistency       copy
+  Source format     parquet
+  Missing           no value, or not a number
+
+Checks
+Status   Check                                            Observed   Required   Failing
+───────────────────────────────────────────────────────────────────────────────────────
+FAILED   not_null:passenger_count                           93.96%       100%      3415
+         passenger_count has no missing values
+         3415 of 56551 rows are missing passenger_count
+
+Run
+  Run ID            4b7aa0f1-fe84-4901-a117-32e4d9ce718c
+  Started at        2026-11-24T20:03:14+00:00
+  Duration          1.25 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
-Two of the four orders have no email, so the check fails with 50% of rows
-passing.
+3,415 of the 56,551 trips have no passenger count, so the check fails, with
+93.96% of rows passing.
 
 ## Missing values
 
@@ -75,7 +101,8 @@ cancellations = qa.sources.InMemory(
     {"status": ["paid", "cancelled"], "cancel_reason": [None, None]}, name="orders"
 )
 reason = qa.rules.NotNull("cancel_reason", where=ir.col("status").eq("cancelled"))
-checked = qa.run(qa.Suite("orders", dataset=cancellations, checks=[reason]), runtime=PolarsRuntime())
+cancellations_suite = qa.Suite("orders", dataset=cancellations, checks=[reason])
+checked = qa.run(cancellations_suite, runtime=PolarsRuntime())
 print(checked.check(reason).statement)
 print(checked.check(reason).failing)
 ```
@@ -90,18 +117,21 @@ explained in [what every check shares](../checks.md).
 
 ## Failing rows
 
-The failing rows are the rows where the column is missing:
+The failing rows are the trips with no passenger count. `qa.FailingRows`
+collects them when you ask, here the first three, and this prints when each
+trip started, its passenger count and its fare:
 
 ```python
-failures = qa.FailingRows()
+failures = qa.FailingRows(limit=3)
 qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(check).to_pylist():
-    print(row)
+    print(row["lpep_pickup_datetime"], row["passenger_count"], row["fare_amount"])
 ```
 
 ```text
-{'order_id': 2, 'customer_email': None}
-{'order_id': 4, 'customer_email': None}
+2024-01-01 00:49:00 None 20.51
+2024-01-01 00:36:00 None 16.63
+2024-01-01 00:15:00 None 16.0
 ```
 
 [`Absent`](absent.md) is the opposite rule, for a column that must have no

@@ -21,8 +21,24 @@ suite = qa.Suite("orders", dataset=orders, checks=[no_test])
 qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
-<!-- excerpt -->
 ```text
+orders: FAILED
+
+Summary
+  Checks            0 passed, 0 warned, 1 failed, 0 errors (1 check)
+  Rows read         4
+  Suite version     ec7b7af00368
+
+Data
+  Dataset           orders
+  Source            in-memory dict
+  Source kind       in memory
+  Data as of        2026-11-24T20:03:14+00:00
+  Fingerprint       unavailable
+  Consistency       shared memory
+  Missing           no value, or not a number
+
+Checks
 Status   Check                                                         Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 FAILED   not_matches:coupon                                              66.67%       100%         1
@@ -30,6 +46,13 @@ FAILED   not_matches:coupon                                              66.67% 
          skipped.
          1 of 3 values matches '^TEST-'
          1 row skipped: coupon is missing
+
+Run
+  Run ID            ddf6ccaa-102b-461e-8b1f-cd905c81cda1
+  Started at        2026-11-24T20:03:14+00:00
+  Duration          0 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
 ## Patterns

@@ -16,19 +16,44 @@ products = qa.sources.InMemory(
     {"sku": ["ABC-1234", "abc-1234", "ABC-12345", None]},
     name="products",
 )
-sku = qa.rules.Matches("sku", "^[A-Z]{3}-[0-9]{4}$", description="sku is a catalog code")
+sku = qa.rules.Matches(
+    "sku", "^[A-Z]{3}-[0-9]{4}$", description="sku is a catalog code"
+)
 suite = qa.Suite("products", dataset=products, checks=[sku])
 qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
-<!-- excerpt -->
 ```text
+products: FAILED
+
+Summary
+  Checks            0 passed, 0 warned, 1 failed, 0 errors (1 check)
+  Rows read         4
+  Suite version     4f5cfd33eba6
+
+Data
+  Dataset           products
+  Source            in-memory dict
+  Source kind       in memory
+  Data as of        2026-11-24T20:03:13+00:00
+  Fingerprint       unavailable
+  Consistency       shared memory
+  Missing           no value, or not a number
+
+Checks
 Status   Check                           Observed   Required   Failing
 ──────────────────────────────────────────────────────────────────────
 FAILED   matches:sku                       33.33%       100%         2
          sku is a catalog code
          2 of 3 values do not match
          1 row skipped: sku is missing
+
+Run
+  Run ID            edd22116-7b79-4f4c-9ac5-f7e779c337b0
+  Started at        2026-11-24T20:03:13+00:00
+  Duration          0 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
 The second SKU is in lower case, and the third has five digits. The report
@@ -59,30 +84,20 @@ end of every line, not only of the whole value, and `(?s)` lets `.` match a
 newline too. Here a note passes when one of its lines is a sign-off:
 
 ```python
-tickets = qa.sources.InMemory(
-    {
-        "note": [
-            "Refund issued\nApproved: KY",
-            "Approved: KY\n",
-            "Refund issued\napproved: ky",
-            "Refund issued",
-        ]
-    },
-    name="tickets",
-)
+notes = [
+    "Refund issued\nApproved: KY",
+    "Approved: KY\n",
+    "Refund issued\napproved: ky",
+    "Refund issued",
+]
 approved = qa.rules.Matches(
     "note", "(?m)^Approved: [A-Z]{2}$", description="note has a sign-off line"
 )
-qa.report.show(qa.run(qa.Suite("tickets", dataset=tickets, checks=[approved]), runtime=PolarsRuntime()))
+print(qa.testing.evaluate(approved, [{"note": note} for note in notes]).verdicts)
 ```
 
-<!-- excerpt -->
 ```text
-Status   Check                        Observed   Required   Failing
-───────────────────────────────────────────────────────────────────
-FAILED   matches:note                      50%       100%         2
-         note has a sign-off line
-         2 of 4 values do not match
+('passes', 'passes', 'fails', 'fails')
 ```
 
 The first two notes pass, since with `(?m)` the sign-off may be any line,

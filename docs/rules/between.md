@@ -1,50 +1,77 @@
 # Between
 
+<!-- live -->
+
 `Between(column, low=, high=)` checks that a column's values lie within
 bounds. Either bound may be left out, for a one-sided check, and both are
 included unless you say otherwise.
 
 ## Example
 
-A quantity is between 1 and 100, and an amount is greater than 0:
+The green taxi trips of January 2024, which New York City's Taxi and
+Limousine Commission (TLC) publishes, the data of
+[your first real run](../getting-started.md). No fare should be negative,
+and the team expects from one to six passengers on a trip:
 
 ```python
-from decimal import Decimal
-
 import quollara as qa
 from quollara.runtimes.polars import PolarsRuntime
 
-orders = qa.sources.InMemory(
-    {
-        "quantity": [5, 2, 250, None],
-        "amount": [Decimal("10.00"), Decimal("0.00"), Decimal("7.50"), Decimal("3.00")],
-    },
-    name="orders",
+trips = qa.sources.File(
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
 )
-quantity = qa.rules.Between("quantity", 1, 100)
-amount = qa.rules.Between("amount", low=0, include_low=False)
-suite = qa.Suite("orders", dataset=orders, checks=[quantity, amount])
+fare = qa.rules.Between("fare_amount", 0, None)
+passengers = qa.rules.Between("passenger_count", 1, 6)
+suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[fare, passengers])
 qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
-<!-- excerpt -->
 ```text
+green_taxi_trips: FAILED
+
+Summary
+  Checks            0 passed, 0 warned, 2 failed, 0 errors (2 checks)
+  Rows read         56551
+  Suite version     5f2aa32decb5
+
+Data
+  Dataset           green_tripdata_2024-01.parquet
+  Source            https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet
+  Source kind       file
+  Data as of        2026-11-24T20:03:12+00:00
+  Modified at       2024-03-21T15:35:45+00:00
+  Fingerprint       sha256 1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad (file)
+  Consistency       copy
+  Source format     parquet
+  Missing           no value, or not a number
+
+Checks
 Status   Check                                                         Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   between:quantity                                                66.67%       100%         1
-         quantity is between 1 and 100. Rows missing quantity are
+FAILED   between:fare_amount                                             99.68%       100%       182
+         fare_amount is at least 0. Rows missing fare_amount are
          skipped.
-         1 of 3 values is outside [1, 100]; values range from 2 to
-         250
-         1 row skipped: quantity is missing
-FAILED   between:amount                                                     75%       100%         1
-         amount is greater than 0. Rows missing amount are skipped.
-         1 of 4 values is not greater than 0; values range from 0.00
-         to 10.00
+         182 of 56551 values are below 0; values range from -70.0 to
+         1422.6
+FAILED   between:passenger_count                                         99.03%       100%       515
+         passenger_count is between 1 and 6. Rows missing
+         passenger_count are skipped.
+         515 of 53136 values are outside [1, 6]; values range from 0
+         to 9
+         3415 rows skipped: passenger_count is missing
+
+Run
+  Run ID            a201fdee-a8f2-4603-9a05-7bfd0ab9bb0f
+  Started at        2026-11-24T20:03:11+00:00
+  Duration          0.89 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
-The third quantity, 250, is out of range, and the report says what range the
-values take. The second amount is 0, which `include_low=False` leaves out.
+182 fares are below 0, and the report says what range the fares take: from
+-70 to 1,422.60. 515 trips record no passengers, or more than six. The
+passenger count of 3,415 trips is missing, so they are skipped, and the
+report says so.
 
 ## Bounds
 
@@ -77,8 +104,9 @@ that names the column and its type. Declare the column's type, such as
 ## Missing values
 
 A row where the column is missing is skipped, and reported. The share that
-passed covers only the values present, so in the example the quantity check
-judged three values. To require a value, add [`NotNull`](not-null.md).
+passed covers only the values present, so in the example the passenger check
+judged the 53,136 trips that have a count. To require a value, add
+[`NotNull`](not-null.md).
 
 ## Options
 
@@ -88,17 +116,20 @@ check to some rows. The options every rule shares are explained in
 
 ## Failing rows
 
-The failing rows are the rows whose value is out of range:
+The failing rows are the rows whose value is out of range. Here are the
+first three negative fares, with when each trip started and its total:
 
 ```python
-failures = qa.FailingRows()
+failures = qa.FailingRows(limit=3)
 qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-for row in failures.for_check(quantity).to_pylist():
-    print(row)
+for row in failures.for_check(fare).to_pylist():
+    print(row["lpep_pickup_datetime"], row["fare_amount"], row["total_amount"])
 ```
 
 ```text
-{'quantity': 250, 'amount': Decimal('7.50')}
+2024-01-01 07:54:11 -7.2 -8.7
+2024-01-01 08:56:36 -3.7 -5.2
+2024-01-01 19:19:50 -3.0 -4.5
 ```
 
 To compare one column with another, such as a shipping date after the order

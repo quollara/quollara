@@ -23,8 +23,24 @@ suite = qa.Suite("orders", dataset=orders, checks=[same_country])
 qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
-<!-- excerpt -->
 ```text
+orders: FAILED
+
+Summary
+  Checks            0 passed, 0 warned, 1 failed, 0 errors (1 check)
+  Rows read         3
+  Suite version     a3c84a104b3d
+
+Data
+  Dataset           orders
+  Source            in-memory dict
+  Source kind       in memory
+  Data as of        2026-11-24T20:03:13+00:00
+  Fingerprint       unavailable
+  Consistency       shared memory
+  Missing           no value, or not a number
+
+Checks
 Status   Check                                                         Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 FAILED   columns_equal:billing_country,shipping_country                     50%       100%         1
@@ -32,6 +48,13 @@ FAILED   columns_equal:billing_country,shipping_country                     50% 
          Rows with fewer than two present values are skipped.
          1 of 2 rows has different values
          1 row skipped: shipping_country is missing
+
+Run
+  Run ID            8b3ff382-ea5c-406c-8d99-ca718028f1cf
+  Started at        2026-11-24T20:03:13+00:00
+  Duration          0 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
 Order 2 is billed to the United States and shipped to Canada. Order 3 has no

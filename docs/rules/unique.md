@@ -1,48 +1,75 @@
 # Unique
 
+<!-- live -->
+
 `Unique(columns)` checks that no two rows share a value, or a key across
 several columns.
 
 ## Example
 
-An order ID appears once, and a customer places at most one order a day:
+New York City's Taxi and Limousine Commission (TLC) publishes a list of the
+265 zones its trip records use, as a CSV file: each zone's ID, borough, name
+and service zone. Each ID should appear once, and so should each name, so
+that a zone can be found by either:
 
 ```python
-from datetime import date
-
 import quollara as qa
 from quollara.runtimes.polars import PolarsRuntime
 
-orders = qa.sources.InMemory(
-    {
-        "order_id": [1, 2, 2, 3],
-        "customer_id": [10, 11, 12, 10],
-        "order_date": [date(2026, 11, 1)] * 2 + [date(2026, 11, 2)] + [date(2026, 11, 1)],
-    },
-    name="orders",
+zones = qa.sources.File(
+    "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv"
 )
-one_id = qa.rules.Unique("order_id")
-one_a_day = qa.rules.Unique(["customer_id", "order_date"])
-suite = qa.Suite("orders", dataset=orders, checks=[one_id, one_a_day])
+one_id = qa.rules.Unique("LocationID")
+one_name = qa.rules.Unique("Zone")
+suite = qa.Suite("taxi_zones", dataset=zones, checks=[one_id, one_name])
 qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
-<!-- excerpt -->
 ```text
-Status   Check                                                         Observed   Required   Failing
-────────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   unique:order_id                                                    50%       100%         2
-         order_id is unique. Rows missing order_id are skipped.
-         2 of 4 rows have a duplicate
-FAILED   unique:customer_id,order_date                                      50%       100%         2
-         the combination of customer_id and order_date is unique.
-         Rows missing any of these values are skipped.
-         2 of 4 rows have a duplicate
+taxi_zones: FAILED
+
+Summary
+  Checks            1 passed, 0 warned, 1 failed, 0 errors (2 checks)
+  Rows read         265
+  Suite version     000d62bfe996
+
+Data
+  Dataset           taxi_zone_lookup.csv
+  Source            https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv
+  Source kind       file
+  Data as of        2026-11-24T20:03:23+00:00
+  Modified at       2024-02-22T21:33:00+00:00
+  Fingerprint       sha256 1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed (file)
+  Consistency       copy
+  Source format     csv
+  Source encoding   utf-8
+  Source delimiter  ,
+  Missing           no value, or not a number
+
+Checks
+Status   Check                                                        Observed   Required   Failing
+───────────────────────────────────────────────────────────────────────────────────────────────────
+PASSED   unique:LocationID                                                100%       100%         0
+         LocationID is unique. Rows missing LocationID are skipped.
+FAILED   unique:Zone                                                    98.11%       100%         5
+         Zone is unique. Rows missing Zone are skipped.
+         5 of 265 rows have a duplicate
+
+Run
+  Run ID            b8978143-3715-4e8c-8486-f7f7ef96f63d
+  Started at        2026-11-24T20:03:23+00:00
+  Duration          0.09 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
-Order ID 2 appears twice, and customer 10 ordered twice on 1 November. Every
-row whose key appears more than once fails, so each duplicated pair counts as
-two failing rows.
+Every ID is unique, but five rows share a name with another row. Every row
+whose key appears more than once fails, so a name used twice counts as two
+failing rows.
+
+A key can span several columns: `Unique(["Borough", "Zone"])` checks that a
+name appears once in each borough, and its ID names both columns, as in
+`unique:Borough,Zone`.
 
 ## Missing values
 
@@ -57,7 +84,7 @@ whose key is not unique. The options every rule shares are explained in
 [what every check shares](../checks.md).
 
 The order of the key's columns is the order you give, and the check's ID names
-them, as in `unique:customer_id,order_date`.
+them in that order.
 
 ## Failing rows
 
@@ -66,11 +93,18 @@ The failing rows are every row of every repeated key:
 ```python
 failures = qa.FailingRows()
 qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-for row in failures.for_check(one_id).to_pylist():
-    print(row)
+for row in failures.for_check(one_name).to_pylist():
+    print(row["LocationID"], row["Borough"], row["Zone"])
 ```
 
 ```text
-{'order_id': 2, 'customer_id': 11, 'order_date': datetime.date(2026, 11, 1)}
-{'order_id': 2, 'customer_id': 12, 'order_date': datetime.date(2026, 11, 2)}
+56 Queens Corona
+57 Queens Corona
+103 Manhattan Governor's Island/Ellis Island/Liberty Island
+104 Manhattan Governor's Island/Ellis Island/Liberty Island
+105 Manhattan Governor's Island/Ellis Island/Liberty Island
 ```
+
+Corona is the name of two zones in Queens, and three zones in Manhattan share
+the name of the islands in New York Harbor. Whether that is a fault is for
+the team to decide: here the ID is the key, and the name is not.

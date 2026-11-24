@@ -21,8 +21,24 @@ suite = qa.Suite("orders", dataset=orders, checks=[written])
 qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
 ```
 
-<!-- excerpt -->
 ```text
+orders: FAILED
+
+Summary
+  Checks            0 passed, 0 warned, 1 failed, 0 errors (1 check)
+  Rows read         5
+  Suite version     8fab6222d7e8
+
+Data
+  Dataset           orders
+  Source            in-memory dict
+  Source kind       in memory
+  Data as of        2026-11-24T20:03:13+00:00
+  Fingerprint       unavailable
+  Consistency       shared memory
+  Missing           no value, or not a number
+
+Checks
 Status   Check                                                         Observed   Required   Failing
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 FAILED   date_format:order_date                                             25%       100%         3
@@ -30,6 +46,13 @@ FAILED   date_format:order_date                                             25% 
          order_date are skipped.
          3 of 4 values are not dates written DD/MM/YYYY
          1 row skipped: order_date is missing
+
+Run
+  Run ID            f83bc561-b76d-4a0e-837a-3d634b1fe07e
+  Started at        2026-11-24T20:03:13+00:00
+  Duration          0 s
+  Runtime           polars
+  Quollara version  0.1.0
 ```
 
 September has no 31st day. The third value starts with a space, so it does not
