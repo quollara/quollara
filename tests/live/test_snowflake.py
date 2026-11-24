@@ -87,7 +87,8 @@ class TestSnowflake:
     def test_json_and_a_column_quollara_cannot_read(
         self, snowflake_connect: Callable[[], Any]
     ) -> None:
-        declaration = "id NUMBER(19,0), payload VARIANT, shape GEOGRAPHY"
+        # Quoted, so the names keep the case the shared checks use.
+        declaration = '"id" NUMBER(19,0), "payload" VARIANT, "shape" GEOGRAPHY'
         with native_table(snowflake_connect, declaration, [], order_by=["id"]) as table:
             # PARSE_JSON cannot be in VALUES, so the rows come from a SELECT.
             connection = snowflake_connect()
