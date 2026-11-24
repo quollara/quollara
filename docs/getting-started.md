@@ -221,9 +221,155 @@ except qa.ChecksFailedError as error:
 suite 'green_taxi_trips' did not pass: 2 of 3 checks did not pass: not_null:passenger_count (failed), between:fare_amount (failed)
 ```
 
+## Check that each month arrived as agreed
+
+The checks so far look at rows. In a job that runs every month, the file
+itself can go wrong too: it may not be there yet, it may not be readable, or
+its columns may change. A month whose file is missing has no rows, so no
+check on rows would fail.
+
+A delivery says what each month's file must be before any check runs. Here
+`qa.delivery.File()` says the file must be there, and `qa.Schema` lists the
+columns the team agreed on, in order, with their types: the twenty columns
+January 2024 has. The suite is built for one month, because the file's name
+holds the month.
+
+```python
+from datetime import date
+
+import pyarrow as pa
+
+AGREED_COLUMNS = qa.Schema(
+    [
+        ("VendorID", pa.int32()),
+        ("lpep_pickup_datetime", pa.timestamp("us")),
+        ("lpep_dropoff_datetime", pa.timestamp("us")),
+        ("store_and_fwd_flag", pa.string()),
+        ("RatecodeID", pa.int64()),
+        ("PULocationID", pa.int32()),
+        ("DOLocationID", pa.int32()),
+        ("passenger_count", pa.int64()),
+        ("trip_distance", pa.float64()),
+        ("fare_amount", pa.float64()),
+        ("extra", pa.float64()),
+        ("mta_tax", pa.float64()),
+        ("tip_amount", pa.float64()),
+        ("tolls_amount", pa.float64()),
+        ("ehail_fee", pa.float64()),
+        ("improvement_surcharge", pa.float64()),
+        ("total_amount", pa.float64()),
+        ("payment_type", pa.int64()),
+        ("trip_type", pa.int64()),
+        ("congestion_surcharge", pa.float64()),
+    ]
+)
+
+
+def monthly_trips(month: date) -> qa.Suite:
+    return qa.Suite(
+        "green_taxi_trips_monthly",
+        dataset=qa.sources.File(
+            "https://d37ci6vzurychx.cloudfront.net/trip-data/"
+            f"green_tripdata_{month:%Y-%m}.parquet"
+        ),
+        delivery=qa.Delivery(
+            availability=qa.delivery.File(),
+            expected_schema=AGREED_COLUMNS,
+        ),
+        checks=[
+            qa.rules.NotNull("passenger_count"),
+            qa.rules.Between("fare_amount", 0, None),
+        ],
+    )
+
+
+for month in (date(2024, 1, 1), date(2025, 1, 1)):
+    monthly = qa.run(monthly_trips(month), runtime=PolarsRuntime())
+    print(f"{month:%Y-%m}: delivery {monthly.delivery.status}, run {monthly.status}")
+```
+
+```text
+2024-01: delivery passed, run failed
+2025-01: delivery failed, run failed
+```
+
+January 2024's file is as agreed, so its checks ran, and the run failed for
+the reasons you saw above. January 2025's file is not as agreed. Its report
+says why:
+
+```python
+qa.report.show(monthly)
+```
+
+```text
+green_taxi_trips_monthly: FAILED
+
+Summary
+  Checks            0 passed, 0 warned, 0 failed, 0 errors, 2 not run (2 checks)
+  Delivery          FAILED
+  Rows read         48326
+  Suite version     efd23848fb10
+
+Delivery
+  Expected          green_tripdata_2025-01.parquet is there
+  Looked at         2026-11-24T16:52:45+00:00
+  Availability      PASSED
+  File              https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2025-01.parquet
+  Size              1178451 bytes
+  Modified at       2025-04-23T16:31:56+00:00
+  SHA-256           84f3a121667157efcbf012c3566a6065df6f8e0312c678cb2f29cd72cc9c0f10
+  Readable          PASSED
+  Expected schema   FAILED
+  Reason            columns_differ
+  Mismatch          extra column cbd_congestion_fee
+  Rows              NOT RUN
+  Delivery version  1f4d48f6fe6f
+
+Data
+  Dataset           green_tripdata_2025-01.parquet
+  Source            https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2025-01.parquet
+  Source kind       file
+  Data as of        2026-11-24T16:52:51+00:00
+  Modified at       2025-04-23T16:31:56+00:00
+  Fingerprint       sha256 84f3a121667157efcbf012c3566a6065df6f8e0312c678cb2f29cd72cc9c0f10 (file)
+  Consistency       copy
+  Source format     parquet
+  Missing           no value, or not a number
+
+Checks
+Not run: the delivery is not as expected (see Delivery).
+Status    Check                                                        Observed   Required   Failing
+────────────────────────────────────────────────────────────────────────────────────────────────────
+NOT RUN   not_null:passenger_count                                            —          —         —
+          passenger_count has no missing values
+NOT RUN   between:fare_amount                                                 —          —         —
+          fare_amount is at least 0. Rows missing fare_amount are
+          skipped.
+
+Run
+  Run ID            75e1f854-5c1d-4009-895f-91a807911ec8
+  Started at        2026-11-24T16:52:45+00:00
+  Duration          5.76 s
+  Runtime           polars
+  Quollara version  0.1.0
+```
+
+The delivery is decided in steps, each after the one before passed. The file
+was there and could be read, but its columns were not the agreed ones: in
+January 2025 the TLC added `cbd_congestion_fee`, the new charge for driving
+into Manhattan's congestion zone. The steps after the one that failed, and
+every check, are `NOT RUN`, each saying what stopped it. The reason code,
+`columns_differ`, names the kind of problem, so you can count such failures
+across many runs. The later months keep the new column (February, June and
+September 2025 all have it), so each fails the same way until your team
+decides whether the column joins the agreed list.
+
+A file that is not there yet fails the delivery the same way, at its first
+step. [Checking the delivery](delivery.md) shows that, and the other ways a
+delivery can be checked.
+
 ## Next
 
 [How it fits together](concepts.md) explains the parts you just used, the
-source, the suite, the rules and the runtime, and the two this page did not
-need: a delivery, which checks that the month's file arrived as agreed before
-any check runs, and the record each run leaves behind.
+source, the suite, the rules, the runtime and the delivery, and the one this
+page did not need: the record each run leaves behind.

@@ -3,7 +3,7 @@
 <!-- live -->
 
 [Your first real run](getting-started.md) checked a month of New York taxi
-trips. This page names the parts you used there, adds the two it did not
+trips. This page names the parts you used there, adds the one it did not
 need, and explains what happens during a run and the promises Quollara keeps
 while it runs. The examples continue with the same file.
 
@@ -48,7 +48,9 @@ holds only a header, has no rows to fail. When data arrives in deliveries,
 such as one file a month, a suite can say what each delivery must be: there,
 readable, with the agreed columns, and with enough rows. The run decides
 those first, and runs the checks only on a delivery that is as agreed.
-[Checking the delivery](delivery.md) shows it on the TLC's monthly files.
+[Your first real run](getting-started.md#check-that-each-month-arrived-as-agreed)
+showed it on two of the TLC's monthly files, and
+[checking the delivery](delivery.md) covers every way to check one.
 
 ### Record: what the run found
 
