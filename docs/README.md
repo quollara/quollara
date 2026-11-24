@@ -29,8 +29,10 @@ arithmetic.
 ## Data
 
 [Sources](sources/README.md) explains where data can come from and how each
-source reads it: data in memory, files, CKAN portals, BigQuery, Spark, SQL
-Server and Trino.
+source reads it: data in memory, files and folders, CKAN portals, and tables
+in BigQuery, Snowflake, SQL Server, PostgreSQL, MySQL, Trino and Spark.
+[Running on another engine](engines.md) runs one suite with Polars and
+inside Snowflake, on the same rows, and compares the answers.
 
 ## What a run gives back
 

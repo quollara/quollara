@@ -39,7 +39,8 @@ A runtime reads the data through its source and computes every check.
 `PolarsRuntime()` computes in your Python process. The runtimes of BigQuery,
 Snowflake, SQL Server, PostgreSQL, MySQL, Trino and Spark compute inside
 their engine, so the data stays where it is and only the results come back.
-The checks do not change when the runtime does.
+The checks do not change when the runtime does:
+[running on another engine](engines.md) runs one suite both ways.
 
 ### Delivery: did the data arrive as agreed
 

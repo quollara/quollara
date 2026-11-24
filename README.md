@@ -187,6 +187,7 @@ the parts of Quollara and the promises it keeps during a run. From there, the
 [user guide](docs/README.md) covers each task in turn: the
 [built-in rules](docs/rules/README.md), [checking the delivery](docs/delivery.md),
 [trying a check on a few rows](docs/testing.md), [sources](docs/sources/README.md),
+[running on another engine](docs/engines.md),
 [results](docs/results.md), and [reports and records](docs/records.md).
 
 ## Development
