@@ -63,8 +63,16 @@ them stay yours to shape.
 
 ## Install
 
+With pip:
+
 ```sh
-pip install quollara        # or: uv add quollara
+pip install quollara
+```
+
+With uv:
+
+```sh
+uv add quollara
 ```
 
 Quollara needs Python 3.12 or newer. The base install checks data in memory,
