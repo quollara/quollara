@@ -2492,7 +2492,7 @@ class TestRun:
         assert result.delivery.readable.status is Status.PASSED
         schema = result.delivery.expected_schema
         assert schema is not None
-        assert schema.reason == "columns_differ"
+        assert schema.reason == "columns_mismatch"
         assert "missing column quantity" in [
             m.message for m in result.delivery.schema_mismatches
         ]
@@ -2961,10 +2961,10 @@ class TestRun:
             ("not a zip", "readable", "data_invalid"),
             ("no such member", "readable", "zip_member_missing"),
             ("two members", "readable", "zip_member_ambiguous"),
-            ("files with other columns", "readable", "files_columns_differ"),
+            ("files with other columns", "readable", "files_columns_mismatch"),
             ("a file with the layout's column", "readable", "layout_column_in_file"),
             ("a reader that names no reason", "readable", "data_invalid"),
-            ("columns not as expected", "expected_schema", "columns_differ"),
+            ("columns not as expected", "expected_schema", "columns_mismatch"),
             ("only a header", "rows", "rows_too_few"),
         ],
     )

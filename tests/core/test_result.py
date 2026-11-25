@@ -1541,7 +1541,7 @@ def schema_failed() -> DeliveryResult:
             Status.FAILED,
             STATED["expected_schema"],
             mismatch.message,
-            reason="columns_differ",
+            reason="columns_mismatch",
         ),
         rows=stopped("rows", "expected_schema", "the delivery is not as expected"),
         schema_mismatches=(mismatch,),
@@ -1770,7 +1770,7 @@ class TestRunResultDelivery:
             }
         ]
         steps = {step["step"]: step for step in data["delivery_steps"]}
-        assert steps["expected_schema"]["reason"] == "columns_differ"
+        assert steps["expected_schema"]["reason"] == "columns_mismatch"
         assert steps["rows"]["stopped_by"] == "expected_schema"
         assert data["checks"][0]["stopped_by"] == "expected_schema"
 

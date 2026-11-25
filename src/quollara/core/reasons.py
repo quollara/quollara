@@ -99,7 +99,7 @@ CATALOGUE: tuple[Reason, ...] = (
     ),
     Reason(
         "readable",
-        "files_columns_differ",
+        "files_columns_mismatch",
         "the delivery's files do not have the same columns",
         ("file", "first_file"),
     ),
@@ -115,7 +115,7 @@ CATALOGUE: tuple[Reason, ...] = (
         "the data is not valid in its format",
         ("encoding", "rows", "first_row", "fields", "expected_fields"),
     ),
-    Reason("expected_schema", "columns_differ", "the columns are not as expected"),
+    Reason("expected_schema", "columns_mismatch", "the columns are not as expected"),
     Reason("rows", "rows_too_few", "fewer rows than expected", ("rows", "min_rows")),
 )
 """Every reason code Quollara gives, by step."""
@@ -124,7 +124,7 @@ CATALOGUE: tuple[Reason, ...] = (
 type MismatchKind = Literal[
     "column_missing",
     "column_extra",
-    "column_type_differs",
+    "column_type_mismatch",
     "column_values_invalid",
     "columns_out_of_order",
 ]
@@ -146,7 +146,7 @@ class Mismatch:
 MISMATCHES: tuple[Mismatch, ...] = (
     Mismatch("column_missing", "an expected column is not in the source"),
     Mismatch("column_extra", "the source has a column that is not expected"),
-    Mismatch("column_type_differs", "a column's type is not the expected one"),
+    Mismatch("column_type_mismatch", "a column's type is not the expected one"),
     Mismatch(
         "column_values_invalid",
         "values of a column read from text are not of its expected type",

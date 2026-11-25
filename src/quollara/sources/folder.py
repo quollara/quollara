@@ -373,7 +373,7 @@ def _same_columns(
         f"{entry.path} does not have the columns of {first.path}: "
         f"{'; '.join(differences)}",
         error_type=ErrorType.INVALID_DATA,
-        reason="files_columns_differ",
+        reason="files_columns_mismatch",
         details={"file": entry.path, "first_file": first.path},
     )
 

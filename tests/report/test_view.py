@@ -504,7 +504,7 @@ class TestDeliveryView:
                 Status.FAILED,
                 STATED["expected_schema"],
                 "extra column venue; missing column quantity",
-                reason="columns_differ",
+                reason="columns_mismatch",
             ),
             rows=stopped("rows", "expected_schema", "the delivery is not as expected"),
             schema_mismatches=mismatches,
@@ -518,7 +518,7 @@ class TestDeliveryView:
         start = shown.index(("Expected schema", "FAILED"))
         assert shown[start : start + 5] == [
             ("Expected schema", "FAILED"),
-            ("Reason", "columns_differ"),
+            ("Reason", "columns_mismatch"),
             ("Mismatch", "extra column venue"),
             ("Mismatch", "missing column quantity"),
             ("Rows", "NOT RUN"),

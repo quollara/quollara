@@ -578,7 +578,7 @@
             "enum": [
               "column_missing",
               "column_extra",
-              "column_type_differs",
+              "column_type_mismatch",
               "column_values_invalid",
               "columns_out_of_order"
             ]

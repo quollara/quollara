@@ -496,7 +496,7 @@ class TestToTables:
         assert [row["kind"] for row in kinds] == [
             "column_missing",
             "column_extra",
-            "column_type_differs",
+            "column_type_mismatch",
             "column_values_invalid",
             "columns_out_of_order",
         ]
@@ -598,7 +598,7 @@ class TestToTables:
 
         assert tables["schema_mismatches"].drop_columns(HEAD).to_pylist() == [
             {
-                "kind": "column_type_differs",
+                "kind": "column_type_mismatch",
                 "column_name": "n",
                 "expected": "int64",
                 "observed": "string",

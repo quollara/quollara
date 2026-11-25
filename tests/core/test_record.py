@@ -39,7 +39,7 @@ class TestSchema:
         # same change. After the first release, it also raises the version.
         assert published["properties"]["schema_version"]["const"] == 1
         assert digest == (
-            "3821f12825a3e353696728b36a46860a37670358adf585559c90fe9bde2d35af"
+            "b3e788840bd87a543cf039967094a92b23767b86012e065847fcfb8813464201"
         )
 
     def test_callers_cannot_change_the_packaged_contract(self) -> None:

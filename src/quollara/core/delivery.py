@@ -426,7 +426,7 @@ class Schema:
                 # Its placeholder type is not what it holds: it matches none.
                 problems.append(
                     SchemaMismatch(
-                        "column_type_differs",
+                        "column_type_mismatch",
                         f"{name} is {_engine_type(column)}, which Quollara "
                         f"cannot read exactly, not {wanted}",
                         name,
@@ -437,7 +437,7 @@ class Schema:
             elif not same_type(seen, expected[name]):
                 problems.append(
                     SchemaMismatch(
-                        "column_type_differs",
+                        "column_type_mismatch",
                         f"{name} is {arrow.type_name(seen)}, not {wanted}",
                         name,
                         expected=wanted,
@@ -800,7 +800,7 @@ class Deciding:
             if self._mismatches:
                 message = "; ".join(item.message for item in self._mismatches)
                 self._outcomes.append(
-                    (Status.FAILED, message, Finding("columns_differ", message))
+                    (Status.FAILED, message, Finding("columns_mismatch", message))
                 )
                 return
             self._outcomes.append((Status.PASSED, None, None))

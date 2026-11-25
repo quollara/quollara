@@ -41,7 +41,7 @@ failure.
 | `zip_member_ambiguous` | the ZIP archive holds several files, and the member names none of them alone | `members` |
 | `zip_member_corrupt` | the ZIP member's bytes are damaged |  |
 | `zip_member_incomplete` | the ZIP member is shorter than its stated size | `expected_bytes`, `received_bytes` |
-| `files_columns_differ` | the delivery's files do not have the same columns | `file`, `first_file` |
+| `files_columns_mismatch` | the delivery's files do not have the same columns | `file`, `first_file` |
 | `layout_column_in_file` | a file has a column that the folder's layout also names | `file`, `column` |
 | `data_invalid` | the data is not valid in its format | `encoding`, `rows`, `first_row`, `fields`, `expected_fields` |
 
@@ -58,7 +58,7 @@ the header as row 1.
 
 | Code | Meaning | Details |
 | --- | --- | --- |
-| `columns_differ` | the columns are not as expected |  |
+| `columns_mismatch` | the columns are not as expected |  |
 
 ### Does it hold enough rows: `rows`
 
@@ -68,7 +68,7 @@ the header as row 1.
 
 ## How the columns differed
 
-When the expected schema fails, its reason is `columns_differ`, and each
+When the expected schema fails, its reason is `columns_mismatch`, and each
 difference is a row of `schema_mismatches`, with one of these kinds. The
 kinds are not reasons of their own: they say how the columns differed, under
 the one reason that they did. The `mismatch_kinds` table holds them.
@@ -77,7 +77,7 @@ the one reason that they did. The `mismatch_kinds` table holds them.
 | --- | --- |
 | `column_missing` | an expected column is not in the source |
 | `column_extra` | the source has a column that is not expected |
-| `column_type_differs` | a column's type is not the expected one |
+| `column_type_mismatch` | a column's type is not the expected one |
 | `column_values_invalid` | values of a column read from text are not of its expected type |
 | `columns_out_of_order` | the columns are not in the expected order |
 

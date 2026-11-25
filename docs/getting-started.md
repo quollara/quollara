@@ -324,7 +324,7 @@ Delivery
   SHA-256           84f3a121667157efcbf012c3566a6065df6f8e0312c678cb2f29cd72cc9c0f10
   Readable          PASSED
   Expected schema   FAILED
-  Reason            columns_differ
+  Reason            columns_mismatch
   Mismatch          extra column cbd_congestion_fee
   Rows              NOT RUN
   Delivery version  1f4d48f6fe6f
@@ -363,7 +363,7 @@ was there and could be read, but its columns were not the agreed ones: in
 January 2025 the TLC added `cbd_congestion_fee`, the new charge for driving
 into Manhattan's congestion zone. The steps after the one that failed, and
 every check, are `NOT RUN`, each saying what stopped it. The reason code,
-`columns_differ`, names the kind of problem, so you can count such failures
+`columns_mismatch`, names the kind of problem, so you can count such failures
 across many runs. The later months keep the new column (February, June and
 September 2025 all have it), so each fails the same way until your team
 decides whether the column joins the agreed list.

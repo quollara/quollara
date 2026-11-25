@@ -121,7 +121,7 @@ class TestSchema:
             SchemaMismatch("column_missing", "missing column d", "d", expected="bool"),
             SchemaMismatch("column_extra", "extra column e", "e", observed="int8"),
             SchemaMismatch(
-                "column_type_differs",
+                "column_type_mismatch",
                 "b is string, not int64",
                 "b",
                 expected="int64",
@@ -194,7 +194,7 @@ class TestSchema:
         assert schema.mismatches(observed(("payload", pa.json_()))) == ()
         assert schema.mismatches(observed(("payload", pa.string()))) == (
             SchemaMismatch(
-                "column_type_differs",
+                "column_type_mismatch",
                 "payload is string, not json",
                 "payload",
                 expected="json",
@@ -211,7 +211,7 @@ class TestSchema:
 
         assert schema.mismatches(pa.schema([TAGS])) == (
             SchemaMismatch(
-                "column_type_differs",
+                "column_type_mismatch",
                 f"tags is int4[], which Quollara cannot read exactly, not "
                 f"{arrow.type_name(expected)}",
                 "tags",
@@ -580,7 +580,7 @@ class TestDeciding:
         assert [m.message for m in result.schema_mismatches] == [
             "missing column quantity"
         ]
-        assert result.expected_schema.reason == "columns_differ"
+        assert result.expected_schema.reason == "columns_mismatch"
         assert result.expected_schema.message == "missing column quantity"
         assert result.rows.status is Status.NOT_RUN
         assert result.rows.stopped_by == "expected_schema"

@@ -150,7 +150,7 @@ A delivery is decided in four steps, each after the one before passed:
 
 A step that fails is a finding about the delivery, so the run is `FAILED`.
 The step says why in words, and as a reason code, such as `file_missing` or
-`columns_differ`, with the facts in its `details`;
+`columns_mismatch`, with the facts in its `details`;
 [reason codes](reasons.md) lists them all. The steps after it, and every
 check, are `NOT_RUN`, and each says what stopped it. A run that could not
 look at all, because it was not allowed to or the network failed, is
@@ -172,7 +172,7 @@ print(step.message)
 ```
 
 ```text
-failed failed columns_differ
+failed failed columns_mismatch
 extra column cbd_congestion_fee
 ```
 

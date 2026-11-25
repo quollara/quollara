@@ -255,9 +255,9 @@ ORDER BY delivery_key, suite
 ```
 
 ```text
-| suite           | delivery_key     | step            | reason         | message                         |
-|-----------------|------------------|-----------------|----------------|---------------------------------|
-| tlc_green_trips | month=2025-01-01 | expected_schema | columns_differ | extra column cbd_congestion_fee |
+| suite           | delivery_key     | step            | reason           | message                         |
+|-----------------|------------------|-----------------|------------------|---------------------------------|
+| tlc_green_trips | month=2025-01-01 | expected_schema | columns_mismatch | extra column cbd_congestion_fee |
 ```
 
 And how the columns differed:

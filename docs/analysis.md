@@ -316,11 +316,11 @@ ORDER BY s.delivery_key, s.started_at
 ```
 
 ```text
-| delivery_key         | step            | reason         | meaning                             |
-|----------------------|-----------------|----------------|-------------------------------------|
-| file_date=2026-11-03 | availability    | file_missing   | no file at the place                |
-| file_date=2026-11-05 | readable        | data_invalid   | the data is not valid in its format |
-| file_date=2026-11-09 | expected_schema | columns_differ | the columns are not as expected     |
+| delivery_key         | step            | reason           | meaning                             |
+|----------------------|-----------------|------------------|-------------------------------------|
+| file_date=2026-11-03 | availability    | file_missing     | no file at the place                |
+| file_date=2026-11-05 | readable        | data_invalid     | the data is not valid in its format |
+| file_date=2026-11-09 | expected_schema | columns_mismatch | the columns are not as expected     |
 ```
 
 Each failure stopped at a different step. On 3 November the file was not
@@ -354,7 +354,7 @@ query("SELECT kind, meaning FROM mismatch_kinds")
 |-----------------------|----------------------------------------------------------------|
 | column_missing        | an expected column is not in the source                        |
 | column_extra          | the source has a column that is not expected                   |
-| column_type_differs   | a column's type is not the expected one                        |
+| column_type_mismatch  | a column's type is not the expected one                        |
 | column_values_invalid | values of a column read from text are not of its expected type |
 | columns_out_of_order  | the columns are not in the expected order                      |
 ```
