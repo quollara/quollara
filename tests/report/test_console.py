@@ -60,6 +60,18 @@ SNAPSHOT = SourceInfo(
 TITLES = ("Summary", "Data", "Checks", "Run")
 
 
+def check_column(text: str, first: str) -> list[str]:
+    """The check column's lines of the row whose ID starts with ``first``."""
+    lines = lines_of(text)
+    top = next(i for i, line in enumerate(lines) if line[9:].startswith(first))
+    cell = [lines[top][9:].split("  ")[0]]
+    for line in lines[top + 1 :]:
+        if not line.startswith(" " * 9):
+            break
+        cell.append(line[9:].strip())
+    return cell
+
+
 def row_line(text: str, check_id: str) -> str:
     return next(line for line in lines_of(text) if line.split()[1:2] == [check_id])
 
@@ -685,6 +697,34 @@ class TestToText:
         assert all(len(line) <= 60 for line in lines_of(text))
         assert "…" not in text
         assert pattern in "".join(line.strip() for line in lines_of(text))
+
+    def test_a_long_check_id_breaks_after_a_comma_never_inside_a_name(
+        self,
+    ) -> None:
+        check_id = "sum_equals:" + ",".join(f"column_number_{n}" for n in range(8))
+        result = run_result(check(check_id))
+
+        text = qa.report.to_text(result, width=80)
+
+        assert check_column(text, "sum_equals:") == [
+            "sum_equals:column_number_0,",
+            "column_number_1,column_number_2,",
+            "column_number_3,column_number_4,",
+            "column_number_5,column_number_6,",
+            "column_number_7",
+            "order_id has no missing values",
+        ]
+
+    def test_an_id_piece_wider_than_the_column_is_cut_not_lost(self) -> None:
+        check_id = "not_null:" + "x" * 120
+        result = run_result(check(check_id))
+
+        text = qa.report.to_text(result, width=60)
+
+        cell = check_column(text, "not_null:")
+        assert all(len(line) <= 60 for line in lines_of(text))
+        assert cell[0] == "not_null:"
+        assert "".join(cell[:-2]) == check_id
 
     def test_never_has_color_codes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         color_terminal(monkeypatch)

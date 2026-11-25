@@ -6,13 +6,14 @@ import pyarrow as pa
 import pytest
 from snowflake.connector import errors
 
+from quollara.core import engine_jobs
 from quollara.core.errors import (
     DatasetNotFoundError,
     ErrorType,
     ExecutionError,
     SourceError,
 )
-from quollara.core.result import Consistency
+from quollara.core.result import Consistency, Step
 from quollara.core.sql import SqlParameter, SqlQuery, SqlQueryError
 from quollara.sources import Snowflake
 from quollara.sources.snowflake._client import _failure, _text
@@ -24,12 +25,14 @@ class FakeCursor:
     def __init__(self, server: "FakeSnowflake") -> None:
         self.server = server
         self.description: list[tuple[str]] | None = None
-        self.sfqid = ""
+        self.sfqid: str | None = None
         self._rows: list[dict[str, Any]] = []
 
     def execute(self, text: str, values: tuple[Any, ...] | None = None) -> None:
         server = self.server
         server.statements.append((text, values))
+        if server.unreachable:
+            raise errors.OperationalError(msg="no route", errno=250001)
         server.count += 1
         self.sfqid = f"01b-{server.count}"
         for word, failure in server.failures.items():
@@ -78,6 +81,7 @@ class FakeSnowflake:
         self.rows: list[dict[str, Any]] = [{"ID": 1}]
         self.guarded: list[int] = [0]
         self.failures: dict[str, BaseException] = {}
+        self.unreachable = False
         self.statements: list[tuple[str, Any]] = []
         self.count = 0
         self.closed = False
@@ -168,6 +172,46 @@ class TestRelation:
                 relation.query(SqlQuery("SELECT 1/0"))
             del server.failures["1/0"]
             assert relation.query(SqlQuery("SELECT * FROM t")) == server.rows
+
+    def test_every_query_is_the_runs_work_by_its_snowflake_query_id(
+        self, server: FakeSnowflake
+    ) -> None:
+        with (
+            engine_jobs.recording("run-1") as log,
+            table(server).open_sql() as relation,
+        ):
+            log.step = Step.COMPUTE
+            relation.query(SqlQuery("SELECT 1"))
+            server.failures["1/0"] = errors.ProgrammingError(
+                msg="quotes the data", errno=100051, sqlstate="22012"
+            )
+            with pytest.raises(SqlQueryError):
+                relation.query(SqlQuery("SELECT 1/0"))
+
+        assert [job.job_id for job in log.jobs] == [
+            f"01b-{n}" for n in range(1, server.count + 1)
+        ]
+        # The session, the table, its columns and the pinned moment; then
+        # the check query, and the one Snowflake rejected.
+        assert [job.step for job in log.jobs] == [Step.READ] * (server.count - 2) + [
+            Step.COMPUTE,
+            Step.COMPUTE,
+        ]
+
+    def test_a_query_snowflake_never_accepted_has_no_id(
+        self, server: FakeSnowflake
+    ) -> None:
+        server.unreachable = True
+
+        with (
+            engine_jobs.recording("run-1") as log,
+            pytest.raises(SourceError),
+            table(server).open_sql(),
+        ):
+            pytest.fail("a read without a connection must not open")
+
+        assert server.statements
+        assert log.jobs == ()
 
     def test_binds_parameters_and_keeps_other_percent_signs(
         self, server: FakeSnowflake

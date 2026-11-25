@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from html import escape
 from typing import assert_never
 from urllib.parse import urlsplit
@@ -139,7 +140,7 @@ def _row(row: Row) -> str:
     cells = "".join(f'<td class="qa-num">{_e(number)}</td>' for number in numbers)
     return (
         f'<tr class="qa-{row.status.value}"><td>{_badge(row.status)}</td>'
-        f'<td><div class="qa-id">{_e(row.check_id)}</div>'
+        f'<td><div class="qa-id">{_breakable(row.check_id)}</div>'
         f'<div class="qa-description">{_e(row.description)}</div>'
         f"{''.join(_detail(detail) for detail in row.details)}</td>{cells}</tr>"
     )
@@ -156,6 +157,15 @@ def _badge(status: Status) -> str:
 
 def _e(text: str) -> str:
     return escape(text, quote=True)
+
+
+def _breakable(check_id: str) -> str:
+    # A long ID breaks after a ":" or ",", never inside a column's name; the
+    # browser cuts a piece only when it is wider than the whole column.
+    return "".join(
+        f"{_e(piece)}<wbr>" if piece[-1] in ":," else _e(piece)
+        for piece in re.findall(r"[^:,]+[:,]?|[:,]", check_id)
+    )
 
 
 # The page's own colors; a notebook's fragment inherits the notebook's.

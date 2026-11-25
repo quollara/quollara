@@ -59,7 +59,7 @@ out; the record has them.
 | BigQuery | each query job's ID | each job's label `quollara_run_id`, beside `application: quollara`, so `INFORMATION_SCHEMA.JOBS` finds a run's jobs and their cost |
 | Trino | each query's ID | none, since the connection is yours: set `client_tags` on it |
 | Spark | each job's ID, in the application named in `source_details` | the job tag `quollara-run-<run_id>`, added beside your own tags and job group while the run works |
-| Snowflake | none; the source records the statement that fixed the run's moment, as `statement` in `source_details` | none |
+| Snowflake | each query's ID, as `QUERY_HISTORY` shows it | none, since the connection is yours: set `QUERY_TAG` on it |
 | SQL Server | none, since the driver gives no query ID | none |
 | PostgreSQL, MySQL | none | none |
 | Polars | none, since it runs in your process | none |

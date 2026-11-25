@@ -360,6 +360,19 @@ class TestEvaluate:
         )
         assert repr(tried) == str(tried)
 
+    def test_text_with_line_breaks_stays_on_its_row(self) -> None:
+        tried = qa.testing.evaluate(
+            qa.rules.NotNull("note"),
+            [{"note": "line one\nline two"}, {"note": "tab\there"}, {"note": "a\\b"}],
+        )
+
+        assert str(tried).splitlines()[2:6] == [
+            "row  note                  verdict",
+            "0    'line one\\nline two'  passes",
+            "1    'tab\\there'           passes",
+            "2    'a\\\\b'                passes",
+        ]
+
     def test_a_rule_on_the_whole_dataset_prints_its_rows_without_verdicts(self) -> None:
         tried = qa.testing.evaluate(MeanAtLeast("amount"), [{"amount": 25.0}])
 

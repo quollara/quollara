@@ -97,9 +97,7 @@ class Evaluation:
         verdict = ["verdict"] if self.verdicts else []
         table = [["row", *self.columns, *verdict]]
         for position, row in enumerate(self.rows):
-            values = [
-                _MISSING if row[c] is None else written(row[c]) for c in self.columns
-            ]
+            values = [_cell(row[c]) for c in self.columns]
             judged = [self.verdicts[position]] if self.verdicts else []
             table.append([str(position), *values, *judged])
         return table
@@ -339,6 +337,17 @@ def _either(columns: tuple[str, ...]) -> str:
     if len(columns) <= 1:
         return "".join(columns)
     return f"{', '.join(columns[:-1])} or {columns[-1]}"
+
+
+def _cell(value: Any) -> str:
+    r"""Returns a row's value as the table shows it, always on one line.
+
+    Text is shown as Python writes it, so a line break or a tab inside a
+    value reads as ``\n`` or ``\t`` and keeps the value in its row.
+    """
+    if value is None:
+        return _MISSING
+    return repr(value) if isinstance(value, str) else written(value)
 
 
 def _aligned(table: list[list[str]]) -> list[str]:

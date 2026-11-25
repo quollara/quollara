@@ -161,6 +161,16 @@ class TestToHtml:
             "matches:sku",
         ]
 
+    def test_a_long_check_id_may_break_only_after_a_colon_or_comma(self) -> None:
+        shown = qa.report.to_html(run_result(check("sum_equals:fare,extra,total")))
+
+        assert (
+            '<div class="qa-id">sum_equals:<wbr>fare,<wbr>extra,<wbr>total</div>'
+            in shown
+        )
+        row = rows(page(run_result(check("sum_equals:fare,extra,total"))))[0]
+        assert row.one("div", "qa-id").text == "sum_equals:fare,extra,total"
+
     def test_a_row_shows_the_description_detail_and_numbers(self) -> None:
         row = rows(page(run_result(SKU_FAILED)))[0]
 

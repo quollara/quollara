@@ -217,8 +217,8 @@ class TestReports:
 
         assert html.startswith("<!DOCTYPE html>")
         assert "<title>orders: FAILED · Quollara report</title>" in html
-        assert '<div class="qa-id">not_null:order_id</div>' in html
-        assert '<div class="qa-id">unique:order_id</div>' in html
+        assert '<div class="qa-id">not_null:<wbr>order_id</div>' in html
+        assert '<div class="qa-id">unique:<wbr>order_id</div>' in html
         assert "<dt>Source</dt><dd>in-memory dict</dd>" in html
         assert "<h2>Failing rows</h2>" not in html
 

@@ -1,5 +1,5 @@
 """Snowflake paths a run takes, on a real account: what the engine contract
-(tests/conformance/test_contract.py) does not show. Billed: three tests.
+(tests/conformance/test_contract.py) does not show. Billed: four tests.
 
 Set the QUOLLARA_SNOWFLAKE_* settings (see tests/support/snowflake.py).
 """
@@ -53,6 +53,38 @@ class TestSnowflake:
         assert snapshot.consistency is qa.Consistency.TIME_TRAVEL
         assert snapshot.data_as_of is not None
         assert snapshot.details["statement"]
+
+    def test_a_run_records_each_of_snowflakes_query_ids(
+        self, snowflake_connect: Callable[[], Any]
+    ) -> None:
+        with native_table(
+            snowflake_connect, '"ID" NUMBER(19,0), "CODE" TEXT', ROWS
+        ) as table:
+            result = qa.run(
+                qa.Suite("codes", dataset=table, checks=[qa.rules.NotNull("CODE")]),
+                runtime=SnowflakeRuntime(),
+                failing_rows=qa.FailingRows(),
+            )
+            ids = ", ".join(f"'{job.job_id}'" for job in result.engine_jobs)
+            reader = snowflake_connect()
+            try:
+                cursor = reader.cursor()
+                cursor.execute(
+                    "SELECT QUERY_ID FROM TABLE(INFORMATION_SCHEMA.QUERY_HISTORY("
+                    f"RESULT_LIMIT => 10000)) WHERE QUERY_ID IN ({ids})"
+                )
+                found = {row[0] for row in cursor.fetchall()}
+            finally:
+                reader.close()
+
+        assert result.status is qa.Status.FAILED
+        # Every ID is one of Snowflake's queries, each recorded once.
+        assert len(found) == len(result.engine_jobs)
+        assert {job.step for job in result.engine_jobs} == {
+            qa.Step.READ,
+            qa.Step.COMPUTE,
+            qa.Step.LOAD_FAILING_ROWS,
+        }
 
     def test_a_view_is_refused_saying_why(
         self, snowflake_connect: Callable[[], Any]

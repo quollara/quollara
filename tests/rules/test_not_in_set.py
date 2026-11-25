@@ -132,7 +132,7 @@ class TestNotInSetOverColumns:
 
         assert (outcome.failing, outcome.skipped) == (1, 2)
         assert outcome.missing_columns == ("lat", "lon")
-        assert outcome.message == "1 of 3 rows is forbidden combinations"
+        assert outcome.message == "1 of 3 rows has a forbidden combination"
 
     @pytest.mark.parametrize(
         ("values", "description"),

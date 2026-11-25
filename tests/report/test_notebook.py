@@ -64,7 +64,7 @@ class TestRegisterDisplay:
 
         assert '<div class="quollara-report">' in shown
         assert shown.startswith("<style>")
-        assert "not_null:order_id" in shown
+        assert "not_null:<wbr>order_id" in shown
 
     def test_the_ipython_shell_shows_the_text_report(self, shell: FakeShell) -> None:
         pretty = shell.display_formatter.formatters["text/plain"].functions[RunResult]

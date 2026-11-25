@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import io
+import re
 from typing import TextIO, assert_never
 
 from rich import box
-from rich.console import Console, Group, RenderableType
+from rich.console import (
+    Console,
+    ConsoleOptions,
+    Group,
+    RenderableType,
+    RenderResult,
+)
+from rich.measure import Measurement
 from rich.padding import Padding
 from rich.style import Style
 from rich.table import Table
@@ -166,7 +174,7 @@ def _table(page: ReportView) -> Table:
         table.add_column(number, justify="right", no_wrap=True, overflow="fold")
 
     for row in page.rows:
-        cells = [
+        cells: list[RenderableType] = [
             Text(status_label(row.status), style=_style(row.status)),
             _check_cell(row),
             Text(row.observed),
@@ -177,13 +185,55 @@ def _table(page: ReportView) -> Table:
     return table
 
 
-def _check_cell(row: Row) -> Text:
-    # The ID, then what the check declares, then what happened.
-    cell = Text.assemble((row.check_id, "bold"), "\n", row.description)
-    for detail in row.details:
-        cell.append("\n")
-        cell.append(detail.text, style=_detail_style(detail.kind))
-    return cell
+def _check_cell(row: Row) -> _CheckCell:
+    return _CheckCell(row)
+
+
+# An ID breaks after these, never inside a column's name.
+_ID_PIECES = re.compile(r"[^:,]+[:,]?|[:,]")
+
+
+class _CheckCell:
+    """A check's cell: its ID, then what it declares, then what happened.
+
+    rich wraps text only at spaces, and would cut an ID such as
+    ``sum_equals:fare_amount,extra,...`` wherever the column ends. The cell
+    breaks the ID after a ``:`` or ``,`` to fit the column it is drawn in,
+    and cuts only a piece longer than the whole column.
+    """
+
+    def __init__(self, row: Row) -> None:
+        self._row = row
+
+    def __rich_measure__(
+        self, console: Console, options: ConsoleOptions
+    ) -> Measurement:
+        return Measurement.get(console, options, self._text(None))
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        yield self._text(options.max_width)
+
+    def _text(self, width: int | None) -> Text:
+        check_id = self._row.check_id
+        if width is not None:
+            check_id = "\n".join(_fitted(_ID_PIECES.findall(check_id), width))
+        cell = Text.assemble((check_id, "bold"), "\n", self._row.description)
+        for detail in self._row.details:
+            cell.append("\n")
+            cell.append(detail.text, style=_detail_style(detail.kind))
+        return cell
+
+
+def _fitted(pieces: list[str], width: int) -> list[str]:
+    """Joins pieces into as few lines as fit the width, in order."""
+    lines = [""]
+    for piece in pieces:
+        if lines[-1] and len(lines[-1]) + len(piece) > width:
+            lines.append("")
+        lines[-1] += piece
+    return lines
 
 
 def _detail_style(kind: DetailKind) -> str:

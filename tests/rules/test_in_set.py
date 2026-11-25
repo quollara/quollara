@@ -157,7 +157,7 @@ class TestInSetOverColumns:
 
         assert (outcome.passed, outcome.failing, outcome.skipped) == (False, 1, 2)
         assert outcome.missing_columns == ("currency",)
-        assert outcome.message == "1 of 8 rows is not allowed combinations"
+        assert outcome.message == "1 of 8 rows has a combination that is not allowed"
 
     def test_describe_lists_the_combinations(self) -> None:
         assert InSet(["country", "currency"], PAIRS).describe() == (

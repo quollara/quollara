@@ -77,7 +77,7 @@ class NotInSet(Rule):
         problem = (
             "are forbidden"
             if isinstance(self.column, str)
-            else "are forbidden combinations"
+            else "have a forbidden combination"
         )
         return _sets.decided(self._column, values, self.mostly, problem)
 

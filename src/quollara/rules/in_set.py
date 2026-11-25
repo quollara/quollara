@@ -80,7 +80,7 @@ class InSet(Rule):
         problem = (
             "are not in the set"
             if isinstance(self.column, str)
-            else "are not allowed combinations"
+            else "have a combination that is not allowed"
         )
         return _sets.decided(self._column, values, self.mostly, problem)
 

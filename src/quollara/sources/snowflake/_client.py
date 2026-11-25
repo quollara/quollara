@@ -12,6 +12,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from quollara.core import engine_jobs
 from quollara.core.arrow import readable
 from quollara.core.errors import (
     DatasetNotFoundError,
@@ -65,6 +66,9 @@ def _text(value: Any) -> str | None:
 def _execute(connection: Any, query: SqlQuery) -> tuple[list[dict[str, Any]], str]:
     """Runs a query with its parameters escaped by the connector as text.
 
+    Every query Snowflake gave an ID is the run's work, recorded as an engine
+    job, whether or not it failed.
+
     Returns:
         The rows, and the query's ID.
     """
@@ -87,6 +91,9 @@ def _execute(connection: Any, query: SqlQuery) -> tuple[list[dict[str, Any]], st
         rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
         return rows, str(cursor.sfqid)
     finally:
+        # Snowflake gives no ID to a query it never accepted.
+        if cursor.sfqid:
+            engine_jobs.sent(str(cursor.sfqid))
         cursor.close()
 
 
