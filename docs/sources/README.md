@@ -8,7 +8,7 @@ How the data is read depends on the runtime each run names. `PolarsRuntime()`
 reads data in memory, files, folders and CKAN tables into a snapshot in your
 process. The runtimes of BigQuery, Snowflake, SQL Server, Trino, PostgreSQL,
 MySQL and Spark check their own tables inside the engine, without moving the
-data; each needs its extra, as the [README](../../README.md#install) explains.
+data; each needs its extra, as the [README](../../README.md#checking-data-where-it-lives) explains.
 
 | Source | Page | Runtime |
 | --- | --- | --- |

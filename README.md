@@ -9,60 +9,6 @@ month's file arrived with the agreed columns", and Quollara checks it, on a
 file, a folder, a DataFrame or a table in your warehouse. Each run leaves a
 record of what it checked, on which data, and what it found.
 
-## Why use Quollara
-
-A data-quality check is worth something only if people can trust what it
-says. That trust breaks in familiar places: a check that does not ask what
-its author meant, a check that answers one way on a laptop and another in the
-warehouse, a month whose file never came while every check passed because
-there was nothing to check, and a pile of past results that nobody can
-question. Quollara is built for those places.
-
-### You can read what each check asks
-
-Every check describes itself in a plain sentence, such as "fare_amount is at
-least 0. Rows missing fare_amount are skipped." The sentence is made from the
-check's definition, so it always says what will run. Engineers, analysts,
-the people who own the data, and AI agents that write checks for you all read
-the same sentence, and can agree on what is being asked.
-
-### You can try a check before it meets real data
-
-`qa.testing.evaluate` runs a check on a few rows you write and shows what it
-does with each one: whether the row passes, fails, or is skipped because a
-value is missing. A developer can confirm a check's intent in a unit test,
-and an AI agent can confirm a check it wrote before anyone runs it on
-production data.
-
-### The same check gives the same answer on every engine
-
-Quollara defines what each rule computes, including what happens to missing
-values, floating-point rounding and dates, and tests every engine it supports
-against that definition: Polars in your Python process, and BigQuery,
-Snowflake, SQL Server, PostgreSQL, MySQL, Trino and Spark inside their own
-engines. When an engine cannot compute a check exactly as defined, the check
-reports an error rather than a different answer. So when you move a table
-from SQL Server to MySQL, or from your own servers to BigQuery, the same
-suite run on both sides compares them like for like.
-
-### It checks the delivery, not only the rows
-
-Rows that never arrived fail no check. A suite can say what each delivery of
-data must be: a file or partition that is there, can be read, has the agreed
-columns and holds enough rows, or a file written after a given time. The run
-decides that first, so a missing month or a changed schema is reported as
-what it is, with the reason, instead of passing unnoticed.
-
-### Every run leaves a record you can question
-
-Each run's record says what was read, when, and what identifies it; each
-check's words, version, counts and outcome; and why anything could not be
-decided. Records become tables with the same columns every time, so months
-later you can ask which deliveries failed, when a check was relaxed, or
-whether a pass came from repaired data or from a looser check. Quollara gives
-you those facts, and the dashboards, alerts and incident rules you build on
-them stay yours to shape.
-
 ## Install
 
 With pip:
@@ -80,26 +26,9 @@ uv add quollara
 Quollara needs Python 3.12 or newer. The base install checks data in memory,
 files on disk, at an http(s) URL or in S3 or Cloud Storage, and CKAN
 open-data portals, and computes the checks in your Python process with
-Polars. Files on an SFTP server need `quollara[sftp]`.
-
-To check data where it lives, add the extra named after its engine. Each
-extra brings that engine's source and runtime, so the checks run inside the
-engine and the data stays there.
-
-| Extra | Checks |
-| --- | --- |
-| `quollara[bigquery]` | BigQuery tables, inside BigQuery |
-| `quollara[spark]` | Spark DataFrames, in your Spark session |
-| `quollara[sqlserver]` | SQL Server tables, inside SQL Server |
-| `quollara[trino]` | Trino tables and views, inside Trino |
-| `quollara[postgres]` | PostgreSQL tables and views, inside PostgreSQL |
-| `quollara[mysql]` | MySQL tables and views, inside MySQL |
-| `quollara[snowflake]` | Snowflake tables, inside Snowflake |
-
-You can combine extras, as in `quollara[bigquery,trino]`. Where a platform
-already supplies Spark, install `quollara` alone, and the Spark source uses the
-platform's PySpark. If you declare a source whose extra is missing, Quollara
-raises `qa.MissingDependencyError` with the command that installs it.
+Polars. Files on an SFTP server need `quollara[sftp]`, and tables in a
+warehouse the extra named after it, as
+[checking data where it lives](#checking-data-where-it-lives) explains.
 
 ## Quick start
 
@@ -179,6 +108,81 @@ Run
 The report reads from top to bottom. The summary says how the run went, the
 data section says what was read and when, and each check shows its status,
 what it asks in plain words, how many rows failed it, and why.
+
+## Why use Quollara
+
+A data-quality check is worth something only if people can trust what it
+says. That trust breaks in familiar places: a check that does not ask what
+its author meant, a check that answers one way on a laptop and another in the
+warehouse, a month whose file never came while every check passed because
+there was nothing to check, and a pile of past results that nobody can
+question. Quollara is built for those places.
+
+### You can read what each check asks
+
+Every check describes itself in a plain sentence, such as "fare_amount is at
+least 0. Rows missing fare_amount are skipped." The sentence is made from the
+check's definition, so it always says what will run. Engineers, analysts,
+the people who own the data, and AI agents that write checks for you all read
+the same sentence, and can agree on what is being asked.
+
+### You can try a check before it meets real data
+
+`qa.testing.evaluate` runs a check on a few rows you write and shows what it
+does with each one: whether the row passes, fails, or is skipped because a
+value is missing. A developer can confirm a check's intent in a unit test,
+and an AI agent can confirm a check it wrote before anyone runs it on
+production data.
+
+### The same check gives the same answer on every engine
+
+Quollara defines what each rule computes, including what happens to missing
+values, floating-point rounding and dates, and tests every engine it supports
+against that definition: Polars in your Python process, and BigQuery,
+Snowflake, SQL Server, PostgreSQL, MySQL, Trino and Spark inside their own
+engines. When an engine cannot compute a check exactly as defined, the check
+reports an error rather than a different answer. So when you move a table
+from SQL Server to MySQL, or from your own servers to BigQuery, the same
+suite run on both sides compares them like for like.
+
+### It checks the delivery, not only the rows
+
+Rows that never arrived fail no check. A suite can say what each delivery of
+data must be: a file or partition that is there, can be read, has the agreed
+columns and holds enough rows, or a file written after a given time. The run
+decides that first, so a missing month or a changed schema is reported as
+what it is, with the reason, instead of passing unnoticed.
+
+### Every run leaves a record you can question
+
+Each run's record says what was read, when, and what identifies it; each
+check's words, version, counts and outcome; and why anything could not be
+decided. Records become tables with the same columns every time, so months
+later you can ask which deliveries failed, when a check was relaxed, or
+whether a pass came from repaired data or from a looser check. Quollara gives
+you those facts, and the dashboards, alerts and incident rules you build on
+them stay yours to shape.
+
+## Checking data where it lives
+
+To check data where it lives, install the extra named after its engine. Each
+extra brings that engine's source and runtime, so the checks run inside the
+engine and the data stays there.
+
+| Extra | Checks |
+| --- | --- |
+| `quollara[bigquery]` | BigQuery tables, inside BigQuery |
+| `quollara[spark]` | Spark DataFrames, in your Spark session |
+| `quollara[sqlserver]` | SQL Server tables, inside SQL Server |
+| `quollara[trino]` | Trino tables and views, inside Trino |
+| `quollara[postgres]` | PostgreSQL tables and views, inside PostgreSQL |
+| `quollara[mysql]` | MySQL tables and views, inside MySQL |
+| `quollara[snowflake]` | Snowflake tables, inside Snowflake |
+
+You can combine extras, as in `quollara[bigquery,trino]`. Where a platform
+already supplies Spark, install `quollara` alone, and the Spark source uses the
+platform's PySpark. If you declare a source whose extra is missing, Quollara
+raises `qa.MissingDependencyError` with the command that installs it.
 
 ## Where to go next
 
