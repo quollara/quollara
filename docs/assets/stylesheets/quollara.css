@@ -1,0 +1,220 @@
+/* Quollara's look on Material for MkDocs: quiet surfaces, generous spacing,
+   and the logo's green for what can be clicked. */
+
+/* Colours ---------------------------------------------------------------- */
+
+[data-md-color-scheme="default"] {
+  --qa-green: #15803d;
+  --qa-green-bright: #16a34a;
+  --qa-green-soft: #ecfdf3;
+  --qa-line: #e6e8eb;
+  --qa-surface: #f7f8f9;
+
+  --md-default-fg-color: #1f2328;
+  --md-default-fg-color--light: #57606a;
+  --md-code-bg-color: var(--qa-surface);
+  --md-code-fg-color: #24292f;
+}
+
+[data-md-color-scheme="slate"] {
+  --qa-green: #4ade80;
+  --qa-green-bright: #86efac;
+  --qa-green-soft: #0f2a1a;
+  --qa-line: #262b33;
+  --qa-surface: #161a20;
+
+  --md-hue: 215;
+  --md-default-bg-color: #0e1116;
+  --md-code-bg-color: var(--qa-surface);
+}
+
+:root,
+[data-md-color-scheme] {
+  --md-accent-fg-color: var(--qa-green-bright);
+  --md-accent-fg-color--transparent: color-mix(in srgb, var(--qa-green) 12%, transparent);
+  --md-accent-bg-color: #ffffff;
+  --md-typeset-a-color: var(--qa-green);
+
+  --md-mermaid-font-family: var(--md-text-font-family);
+  --md-mermaid-edge-color: var(--md-default-fg-color--light);
+  --md-mermaid-node-bg-color: var(--qa-green-soft);
+  --md-mermaid-node-fg-color: var(--qa-green);
+  --md-mermaid-label-bg-color: var(--md-default-bg-color);
+  --md-mermaid-label-fg-color: var(--md-default-fg-color);
+}
+
+/* Header and tabs: flat, separated by a hairline ------------------------- */
+
+.md-header,
+.md-header--shadow,
+.md-tabs {
+  background-color: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+  box-shadow: none;
+}
+
+.md-header {
+  border-bottom: 1px solid var(--qa-line);
+}
+
+.md-tabs {
+  border-bottom: 1px solid var(--qa-line);
+}
+
+.md-header__button.md-logo img {
+  height: 2rem;
+}
+
+.md-header__title {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.md-tabs__link {
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.md-tabs__link--active,
+.md-tabs__link:hover {
+  color: var(--qa-green);
+  opacity: 1;
+}
+
+/* Reading width and rhythm ------------------------------------------------ */
+
+.md-grid {
+  max-width: 70rem;
+}
+
+.md-typeset {
+  font-size: 0.8rem;
+  line-height: 1.75;
+}
+
+.md-typeset p,
+.md-typeset ul,
+.md-typeset ol {
+  margin-block: 0.9em;
+}
+
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+  color: var(--md-default-fg-color);
+  letter-spacing: -0.02em;
+}
+
+.md-typeset h1 {
+  font-size: 2.1em;
+  font-weight: 750;
+  margin-bottom: 0.9em;
+}
+
+.md-typeset h2 {
+  font-size: 1.45em;
+  font-weight: 700;
+  margin-top: 2.4em;
+}
+
+.md-typeset h3 {
+  font-size: 1.15em;
+  font-weight: 650;
+  margin-top: 1.8em;
+}
+
+.md-typeset a {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+.md-typeset a:hover {
+  text-decoration-color: currentColor;
+}
+
+.md-typeset .headerlink {
+  text-decoration: none;
+}
+
+/* Code: soft surfaces, rounded, never shouting ---------------------------- */
+
+.md-typeset code {
+  border-radius: 0.3rem;
+  font-size: 0.85em;
+  padding: 0.1em 0.35em;
+}
+
+.md-typeset pre {
+  border: 1px solid var(--qa-line);
+  border-radius: 0.6rem;
+}
+
+.md-typeset pre > code {
+  padding: 0.95em 1.2em;
+  line-height: 1.6;
+}
+
+/* Reports and printed tables, shown as text, read a little smaller. */
+.md-typeset .language-text code {
+  font-size: 0.8em;
+}
+
+/* Tables ------------------------------------------------------------------ */
+
+.md-typeset table:not([class]) {
+  border: 1px solid var(--qa-line);
+  border-radius: 0.6rem;
+  box-shadow: none;
+  font-size: 0.75rem;
+  overflow: hidden;
+}
+
+.md-typeset table:not([class]) th {
+  background-color: var(--qa-surface);
+  font-weight: 600;
+}
+
+.md-typeset table:not([class]) td,
+.md-typeset table:not([class]) th {
+  border-top: 1px solid var(--qa-line);
+  padding: 0.6em 1em;
+}
+
+/* Diagrams ---------------------------------------------------------------- */
+
+.md-typeset .mermaid {
+  background-color: var(--qa-surface);
+  border: 1px solid var(--qa-line);
+  border-radius: 0.6rem;
+  padding: 1.2rem;
+  text-align: center;
+}
+
+/* Navigation -------------------------------------------------------------- */
+
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active {
+  color: var(--qa-green);
+  font-weight: 600;
+}
+
+.md-nav__title {
+  font-weight: 650;
+}
+
+/* The home page: no sidebar, so the text keeps a reading width. */
+.md-content:has(.qa-hero) .md-content__inner {
+  margin-inline: auto;
+  max-width: 44rem;
+}
+
+/* The home page's logo. */
+.md-typeset .qa-hero {
+  margin: 0.5rem 0 1rem;
+  text-align: center;
+}
+
+.md-typeset .qa-hero img {
+  width: 9rem;
+}

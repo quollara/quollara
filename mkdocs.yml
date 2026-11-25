@@ -1,0 +1,143 @@
+# The documentation site, built from docs/ with MkDocs and Material for MkDocs.
+#
+#   uv run --locked --only-group docs mkdocs serve           # preview locally
+#   uv run --locked --only-group docs mkdocs build --strict  # what CI builds
+#
+# The pages stay plain Markdown that GitHub shows as well; website/hooks.py
+# makes the repository's README the site's home page.
+
+site_name: Quollara
+site_description: Data-quality checks whose answers a team can trust and question.
+# Set these once the repository is on GitHub; the header then links to it.
+# repo_url: https://github.com/<owner>/quollara
+# repo_name: <owner>/quollara
+# edit_uri: edit/main/docs/
+
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  custom_dir: website/overrides
+  logo: assets/logo.png
+  favicon: assets/favicon.ico
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: white
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - navigation.instant
+    - navigation.instant.progress
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+extra_css:
+  - assets/stylesheets/quollara.css
+
+hooks:
+  - website/hooks.py
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.details
+  - pymdownx.highlight:
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Start here:
+      - guide.md
+      - getting-started.md
+      - concepts.md
+  - Checks:
+      - checks.md
+      - Built-in rules:
+          - rules/README.md
+          - rules/not-null.md
+          - rules/absent.md
+          - rules/unique.md
+          - rules/in-set.md
+          - rules/not-in-set.md
+          - rules/between.md
+          - rules/matches.md
+          - rules/not-matches.md
+          - rules/length-between.md
+          - rules/date-format.md
+          - rules/columns-ascending.md
+          - rules/columns-equal.md
+          - rules/sum-equals.md
+          - rules/all-or-none.md
+          - rules/satisfies.md
+      - some-rows.md
+      - delivery.md
+      - conditions.md
+  - Data:
+      - Sources:
+          - sources/README.md
+          - sources/in-memory.md
+          - sources/files.md
+          - sources/folders.md
+          - sources/stores.md
+          - sources/ckan.md
+          - sources/bigquery.md
+          - sources/spark.md
+          - sources/sqlserver.md
+          - sources/trino.md
+          - sources/postgresql.md
+          - sources/mysql.md
+          - sources/snowflake.md
+      - engines.md
+  - Results:
+      - Results of a run: results.md
+      - records.md
+      - Analysis:
+          - analysis.md
+          - analysis-taxi.md
+          - analysis-snowflake.md
+          - analysis-bigquery.md
+      - reasons.md
+  - Beyond the basics:
+      - pipelines.md
+      - custom-rules.md
+      - testing.md

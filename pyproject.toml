@@ -85,6 +85,9 @@ dev = [
     "trino>=0.331,<1",
     "types-jsonschema>=4.26.0.20261006",
 ]
+docs = [
+    "mkdocs-material>=9.8.2",
+]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PT", "D"]

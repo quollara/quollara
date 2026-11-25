@@ -40,6 +40,14 @@ repos:
         entry: uv run --locked check-yaml
         language: unsupported
         types: [yaml]
+        exclude: ^mkdocs\.yml$
+      # MkDocs's config names Python functions with tags that only MkDocs
+      # can load, so its YAML is checked for syntax alone.
+      - id: check-mkdocs-yaml
+        name: check mkdocs yaml
+        entry: uv run --locked check-yaml --unsafe
+        language: unsupported
+        files: ^mkdocs\.yml$
       - id: end-of-file-fixer
         name: fix end of files
         entry: uv run --locked end-of-file-fixer

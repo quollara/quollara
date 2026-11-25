@@ -1,3 +1,7 @@
+<p align="center" class="qa-hero">
+  <img src="docs/assets/logo-512.png" alt="Quollara logo: a quoll looking out of a Q" width="144">
+</p>
+
 # Quollara
 
 Quollara is a Python library for checking that data is what the people who
@@ -220,6 +224,15 @@ dialects run only there:
 ```sh
 uv run coverage run -m pytest && uv run coverage run -a -m pytest --live -m live
 uv run coverage report
+```
+
+The documentation site is built from `docs/` with MkDocs and Material for
+MkDocs, configured in `mkdocs.yml`; the README is its home page. To preview
+it while you edit, and to build it as CI does:
+
+```sh
+uv run --only-group docs mkdocs serve           # http://127.0.0.1:8000, rebuilt on save
+uv run --only-group docs mkdocs build --strict  # fails on a broken link or anchor
 ```
 
 ## License

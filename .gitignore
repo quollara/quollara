@@ -21,3 +21,4 @@ htmlcov/
 # Under review, not yet committed
 specs/
 examples/
+/site/
