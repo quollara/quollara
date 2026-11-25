@@ -133,8 +133,35 @@
 }
 
 .md-typeset pre {
-  border: 1px solid var(--qa-line);
   border-radius: 0.6rem;
+}
+
+/* Code blocks are dark in both schemes, with the theme's own syntax colours
+   for a dark background; inline code stays in the text's scheme. */
+.md-typeset .highlight {
+  --md-code-bg-color: #1b1f26;
+  --md-code-fg-color: hsla(215, 18%, 86%, 0.9);
+  --md-code-hl-number-color: #e6695b;
+  --md-code-hl-special-color: #f06090;
+  --md-code-hl-function-color: #c973d9;
+  --md-code-hl-constant-color: #9383e2;
+  --md-code-hl-keyword-color: #6791e0;
+  --md-code-hl-string-color: #2fb170;
+  --md-code-hl-name-color: var(--md-code-fg-color);
+  --md-code-hl-operator-color: hsla(215, 15%, 90%, 0.56);
+  --md-code-hl-punctuation-color: hsla(215, 15%, 90%, 0.56);
+  --md-code-hl-comment-color: hsla(215, 15%, 90%, 0.56);
+  --md-code-hl-generic-color: hsla(215, 15%, 90%, 0.56);
+  --md-code-hl-variable-color: hsla(215, 15%, 90%, 0.56);
+
+  /* The copy button and scrollbars, light on the dark block. */
+  --md-default-fg-color--light: hsla(215, 15%, 90%, 0.56);
+  --md-default-fg-color--lighter: hsla(215, 15%, 90%, 0.32);
+  --md-default-fg-color--lightest: hsla(215, 15%, 90%, 0.12);
+}
+
+.md-typeset .highlight pre {
+  border: 1px solid hsla(215, 15%, 90%, 0.08);
 }
 
 .md-typeset pre > code {
@@ -149,12 +176,25 @@
 
 /* Tables ------------------------------------------------------------------ */
 
+/* Tables span the text's width, as code blocks do; a wide one still
+   scrolls sideways. */
+.md-typeset__table {
+  display: block;
+}
+
 .md-typeset table:not([class]) {
+  display: table;
+  width: 100%;
   border: 1px solid var(--qa-line);
   border-radius: 0.6rem;
   box-shadow: none;
   font-size: 0.75rem;
   overflow: hidden;
+}
+
+/* A code name in a table is never broken across lines. */
+.md-typeset table:not([class]) code {
+  white-space: nowrap;
 }
 
 .md-typeset table:not([class]) th {
@@ -188,12 +228,6 @@
 
 .md-nav__title {
   font-weight: 650;
-}
-
-/* The home page: no sidebar, so the text keeps a reading width. */
-.md-content:has(.qa-hero) .md-content__inner {
-  margin-inline: auto;
-  max-width: 44rem;
 }
 
 /* The wordmark names the home page, so its title is not repeated. */

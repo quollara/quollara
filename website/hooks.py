@@ -44,9 +44,6 @@ def on_page_markdown(
     markdown: str, page: Page, config: MkDocsConfig, files: Files, **_: Any
 ) -> str:
     """Rewrites the page's repository links to the site's pages."""
-    if page.file.src_uri == HOME:
-        # The home page has no section of its own to list in the sidebar.
-        page.meta["hide"] = ["navigation"]
     here = _repository_folder(page.file)
     on_site = posixpath.dirname(page.file.src_uri)
     repo_url = config.repo_url
