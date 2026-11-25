@@ -249,7 +249,8 @@ def _guarded(
 
 
 _TABLE = (
-    'SELECT TABLE_TYPE AS "kind", RETENTION_TIME AS "retention" '
+    'SELECT TABLE_TYPE AS "kind", RETENTION_TIME AS "retention", '
+    'LAST_ALTERED AS "altered" '
     "FROM {db}.INFORMATION_SCHEMA.TABLES "
     "WHERE TABLE_SCHEMA = \x01schema\x01 AND TABLE_NAME = \x01table\x01"
 )
@@ -387,11 +388,21 @@ def open_table(
                 if offending:
                     rows, invalid = _guarded(rows, schema, offending)
             moment = pinned[0]["at"]
+            # The table's last change is the read's only if none came between
+            # the metadata and the pinned moment.
+            again = _rows(
+                connection, SqlQuery(_TABLE.format(db=quote(database)), names)
+            )
+            altered = found[0]["altered"]
+            unchanged = bool(again) and again[0]["altered"] == altered
             snapshot = SourceInfo(
                 name=f"snowflake://{database}/{schema_name}/{dataset.table_name}",
                 kind=SourceKind.TABLE,
                 taken_at=datetime.now(UTC),
                 data_as_of=moment.astimezone(UTC),
+                modified_at=altered.astimezone(UTC)
+                if unchanged and altered is not None
+                else None,
                 consistency=Consistency.TIME_TRAVEL,
                 engine_version=str(info["version"]),
                 details={

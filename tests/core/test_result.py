@@ -784,40 +784,6 @@ class TestSourceInfo:
                 fingerprint_covers=FingerprintCovers.FILE,
             )
 
-    @pytest.mark.parametrize(
-        ("kind", "coverage", "token", "message"),
-        [
-            (
-                FingerprintKind.SPARK_ROWS_V1,
-                FingerprintCovers.FILE,
-                SHA256,
-                "rows_read",
-            ),
-            (FingerprintKind.SHA256, FingerprintCovers.ROWS_READ, SHA256, "rows_read"),
-            (
-                FingerprintKind.SPARK_ROWS_V1,
-                FingerprintCovers.ROWS_READ,
-                "x",
-                "64 lowercase",
-            ),
-        ],
-    )
-    def test_spark_row_fingerprints_require_their_digest_and_scope(
-        self,
-        kind: FingerprintKind,
-        coverage: FingerprintCovers,
-        token: str,
-        message: str,
-    ) -> None:
-        with pytest.raises(ValueError, match=message):
-            SourceInfo(
-                name="frame",
-                taken_at=STARTED,
-                fingerprint_kind=kind,
-                fingerprint=token,
-                fingerprint_covers=coverage,
-            )
-
     @pytest.mark.parametrize("field", ["fingerprint", "engine_version"])
     @pytest.mark.parametrize(
         ("value", "exception", "message"),
@@ -1109,6 +1075,8 @@ class TestRunResult:
                 "delivery_status": None,
                 "delivery_looked_at": None,
                 "delivery_rows": None,
+                "delivery_written_at": None,
+                "delivery_data_version": None,
                 "delivery_parameters": None,
                 "delivery_parameter_types": None,
             },
@@ -1751,6 +1719,8 @@ class TestRunResultDelivery:
             "delivery_status": "passed",
             "delivery_looked_at": "2026-11-12T06:00:04+00:00",
             "delivery_rows": 3,
+            "delivery_written_at": "2026-11-12T05:41:09+00:00",
+            "delivery_data_version": "sha256:" + "c" * 64,
             "delivery_parameters": {"file_date": "2026-11-12"},
             "delivery_parameter_types": {"file_date": "date"},
         }

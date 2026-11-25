@@ -35,7 +35,11 @@ means what you intended before it meets real data.
 there, can be read, has the expected columns and holds enough rows. Its
 adapters cover a partition of a table, a file or a folder per day, with
 Hive-style or named layouts, and a file overwritten in place. Each step that
-fails says why in words and as a reason code.
+fails says why in words and as a reason code. Every adapter takes the values
+its delivery is for, such as `month=`, which name it in the record the same
+way whatever the adapter, and each run keeps what arrived: its rows, when its
+data was last written and its data version, where the source says them of
+the delivery itself.
 
 ### Data and engines
 

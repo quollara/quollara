@@ -38,7 +38,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from types import MappingProxyType
 from typing import ClassVar
 
 import pyarrow as pa
@@ -51,6 +50,7 @@ from quollara.core.delivery import (
     Finding,
     Looked,
     Partitioned,
+    delivery_values,
     partition_condition,
     partition_words,
 )
@@ -67,13 +67,90 @@ __all__ = [
 ]
 
 
-class File(Availability):
+class _Named(Availability):
+    """An adapter whose delivery is named by the values it is for.
+
+    The values, such as ``month=date(2026, 11, 1)``, make the run's
+    ``delivery_key``, so every run of one delivery, such as a rerun, has the
+    same key, whatever the adapter. Without values the key is None: the
+    suite has one delivery, never named.
+    """
+
+    def __init__(self, **values: Scalar) -> None:
+        """Declares the values the delivery is for, such as ``month=run_month``.
+
+        Raises:
+            TypeError: If a value is None, or not a value a column can hold.
+        """
+        self._values = delivery_values(values)
+
+    @property
+    def values(self) -> Mapping[str, Scalar]:
+        """The values the delivery is for, by name."""
+        return self._values
+
+    def parameters(self) -> Mapping[str, Scalar]:
+        """Returns the values the delivery is for, by name."""
+        return self._values
+
+    def __repr__(self) -> str:
+        """Returns the adapter as it is written."""
+        return f"{type(self).__name__}({', '.join(self._arguments())})"
+
+    def __eq__(self, other: object) -> bool:
+        """Equal for the same kind of adapter, declared the same way."""
+        return (
+            isinstance(other, _Named)
+            and type(other) is type(self)
+            and other._identity() == self._identity()
+        )
+
+    def __hash__(self) -> int:
+        """Hashes the kind and what was declared."""
+        return hash((self.kind, self._identity()))
+
+    def _arguments(self) -> list[str]:
+        """The arguments as written, such as ``month=datetime.date(2026, 11, 1)``."""
+        return [f"{name}={value!r}" for name, value in self._values.items()]
+
+    def _identity(self) -> tuple[object, ...]:
+        """What makes two adapters of one kind equal."""
+        return tuple(self._values.items())
+
+
+class _Partition(_Named):
+    """An adapter that also finds the delivery by its values: a partition."""
+
+    def __init__(self, **values: Scalar) -> None:
+        """Declares the values of the delivery's files or rows, such as ``day=today``.
+
+        Raises:
+            TypeError: If no value is given, or one is None or not a value a
+                column can hold.
+        """
+        if not values:
+            raise TypeError(
+                f"{type(self).__name__} needs the values of the delivery, such "
+                f"as {type(self).__name__}(file_date=run_date)"
+            )
+        super().__init__(**values)
+        self._condition = partition_condition(self._values)
+
+    def selection(self) -> ir.Expr:
+        """Returns the rows with these values: ``col == value``, joined by ``&``."""
+        return self._condition
+
+    def _words(self) -> str:
+        return partition_words(self._values)
+
+
+class File(_Named):
     """The delivery is a file, and it is there when the file exists.
 
     Example::
 
         prices = qa.sources.File(f"/landing/prices_{run_date:%Y%m%d}.csv")
-        qa.Delivery(availability=qa.delivery.File())
+        qa.Delivery(availability=qa.delivery.File(file_date=run_date))
     """
 
     kind: ClassVar[str] = "file"
@@ -83,61 +160,51 @@ class File(Availability):
         """Returns ``"<dataset> is there"``."""
         return f"{dataset} is there"
 
-    def __repr__(self) -> str:
-        """Returns the adapter as it is written."""
-        return "File()"
 
-    def __eq__(self, other: object) -> bool:
-        """Adapters of one kind with the same values are equal."""
-        return type(other) is type(self)
-
-    def __hash__(self) -> int:
-        """Hashes the adapter's kind."""
-        return hash(self.kind)
-
-
-class FileChangedSince(Availability):
+class FileChangedSince(_Named):
     """A file overwritten in place: there when it was written at or after a time.
 
     The time is when the file's place says it was last written: a local
     file's modification time, an http(s) server's ``Last-Modified``. A newer
     time shows that the file was written, not that its content changed: the
-    record keeps each run's fingerprint, so a copy of the same bytes can be
-    told from new content.
+    record keeps each delivery's data version, so a copy of the same bytes
+    can be told from new content.
 
     Example::
 
         securities = qa.sources.File("/landing/securities.csv")
-        qa.Delivery(availability=qa.delivery.FileChangedSince(scheduled_at))
+        qa.Delivery(
+            availability=qa.delivery.FileChangedSince(scheduled_at, file_date=run_date)
+        )
     """
 
     kind: ClassVar[str] = "file_changed_since"
     applies_to: ClassVar[frozenset[DeliveryKind]] = frozenset({"file"})
 
-    def __init__(self, since: datetime) -> None:
+    def __init__(self, since: datetime, **values: Scalar) -> None:
         """Declares the time the file must have been written at or after.
 
         Args:
             since: A timezone-aware time, such as the scheduler's.
+            **values: The values the delivery is for, such as
+                ``file_date=run_date``.
 
         Raises:
-            TypeError: If ``since`` is not a datetime.
-            ValueError: If it has no time zone.
+            TypeError: If ``since`` is not a datetime, or a value is None or
+                not a value a column can hold.
+            ValueError: If ``since`` has no time zone.
         """
         if not isinstance(since, datetime):
             raise TypeError(f"since must be a datetime, got {type(since).__name__}")
         if since.utcoffset() is None:
             raise ValueError("since must be timezone-aware, such as datetime.now(UTC)")
+        super().__init__(**values)
         self._since = since
 
     @property
     def since(self) -> datetime:
         """The time the file must have been written at or after."""
         return self._since
-
-    def parameters(self) -> Mapping[str, Scalar]:
-        """Returns ``{"since": since}``."""
-        return {"since": self._since}
 
     def statement(self, dataset: str) -> str:
         """Returns ``"<dataset> was last written at or after <since>"``."""
@@ -169,25 +236,19 @@ class FileChangedSince(Availability):
             )
         return None
 
-    def __repr__(self) -> str:
-        """Returns the adapter as it is written."""
-        return f"FileChangedSince({self._since!r})"
+    def _arguments(self) -> list[str]:
+        return [repr(self._since), *super()._arguments()]
 
-    def __eq__(self, other: object) -> bool:
-        """Equal for the same time."""
-        return isinstance(other, FileChangedSince) and other._since == self._since
-
-    def __hash__(self) -> int:
-        """Hashes the kind and time."""
-        return hash((self.kind, self._since))
+    def _identity(self) -> tuple[object, ...]:
+        return (self._since, *super()._identity())
 
 
-class Folder(Availability):
+class Folder(_Named):
     """The delivery is a folder of files: there when it holds files.
 
     Example::
 
-        qa.Delivery(availability=qa.delivery.Folder())
+        qa.Delivery(availability=qa.delivery.Folder(file_date=run_date))
     """
 
     kind: ClassVar[str] = "folder"
@@ -197,70 +258,8 @@ class Folder(Availability):
         """Returns ``"<dataset> has files"``."""
         return f"{dataset} has files"
 
-    def __repr__(self) -> str:
-        """Returns the adapter as it is written."""
-        return "Folder()"
 
-    def __eq__(self, other: object) -> bool:
-        """Adapters of one kind with the same values are equal."""
-        return type(other) is type(self)
-
-    def __hash__(self) -> int:
-        """Hashes the adapter's kind."""
-        return hash(self.kind)
-
-
-class _Values(Availability):
-    """An adapter that finds the delivery by column values."""
-
-    def __init__(self, **values: Scalar) -> None:
-        """Declares the values, such as ``file_date=run_date``.
-
-        Raises:
-            TypeError: If no value is given, or one is None or not a value a
-                column can hold.
-        """
-        if not values:
-            raise TypeError(
-                f"{type(self).__name__} needs the values of the delivery, such "
-                f"as {type(self).__name__}(file_date=run_date)"
-            )
-        self._condition = partition_condition(values)
-        self._values = MappingProxyType(dict(sorted(values.items())))
-
-    @property
-    def values(self) -> Mapping[str, Scalar]:
-        """The values of the delivery's rows, by column."""
-        return self._values
-
-    def parameters(self) -> Mapping[str, Scalar]:
-        """Returns the values, by column."""
-        return self._values
-
-    def selection(self) -> ir.Expr:
-        """Returns the rows with these values: ``col == value``, joined by ``&``."""
-        return self._condition
-
-    def _words(self) -> str:
-        return partition_words(self._values)
-
-    def __repr__(self) -> str:
-        """Returns the adapter as it is written."""
-        given = ", ".join(f"{name}={value!r}" for name, value in self._values.items())
-        return f"{type(self).__name__}({given})"
-
-    def __eq__(self, other: object) -> bool:
-        """Equal for the same kind and values."""
-        return isinstance(other, _Values) and (
-            type(other) is type(self) and dict(other._values) == dict(self._values)
-        )
-
-    def __hash__(self) -> int:
-        """Hashes the kind and values."""
-        return hash((self.kind, tuple(self._values.items())))
-
-
-class FilePartition(_Values):
+class FilePartition(_Partition):
     """Files named for column values, such as a folder per day: there when they are.
 
     The source's layout says how names hold the values, such as
@@ -318,7 +317,7 @@ class FilePartition(_Values):
         return f"{dataset} has files where {self._words()}"
 
 
-class Table(Availability):
+class Table(_Named):
     """The delivery is a table: there when the table exists.
 
     A table refreshed in place has no time that every engine keeps with the
@@ -326,7 +325,7 @@ class Table(Availability):
 
     Example::
 
-        qa.Delivery(availability=qa.delivery.Table())
+        qa.Delivery(availability=qa.delivery.Table(load_date=run_date))
     """
 
     kind: ClassVar[str] = "table"
@@ -336,20 +335,8 @@ class Table(Availability):
         """Returns ``"<dataset> is there"``."""
         return f"{dataset} is there"
 
-    def __repr__(self) -> str:
-        """Returns the adapter as it is written."""
-        return "Table()"
 
-    def __eq__(self, other: object) -> bool:
-        """Adapters of one kind with the same values are equal."""
-        return type(other) is type(self)
-
-    def __hash__(self) -> int:
-        """Hashes the adapter's kind."""
-        return hash(self.kind)
-
-
-class TablePartition(_Values):
+class TablePartition(_Partition):
     """Rows of a table with column values, such as a day's: there when any is.
 
     The run reads only those rows, where the engine can, and every check
@@ -363,6 +350,8 @@ class TablePartition(_Values):
 
     kind: ClassVar[str] = "table_partition"
     applies_to: ClassVar[frozenset[DeliveryKind]] = frozenset({"table"})
+    # A table's version and last write are the whole table's, not the rows'.
+    whole_source: ClassVar[bool] = False
 
     def statement(self, dataset: str) -> str:
         """Returns ``"<dataset> has rows where <values>"``."""

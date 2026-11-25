@@ -272,7 +272,7 @@ second than the data time, or the data time is unknown.
 | SQL Server, PostgreSQL, MySQL | unknown; when the read completed is recorded | `transaction` | none |
 | Trino, Iceberg or Delta Lake | when the table version was pinned | `table_version` | the pinned snapshot ID or version |
 | Trino, other relations | the working copy completed | `working_copy` | none |
-| Spark | the checkpoint completed | `checkpoint` | optional `spark_rows_v1` digest of the selected rows |
+| Spark | the checkpoint completed | `checkpoint` | none |
 | In memory | the object was presented or converted to Arrow | `shared_memory` | none |
 
 Compare file and table fingerprints together with their source, kind, coverage
@@ -284,12 +284,10 @@ same number of rows, working copies and checkpoints keep the limits of the
 source they copy, and shared memory requires that nothing changes the input
 during a run. A time or fingerprint that is not known stays unknown.
 
-Spark row fingerprints have coverage `rows_read`. Two `spark_rows_v1`
-digests with that coverage can be compared across Spark application IDs.
-A match is evidence of the same named, typed rows with the same duplicate
-counts. A missing fingerprint or a different kind or coverage leaves the
-comparison unknown. The source URI still identifies the application and the
-DataFrame name. See [Spark DataFrames](sources/spark.md#comparing-reruns).
+A run that checks a delivery also keeps what arrived: when its data was
+last written and its data version, taken from these facts only when the
+delivery is everything the run read. [Checking the delivery](delivery.md#what-arrived)
+explains them.
 
 The result also keeps `suite_version`, the hash of its check IDs and
 versions, `check_definitions`, each definition once, `labels`, and

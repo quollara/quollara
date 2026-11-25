@@ -42,6 +42,8 @@ def document() -> dict[str, Any]:
             "delivery_status": None,
             "delivery_looked_at": None,
             "delivery_rows": None,
+            "delivery_written_at": None,
+            "delivery_data_version": None,
             "delivery_parameters": None,
             "delivery_parameter_types": None,
         },

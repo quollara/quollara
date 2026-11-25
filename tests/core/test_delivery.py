@@ -16,14 +16,18 @@ from quollara.core.delivery import (
     partition_condition,
     partition_words,
     same_type,
+    what_arrived,
 )
 from quollara.core.errors import SuiteDefinitionError
 from quollara.core.result import (
     Column,
     DeliveryDefinition,
     DeliveryStep,
+    FingerprintCovers,
+    FingerprintKind,
     SchemaMismatch,
     SourceFile,
+    SourceInfo,
     Status,
 )
 from quollara.delivery import File, Table, TablePartition
@@ -471,9 +475,41 @@ class TestPartitionCondition:
         )
 
 
+WRITTEN = datetime(2026, 11, 12, 5, 30, tzinfo=UTC)
+DIGEST = "ab" * 32
+
+
+def read(*, fingerprint: str | None = DIGEST) -> SourceInfo:
+    return SourceInfo(
+        name="trips.parquet",
+        taken_at=LOOKED_AT,
+        modified_at=WRITTEN,
+        fingerprint_kind=None if fingerprint is None else FingerprintKind.SHA256,
+        fingerprint=fingerprint,
+        fingerprint_covers=None if fingerprint is None else FingerprintCovers.FILE,
+    )
+
+
+class TestWhatArrived:
+    def test_a_whole_source_gives_its_write_time_and_version(self) -> None:
+        assert what_arrived(File(), read()) == (WRITTEN, f"sha256:{DIGEST}")
+        assert what_arrived(Table(), read(fingerprint=None)) == (WRITTEN, None)
+
+    def test_part_of_a_table_has_neither(self) -> None:
+        assert what_arrived(TablePartition(month=date(2026, 11, 1)), read()) == (
+            None,
+            None,
+        )
+
+    def test_nothing_read_says_nothing(self) -> None:
+        assert what_arrived(File(), None) == (None, None)
+
+
 class TestDeciding:
     def test_with_nothing_decided_every_step_is_stopped_by_the_run(self) -> None:
-        result = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT).result()
+        result = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT).result(
+            None
+        )
 
         assert result.status is Status.NOT_RUN
         assert [(s.stopped_by, s.message) for s in result.steps.values()] == [
@@ -486,7 +522,7 @@ class TestDeciding:
         )
         deciding.not_there(Finding("file_missing", "no file /a.csv"))
 
-        result = deciding.result()
+        result = deciding.result(None)
 
         assert deciding.failed
         assert result.availability == DeliveryStep(
@@ -507,7 +543,7 @@ class TestDeciding:
             Delivery(availability=File(), expected_schema=EXPECTED), "a.csv", LOOKED_AT
         )
 
-        statements = [s.statement for s in deciding.result().steps.values()]
+        statements = [s.statement for s in deciding.result(None).steps.values()]
 
         assert statements == [
             "a.csv is there",
@@ -523,7 +559,7 @@ class TestDeciding:
             Finding("data_invalid", "could not read the CSV", {"rows": 1})
         )
 
-        result = deciding.result()
+        result = deciding.result(None)
 
         assert result.availability.status is Status.PASSED
         assert result.readable.status is Status.FAILED
@@ -538,7 +574,7 @@ class TestDeciding:
         )
         deciding.read(observed(("account_id", pa.string())), 5, {})
 
-        result = deciding.result()
+        result = deciding.result(None)
 
         assert result.expected_schema is not None
         assert [m.message for m in result.schema_mismatches] == [
@@ -555,7 +591,7 @@ class TestDeciding:
         deciding = Deciding(Delivery(availability=File()), "a.csv", LOOKED_AT)
         deciding.there()
 
-        result = deciding.result()
+        result = deciding.result(None)
 
         assert result.availability.status is Status.PASSED
         assert result.availability.message is None
@@ -579,7 +615,7 @@ class TestDeciding:
         )
         deciding.read(observed(("a", pa.int64())), rows, {})
 
-        result = deciding.result()
+        result = deciding.result(None)
 
         assert result.rows.status is status
         assert result.observed_rows == rows
@@ -596,7 +632,7 @@ class TestDeciding:
         )
         deciding.read(observed(("day", pa.date32())), 0, {})
 
-        result = deciding.result()
+        result = deciding.result(None)
 
         assert result.availability.message == "no rows where day is 2026-11-13"
         assert result.availability.reason == "rows_missing"

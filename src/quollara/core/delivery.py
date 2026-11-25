@@ -32,6 +32,7 @@ from quollara.core.result import (
     Scalar,
     SchemaMismatch,
     SourceFile,
+    SourceInfo,
     Status,
     problem_of,
 )
@@ -181,11 +182,15 @@ class Availability(ABC):
         version: The version of its meaning; a change to how it decides
             changes it.
         applies_to: The kinds of source it applies to.
+        whole_source: Whether the delivery is everything the run reads, so
+            that what the read says, such as when the data was written, is
+            about the delivery. False for part of a table.
     """
 
     kind: ClassVar[str]
     version: ClassVar[str] = "1"
     applies_to: ClassVar[frozenset[DeliveryKind]]
+    whole_source: ClassVar[bool] = True
 
     _known: ClassVar[list[type[Availability]]] = []
 
@@ -644,22 +649,35 @@ def _counted(rows: int) -> str:
     return "1 row" if rows == 1 else f"{rows} rows"
 
 
-def partition_condition(values: Mapping[str, Scalar]) -> ir.Expr:
-    """Returns the condition that selects the rows with these column values.
+def delivery_values(values: Mapping[str, Scalar]) -> Mapping[str, ir.LiteralValue]:
+    """Returns the values a delivery is for, sorted by name, once each is checked.
 
     Raises:
-        TypeError: If a value is not a literal a condition can hold, or None.
+        TypeError: If a value is None, or not a value a column can hold.
     """
-    condition: ir.Expr | None = None
+    checked: dict[str, ir.LiteralValue] = {}
     for name in sorted(values):
         value = values[name]
         if value is None:
-            raise TypeError(f"{name}: a partition's value must not be None")
+            raise TypeError(f"{name}: a delivery's value must not be None")
         if not isinstance(value, _LITERALS):
             raise TypeError(
                 f"{name}: {type(value).__name__} is not a value a column can "
                 "hold, such as a date, a number or text"
             )
+        checked[name] = value
+    return MappingProxyType(checked)
+
+
+def partition_condition(values: Mapping[str, Scalar]) -> ir.Expr:
+    """Returns the condition that selects the rows with these column values.
+
+    Raises:
+        TypeError: If there is no value, or one is None or not a value a
+            column can hold.
+    """
+    condition: ir.Expr | None = None
+    for name, value in delivery_values(values).items():
         equal = ir.col(name).eq(value)
         condition = equal if condition is None else condition & equal
     if condition is None:
@@ -673,6 +691,33 @@ _LITERALS = (bool, int, float, Decimal, str, date, datetime, time, timedelta)
 def partition_words(values: Mapping[str, Scalar]) -> str:
     """Returns the partition's values in words, such as ``file_date is 2026-11-12``."""
     return in_words(partition_condition(values))
+
+
+def what_arrived(
+    availability: Availability, source: SourceInfo | None
+) -> tuple[datetime | None, str | None]:
+    """Returns when the delivery's data was written, and what identifies it.
+
+    What a read says is about the delivery only when the delivery is all
+    the run read: a table's last write and version say nothing of one of
+    its partitions, so those are None.
+
+    Args:
+        availability: How the delivery is found.
+        source: What the run found or read, if anything.
+
+    Returns:
+        The time the data was last written, and its version, such as
+        ``"sha256:<digest>"``; each None where unknown.
+    """
+    if source is None or not availability.whole_source:
+        return None, None
+    version = (
+        None
+        if source.fingerprint_kind is None or source.fingerprint is None
+        else f"{source.fingerprint_kind.value}:{source.fingerprint}"
+    )
+    return source.modified_at, version
 
 
 class Deciding:
@@ -767,12 +812,17 @@ class Deciding:
             too_few = Finding("rows_too_few", held, {"rows": rows, "min_rows": least})
             self._outcomes.append((Status.FAILED, held, too_few))
 
-    def result(self) -> DeliveryResult:
+    def result(self, source: SourceInfo | None) -> DeliveryResult:
         """Returns the delivery as decided so far.
 
         A step not decided is ``NOT_RUN``: after one that failed, stopped by
         it, and saying so; otherwise, as when the run stopped, stopped by
         the run.
+
+        Args:
+            source: What the run found or read, if anything; when it is
+                the whole delivery, its write time and version are the
+                delivery's.
         """
         delivery = self._delivery
         statements = delivery.statements(self._dataset)
@@ -799,6 +849,7 @@ class Deciding:
                 )
         schema_step = steps.get("expected_schema")
         failed_schema = schema_step is not None and schema_step.status is Status.FAILED
+        written_at, data_version = what_arrived(delivery.availability, source)
         return DeliveryResult(
             definition=delivery.definition,
             parameters=delivery.availability.parameters(),
@@ -809,4 +860,6 @@ class Deciding:
             rows=steps["rows"],
             schema_mismatches=self._mismatches if failed_schema else (),
             observed_rows=self._rows,
+            written_at=written_at,
+            data_version=data_version,
         )

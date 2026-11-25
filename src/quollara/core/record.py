@@ -61,6 +61,8 @@ _DELIVERY_FIELDS = (
     "delivery_status",
     "delivery_looked_at",
     "delivery_rows",
+    "delivery_written_at",
+    "delivery_data_version",
     "delivery_parameters",
     "delivery_parameter_types",
 )
@@ -411,6 +413,8 @@ def _delivery(document: Mapping[str, Any]) -> DeliveryResult | None:
             rows=steps["rows"],
             schema_mismatches=tuple(mismatches),
             observed_rows=run["delivery_rows"],
+            written_at=_instant(run["delivery_written_at"]),
+            data_version=run["delivery_data_version"],
         )
     if delivery.status.value != run["delivery_status"]:
         _invalid("run/delivery_status", "disagrees with its steps")

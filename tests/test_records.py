@@ -13,7 +13,14 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from support.definitions import BETWEEN_VERSION, between_definition, suite_version_of
-from support.deliveries import DEFINITION, FILE, delivered, read_source
+from support.deliveries import (
+    DATA_VERSION,
+    DEFINITION,
+    FILE,
+    WRITTEN_AT,
+    delivered,
+    read_source,
+)
 from support.records import document
 
 import quollara as qa
@@ -404,6 +411,8 @@ class TestToTables:
             "delivery_status": "passed",
             "delivery_looked_at": datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC),
             "delivery_rows": 2000,
+            "delivery_written_at": WRITTEN_AT,
+            "delivery_data_version": DATA_VERSION,
             "delivery_parameters": '{"file_date":"2026-11-12"}',
             "delivery_parameter_types": '{"file_date":"date"}',
         }

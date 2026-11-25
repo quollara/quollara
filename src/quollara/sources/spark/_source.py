@@ -30,7 +30,6 @@ class SparkDataFrame:
         *,
         name: str = "Spark DataFrame",
         order_by: Sequence[str] = (),
-        fingerprint_rows: bool = False,
     ) -> None:
         """Describes an existing DataFrame without executing its plan.
 
@@ -40,18 +39,13 @@ class SparkDataFrame:
             order_by: Columns defining evidence order. A unique key makes
                 samples reproducible; ties have unspecified relative order.
                 Without ordering, identity is stable within one run only.
-            fingerprint_rows: Compute a content fingerprint of the rows selected
-                by the suite. Adds one Spark aggregation when the schema supports it.
 
         Raises:
             MissingDependencyError: If PySpark is not installed.
             ValueError: If the name or an ordering column is empty.
-            TypeError: If ``order_by`` is a string or ``fingerprint_rows``
-                is not a bool.
+            TypeError: If ``order_by`` is a string.
         """
         require("pyspark", "spark", "Spark DataFrames")
-        if not isinstance(fingerprint_rows, bool):
-            raise TypeError("fingerprint_rows must be a bool")
         if not name:
             raise ValueError("dataset name must be non-empty")
         if isinstance(order_by, str):
@@ -62,7 +56,6 @@ class SparkDataFrame:
         self.frame = frame
         self.name = name
         self.order_by = order
-        self.fingerprint_rows = fingerprint_rows
 
     @property
     def delivery_kind(self) -> DeliveryKind:

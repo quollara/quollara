@@ -227,7 +227,6 @@
             "etag",
             "iceberg_snapshot",
             "delta_version",
-            "spark_rows_v1",
             null
           ]
         },
@@ -243,7 +242,6 @@
             "files",
             "table",
             "table_metadata",
-            "rows_read",
             null
           ]
         },
@@ -315,6 +313,21 @@
           "minimum": 0,
           "maximum": 9223372036854775807
         },
+        "delivery_written_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the delivery's data was last written, as the source says; null where the source does not say it of the delivery itself, such as for part of a table."
+        },
+        "delivery_data_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What identifies the delivery's data, such as sha256:<digest> for a file; the same version means the same data. Null where the source has none for the delivery itself."
+        },
         "delivery_parameters": {
           "description": "The values this run looked for, as exact text, by name; null without a delivery.",
           "type": [
@@ -379,6 +392,8 @@
         "delivery_status",
         "delivery_looked_at",
         "delivery_rows",
+        "delivery_written_at",
+        "delivery_data_version",
         "delivery_parameters",
         "delivery_parameter_types"
       ],

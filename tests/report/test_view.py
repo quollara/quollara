@@ -452,6 +452,7 @@ class TestDeliveryView:
 
         assert section(text, "Summary")["Delivery"] == "FAILED"
         assert lines(text, "Delivery") == [
+            ("Key", "file_date=2026-11-12"),
             ("Expected", "holdings has files where file_date is 2026-11-12"),
             ("Looked at", "2026-11-12T06:00:04+00:00"),
             ("Availability", "FAILED"),
@@ -471,7 +472,12 @@ class TestDeliveryView:
 
         shown = lines(qa.report.to_text(result, width=200), "Delivery")
 
-        assert shown[2:] == [
+        assert shown[:3] == [
+            ("Key", "file_date=2026-11-12"),
+            ("Expected", "holdings has files where file_date is 2026-11-12"),
+            ("Looked at", "2026-11-12T06:00:04+00:00"),
+        ]
+        assert shown[3:] == [
             ("Availability", "PASSED"),
             ("File", FILE.location),
             ("Size", "1204 bytes"),

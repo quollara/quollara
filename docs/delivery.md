@@ -23,10 +23,10 @@ A team that loads them every month has agreed on the twenty columns January
 ## A month that arrived as agreed
 
 The suite is built for one month, because the file's name holds the month.
-`qa.delivery.File()` says the file must be there, and `qa.Schema` lists the
-agreed columns, in order, with their types. The one check stands for the
-checks your team runs on the rows; [your first real run](getting-started.md)
-has more.
+`qa.delivery.File(month=month)` says the file must be there, and names the
+delivery by the month it is for. `qa.Schema` lists the agreed columns, in
+order, with their types. The one check stands for the checks your team runs
+on the rows; [your first real run](getting-started.md) has more.
 
 ```python
 from datetime import date
@@ -67,7 +67,9 @@ def monthly_trips(month: date, schema: qa.Schema = AGREED_COLUMNS) -> qa.Suite:
     return qa.Suite(
         "green_taxi_trips",
         dataset=qa.sources.File(f"{TLC}/green_tripdata_{month:%Y-%m}.parquet"),
-        delivery=qa.Delivery(availability=qa.delivery.File(), expected_schema=schema),
+        delivery=qa.Delivery(
+            availability=qa.delivery.File(month=month), expected_schema=schema
+        ),
         checks=[qa.rules.NotNull("lpep_pickup_datetime")],
     )
 
@@ -86,8 +88,9 @@ Summary
   Suite version     40115b64b70e
 
 Delivery
+  Key               month=2024-01-01
   Expected          green_tripdata_2024-01.parquet is there
-  Looked at         2026-11-24T19:45:55+00:00
+  Looked at         2026-11-25T03:00:14+00:00
   Availability      PASSED
   File              https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet
   Size              1362284 bytes
@@ -104,7 +107,7 @@ Data
   Dataset           green_tripdata_2024-01.parquet
   Source            https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet
   Source kind       file
-  Data as of        2026-11-24T19:45:57+00:00
+  Data as of        2026-11-25T03:00:15+00:00
   Modified at       2024-03-21T15:35:45+00:00
   Fingerprint       sha256 1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad (file)
   Consistency       copy
@@ -118,9 +121,9 @@ PASSED   not_null:lpep_pickup_datetime                    100%       100%       
          lpep_pickup_datetime has no missing values
 
 Run
-  Run ID            2f41d75e-089c-4cb1-ab83-1e978b08310d
-  Started at        2026-11-24T19:45:55+00:00
-  Duration          2.16 s
+  Run ID            26369ced-ad8b-4a23-9bb8-d41211111175
+  Started at        2026-11-25T03:00:14+00:00
+  Duration          1.19 s
   Runtime           polars
   Quollara version  0.1.0
 ```
@@ -418,8 +421,8 @@ for since in (datetime(2024, 3, 1, tzinfo=UTC), datetime(2024, 4, 1, tzinfo=UTC)
 
 A newer time shows that the file was written, not that its content changed:
 copying the same file again gives it a new time too. Each run's record keeps
-the file's fingerprint, so a copy of the same bytes can be told from new
-content when the records are compared.
+the delivery's data version, the file's SHA-256, so a copy of the same bytes
+can be told from new content when the records are compared.
 
 Tables have no such time that every engine keeps with one meaning, so there
 is no adapter that asks when a table changed. A table refreshed in place
@@ -470,18 +473,67 @@ does not apply, before anything is read, naming those that do.
 
 | Adapter | Applies to | There when |
 | --- | --- | --- |
-| `qa.delivery.File()` | a file | the file exists |
-| `qa.delivery.FileChangedSince(t)` | a file | it was last written at or after `t` |
-| `qa.delivery.Folder()` | a folder of files | the folder holds files |
+| `qa.delivery.File(**values)` | a file | the file exists |
+| `qa.delivery.FileChangedSince(t, **values)` | a file | it was last written at or after `t` |
+| `qa.delivery.Folder(**values)` | a folder of files | the folder holds files |
 | `qa.delivery.FilePartition(**values)` | a folder of files | there are files for the values |
-| `qa.delivery.Table()` | a table, a DataFrame, data in memory | the table exists |
+| `qa.delivery.Table(**values)` | a table, a DataFrame, data in memory | the table exists |
 | `qa.delivery.TablePartition(**values)` | a table, a DataFrame, data in memory | at least one row has the values |
+
+Every adapter takes the values its delivery is for, such as `month=month`.
+The partition adapters also use them to find the delivery's files or rows;
+the others only name it.
+
+## What arrived
+
+The values make the run's `delivery_key`, the same way for every adapter:
+`month=2024-01-01` for every run of January, a rerun too. Without values the
+key is None, and the suite has one delivery, never named; a delivery that
+comes again, every day or month, needs its values to be told apart.
+
+Each run also keeps what arrived, with one meaning whatever the adapter:
+how many rows the delivery holds, when its data was last written, and its
+data version, where the same version means the same data. Here are January's
+file, and February's rows in the team's table:
+
+```python
+february = qa.run(
+    qa.Suite(
+        "green_taxi_trips",
+        dataset=green_trips,
+        delivery=qa.Delivery(
+            availability=qa.delivery.TablePartition(month=date(2024, 2, 1))
+        ),
+        checks=[qa.rules.NotNull("lpep_pickup_datetime")],
+    ),
+    runtime=PolarsRuntime(),
+)
+for run in (january, february):
+    arrived = run.delivery
+    print(arrived.key, arrived.observed_rows)
+    print("  written at:  ", arrived.written_at)
+    print("  data version:", arrived.data_version)
+```
+
+```text
+month=2024-01-01 56551
+  written at:   2024-03-21 15:35:45+00:00
+  data version: sha256:1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad
+month=2024-02-01 53577
+  written at:   None
+  data version: None
+```
+
+A file says when it was last written, and its SHA-256 is its version. A
+table's last change and version are the whole table's, not one month's, so
+for part of a table they are None: its rows, and its checks, describe it.
+
 
 ## The record of a delivery
 
 The run's record keeps the delivery's facts in `run`, under `delivery_`: its
-key, such as `month=2024-03-01`, its status, when the run looked, and the
-rows counted. Each step is a line of `delivery_steps`, with its status, its
+key, such as `month=2024-03-01`, its status, when the run looked, the rows
+counted, when its data was last written, and its data version. Each step is a line of `delivery_steps`, with its status, its
 reason, what stopped it, its statement and its message. The files found are
 `source_files`, the columns read `source_columns`, and each way they differ
 from those expected a line of `schema_mismatches`. The declaration is

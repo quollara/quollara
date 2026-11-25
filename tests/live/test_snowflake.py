@@ -53,6 +53,9 @@ class TestSnowflake:
         assert snapshot.consistency is qa.Consistency.TIME_TRAVEL
         assert snapshot.data_as_of is not None
         assert snapshot.details["statement"]
+        # The table's last change, as of the moment read: before the insert.
+        assert snapshot.modified_at is not None
+        assert snapshot.modified_at <= snapshot.data_as_of
 
     def test_a_run_records_each_of_snowflakes_query_ids(
         self, snowflake_connect: Callable[[], Any]

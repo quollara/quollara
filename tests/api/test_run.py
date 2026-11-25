@@ -1,4 +1,5 @@
 import dataclasses
+import hashlib
 import json
 import logging
 import os
@@ -36,7 +37,15 @@ from quollara.core.errors import (
     UnsupportedDatasetError,
 )
 from quollara.core.parse import Declared
-from quollara.core.result import CheckResult, ErrorInfo, SourceFile, SourceInfo, Step
+from quollara.core.result import (
+    CheckResult,
+    ErrorInfo,
+    FingerprintCovers,
+    FingerprintKind,
+    SourceFile,
+    SourceInfo,
+    Step,
+)
 from quollara.core.rule import Outcome, Requirement, Rule, Unit
 from quollara.core.runtime import (
     ComputeResult,
@@ -2601,6 +2610,68 @@ class TestRun:
         assert result.delivery is not None
         assert result.delivery.parameters == {"file_date": date(2026, 11, 12)}
 
+    def test_a_named_file_records_which_delivery_and_what_arrived(
+        self, tmp_path: Path
+    ) -> None:
+        prices = tmp_path / "prices.csv"
+        prices.write_bytes(b"price\n5\n")
+        written = datetime(2026, 11, 12, 5, 0, tzinfo=UTC)
+        os.utime(prices, (written.timestamp(), written.timestamp()))
+        suite = qa.Suite(
+            "prices",
+            dataset=qa.sources.File(prices),
+            delivery=qa.Delivery(
+                availability=qa.delivery.File(month=date(2026, 11, 1))
+            ),
+            checks=[NotNull("price")],
+        )
+
+        result = qa.run(suite, runtime=PolarsRuntime())
+
+        assert result.delivery is not None
+        assert result.delivery.key == "month=2026-11-01"
+        assert result.delivery.written_at == written
+        digest = hashlib.sha256(b"price\n5\n").hexdigest()
+        assert result.delivery.data_version == f"sha256:{digest}"
+        assert record.read(result.to_dict()) == result
+
+    def test_only_a_whole_table_says_when_it_was_written_and_its_version(
+        self,
+    ) -> None:
+        written = datetime(2026, 11, 12, 5, 0, tzinfo=UTC)
+
+        def run_on(availability: qa.delivery.Table | qa.delivery.TablePartition) -> Any:
+            trades = SQLiteDataset(pa.table({"month": ["2026-11"], "quantity": [5]}))
+            trades.relation.snapshot = dataclasses.replace(
+                trades.relation.snapshot,
+                modified_at=written,
+                fingerprint_kind=FingerprintKind.ETAG,
+                fingerprint="v7",
+                fingerprint_covers=FingerprintCovers.TABLE_METADATA,
+            )
+            suite = qa.Suite(
+                "trades",
+                dataset=trades,
+                delivery=qa.Delivery(availability=availability),
+                checks=[NotNull("quantity")],
+            )
+            return qa.run(suite, runtime=SQLiteRuntime()).delivery
+
+        whole = run_on(qa.delivery.Table(month="2026-11"))
+        part = run_on(qa.delivery.TablePartition(month="2026-11"))
+
+        assert (whole.key, whole.written_at, whole.data_version) == (
+            "month=2026-11",
+            written,
+            "etag:v7",
+        )
+        # The table's last write and version are not the partition's.
+        assert (part.key, part.written_at, part.data_version) == (
+            "month=2026-11",
+            None,
+            None,
+        )
+
     def test_a_table_partition_without_rows_is_not_there(self) -> None:
         trades = SQLiteDataset(pa.table({"file_date": ["2026-11-11"], "quantity": [5]}))
         suite = qa.Suite(
@@ -2847,7 +2918,9 @@ class TestRun:
         assert late.delivery is not None
         assert on_time.status is Status.PASSED
         assert on_time.delivery is not None
-        assert on_time.delivery.parameters == {"since": written}
+        # The time says how to look, not which delivery it is.
+        assert on_time.delivery.parameters == {}
+        assert on_time.delivery.written_at == written
 
     def test_a_partition_column_the_table_lacks_is_said_of_the_adapter(self) -> None:
         trades = InMemory({"day": [date(2026, 11, 12)]}, name="trades")

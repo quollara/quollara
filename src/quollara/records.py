@@ -261,6 +261,7 @@ _TIMES = (
     "source_data_as_of",
     "source_modified_at",
     "delivery_looked_at",
+    "delivery_written_at",
 )
 
 
@@ -348,6 +349,8 @@ _FIELDS: dict[str, list[pa.Field[pa.DataType]]] = {
         _text("delivery_status"),
         _time("delivery_looked_at"),
         _count("delivery_rows"),
+        _time("delivery_written_at"),
+        _text("delivery_data_version"),
         _text("delivery_parameters"),
         _text("delivery_parameter_types"),
         *_ERROR,

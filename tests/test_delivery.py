@@ -1,12 +1,13 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
+from functools import partial
 
 import pyarrow as pa
 import pytest
 
 from quollara.core import ir
 from quollara.core.dataset import Dataset
-from quollara.core.delivery import Finding, Looked
+from quollara.core.delivery import Availability, Finding, Looked
 from quollara.core.errors import ErrorType, SourceError, SuiteDefinitionError
 from quollara.core.result import Scalar, SourceFile
 from quollara.delivery import (
@@ -49,6 +50,22 @@ class FakeTable:
     delivery_kind = "table"
 
 
+def assert_named_by_values(adapter: Callable[..., Availability]) -> None:
+    """Values name the delivery, and are refused when a column cannot hold them."""
+    named = adapter(month=DAY, desk="rates")
+
+    assert named.parameters() == {"desk": "rates", "month": DAY}
+    assert list(named.parameters()) == ["desk", "month"]
+    assert named == adapter(desk="rates", month=DAY)
+    assert named != adapter(desk="rates", month=DAY + timedelta(days=1))
+    assert hash(named) == hash(adapter(desk="rates", month=DAY))
+    assert repr(named).endswith("desk='rates', month=datetime.date(2026, 11, 12))")
+    with pytest.raises(TypeError, match="month: a delivery's value must not be None"):
+        adapter(month=None)
+    with pytest.raises(TypeError, match="month: list is not a value a column"):
+        adapter(month=[1])
+
+
 class TestFile:
     def test_is_there_when_the_file_is(self) -> None:
         assert File().judge(looked(SINCE)) is None
@@ -63,6 +80,14 @@ class TestFile:
     def test_says_what_it_expects(self) -> None:
         assert File().statement("prices.csv") == "prices.csv is there"
         assert (File().kind, File().version) == ("file", "1")
+
+    def test_its_values_name_the_delivery(self) -> None:
+        assert_named_by_values(File)
+
+    def test_without_values_the_delivery_has_no_name(self) -> None:
+        assert File().parameters() == {}
+        assert repr(File()) == "File()"
+        assert File() == File()
 
 
 class TestFileChangedSince:
@@ -125,15 +150,22 @@ class TestFileChangedSince:
         with pytest.raises(TypeError, match="must be a datetime"):
             FileChangedSince(DAY)  # type: ignore[arg-type]
 
-    def test_records_the_time_as_its_parameter(self) -> None:
+    def test_says_the_time_but_is_named_only_by_its_values(self) -> None:
         adapter = FileChangedSince(SINCE)
 
-        assert adapter.parameters() == {"since": SINCE}
+        assert adapter.parameters() == {}
         assert adapter.statement("securities.csv") == (
             "securities.csv was last written at or after 2026-11-12T06:00:00+00:00"
         )
         assert adapter == FileChangedSince(SINCE)
         assert adapter != FileChangedSince(SINCE + timedelta(hours=1))
+        assert repr(adapter) == f"FileChangedSince({SINCE!r})"
+
+    def test_its_values_name_the_delivery(self) -> None:
+        assert_named_by_values(partial(FileChangedSince, SINCE))
+        assert FileChangedSince(SINCE, month=DAY) != FileChangedSince(
+            SINCE + timedelta(hours=1), month=DAY
+        )
 
 
 class TestFolder:
@@ -144,6 +176,9 @@ class TestFolder:
 
     def test_says_what_it_expects(self) -> None:
         assert Folder().statement("holdings") == "holdings has files"
+
+    def test_its_values_name_the_delivery(self) -> None:
+        assert_named_by_values(Folder)
 
 
 class TestFilePartition:
@@ -189,6 +224,11 @@ class TestTable:
     def test_says_what_it_expects(self) -> None:
         assert Table().statement("trades") == "trades is there"
 
+    def test_its_values_name_the_delivery_without_choosing_rows(self) -> None:
+        assert_named_by_values(Table)
+        assert Table(month=DAY).selection() is None
+        assert Table.whole_source
+
 
 class TestTablePartition:
     def test_is_there_when_a_row_has_its_values(self) -> None:
@@ -213,3 +253,10 @@ class TestTablePartition:
         assert TablePartition(a=1) != FilePartition(a=1)
         assert hash(TablePartition(a=1)) == hash(TablePartition(a=1))
         assert repr(TablePartition(b=2, a=1)) == "TablePartition(a=1, b=2)"
+
+    def test_its_values_name_the_delivery(self) -> None:
+        assert_named_by_values(TablePartition)
+
+    def test_is_part_of_its_table(self) -> None:
+        assert not TablePartition.whole_source
+        assert FilePartition.whole_source

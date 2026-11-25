@@ -394,7 +394,6 @@ class FingerprintKind(StrEnum):
     ETAG = "etag"
     ICEBERG_SNAPSHOT = "iceberg_snapshot"
     DELTA_VERSION = "delta_version"
-    SPARK_ROWS_V1 = "spark_rows_v1"
 
 
 class FingerprintCovers(StrEnum):
@@ -404,7 +403,6 @@ class FingerprintCovers(StrEnum):
     FILES = "files"
     TABLE = "table"
     TABLE_METADATA = "table_metadata"
-    ROWS_READ = "rows_read"
 
 
 class Consistency(StrEnum):
@@ -555,14 +553,9 @@ class SourceInfo:
                     raise TypeError(f"{name} must be a string")
                 if not value:
                     raise ValueError(f"{name} must not be empty")
-        if (self.fingerprint_kind is FingerprintKind.SPARK_ROWS_V1) != (
-            self.fingerprint_covers is FingerprintCovers.ROWS_READ
+        if self.fingerprint_kind is FingerprintKind.SHA256 and not re.fullmatch(
+            "[0-9a-f]{64}", self.fingerprint or ""
         ):
-            raise ValueError("spark_rows_v1 fingerprints must cover rows_read")
-        if self.fingerprint_kind in (
-            FingerprintKind.SHA256,
-            FingerprintKind.SPARK_ROWS_V1,
-        ) and not re.fullmatch("[0-9a-f]{64}", self.fingerprint or ""):
             raise ValueError(
                 f"{self.fingerprint_kind} must be 64 lowercase hexadecimal characters"
             )
@@ -941,6 +934,12 @@ class DeliveryResult:
             the order: missing, extra, types, invalid values, order; given
             exactly when the expected schema failed.
         observed_rows: How many rows it holds; None if not counted.
+        written_at: When its data was last written, as the source says;
+            None where the source does not say it of the delivery itself,
+            such as for part of a table.
+        data_version: What identifies its data, such as
+            ``"sha256:<digest>"`` for a file: the same version means the same
+            data. None where the source has none for the delivery itself.
     """
 
     definition: DeliveryDefinition
@@ -952,6 +951,8 @@ class DeliveryResult:
     expected_schema: DeliveryStep | None = None
     schema_mismatches: tuple[SchemaMismatch, ...] = ()
     observed_rows: int | None = None
+    written_at: datetime | None = None
+    data_version: str | None = None
 
     def __post_init__(self) -> None:
         """Validates the fields, and that the steps were decided in order.
@@ -970,6 +971,8 @@ class DeliveryResult:
         if not isinstance(self.definition, DeliveryDefinition):
             raise TypeError("a delivery's definition is a DeliveryDefinition")
         _require_aware("looked_at", self.looked_at)
+        if self.written_at is not None:
+            _require_aware("written_at", self.written_at)
         if self.observed_rows is not None and self.observed_rows < 0:
             raise ValueError("observed rows must not be negative")
         for name, value in self.parameters.items():
@@ -1484,6 +1487,12 @@ class RunResult:
                 if delivery is None
                 else delivery.looked_at.isoformat(),
                 "delivery_rows": None if delivery is None else delivery.observed_rows,
+                "delivery_written_at": None
+                if delivery is None or delivery.written_at is None
+                else delivery.written_at.isoformat(),
+                "delivery_data_version": None
+                if delivery is None
+                else delivery.data_version,
                 "delivery_parameters": None
                 if delivery is None
                 else {k: _text(v) for k, v in delivery.parameters.items()},

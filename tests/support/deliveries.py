@@ -52,6 +52,12 @@ def stopped(step: str, by: StoppedBy, message: str | None = None) -> DeliverySte
     return DeliveryStep(Status.NOT_RUN, STATED[step], message, stopped_by=by)
 
 
+WRITTEN_AT = datetime(2026, 11, 12, 5, 41, 9, tzinfo=UTC)
+"""When the passing delivery's files were last written."""
+DATA_VERSION = "sha256:" + "c" * 64
+"""The passing delivery's data version: its files' digest."""
+
+
 def delivered(rows: int = 2_000) -> DeliveryResult:
     """A delivery that passed: there, readable, as expected, with rows."""
     return DeliveryResult(
@@ -63,6 +69,8 @@ def delivered(rows: int = 2_000) -> DeliveryResult:
         expected_schema=passed("expected_schema"),
         rows=passed("rows", f"holds {rows} rows; at least 1 row expected"),
         observed_rows=rows,
+        written_at=WRITTEN_AT,
+        data_version=DATA_VERSION,
     )
 
 

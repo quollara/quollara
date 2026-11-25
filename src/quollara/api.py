@@ -510,14 +510,14 @@ def _run(
             where=None if selection is None else in_words(selection),
             slice=ir.slice_of(selection),
             labels=labels,
-            delivery=None if deciding is None else deciding.result(),
+            delivery=None if deciding is None else deciding.result(snapshot),
             missing=missing,
         )
 
     def undelivered(snapshot: SourceInfo | None, rows: int | None) -> RunResult:
         # No check runs on a delivery that is not as expected; each says why.
         assert deciding is not None
-        decided = deciding.result()
+        decided = deciding.result(snapshot)
         checks = tuple(
             replace(check, message=decided.problem, stopped_by=decided.failed_step)
             for check in suite._declared_checks

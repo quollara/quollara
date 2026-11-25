@@ -336,11 +336,6 @@ def open_frame(
                     "spark_ui": owner.sparkContext.uiWebUrl or "disabled",
                 },
             )
-            if dataset.fingerprint_rows:
-                from quollara.sources.spark._fingerprint import fingerprint_snapshot
-
-                snapshot = fingerprint_snapshot(snapshot, held, schema, row_id)
-                jobs.record()
             order = (*dataset.order_by, row_id)
             relation = _Relation(session, name, order, schema, snapshot, jobs)
         except SourceError:

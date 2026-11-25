@@ -19,6 +19,7 @@ from quollara.sources import Snowflake
 from quollara.sources.snowflake._client import _failure, _text
 
 AT = datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC)
+ALTERED = datetime(2026, 11, 12, 5, 30, tzinfo=UTC)
 
 
 class FakeCursor:
@@ -43,6 +44,9 @@ class FakeCursor:
             rows = [{"db": "SALES", "sch": "RAW", "version": "9.38.1"}]
         elif "INFORMATION_SCHEMA.TABLES" in text:
             rows = server.table
+            if server.altered_later is not None and server.table_reads:
+                rows = [{**row, "altered": server.altered_later} for row in rows]
+            server.table_reads += 1
         elif "INFORMATION_SCHEMA.COLUMNS" in text:
             rows = server.columns
         elif "CURRENT_TIMESTAMP()" in text:
@@ -67,7 +71,12 @@ class FakeSnowflake:
     """A Snowflake connection that answers the client from fixed rows."""
 
     def __init__(self) -> None:
-        self.table: list[dict[str, Any]] = [{"kind": "BASE TABLE", "retention": 1}]
+        self.table: list[dict[str, Any]] = [
+            {"kind": "BASE TABLE", "retention": 1, "altered": ALTERED}
+        ]
+        # Set, the table changes after its metadata is first read.
+        self.altered_later: datetime | None = None
+        self.table_reads = 0
         self.columns: list[dict[str, Any]] = [
             {
                 "name": "ID",
@@ -120,6 +129,19 @@ class TestOpenTable:
             assert relation.snapshot.name == "snowflake://SALES/RAW/ORDERS"
         assert "TIMEZONE = 'UTC'" in server.statements[0][0]
         assert server.closed
+
+    def test_says_when_the_table_last_changed(self, server: FakeSnowflake) -> None:
+        with table(server).open_sql() as relation:
+            assert relation.snapshot.modified_at == ALTERED
+
+    def test_a_change_while_pinning_leaves_the_time_unknown(
+        self, server: FakeSnowflake
+    ) -> None:
+        server.altered_later = ALTERED.replace(minute=31)
+
+        with table(server).open_sql() as relation:
+            assert relation.snapshot.modified_at is None
+            assert relation.snapshot.data_as_of == AT
 
     def test_names_its_own_database_and_schema(self, server: FakeSnowflake) -> None:
         with table(server, database="ARCHIVE", schema="OLD").open_sql() as relation:
