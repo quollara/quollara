@@ -1,8 +1,6 @@
 <p align="center" class="qa-hero">
-  <img src="docs/assets/logo-512.png" alt="Quollara logo: a quoll looking out of a Q" width="144">
+  <img src="docs/assets/wordmark.png" alt="Quollara" width="560">
 </p>
-
-# Quollara
 
 Quollara is a Python library for checking that data is what the people who
 use it expect. You write down what must be true of a dataset, such as "every
@@ -188,11 +186,12 @@ what it asks in plain words, how many rows failed it, and why.
 taxi trips, read straight from the city's website, and walks through the
 report and the failing rows. [How it fits together](docs/concepts.md) names
 the parts of Quollara and the promises it keeps during a run. From there, the
-[user guide](docs/README.md) covers each task in turn: the
-[built-in rules](docs/rules/README.md), [checking the delivery](docs/delivery.md),
-[trying a check on a few rows](docs/testing.md), [sources](docs/sources/README.md),
-[running on another engine](docs/engines.md),
-[results](docs/results.md), and [reports and records](docs/records.md).
+[user guide](docs/README.md) takes each part in the order a run uses it:
+[sources](docs/sources/README.md), the [built-in rules](docs/rules/README.md)
+and [trying a check on a few rows](docs/testing.md),
+[checking the delivery](docs/delivery.md),
+[running on another engine](docs/engines.md), [results](docs/results.md), and
+[reports and records](docs/records.md).
 
 ## Development
 

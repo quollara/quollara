@@ -40,8 +40,8 @@ theme:
         icon: material/weather-sunny
         name: Switch to light mode
   features:
-    - navigation.tabs
-    - navigation.sections
+    # One collapsible sidebar: each section opens on its own page, and only
+    # the section being read is open.
     - navigation.indexes
     - navigation.top
     - navigation.footer
@@ -86,58 +86,59 @@ validation:
 
 nav:
   - Home: index.md
-  - Start here:
-      - guide.md
-      - getting-started.md
-      - concepts.md
-  - Checks:
-      - checks.md
-      - Built-in rules:
-          - rules/README.md
-          - rules/not-null.md
-          - rules/absent.md
-          - rules/unique.md
-          - rules/in-set.md
-          - rules/not-in-set.md
-          - rules/between.md
-          - rules/matches.md
-          - rules/not-matches.md
-          - rules/length-between.md
-          - rules/date-format.md
-          - rules/columns-ascending.md
-          - rules/columns-equal.md
-          - rules/sum-equals.md
-          - rules/all-or-none.md
-          - rules/satisfies.md
-      - some-rows.md
-      - delivery.md
-      - conditions.md
-  - Data:
-      - Sources:
-          - sources/README.md
-          - sources/in-memory.md
-          - sources/files.md
-          - sources/folders.md
-          - sources/stores.md
-          - sources/ckan.md
-          - sources/bigquery.md
-          - sources/spark.md
-          - sources/sqlserver.md
-          - sources/trino.md
-          - sources/postgresql.md
-          - sources/mysql.md
-          - sources/snowflake.md
-      - engines.md
+  - Get started:
+      - Your first real run: getting-started.md
+      - How it fits together: concepts.md
+      - The user guide: guide.md
+  - Sources:
+      - sources/README.md
+      - Data in memory: sources/in-memory.md
+      - Files: sources/files.md
+      - Folders of files: sources/folders.md
+      - S3, Cloud Storage and SFTP: sources/stores.md
+      - CKAN portals: sources/ckan.md
+      - BigQuery: sources/bigquery.md
+      - Spark: sources/spark.md
+      - SQL Server: sources/sqlserver.md
+      - Trino: sources/trino.md
+      - PostgreSQL: sources/postgresql.md
+      - MySQL: sources/mysql.md
+      - Snowflake: sources/snowflake.md
+  - Rules:
+      - rules/README.md
+      - What every check shares: checks.md
+      - Testing your checks: testing.md
+      - Checks on some of the rows: some-rows.md
+      - The fifteen rules:
+          - NotNull: rules/not-null.md
+          - Absent: rules/absent.md
+          - Unique: rules/unique.md
+          - InSet: rules/in-set.md
+          - NotInSet: rules/not-in-set.md
+          - Between: rules/between.md
+          - Matches: rules/matches.md
+          - NotMatches: rules/not-matches.md
+          - LengthBetween: rules/length-between.md
+          - DateFormat: rules/date-format.md
+          - ColumnsAscending: rules/columns-ascending.md
+          - ColumnsEqual: rules/columns-equal.md
+          - SumEquals: rules/sum-equals.md
+          - AllOrNone: rules/all-or-none.md
+          - Satisfies: rules/satisfies.md
+  - Deliveries:
+      - Checking the delivery: delivery.md
+      - Reason codes: reasons.md
+  - Runtimes:
+      - Running on another engine: engines.md
   - Results:
       - Results of a run: results.md
-      - records.md
-      - Analysis:
-          - analysis.md
-          - analysis-taxi.md
-          - analysis-snowflake.md
-          - analysis-bigquery.md
-      - reasons.md
-  - Beyond the basics:
-      - pipelines.md
-      - custom-rules.md
-      - testing.md
+      - Reports and records: records.md
+  - Analysis:
+      - Analysing records: analysis.md
+      - A year of records: analysis-taxi.md
+      - In Snowflake: analysis-snowflake.md
+      - In BigQuery: analysis-bigquery.md
+  - Advanced:
+      - Conditions: conditions.md
+      - Custom rules: custom-rules.md
+      - Pipelines: pipelines.md
