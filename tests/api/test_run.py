@@ -2661,13 +2661,13 @@ class TestRun:
         part = run_on(qa.delivery.TablePartition(month="2026-11"))
 
         assert (whole.key, whole.written_at, whole.data_version) == (
-            "month=2026-11",
+            'month="2026-11"',
             written,
             "etag:v7",
         )
         # The table's last write and version are not the partition's.
         assert (part.key, part.written_at, part.data_version) == (
-            "month=2026-11",
+            'month="2026-11"',
             None,
             None,
         )

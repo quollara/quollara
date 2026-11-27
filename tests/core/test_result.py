@@ -1585,7 +1585,7 @@ class TestDeliveryResult:
             ({"file_date": date(2026, 11, 12)}, "file_date=2026-11-12"),
             (
                 {"region": "eu", "day": date(2026, 11, 12), "hour": 6},
-                "day=2026-11-12/hour=6/region=eu",
+                'day=2026-11-12/hour=6/region="eu"',
             ),
         ],
     )
@@ -1593,6 +1593,32 @@ class TestDeliveryResult:
         self, parameters: dict[str, Any], key: str | None
     ) -> None:
         assert replace(delivered(), parameters=parameters).key == key
+
+    @pytest.mark.parametrize(
+        ("one", "other", "keys"),
+        [
+            pytest.param({"n": 1}, {"n": "1"}, ("n=1", 'n="1"'), id="number_and_text"),
+            pytest.param(
+                {"a": "b/b=c"},
+                {"a": "b", "b": "c"},
+                ('a="b/b=c"', 'a="b"/b="c"'),
+                id="separators_in_text",
+            ),
+            pytest.param(
+                {"a": 'say "hi"'},
+                {"a": "say"},
+                ('a="say \\"hi\\""', 'a="say"'),
+                id="quotes_in_text",
+            ),
+        ],
+    )
+    def test_text_is_quoted_so_two_deliveries_never_share_a_key(
+        self, one: dict[str, Any], other: dict[str, Any], keys: tuple[str, str]
+    ) -> None:
+        first = replace(delivered(), parameters=one).key
+        second = replace(delivered(), parameters=other).key
+
+        assert (first, second) == keys
 
     def test_a_failed_schema_has_its_mismatches_and_only_it(self) -> None:
         failed = schema_failed()

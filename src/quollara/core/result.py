@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 from collections.abc import Iterable, Mapping
@@ -1029,13 +1030,16 @@ class DeliveryResult:
         """Which delivery this is, such as ``"file_date=2026-11-12"``.
 
         The parameters as ``name=value``, sorted by name and joined by
-        ``"/"``; None for a delivery without parameters. Every run of the
-        same delivery, such as a rerun, has the same key.
+        ``"/"``; None for a delivery without parameters. Text is quoted, as
+        in ``region="north"``, so text never reads as a number, a date or
+        another parameter. Every run of the same delivery, such as a rerun,
+        has the same key.
         """
         if not self.parameters:
             return None
         return "/".join(
-            f"{name}={_text(self.parameters[name])}" for name in sorted(self.parameters)
+            f"{name}={_key_value(self.parameters[name])}"
+            for name in sorted(self.parameters)
         )
 
     @property
@@ -1619,6 +1623,13 @@ def _instant(moment: datetime | None) -> str | None:
 def _require_aware(label: str, moment: datetime) -> None:
     if moment.utcoffset() is None:
         raise ValueError(f"{label} must be timezone-aware")
+
+
+def _key_value(value: Scalar) -> str | None:
+    """Encodes a delivery's value for its key: text quoted, others exact."""
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    return _text(value)
 
 
 def _text(value: Scalar) -> str | None:
