@@ -205,6 +205,29 @@ class TestComparisons:
             runtime, pa.table({"x": pa.array(values, dtype)}), expression, expected
         )
 
+    @pytest.mark.parametrize(
+        ("value", "expression", "expected"),
+        [
+            pytest.param(1.0, ir.lit(1.0).eq(ir.col("x")), True, id="eq"),
+            pytest.param(1.0, ir.lit(0.0).lt(ir.col("x")), True, id="lt"),
+            pytest.param(1.0, ir.lit(1.0).ne(ir.col("x")), False, id="ne"),
+            pytest.param(None, ir.lit(1.0).eq(ir.col("x")), None, id="missing"),
+        ],
+    )
+    def test_literal_on_the_left_reads_every_row_of_single_row_batches(
+        self,
+        runtime: Runtime,
+        value: float | None,
+        expression: ir.Expr,
+        expected: bool | None,
+    ) -> None:
+        # Polars before 2.2.0 gave as few values as it had threads, not one per
+        # row, for a literal compared with a column whose rows all hold one
+        # value, or are all missing, in single-row chunks.
+        table = pa.table({"x": pa.array([value] * 39, pa.float64())})
+        batches = pa.Table.from_batches(table.to_batches(max_chunksize=1))
+        assert_predicate(runtime, batches, expression, [expected] * 39)
+
     @pytest.mark.parametrize("op", list(ir.CompareOp))
     @pytest.mark.parametrize("reverse", [False, True])
     @pytest.mark.parametrize(
