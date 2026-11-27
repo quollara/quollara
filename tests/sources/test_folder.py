@@ -292,6 +292,22 @@ class TestStoredFolder:
             f"no folder s3://{bucket}/raw/holdings/file_date=2026-11-13/"
         )
 
+    def test_a_password_in_the_location_is_never_shown_or_recorded(
+        self, s3: LocalS3
+    ) -> None:
+        bucket = s3.new_bucket()
+        folder = Folder(f"s3://reader:secret@{bucket}/raw/", format="parquet")
+
+        result = qa.run(
+            qa.Suite("raw", dataset=folder, checks=[qa.rules.NotNull("x")]),
+            runtime=PolarsRuntime(),
+        )
+
+        assert repr(folder) == (
+            f"Folder('s3://reader:***@{bucket}/raw/', format=Parquet())"
+        )
+        assert "secret" not in qa.report.to_json(result)
+
 
 class TestFolderDelivery:
     def test_layout_columns_need_not_be_in_the_expected_schema(

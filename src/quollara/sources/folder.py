@@ -30,6 +30,7 @@ from quollara.core.result import (
 )
 from quollara.sources._fetch import (
     Stored,
+    described,
     fetched,
     location_of,
     store_error,
@@ -197,7 +198,7 @@ class Folder:
         if isinstance(self._place, Path):
             base = str(self._place)
             return f"{base}/{prefix}" if prefix else f"{base}/"
-        uri = self._place.uri.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+        uri = described(self._place).rstrip("/")
         return f"{uri}/{prefix}"
 
     def _resolved(self) -> tuple[pafs.FileSystem, str]:
