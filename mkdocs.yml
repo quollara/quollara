@@ -11,10 +11,9 @@ site_description: >-
   Bad data rarely announces itself. Quollara checks the data your reports and
   decisions depend on, tells you in plain words when something is wrong, and
   helps you understand how its quality changes over time.
-# Set these once the repository is on GitHub; the header then links to it.
-# repo_url: https://github.com/<owner>/quollara
-# repo_name: <owner>/quollara
-# edit_uri: edit/main/docs/
+repo_url: https://github.com/quollara/quollara
+repo_name: quollara/quollara
+edit_uri: edit/main/docs/
 
 docs_dir: docs
 site_dir: site

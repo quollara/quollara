@@ -30,8 +30,12 @@ jobs:
         with:
           path: site
 
+  # GitHub Pages serves a private repository only on a paid plan, so the site
+  # is published once the repository is public; until then only the build runs.
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      && !github.event.repository.private
     needs: build
     runs-on: ubuntu-latest
     permissions:
