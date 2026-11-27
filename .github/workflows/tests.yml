@@ -1,0 +1,51 @@
+# Runs every check and the offline test suite on each push to main and each
+# pull request, on every Python version the package declares.
+#
+# Live tests are not run here. They need the network, running services or
+# credentials, and BigQuery and Snowflake bill for each query. Run them by hand
+# before a release (see "Development" in the README).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Run every pre-commit hook on every file
+        run: uv run --locked pre-commit run --all-files --show-diff-on-failure
+
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      # The Spark tests start a local Spark, which needs Java 17 or later.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      - name: Run the offline test suite
+        run: uv run --locked pytest

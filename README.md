@@ -225,6 +225,10 @@ all its cases are computed in one query, compared with the Polars runtime.
 BigQuery and Snowflake bill each query, so they run the contract alone, when
 `QUOLLARA_BIGQUERY_PROJECT` or the `QUOLLARA_SNOWFLAKE_*` settings are set.
 
+Continuous integration runs every pre-commit hook, and the fast test suite on
+Python 3.12, 3.13 and 3.14, for each push to `main` and each pull request.
+It runs no live tests, so run them by hand before a release.
+
 Coverage before a merge counts the live tests too, since the SQL engines'
 dialects run only there:
 
