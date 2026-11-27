@@ -4,6 +4,12 @@
 
 Use `uv` to manage dependencies and environments, run project commands, and build with `uv build`. Declare dependencies in `pyproject.toml`, separate runtime and development dependencies, and commit `uv.lock`; do not edit it manually. Keep dependency changes scoped to the task. Use `--locked` with `uv sync` and `uv run` in CI.
 
+## Versioning
+
+Follow [Semantic Versioning 2.0.0](https://semver.org/). The version lives only in `pyproject.toml`; `quollara.__version__` reads it from the installed package. The public API is what the user guide documents: the names `quollara` and its documented modules export, the meaning of each rule (the outcome a check gives on given data), the run-record schema, and the reason codes. A change that breaks any of these is major, a backward-compatible addition is minor, and a backward-compatible fix is a patch. A fix that changes a check's outcome is a patch only when the old outcome broke the rule's documented meaning; the changelog says so. A change to the run record's fields also bumps its `schema_version`.
+
+Record each change users can see in `CHANGELOG.md` under the next version's `— unreleased` heading, in the same change. Bump the version once per release, not per change, at the level of the largest change under that heading, and never change a released version. Before 1.0.0, a breaking change bumps the minor version (0.1.0 → 0.2.0) and any other change bumps the patch version.
+
 ## Docstrings
 
 Use [Google-style docstrings](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings) to explain purpose, arguments, side effects, return value, and error raised.
