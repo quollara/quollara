@@ -1,4 +1,4 @@
-"""Quollara: define and run data-quality checks on any data source.
+"""Quollara: check the data your reports and decisions depend on, over time.
 
 Example::
 

@@ -2,12 +2,16 @@
   <img src="docs/assets/wordmark.png" alt="Quollara" width="560">
 </p>
 
-Quollara is a Python library for checking that data is what the people who
-use it expect. You write down what must be true of a dataset, such as "every
-trip records how many passengers it carried", "no fare is negative" or "this
-month's file arrived with the agreed columns", and Quollara checks it, on a
-file, a folder, a DataFrame or a table in your warehouse. Each run leaves a
-record of what it checked, on which data, and what it found.
+Bad data rarely announces itself. Quollara checks the data your reports and
+decisions depend on, tells you in plain words when something is wrong, and
+helps you understand how its quality changes over time.
+
+Quollara is a Python library. You write down what must be true of a
+dataset, such as "every trip records how many passengers it carried", "no
+fare is negative" or "this month's file arrived with the agreed columns",
+and Quollara checks it, on a file, a folder, a DataFrame or a table in your
+warehouse. Each run leaves a record of what it checked, on which data, and
+what it found.
 
 ## Install
 

@@ -7,7 +7,10 @@
 # makes the repository's README the site's home page.
 
 site_name: Quollara
-site_description: Data-quality checks whose answers a team can trust and question.
+site_description: >-
+  Bad data rarely announces itself. Quollara checks the data your reports and
+  decisions depend on, tells you in plain words when something is wrong, and
+  helps you understand how its quality changes over time.
 # Set these once the repository is on GitHub; the header then links to it.
 # repo_url: https://github.com/<owner>/quollara
 # repo_name: <owner>/quollara
