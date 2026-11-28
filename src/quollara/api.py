@@ -150,11 +150,12 @@ class Suite:
         """Validates the suite and stores its checks as a tuple.
 
         Raises:
-            ValueError: If ``name`` is empty.
-            TypeError: If an item in ``checks`` is not a ``Rule``.
+            ValueError: If ``name`` or the dataset's name is empty.
+            TypeError: If ``name`` or the dataset's name is not text, or an
+                item in ``checks`` is not a ``Rule``.
             SuiteDefinitionError: If a check cannot build its metrics or its
                 description, its metrics or failing-row condition are not
-                IR, its ``description=`` is not non-empty text, or two
+                IR, its ID or ``description=`` is not non-empty text, or two
                 checks have the same ID; if ``where`` is not a valid condition;
                 if a revision or declaration cannot be recorded; or if the
                 delivery's adapter does not apply to the dataset, or comes
@@ -162,8 +163,8 @@ class Suite:
             TypeError: If ``delivery`` is not a ``qa.Delivery``, or
                 ``missing`` is neither a list of kinds nor a ``qa.Missing``.
         """
-        if not self.name:
-            raise ValueError("suite name must be a non-empty string")
+        _require_text(self.name, "suite name")
+        _require_text(self.dataset.name, "dataset name")
         object.__setattr__(self, "missing", Missing.of(self.missing))
         if self.where is not None:
             _check_where(self.where)
@@ -968,15 +969,34 @@ def _definition(
         ) from exc
 
 
+def _require_text(value: object, what: str) -> None:
+    """Refuses a name that the run record cannot hold.
+
+    Raises:
+        TypeError: If ``value`` is not text.
+        ValueError: If ``value`` is empty.
+    """
+    if not isinstance(value, str):
+        raise TypeError(f"{what} must be text, got {type(value).__name__}")
+    if not value:
+        raise ValueError(f"{what} must be a non-empty string")
+
+
 def _defined_id(check: Rule, index: int) -> str:
     try:
         check.describe()
-        return check.check_id
+        check_id = check.check_id
     except Exception as exc:
         raise SuiteDefinitionError(
             f"checks[{index}] ({check.rule_type}) could not be defined: "
             f"{type(exc).__name__}: {exc}"
         ) from exc
+    if not isinstance(check_id, str) or not check_id:
+        raise SuiteDefinitionError(
+            f"checks[{index}] ({check.rule_type}): its ID must be non-empty "
+            f"text, got {check_id!r}; give it a name= that is text"
+        )
+    return check_id
 
 
 def _check_description(check: Rule, index: int, check_id: str) -> None:

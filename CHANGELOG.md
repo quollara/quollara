@@ -32,3 +32,5 @@ SFTP and each engine.
 
 - `Between` refuses empty or reversed bounds that are numbers of different
   kinds, such as `1` and `1.0`, when it is created.
+- `qa.Suite` refuses a suite, dataset or check name that is not text, which
+  the run record cannot hold.

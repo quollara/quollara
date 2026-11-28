@@ -174,6 +174,25 @@ class TestSuite:
         with pytest.raises(ValueError, match="non-empty"):
             Suite("", dataset=LICENCES, checks=[])
 
+    def test_a_name_that_is_not_text_is_rejected(self) -> None:
+        with pytest.raises(TypeError, match="suite name must be text, got int"):
+            Suite(42, dataset=LICENCES, checks=[])  # type: ignore[arg-type]
+
+    def test_a_dataset_name_that_is_not_text_is_rejected(self) -> None:
+        dataset = InMemory({"Ward": [1]}, name=42)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="dataset name must be text, got int"):
+            Suite("licences", dataset=dataset, checks=[])
+
+    def test_a_check_name_that_is_not_text_is_rejected(self) -> None:
+        check = NotNull("Ward", name=42)  # type: ignore[arg-type]
+        with pytest.raises(
+            SuiteDefinitionError,
+            match=re.escape(
+                "checks[0] (not_null): its ID must be non-empty text, got 42"
+            ),
+        ):
+            Suite("licences", dataset=LICENCES, checks=[check])
+
     @pytest.mark.parametrize("description", ["", "   ", 42], ids=repr)
     def test_a_description_must_be_non_empty_text(self, description: object) -> None:
         checks = [NotNull("Licence No."), NotNull("Ward", description=description)]  # type: ignore[arg-type]
