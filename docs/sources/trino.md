@@ -1,8 +1,17 @@
-# Trino tables and views
+# Trino
 
-`qa.sources.Trino` checks a table or view that your Trino server exposes,
-inside Trino, with `TrinoRuntime`. Install `quollara[trino]`. Catalogs,
-metastores, storage and loading data stay with your environment.
+Trino.table identifies a table or view in a catalog and schema. TrinoRuntime
+pins a table version where possible and otherwise uses a working copy. The
+record identifies which read a team checked while new rows arrived.
+
+## Connection
+
+Install `quollara[trino]`. Supply a fresh autocommit connection with the
+required authentication, TLS and network settings.
+
+## Table and checks
+
+Select the input and run the checks with its matching runtime.
 
 <!-- skip: needs a configured Trino server -->
 ```python
@@ -29,48 +38,28 @@ result = qa.run(
 qa.report.show(result)
 ```
 
-`connect` must return a new autocommit connection for each read, which
-Quollara closes. Set up authentication, TLS and HTTP timeouts there. The
-source's `timeout` defaults to 60 seconds for each query.
+## Read evidence
 
-## What a run reads
+Inspect the consistency, fingerprint and query IDs in the result to distinguish
+a pinned version from a working copy.
 
-A table in an Iceberg or Delta Lake catalog is read in place. The run reads
-its current version once and pins every query to it, so nothing is copied and
-later writes do not change the run. The record's consistency is
-`table_version`, and its fingerprint the pinned snapshot ID or version.
+Iceberg and Delta Lake tables use `table_version` and record the snapshot ID or
+version. Other relations, including views, need a working catalog and schema.
+Set `working_catalog=` and `working_schema=` to an existing location with
+create, select and drop permissions. The catalog must preserve all column
+types. The adapter copies all columns and applies the suite selection to that
+copy. Check-level selections and capture limits apply later. The source
+determines consistency during copying. An interrupted process can leave a
+`_quollara_read_*` table for an administrator to clean up after the run ends.
 
-Any other relation, including a view or a table of another connector, has no
-version to pin, so the run holds a copy instead. It makes the copy with
-`CREATE TABLE AS SELECT` in a working location you name with
-`working_catalog=` and `working_schema=`, and drops it afterwards. Both must
-already exist, the catalog must copy the source's column types without loss,
-and the schema must allow creating, selecting and dropping tables; Quollara
-does not create them. The copy holds every column, and every row unless the
-suite has a `where=`, which copies only the rows it selects. A check's own
-`where=` and the failing-row limit do not reduce it. The source's own
-guarantees apply while the copy is made, and Quollara does not claim one
-consistent read across catalogs. The record's consistency is `working_copy`.
-An interrupted process can leave `_quollara_read_*` tables behind, for an
-administrator to drop once their runs are no longer active.
-
-Only metadata, results and the failing rows you ask for reach Python, and the
-checks never fall back to computing in Python. Files and data in memory cannot
-run on `TrinoRuntime`. A unique `order_by` key gives the same failing rows on
-every run; otherwise their order is fixed only within the run.
+Quollara closes its connection. The default server-side query timeout is 60
+seconds. Use a unique ordering key for repeatable samples.
 
 ## Types and expressions
 
-The runtime computes missing values and NaN the portable way, exact checked
-addition, conditions, duplicates, strict patterns and dates, nested ROW and
-ARRAY values, and aggregates with the same accuracy as every runtime. It
-supports booleans, integers, REAL and DOUBLE, VARCHAR, VARBINARY, DECIMAL up to
-precision 38, DATE, TIME without a time zone, and TIMESTAMP with or without a
-time zone up to six fractional digits, and ROW and ARRAY of them. JSON is
-read as [JSON](README.md#json-columns). CHAR, MAP, UUID, intervals, TIME WITH
-TIME ZONE and finer time precision are
-[types Quollara cannot read](README.md#columns-quollara-cannot-read): a check
-that uses one is an `ERROR`, the others run, and failing rows leave such a
-column out. A working copy
-that would change a column's type is refused while reading. This integration
-is tested on Trino 484.
+The adapter reads integers, Boolean, real and double, varchar, binary, decimals
+through precision 38, dates, and supported time and timestamp types through
+microseconds. ROW and ARRAY can contain supported types. JSON permits presence
+checks. CHAR, MAP, UUID, intervals, time with time zone and finer precisions
+have no exact mapping. Checks that require these types return ERROR. Capture
+omits unreadable fields. The integration tests use Trino 484.

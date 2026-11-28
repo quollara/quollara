@@ -1,7 +1,12 @@
 # Data in memory
 
-`qa.sources.InMemory` checks data you already hold in Python: a dict of
-columns, a pyarrow table, or a DataFrame from any library that exports Arrow.
+`InMemory` presents data your Python job already holds to Polars. Use it to
+check a frame before handing it to another task, or to try a data contract on a
+small table.
+
+## Column mappings
+
+Run a uniqueness check on order IDs.
 
 ```python
 import quollara as qa
@@ -19,12 +24,27 @@ print(result.source.kind.value, result.source.consistency.value)
 in_memory shared_memory
 ```
 
-Each run converts your object to Arrow, without copying it where its layout
-allows, and checks it with Polars. A dict's columns get the types Arrow infers
-from their values; a column that holds only `None` has no type, so declare its
-type by passing a pyarrow table instead.
+## Typed columns
 
-The run shares your object's memory, so the record says its consistency is
-`shared_memory`: the result holds only if nothing changes the object while the
-run reads it. Data in memory has no fingerprint, and its time is when the run
-read it.
+Supply an Arrow type when a column contains only missing values.
+
+```python
+import pyarrow as pa
+
+typed = qa.sources.InMemory(pa.table({"order_id": pa.array([None], pa.int64())}))
+run = qa.run(qa.Suite("orders", dataset=typed, checks=[qa.rules.NotNull("order_id")]), runtime=PolarsRuntime())
+print(run.checks[0].status, run.source.fingerprint)
+```
+
+```text
+failed None
+```
+
+`InMemory` converts mappings and consumes a one-shot RecordBatchReader at
+construction. It reuses an Arrow table. For other Arrow stream exporters it
+holds the original object and converts it at read time. Reassigning your frame
+variable leaves that reference intact.
+
+Keep caller-owned buffers stable during the run. The data time records when the
+run presented the table. The source records shared memory consistency and
+supplies no fingerprint.

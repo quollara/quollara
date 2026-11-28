@@ -10,6 +10,10 @@ Follow [Semantic Versioning 2.0.0](https://semver.org/). The version lives only 
 
 Record each change users can see in `CHANGELOG.md` under the next version's `— unreleased` heading, in the same change. Bump the version once per release, not per change, at the level of the largest change under that heading, and never change a released version. Before 1.0.0, a breaking change bumps the minor version (0.1.0 → 0.2.0) and any other change bumps the patch version.
 
+## Pull requests
+
+Follow [the pull request guidelines](contributing-docs/pull-requests.md): one change per pull request, a Conventional Commits title (`type(scope): summary`, imperative, lowercase), the same form for commit subjects, every section of `.github/pull_request_template.md` filled in, and generative AI tooling disclosed in its `Generated-by:` line. Keep a branch local until it is complete and rebased onto `main`, and merge every pull request you open; never close one to open a replacement.
+
 ## Docstrings
 
 Use [Google-style docstrings](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings) to explain purpose, arguments, side effects, return value, and error raised.

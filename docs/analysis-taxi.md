@@ -1,42 +1,20 @@
-# A year of records
+# Example: a year of taxi deliveries
 
 <!-- live -->
 
-Each run gives a record. Kept month after month, the records answer the
-questions a team asks about the data it depends on. This page checks a real
-feed for fifteen months, turns the records into tables, and answers twelve
-questions with SQL, from the basic ones about this month to those across
-assets and definitions.
+This case study checks fifteen historical months of New York green taxi trips,
+from January 2024 through March 2025. It compares the published files, a
+reconstructed team table and the public taxi-zone lookup. All three sources run
+locally with Polars.
 
-Everything here is real: the data, and what happened to it. Where a question
-finds nothing, the page says so and shows the query anyway.
-[Analysing records](analysis.md) works through a made-up history in which
-every kind of failure happens. The queries run on Polars SQL, which comes
-with Quollara; [in Snowflake](analysis-snowflake.md) and
-[in BigQuery](analysis-bigquery.md) answer the same questions there.
-
-## Where each check runs
-
-New York City's Taxi and Limousine Commission (TLC) publishes the green taxi
-trips of each month as a Parquet file, about eight weeks after the month
-ends. A team relies on three things, each checked once a month:
-
-| Asset | Lives in | Checked | Tells the team |
-| --- | --- | --- | --- |
-| `tlc_green_trips`, the TLC's file | the TLC's server | as it arrives, `File(month=...)` | whether the TLC delivered on time and as agreed |
-| `green_trips_table`, the team's table | here, in memory | where it lives, `TablePartition(month=...)` | whether the team loaded the month well |
-| `taxi_zones`, the TLC's zone list | the TLC's server | as it arrives, `File(month=...)` | whether the reference list is still there and sound |
-
-A delivery is checked where it arrives. Every delivery is named by the month
-it is for, so every run of January, whichever the asset, has the key
-`month=2024-01-01`, and the questions join on it.
+Use the records to investigate schema drift, a suspected resend or differences
+after loading. The calendar and data contract are assumptions for this study.
+The observations date from the retrospective run. Historical arrival receipts
+would be needed to measure publication timeliness.
 
 ## The setup
 
-The fifteen months are January 2024 to March 2025, about 20 megabytes. The
-code is in short steps, each one idea.
-
-The months, and where the TLC keeps them:
+Identify the monthly trip files and the shared zone lookup.
 
 ```python
 import io
@@ -63,8 +41,9 @@ def trips_url(month: date) -> str:
     return f"{TLC}/trip-data/green_tripdata_{month:%Y-%m}.parquet"
 ```
 
-The columns the team agreed on with the TLC. When the TLC added
-`cbd_congestion_fee` in January 2025, the team agreed to it from February:
+## Monthly agreement
+
+Define the schema and row requirements in effect for each month.
 
 ```python
 COLUMNS = [
@@ -99,12 +78,6 @@ def agreed_columns(month: date) -> qa.Schema:
     return qa.Schema([*COLUMNS, ("cbd_congestion_fee", pa.float64())])
 ```
 
-The checks on the trips, the same for the file and the table. Most trips
-have a passenger count, almost no fare is negative, almost no trip is
-recorded twice, and almost every trip started in the month the delivery is
-for. The checks tolerate a little, with `mostly=`, so they pass in an
-ordinary month; a check that passes still records how many rows failed it.
-
 ```python
 TRIP = [
     "VendorID",
@@ -135,12 +108,13 @@ def trip_checks(month: date) -> list[Rule]:
     ]
 ```
 
-One suite for each asset, for one month. Each names its delivery by the
-month:
+## Three assets
+
+Declare the file, the loaded partition and the zone lookup separately.
 
 ```python
 def tlc_file(month: date) -> qa.Suite:
-    """The TLC's file for a month, checked as it arrives."""
+    """The TLC's file for a month, checked at observation time."""
     return qa.Suite(
         "tlc_green_trips",
         dataset=qa.sources.File(trips_url(month)),
@@ -172,9 +146,9 @@ def zone_list(month: date) -> qa.Suite:
     )
 ```
 
-The team's table holds every month, each row with a `month` column. Here it
-is in memory; how a team loads its tables is its own. The loader loads each
-month it finds, without waiting for the file's checks:
+## Reconstructed load
+
+Load the months independently of the file checks.
 
 ```python
 def load_team_table(months: list[date]) -> qa.sources.InMemory:
@@ -188,8 +162,9 @@ def load_team_table(months: list[date]) -> qa.sources.InMemory:
     )
 ```
 
-Each month, the three suites run, and each record is kept, as a pipeline
-would keep it:
+## Monthly attempts
+
+Run the three suites for one month, then repeat for the rest of the calendar.
 
 ```python
 def run_month(table: Dataset, month: date) -> list[dict]:
@@ -199,7 +174,9 @@ def run_month(table: Dataset, month: date) -> list[dict]:
 
 
 green_trips = load_team_table(MONTHS)
-records = [record for month in MONTHS for record in run_month(green_trips, month)]
+records = run_month(green_trips, MONTHS[0])
+for month in MONTHS[1:]:
+    records.extend(run_month(green_trips, month))
 print(len(records), "records")
 ```
 
@@ -207,13 +184,10 @@ print(len(records), "records")
 45 records
 ```
 
-## The records as tables
+## Evidence and calendar
 
-`qa.records.to_tables()` splits the records into tables. `runs` has one row
-per run, with its suite, its `delivery_key` and what arrived; the others
-have one row per thing a run saw or decided, each with its run's `suite` and
-`delivery_key`. [Records as tables](records.md#records-as-tables) describes
-every table. Polars SQL queries them, and prints each result whole:
+Convert attempts to tables and retain one latest attempt per suite and delivery
+for the comparisons.
 
 ```python
 tables = qa.records.to_tables(records)
@@ -244,9 +218,19 @@ query("SELECT suite, COUNT(*) AS runs FROM runs GROUP BY suite ORDER BY suite")
 | tlc_green_trips   | 15   |
 ```
 
-One table is the team's own: which deliveries it expects, and when each is
-due. Quollara cannot know this, so the team writes it down, keyed the same
-way. The TLC's trips are due eight weeks after the month ends:
+```python
+sql.register("latest", sql.execute("""
+SELECT * EXCLUDE (attempt) FROM (
+    SELECT *, ROW_NUMBER() OVER (
+        PARTITION BY suite, delivery_key ORDER BY started_at DESC, run_id DESC
+    ) AS attempt FROM runs
+) WHERE attempt = 1
+"""))
+for name in ("delivery_steps", "schema_mismatches", "check_results"):
+    sql.register("latest_" + name, sql.execute(
+        f"SELECT * FROM {name} WHERE run_id IN (SELECT run_id FROM latest)"
+    ))
+```
 
 ```python
 def due_date(month: date) -> date:
@@ -274,12 +258,17 @@ query("SELECT * FROM expected WHERE suite = 'tlc_green_trips' LIMIT 3")
 | tlc_green_trips | month=2024-03-01 | 2024-05-27 |
 ```
 
-## This month
+The zone lookup URL is shared across all months. Its SHA-256 in this study was
+`1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed`. These reads
+identify the available lookup at run time. They cannot reconstruct fifteen
+historical lookup versions. Use the [record table keys](record-tables.md) to
+join facts to definitions.
 
-### 1. What is the latest state of each asset?
+## 1. Latest state of each asset
 
-The newest delivery of each asset, and how it went: the start of any
-dashboard.
+Select the most recent month for each asset. For these fixed-format keys, text
+order is calendar order. Inspect delivery, check and operational outcomes when
+a run needs attention.
 
 ```python
 query("""
@@ -288,7 +277,7 @@ FROM (
     SELECT
         *,
         ROW_NUMBER() OVER (PARTITION BY suite ORDER BY delivery_key DESC) AS newest
-    FROM runs
+    FROM latest
 )
 WHERE newest = 1
 ORDER BY suite
@@ -303,21 +292,19 @@ ORDER BY suite
 | tlc_green_trips   | month=2025-03-01 | passed | passed          |
 ```
 
-All three were green for March 2025. A red one would say why in its
-`delivery_status`, and question 4 would show the step and its reason.
+## 2. Expected deliveries observed
 
-### 2. Did every expected delivery arrive?
-
-The expected deliveries, and how many were there when the run looked:
+Join the expected calendar to availability evidence. Keep expected deliveries
+in the denominator even if the job never checked them.
 
 ```python
 query("""
 SELECT
     e.suite,
     COUNT(*) AS expected,
-    COUNT(s.run_id) AS arrived
+    COUNT(s.run_id) AS observed_present
 FROM expected e
-LEFT JOIN delivery_steps s
+LEFT JOIN latest_delivery_steps s
     ON s.suite = e.suite
     AND s.delivery_key = e.delivery_key
     AND s.step = 'availability'
@@ -328,20 +315,18 @@ ORDER BY e.suite
 ```
 
 ```text
-| suite             | expected | arrived |
-|-------------------|----------|---------|
-| green_trips_table | 15       | 15      |
-| taxi_zones        | 15       | 15      |
-| tlc_green_trips   | 15       | 15      |
+| suite             | expected | observed_present |
+|-------------------|----------|------------------|
+| green_trips_table | 15       | 15               |
+| taxi_zones        | 15       | 15               |
+| tlc_green_trips   | 15       | 15               |
 ```
 
-Every expected delivery was there. A month the TLC had not published would be
-expected but not arrived, and its run's availability step would say why;
-[checking the delivery](delivery.md#a-month-that-has-not-arrived) shows one.
+## 3. Reported write dates
 
-### 3. Was it on time?
-
-When each of the TLC's files was last written, against when it was due:
+Compare the reported write date with the assumed publication deadline. January
+2025’s observed write date was 23 April against a model deadline of 29 March. A
+historical download cannot establish when the file first arrived.
 
 ```python
 query("""
@@ -349,9 +334,9 @@ SELECT
     e.delivery_key,
     e.due,
     CAST(r.delivery_written_at AS DATE) AS written,
-    CAST(r.delivery_written_at AS DATE) <= e.due AS on_time
+    CAST(r.delivery_written_at AS DATE) <= e.due AS written_by_due
 FROM expected e
-JOIN runs r
+JOIN latest r
     ON r.suite = e.suite
     AND r.delivery_key = e.delivery_key
 WHERE e.suite = 'tlc_green_trips'
@@ -360,38 +345,34 @@ ORDER BY e.delivery_key
 ```
 
 ```text
-| delivery_key     | due        | written    | on_time |
-|------------------|------------|------------|---------|
-| month=2024-01-01 | 2024-03-28 | 2024-03-21 | true    |
-| month=2024-02-01 | 2024-04-26 | 2024-04-19 | true    |
-| month=2024-03-01 | 2024-05-27 | 2024-05-22 | true    |
-| month=2024-04-01 | 2024-06-26 | 2024-06-20 | true    |
-| month=2024-05-01 | 2024-07-27 | 2024-07-18 | true    |
-| month=2024-06-01 | 2024-08-26 | 2024-08-20 | true    |
-| month=2024-07-01 | 2024-09-26 | 2024-09-18 | true    |
-| month=2024-08-01 | 2024-10-27 | 2024-10-23 | true    |
-| month=2024-09-01 | 2024-11-26 | 2024-11-20 | true    |
-| month=2024-10-01 | 2024-12-27 | 2024-12-18 | true    |
-| month=2024-11-01 | 2025-01-26 | 2025-01-17 | true    |
-| month=2024-12-01 | 2025-02-26 | 2025-02-21 | true    |
-| month=2025-01-01 | 2025-03-29 | 2025-04-23 | false   |
-| month=2025-02-01 | 2025-04-26 | 2025-04-23 | true    |
-| month=2025-03-01 | 2025-05-27 | 2025-05-21 | true    |
+| delivery_key     | due        | written    | written_by_due |
+|------------------|------------|------------|----------------|
+| month=2024-01-01 | 2024-03-28 | 2024-03-21 | true           |
+| month=2024-02-01 | 2024-04-26 | 2024-04-19 | true           |
+| month=2024-03-01 | 2024-05-27 | 2024-05-22 | true           |
+| month=2024-04-01 | 2024-06-26 | 2024-06-20 | true           |
+| month=2024-05-01 | 2024-07-27 | 2024-07-18 | true           |
+| month=2024-06-01 | 2024-08-26 | 2024-08-20 | true           |
+| month=2024-07-01 | 2024-09-26 | 2024-09-18 | true           |
+| month=2024-08-01 | 2024-10-27 | 2024-10-23 | true           |
+| month=2024-09-01 | 2024-11-26 | 2024-11-20 | true           |
+| month=2024-10-01 | 2024-12-27 | 2024-12-18 | true           |
+| month=2024-11-01 | 2025-01-26 | 2025-01-17 | true           |
+| month=2024-12-01 | 2025-02-26 | 2025-02-21 | true           |
+| month=2025-01-01 | 2025-03-29 | 2025-04-23 | false          |
+| month=2025-02-01 | 2025-04-26 | 2025-04-23 | true           |
+| month=2025-03-01 | 2025-05-27 | 2025-05-21 | true           |
 ```
 
-Every file but one was written before it was due: January 2025 was written
-on 23 April, 25 days late. The zone list was written once, on 22 February
-2024. The table's months have no write time of their own, because a
-table's last change is the whole table's.
+## 4. Delivery requirements
 
-### 4. Could it be used, and was it as agreed?
-
-Every step of a delivery that failed, with its reason:
+Inspect the failed step and the individual schema differences. The model
+contract accepts the additional fee column from February 2025.
 
 ```python
 query("""
 SELECT suite, delivery_key, step, reason, message
-FROM delivery_steps
+FROM latest_delivery_steps
 WHERE status = 'failed'
 ORDER BY delivery_key, suite
 """)
@@ -403,12 +384,10 @@ ORDER BY delivery_key, suite
 | tlc_green_trips | month=2025-01-01 | expected_schema | columns_mismatch | extra column cbd_congestion_fee |
 ```
 
-And how the columns differed, one row for each difference:
-
 ```python
 query("""
 SELECT suite, delivery_key, kind, column_name, observed
-FROM schema_mismatches
+FROM latest_schema_mismatches
 ORDER BY delivery_key
 """)
 ```
@@ -419,17 +398,10 @@ ORDER BY delivery_key
 | tlc_green_trips | month=2025-01-01 | column_extra | cbd_congestion_fee | double   |
 ```
 
-One delivery failed a step: the TLC's file for January 2025, whose columns
-were not as agreed. From that month the TLC's files have a twenty-first
-column, `cbd_congestion_fee`, for the congestion pricing that started in
-Manhattan.
+## 5. How did a check do, month by month?
 
-## Over time
-
-### 5. How did a check do, month by month?
-
-`check_results` keeps each check's counts in every run, whether it passed or
-not. The negative fares, in the TLC's file and in the team's table:
+Compare the same check across the public file and the loaded table. A missing
+measurement can mean that the schema check stopped row checks.
 
 ```python
 query("""
@@ -437,7 +409,7 @@ SELECT
     delivery_key,
     MAX(CASE WHEN suite = 'tlc_green_trips' THEN failing END) AS in_the_file,
     MAX(CASE WHEN suite = 'green_trips_table' THEN failing END) AS in_the_table
-FROM check_results
+FROM latest_check_results
 WHERE check_id = 'between:fare_amount'
 GROUP BY delivery_key
 ORDER BY delivery_key
@@ -464,13 +436,10 @@ ORDER BY delivery_key
 | month=2025-03-01 | 155         | 155          |
 ```
 
-The check passed every month it ran, within its tolerance, yet between 144
-and 222 fares a month were negative. A check that passes within its
-tolerance still says how much it tolerated. In January 2025 the file's check
-did not run, because the file was not as agreed; the table's did, and found
-150.
+## 6. Failed deliveries and run errors
 
-### 6. Which asset failed most often?
+Count delivery failures separately from failed runs and operational errors. A
+run can fail a row requirement after its delivery passed.
 
 ```python
 query("""
@@ -478,30 +447,26 @@ SELECT
     suite,
     COUNT(*) AS deliveries,
     SUM(CASE WHEN delivery_status = 'failed' THEN 1 ELSE 0 END) AS delivery_failed,
-    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS run_failed
-FROM runs
+    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS run_failed,
+    SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS run_errors
+FROM latest
 GROUP BY suite
 ORDER BY run_failed DESC, suite
 """)
 ```
 
 ```text
-| suite             | deliveries | delivery_failed | run_failed |
-|-------------------|------------|-----------------|------------|
-| tlc_green_trips   | 15         | 1               | 1          |
-| green_trips_table | 15         | 0               | 0          |
-| taxi_zones        | 15         | 0               | 0          |
+| suite             | deliveries | delivery_failed | run_failed | run_errors |
+|-------------------|------------|-----------------|------------|------------|
+| tlc_green_trips   | 15         | 1               | 1          | 0          |
+| green_trips_table | 15         | 0               | 0          | 0          |
+| taxi_zones        | 15         | 0               | 0          | 0          |
 ```
 
-The TLC's file failed once, in January 2025; the team's table and the zone
-list never did. `delivery_failed` counts the deliveries that could not be
-used as agreed, and `run_failed` the runs that failed for any reason, a
-check included.
+## 7. Changes between consecutive months
 
-### 7. When was it usable again?
-
-Each delivery that changed state from the one before it, with the version of
-what was agreed:
+Compare each month with its preceding month. A later month passing under a
+revised agreement leaves the earlier month’s outcome intact.
 
 ```python
 query("""
@@ -513,7 +478,7 @@ FROM (
         status,
         LAG(status) OVER (PARTITION BY suite ORDER BY delivery_key) AS previous_status,
         SUBSTR(delivery_version, 1, 12) AS agreement
-    FROM runs
+    FROM latest
 )
 WHERE status <> previous_status
 ORDER BY suite, delivery_key
@@ -527,14 +492,11 @@ ORDER BY suite, delivery_key
 | tlc_green_trips | month=2025-02-01 | failed          | passed | 060015362013 |
 ```
 
-The TLC's file went red in January 2025, and green again in February, when
-the team agreed to the new column: the agreement's version changed with it.
-The table and the zone list never changed state, so they are not listed.
+## 8. Data versions and volume
 
-### 8. What changed since the previous delivery?
-
-Each delivery's data version against the one before it. The same version
-means the same data:
+Compare file versions together with their fingerprint coverage. A byte digest
+identifies file contents. Use row counts to inspect volume for a table
+partition.
 
 ```python
 query("""
@@ -550,7 +512,7 @@ FROM (
         delivery_data_version,
         LAG(delivery_data_version)
             OVER (PARTITION BY suite ORDER BY delivery_key) AS previous
-    FROM runs
+    FROM latest
 )
 GROUP BY suite
 ORDER BY suite
@@ -565,9 +527,6 @@ ORDER BY suite
 | tlc_green_trips   | 15         | 15             | 0                |
 ```
 
-A month of a table has no version of its own, but its rows say how much
-arrived. The team's table, month by month:
-
 ```python
 query("""
 SELECT
@@ -575,7 +534,7 @@ SELECT
     delivery_rows,
     delivery_rows - LAG(delivery_rows)
         OVER (PARTITION BY suite ORDER BY delivery_key) AS change
-FROM runs
+FROM latest
 WHERE suite = 'green_trips_table'
 ORDER BY delivery_key
 """)
@@ -601,18 +560,10 @@ ORDER BY delivery_key
 | month=2025-03-01 | 51539         | 4918   |
 ```
 
-The zone list had the same version in fourteen deliveries after its first:
-the same file every month, as a list that rarely changes should be. Every
-month's trip file was new. The table's months have no version, because a
-month is only part of the table; their rows say how much arrived instead,
-between 46,621 and 61,003 trips. Whether the same data again is right is the
-team's call: for the zone list, expected; for a month's trips, the wrong
-file.
+## 9. Trips outside the named month
 
-### 9. Is each delivery the month it claims to be?
-
-`trips_in_the_month` asks the data itself: how many trips did not start in
-the delivery's month?
+Compare pickup timestamps with the calendar month encoded in the delivery. This
+can uncover a mislabeled file whose schema still matches.
 
 ```python
 query("""
@@ -620,7 +571,7 @@ SELECT
     delivery_key,
     MAX(CASE WHEN suite = 'tlc_green_trips' THEN failing END) AS in_the_file,
     MAX(CASE WHEN suite = 'green_trips_table' THEN failing END) AS in_the_table
-FROM check_results
+FROM latest_check_results
 WHERE check_id = 'trips_in_the_month'
 GROUP BY delivery_key
 ORDER BY delivery_key
@@ -647,19 +598,17 @@ ORDER BY delivery_key
 | month=2025-03-01 | 11          | 11           |
 ```
 
-A few trips each month started outside it, at most 43, such as trips that
-began just before midnight on the last day of the month before: well within
-the check's 1%.
-
-Had the TLC published January's file again under February's name, nothing
-about the delivery would look wrong: the file would be there, readable, with
-the columns agreed for February. The data says otherwise:
+Test a hypothetical resend by applying February’s schema and calendar bounds to
+January’s bytes.
 
 ```python
 resent = qa.Suite(
     "tlc_green_trips",
     dataset=qa.sources.File(trips_url(date(2025, 1, 1))),
-    delivery=qa.Delivery(availability=qa.delivery.File(month=date(2025, 2, 1))),
+    delivery=qa.Delivery(
+        availability=qa.delivery.File(month=date(2025, 2, 1)),
+        expected_schema=agreed_columns(date(2025, 2, 1)),
+    ),
     checks=trip_checks(date(2025, 2, 1)),
 )
 outcome = qa.run(resent, runtime=PolarsRuntime()).check("trips_in_the_month")
@@ -670,14 +619,10 @@ print(outcome.status, outcome.message)
 failed 48289 of 48326 values are outside [2025-02-01 00:00:00, 2025-02-28 23:59:59.999999]; values range from 2024-12-25 23:13:15 to 2025-02-05 18:46:24
 ```
 
-48,289 of the 48,326 trips did not start in February.
+## 10. Public file and loaded partition
 
-## Across assets and definitions
-
-### 10. How does one month look across assets?
-
-The same key joins the TLC's file to the team's table, month by month. The
-months where either was not green:
+Join the two assets for the same month. The reconstructed loader accepts input
+independently of the public file’s delivery outcome.
 
 ```python
 query("""
@@ -686,8 +631,8 @@ SELECT
     f.delivery_status AS tlc_file,
     t.delivery_status AS team_table,
     t.status AS team_table_checks
-FROM runs f
-JOIN runs t ON t.delivery_key = f.delivery_key
+FROM latest f
+JOIN latest t ON t.delivery_key = f.delivery_key
 WHERE f.suite = 'tlc_green_trips'
     AND t.suite = 'green_trips_table'
     AND (f.status <> 'passed' OR t.status <> 'passed')
@@ -700,46 +645,41 @@ WHERE f.suite = 'tlc_green_trips'
 | month=2025-01-01 | failed   | passed     | passed            |
 ```
 
-In January 2025 the TLC's file was not as agreed, but the team's table
-loaded it anyway, and its checks passed. The loader did not wait for the
-file's checks; whether it should is the team's decision.
+## 11. Undecided checks and column coverage
 
-### 11. What did nobody check?
-
-Two kinds of blind spot. First, checks that did not decide, and what stopped
-them:
+Inspect stopped_by for NOT_RUN and the error fields for ERROR. To find declared
+coverage, use the expected schema and check versions from the same selected
+attempt.
 
 ```python
 query("""
-SELECT suite, delivery_key, check_id, status, stopped_by
-FROM check_results
+SELECT suite, delivery_key, check_id, status, stopped_by, error_type
+FROM latest_check_results
 WHERE status IN ('not_run', 'error')
 ORDER BY suite, delivery_key, position
 """)
 ```
 
 ```text
-| suite           | delivery_key     | check_id                 | status  | stopped_by      |
-|-----------------|------------------|--------------------------|---------|-----------------|
-| tlc_green_trips | month=2025-01-01 | not_null:passenger_count | not_run | expected_schema |
-| tlc_green_trips | month=2025-01-01 | between:fare_amount      | not_run | expected_schema |
-| tlc_green_trips | month=2025-01-01 | one_record_per_trip      | not_run | expected_schema |
-| tlc_green_trips | month=2025-01-01 | trips_in_the_month       | not_run | expected_schema |
+| suite           | delivery_key     | check_id                 | status  | stopped_by      | error_type |
+|-----------------|------------------|--------------------------|---------|-----------------|------------|
+| tlc_green_trips | month=2025-01-01 | not_null:passenger_count | not_run | expected_schema | null       |
+| tlc_green_trips | month=2025-01-01 | between:fare_amount      | not_run | expected_schema | null       |
+| tlc_green_trips | month=2025-01-01 | one_record_per_trip      | not_run | expected_schema | null       |
+| tlc_green_trips | month=2025-01-01 | trips_in_the_month       | not_run | expected_schema | null       |
 ```
-
-Second, agreed columns that no check reads, in the latest agreement:
 
 ```python
 query("""
 SELECT e.column_name
 FROM expected_columns e
 WHERE e.delivery_version IN (
-        SELECT delivery_version FROM runs
+        SELECT delivery_version FROM latest
         WHERE suite = 'tlc_green_trips' AND delivery_key = 'month=2025-03-01')
     AND e.column_name NOT IN (
         SELECT k.column_name
-        FROM check_columns k JOIN check_results c USING (check_version)
-        WHERE c.suite = 'tlc_green_trips')
+        FROM check_columns k JOIN latest_check_results c USING (check_version)
+        WHERE c.suite = 'tlc_green_trips' AND c.delivery_key = 'month=2025-03-01')
 ORDER BY e.ordinal_position
 """)
 ```
@@ -763,19 +703,16 @@ ORDER BY e.ordinal_position
 | cbd_congestion_fee    |
 ```
 
-The TLC's file for January 2025 was not as agreed, so none of its four
-checks ran on it; the table's did. And fourteen of the twenty-one agreed
-columns are read by no check, among them every amount but the fare.
+## 12. Check definition changes
 
-### 12. Did a check's definition change?
-
-Each check's definition has a version. A check whose version changes meant
-something else from then on, such as a tolerance relaxed from 99% to 90%:
+Count distinct check versions per ID. A monthly date bound changes the
+definition even when the business policy stays the same. Inspect the fields
+before attributing a change in outcome.
 
 ```python
 query("""
 SELECT suite, check_id, COUNT(DISTINCT check_version) AS versions
-FROM check_results
+FROM latest_check_results
 GROUP BY suite, check_id
 ORDER BY suite, check_id
 """)
@@ -796,16 +733,7 @@ ORDER BY suite, check_id
 | tlc_green_trips   | trips_in_the_month       | 15       |
 ```
 
-Every check kept one version for the fifteen months but
-`trips_in_the_month`, whose bounds are the month's, so each month has its
-own, as written. A check that means the same every month and still shows a
-second version was changed: [analysing records](analysis.md#did-a-check-get-worse-over-time)
-shows a rule relaxed mid-way, and what it hid.
-
-## What the records decide, and what the team decides
-
-The records keep what each run saw and decided: which delivery, what
-arrived, whether it was usable and why not, and every check's counts. When a
-month is due, whether a loader should wait for a check, which tolerance is
-right and which column deserves a check are the team's to decide, from
-those facts.
+For separate first-observed and first-passed deadline measures, see [Measure
+delivery SLOs](analysis.md). The [Snowflake](analysis-snowflake.md) and
+[BigQuery](analysis-bigquery.md) pages preserve the corresponding warehouse
+runs.

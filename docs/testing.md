@@ -1,8 +1,32 @@
-# Testing your checks
+# Testing checks
 
-`qa.testing.evaluate` tries a check on a few rows you write, and shows what it
-does with each one, before it meets any real data. Use it to confirm that a
-check means what you intended, whether you wrote it or an agent did.
+`qa.testing.evaluate` runs one declared check on example rows using Quollara’s
+reference implementation. Use it before a production job to test the
+requirement with the person who owns the data. Inspect individual verdicts and
+assert the zero-based positions that should fail or be skipped.
+
+## Boundary values
+
+Try the requirement on a passing value, a boundary and a missing value.
+
+```python
+import quollara as qa
+
+positive = qa.rules.Between("quantity", low=1)
+rows = [{"quantity": 1}, {"quantity": 0}, {"quantity": None}]
+tried = qa.testing.evaluate(positive, rows)
+print(tried.verdicts)
+assert tried.failing == (1,)
+assert tried.skipped == (2,)
+```
+
+```text
+('passes', 'fails', 'skipped: quantity is missing')
+```
+
+## Selected rows
+
+Add a row condition and inspect which rows it excludes.
 
 ```python
 import quollara as qa
@@ -33,47 +57,36 @@ row  status  amount  verdict
 The check fails on these rows: 1 of 2 rows does not satisfy it
 ```
 
-Row 1 shows that a missing amount is skipped, not failed. If it should fail,
-add `NotNull("amount", where=paid)`, and try that too.
-
-## Verdicts
-
-A row is out of scope where `where=` does not select it. It is invalid, with
-the reason, where one of the check's expressions, or its `where=`, fails on
-it. Otherwise it fails, is skipped because a value the check needs is missing,
-or passes. A custom rule that decides only from aggregates gives no verdict
-per row; the last line says what it decided.
-
-## In your tests
-
-`tried.failing`, `tried.skipped` and `tried.invalid` are row positions, and
-`tried.passed` is the outcome, so an assertion pins what a check means:
-
 ```python
 assert tried.failing == (0,)
 assert tried.skipped == (1,)
 assert not tried.passed
 ```
 
-In a notebook, the result shows as a table.
+## Types and invalid rows
 
-## Types
+Use a typed expression to exercise a conversion failure.
 
-Rows are typed the way `InMemory` types a dict, so a column of only `None` has
-no type, and a key that a row leaves out is missing in that row. Declare types
-that match your data with `schema={"created_at": pa.date32()}`, or pass a
-pyarrow table. A check that cannot run on those types raises the error a run
-would report.
+```python
+import pyarrow as pa
 
-## No engine
+quantity = ir.col("raw").parse(pa.int64())
+check = qa.rules.Satisfies(quantity.gt(0), where=ir.col("paid").eq(True))
+sample = [{"paid": True, "raw": "ten"}, {"paid": False, "raw": "0"}]
+trial = qa.testing.evaluate(check, sample, schema={"raw": pa.string(), "paid": pa.bool_()})
+print(trial.invalid, trial.verdicts)
+```
 
-`evaluate` computes with Quollara's definition of each expression, in plain
-Python, so it shows what every runtime must compute. That suits a few example
-rows; use `qa.run` for data.
+```text
+(0,) ('invalid: raw is not a valid int64', 'out of scope')
+```
 
-The quick test computes the exact mean of the stored values, rounded once to a
-float. A run's mean may differ in its last digits, within the accuracy
-`ir.Mean` defines, and cancellation can make the difference large relative to
-a small mean. A check with bounds tighter than that accuracy can therefore pass
-in the quick test and fail in a run, so choose a tolerance suited to your
-data.
+An omitted field gives a missing value in that row. Supply a schema or typed
+Arrow table for all-missing columns. Pass `missing=` to reproduce suite
+markers. An incompatible column type raises the error a run would record for
+the check. An aggregate-only rule reports its decision without row verdicts.
+
+Reference evaluation computes the exact mean of the stored values and rounds
+once to float. A runtime mean can differ within the accuracy bound of
+`ir.Mean`. Cancellation can make that difference large relative to a small
+mean. Use a tolerance appropriate to the decision.

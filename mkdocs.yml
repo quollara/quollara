@@ -8,9 +8,9 @@
 
 site_name: Quollara
 site_description: >-
-  Bad data rarely announces itself. Quollara checks the data your reports and
-  decisions depend on, tells you in plain words when something is wrong, and
-  helps you understand how its quality changes over time.
+  A Python data-quality library that exactly implements your intent, runs the
+  same on any source, and gives you consistent records for understanding
+  quality over time.
 repo_url: https://github.com/quollara/quollara
 repo_name: quollara/quollara
 edit_uri: edit/main/docs/
@@ -24,8 +24,10 @@ theme:
   logo: assets/logo.png
   favicon: assets/favicon.ico
   font:
-    text: Inter
-    code: JetBrains Mono
+    text: Roboto
+    code: Roboto Mono
+  icon:
+    repo: fontawesome/brands/github
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -42,8 +44,11 @@ theme:
         icon: material/weather-sunny
         name: Switch to light mode
   features:
-    # One collapsible sidebar: each section opens on its own page, and only
-    # the section being read is open.
+    # The top-level sections are tabs across the header, and the left
+    # sidebar lists the pages of the tab being read, grouped by section.
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
     - navigation.indexes
     - navigation.top
     - navigation.footer
@@ -65,6 +70,7 @@ markdown_extensions:
   - attr_list
   - md_in_html
   - tables
+  - sane_lists
   - toc:
       permalink: true
       slugify: !!python/object/apply:pymdownx.slugs.slugify
@@ -89,29 +95,41 @@ validation:
 nav:
   - Home: index.md
   - Get started:
-      - Your first real run: getting-started.md
-      - How it fits together: concepts.md
-      - The user guide: guide.md
-  - Sources:
-      - sources/README.md
-      - Data in memory: sources/in-memory.md
-      - Files: sources/files.md
-      - Folders of files: sources/folders.md
-      - S3, Cloud Storage and SFTP: sources/stores.md
-      - CKAN portals: sources/ckan.md
-      - BigQuery: sources/bigquery.md
-      - Spark: sources/spark.md
-      - SQL Server: sources/sqlserver.md
-      - Trino: sources/trino.md
-      - PostgreSQL: sources/postgresql.md
-      - MySQL: sources/mysql.md
-      - Snowflake: sources/snowflake.md
-  - Rules:
-      - rules/README.md
-      - What every check shares: checks.md
-      - Testing your checks: testing.md
-      - Checks on some of the rows: some-rows.md
-      - The fifteen rules:
+      - Tutorial: tutorial.md
+      - Concepts: concepts.md
+      - Glossary: glossary.md
+  - User guide:
+      - guide.md
+      - Sources:
+          - sources/README.md
+          - Data in memory: sources/in-memory.md
+          - Files: sources/files.md
+          - File formats: sources/formats.md
+          - Folders: sources/folders.md
+          - S3: sources/s3.md
+          - Google Cloud Storage: sources/gcs.md
+          - SFTP: sources/sftp.md
+          - CKAN: sources/ckan.md
+          - BigQuery: sources/bigquery.md
+          - Spark: sources/spark.md
+          - SQL Server: sources/sqlserver.md
+          - Trino: sources/trino.md
+          - PostgreSQL: sources/postgresql.md
+          - MySQL: sources/mysql.md
+          - Snowflake: sources/snowflake.md
+      - Delivery checks: delivery.md
+      - Checks:
+          - Check options: checks.md
+          - Testing checks: testing.md
+          - Row selection: row-selection.md
+      - Runtimes: runtimes.md
+      - Results and records:
+          - Results: results.md
+          - Reports: reports.md
+          - Run records: records.md
+          - Record tables: record-tables.md
+      - Rules:
+          - rules/README.md
           - NotNull: rules/not-null.md
           - Absent: rules/absent.md
           - Unique: rules/unique.md
@@ -127,20 +145,14 @@ nav:
           - SumEquals: rules/sum-equals.md
           - AllOrNone: rules/all-or-none.md
           - Satisfies: rules/satisfies.md
-  - Deliveries:
-      - Checking the delivery: delivery.md
       - Reason codes: reasons.md
-  - Runtimes:
-      - Running on another engine: engines.md
-  - Results:
-      - Results of a run: results.md
-      - Reports and records: records.md
   - Analysis:
-      - Analysing records: analysis.md
-      - A year of records: analysis-taxi.md
-      - In Snowflake: analysis-snowflake.md
-      - In BigQuery: analysis-bigquery.md
+      - Measure delivery SLOs: analysis.md
+      - 'Example: a year of taxi deliveries': analysis-taxi.md
+      - Query records in Snowflake: analysis-snowflake.md
+      - Query records in BigQuery: analysis-bigquery.md
   - Advanced:
       - Conditions: conditions.md
       - Custom rules: custom-rules.md
+      - Custom stores: custom-stores.md
       - Pipelines: pipelines.md

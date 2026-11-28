@@ -1,26 +1,75 @@
 # Reason codes
 
-When a delivery step fails, its record says why twice: as a message, for
-people, and as a reason code, for programs and analysis. A message can be
-reworded from one version of Quollara to the next. A code keeps its meaning,
-so failures can be counted and grouped over months without reading text,
-such as "how often could the vendor's file not be read, and why".
+A reason code identifies the type of issue that failed a delivery step. The
+message explains the occurrence, and details hold the available structured
+facts. A result attaches the code to the failed step. Its record carries it
+into delivery_steps, so a team can route incidents without matching message
+text.
 
-A code is written `<subject>_<state>`, such as `file_missing`. It names what
-was found, never the step, which has its own field, nor an engine, nor a value
-from the data. The facts behind it, such as how many rows were uneven, are in
-the step's `details`, under the keys listed here. A code means the same from
-every adapter; the record says which adapter looked. In the tables, the
-`reasons` table holds this catalogue, so a dashboard can show each code's
-meaning without copying this page.
+## Missing input
 
-A step that passed, or was not decided, has no code. A future version may add
-codes; a program reading records should treat an unknown code as its step's
-failure.
+Look up a required local file and inspect the stopped check.
 
-## Why a step failed
+```python
+import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
 
-### Is it there: `availability`
+from pathlib import Path
+
+path = Path("prices.csv")
+suite = qa.Suite("prices", dataset=qa.sources.File(path), checks=[qa.rules.NotNull("price")],
+                 delivery=qa.Delivery(availability=qa.delivery.File()))
+missing = qa.run(suite, runtime=PolarsRuntime())
+step = missing.delivery.availability
+print(step.status, step.reason, missing.checks[0].stopped_by)
+```
+
+```text
+failed file_missing availability
+```
+
+## Unreadable input
+
+Run the same declaration against a malformed CSV file.
+
+```python
+path.write_text("id,price\n1,10,extra\n", encoding="utf-8")
+broken = qa.run(suite, runtime=PolarsRuntime())
+step = broken.delivery.readable
+print(step.status, step.reason, dict(step.details))
+```
+
+```text
+failed data_invalid {'rows': 1, 'first_row': 2, 'fields': 3, 'expected_fields': 2}
+```
+
+## Reason lookup
+
+Join the failed step to its catalogue entry.
+
+```python
+tables = qa.records.to_tables([missing.to_dict(), broken.to_dict()])
+steps = tables["delivery_steps"].select(["step", "reason"])
+catalogue = tables["reasons"].select(["step", "code", "meaning"])
+failed_steps = steps.filter(steps.column("reason").is_valid())
+issues = failed_steps.join(catalogue, keys=["step", "reason"], right_keys=["step", "code"],
+                           join_type="left outer")
+for issue in issues.sort_by("step").to_pylist():
+    print(issue["step"], issue["reason"], issue["meaning"])
+```
+
+```text
+availability file_missing no file at the place
+readable data_invalid the data is not valid in its format
+```
+
+Use `step` with the code when grouping findings. Passed and undecided steps
+have no reason code. If a custom adapter returns an unfamiliar reason, keep its
+step, status, message and details. A catalogue entry may be absent. Use a left
+join to retain such findings. For operational errors inspect the run error and
+its step. [Results](results.md) describes run errors.
+
+## Availability
 
 | Code | Meaning | Details |
 | --- | --- | --- |
@@ -33,7 +82,12 @@ failure.
 | `table_missing` | no table or view by that name |  |
 | `rows_missing` | the table has no rows with these values |  |
 
-### Can it be read: `readable`
+A uniquely identified missing member can give file_missing. A basename pattern
+with no matches can give files_missing even without partition values. A
+reported write time before the `FileChangedSince` cutoff can give file_too_old.
+Use the times in the step’s details when available.
+
+## Readability
 
 | Code | Meaning | Details |
 | --- | --- | --- |
@@ -45,33 +99,18 @@ failure.
 | `layout_column_in_file` | a file has a column that the folder's layout also names | `file`, `column` |
 | `data_invalid` | the data is not valid in its format | `encoding`, `rows`, `first_row`, `fields`, `expected_fields` |
 
-A code names the kind of problem, and the message says which one it is. A
-CSV is not valid in its format when it has no header row, when its text is not
-valid in its encoding, when rows do not have the header's number of fields, or
-when a quoted field is never closed or has text after its closing quote. A
-file that is not valid Parquet, or not a valid ZIP archive, is not valid in
-its format either. The
-`details` say where: `first_row` is the first row with the problem, counting
-the header as row 1.
+Malformed stored bytes and an interrupted network transfer have different
+evidence. Read the error step when an operation prevented a delivery decision.
+The detail keys are optional. CSV row numbers count the header as row one.
 
-### Are its columns as expected: `expected_schema`
+## Schema
 
 | Code | Meaning | Details |
 | --- | --- | --- |
 | `columns_mismatch` | the columns are not as expected |  |
 
-### Does it hold enough rows: `rows`
-
-| Code | Meaning | Details |
-| --- | --- | --- |
-| `rows_too_few` | fewer rows than expected | `rows`, `min_rows` |
-
-## How the columns differed
-
-When the expected schema fails, its reason is `columns_mismatch`, and each
-difference is a row of `schema_mismatches`, with one of these kinds. The
-kinds are not reasons of their own: they say how the columns differed, under
-the one reason that they did. The `mismatch_kinds` table holds them.
+Inspect schema_mismatches for the affected field, expected and observed type or
+invalid-value counts. Join its kind to mismatch_kinds for the meaning.
 
 | Kind | Meaning |
 | --- | --- |
@@ -81,9 +120,13 @@ the one reason that they did. The `mismatch_kinds` table holds them.
 | `column_values_invalid` | values of a column read from text are not of its expected type |
 | `columns_out_of_order` | the columns are not in the expected order |
 
-## What stopped a step or a check
+## Minimum row count
 
-A delivery step that was not decided, and a check that did not run, say what
-stopped them in `stopped_by`: the delivery step that failed, one of
-`availability`, `readable`, `expected_schema` and `rows`, or `run` when
-the run stopped before them, such as on an error reading the data.
+| Code | Meaning | Details |
+| --- | --- | --- |
+| `rows_too_few` | fewer rows than expected | `rows`, `min_rows` |
+
+A later step or check records NOT_RUN and `stopped_by` when an earlier
+requirement fails. The value names availability, readable, expected_schema or
+rows. If a run operation stopped it, `stopped_by` is run. See [Delivery
+checks](delivery.md) for step order.

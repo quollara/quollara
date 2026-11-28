@@ -1,9 +1,15 @@
 # Custom rules
 
-When neither a built-in rule nor `Satisfies` says what you need, write a rule
-of your own. A rule is a frozen dataclass that asks for aggregations and
-decides from their values. Quollara computes them on any runtime, together
-with every other check.
+A custom `Rule` declares measures and uses their values to decide an `Outcome`.
+The runtime computes those measures with the other checks. Define a reusable
+rule when several teams need the same decision and explanation.
+
+## Rule declaration
+
+Implement the measures, row condition, decision and statement in a frozen
+dataclass. The runtime calls `metrics` and `failing_rows` to plan the run, then
+`evaluate` with the measured values. `describe` gives the check's sentence in
+reports.
 
 ```python
 from collections.abc import Mapping
@@ -25,34 +31,51 @@ class Positive(Rule):
     column: str
 
     def metrics(self) -> Mapping[str, ir.Agg]:
+        """Returns the measures the decision needs, by name."""
         column = ir.col(self.column)
         return {
             "not_positive": ir.count_where(column.le(0)),
             "missing": ir.count_where(column.is_null()),
+            "invalid": ir.count_invalid(),
         }
 
     def failing_rows(self) -> ir.Expr:
+        """Returns the condition that selects a failing row."""
         return ir.col(self.column).le(0)
 
     def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        """Decides the outcome from the measured values.
+
+        Args:
+            values: Each measure from `metrics`, by name.
+
+        Returns:
+            A failure if any value is not positive or any row is invalid.
+        """
         bad, missing = values["not_positive"], values["missing"]
         return Outcome.within(
-            bad,
+            bad + values["invalid"],
             maximum=0,
             unit=Unit.COUNT,
             failing=bad,
             skipped=missing,
             missing_columns=[self.column] if missing else [],
-            message=f"{bad} values are not positive",
+            message=f"{bad} nonpositive values and {values['invalid']} invalid rows",
         )
 
     def describe(self) -> str:
+        """Returns the check's sentence, as reports show it."""
         return (
             f"{self.column} is greater than zero. "
             f"Rows missing {self.column} are skipped."
         )
+```
 
+## A run with the rule
 
+Use the rule in a suite like a built-in rule.
+
+```python
 orders = qa.sources.InMemory({"quantity": [5, 0, None]}, name="orders")
 check = qa.run(
     qa.Suite("orders", dataset=orders, checks=[Positive("quantity")]),
@@ -65,52 +88,86 @@ print(check.check_id, check.status.value, check.failing, check.skipped)
 positive:quantity failed 1 1
 ```
 
-## Deciding
+## Reference evaluation
 
-In `describe()`, say what your rule requires and how it handles a missing
-value. Quollara adds the check's `where=` condition when someone calls this
-method, previews the rule, or reads its statement in a run record.
+Try the rule on a boundary value before using it in a job.
 
-`Outcome.within()` decides by a range, so reports show the range beside the
-observed value, here `≤ 0`. `Outcome.passed_if()` takes any other condition.
-For a numeric target with an absolute tolerance, use
-`Outcome.near(average, 61800666026.49, within=0.005)`, which builds the
-inclusive range `61800666026.485 to 61800666026.495` from the numbers' decimal
-text. Neither `Outcome.within()` nor an equality comparison adds a tolerance
-of its own.
+```python
+tried = qa.testing.evaluate(
+    Positive("quantity"), [{"quantity": 1}, {"quantity": 0}, {"quantity": None}]
+)
+print(tried.failing, tried.skipped, tried.passed)
+```
 
-A rule that judges rows one by one gives `failing=` and `skipped=` together on
-its outcome, with `missing_columns=` for the skipped rows, so a run can count
-the rows that passed, and reports show skipped rows as they do for the
-built-in rules. A rule that gives neither decides from an aggregate.
+```text
+(1,) (2,) False
+```
 
-A rule's metrics never read a row on which one of its expressions fails; the
-run counts those rows itself. To judge them as the built-in rules do, add
-`"invalid": ir.count_invalid()` to the metrics, and count them in the share's
-denominator.
+Supply failing and skipped counts together for a row check. Keep those counts
+consistent with the failing-row condition. The run counts invalid rows
+separately. Request `ir.count_invalid()` to include them in the decision. Here
+the observed measure counts nonpositive and invalid values, while the
+failing-row count includes only nonpositive values.
 
-Expressions compare with methods: `.eq()`, `.ne()`, `.lt()`, `.le()`, `.gt()`
-and `.ge()`. Python's `==` compares two expressions as objects and gives a
-bool, so a suite refuses a rule built with it, and says to use `.eq()`.
+## Aggregate decisions
 
-## Versions
+Omit both row counts for an aggregate-only decision. The reference evaluation
+then reports the outcome without a row verdict. `Outcome.within` expresses an
+inclusive range in the specified unit. `Outcome.near` uses an absolute
+tolerance on a numeric target. `Outcome.passed_if` takes the rule author's
+Boolean decision. A computation error prevents the rule from receiving its
+measures. An error in `evaluate` occurs during the decision.
 
-Each rule class declares its own `revision`, a whole number from 1, as
-`Positive` does with `revision: ClassVar[int] = 1`. Raise it when what the rule
-decides changes in a way its fields and expressions do not show, such as its
-`evaluate()` or a field's default. A new field value or expression changes the
-check's version by itself, and rewording or refactoring that keeps the meaning
-needs nothing. A subclass declares its own revision, even a subclass of a
-built-in rule.
+## Aggregate-only evaluation
 
-Fields hold plain values: bool, int, float, Decimal, str, dates and times,
-enums, Arrow types, and lists, tuples, sets and dicts of them, or IR. A suite
-refuses anything else when it is created, before reading data, and says which
-check and field, as in `checks[0] (not_null:quantity): mostly is of type
-numpy.float64, which a check's definition cannot record.` Convert such a value
-first, as with `float(x)`.
+Require at least one positive quantity in the selected batch. The rule has no
+failing-row condition, so it decides from one measure alone.
 
-A suite records each check's definition when it is created. If a check changes
-afterwards, such as a list it holds, the run stops before reading, with an
-`invalid_definition` error that names the check and says to create the suite
-again.
+```python
+@dataclass(frozen=True)
+class HasPositive(Rule):
+    """At least one value of a column is greater than zero."""
+
+    rule_type: ClassVar[str] = "has_positive"
+    revision: ClassVar[int] = 1
+    column: str
+
+    def metrics(self) -> Mapping[str, ir.Agg]:
+        """Returns the one measure: how many values are positive."""
+        return {"positive": ir.count_where(ir.col(self.column).gt(0))}
+
+    def evaluate(self, values: Mapping[str, Any]) -> Outcome:
+        """Passes if at least one value is positive."""
+        count = values["positive"]
+        return Outcome.within(
+            count, minimum=1, unit=Unit.COUNT, message=f"{count} positive quantities"
+        )
+
+    def describe(self) -> str:
+        """Returns the check's sentence, as reports show it."""
+        return f"At least one {self.column} is positive."
+```
+
+Try it on rows where no quantity is positive. An aggregate-only decision gives
+no verdict per row.
+
+```python
+tried = qa.testing.evaluate(
+    HasPositive("quantity"), [{"quantity": 0}, {"quantity": None}]
+)
+print(tried.passed, tried.verdicts)
+```
+
+```text
+False ()
+```
+
+## Definition versions
+
+Declare a positive integer revision on each rule class. Increase it when a
+change to the decision is invisible in the declared fields and expressions.
+Store recordable values such as Python scalars, decimals, dates, Arrow types,
+expressions or containers of these values. Changing a mutable field after suite
+construction invalidates the declaration. Create a new suite for the changed
+rule. See [Check options](checks.md), [Testing checks](testing.md) and
+[Results](results.md) for the caller's view.

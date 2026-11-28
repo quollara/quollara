@@ -1,26 +1,23 @@
-# Analysing records
+# Measure delivery SLOs
 
-Each run gives a record. Kept over weeks, the records answer the questions a
-team asks about its data: was each delivery there when it was due, why one
-could not be used, what changed in its columns, whether a check got worse
-over time, and what nobody checks. This page builds a short history, turns
-it into tables with `qa.records.to_tables()`, and answers each question with
-SQL, showing the query, its result, and how to read it.
+Saved records can tell a team when it first observed a delivery and when a run
+first passed every requirement. Join attempts to the team's calendar to measure
+either service-level objective (SLO). The team chooses the measure, deadline
+and denominator.
 
-The queries run on Polars SQL, which comes with Quollara, so the page runs
-as it is. The tables are plain Arrow tables, so the same queries run in
-DuckDB, BigQuery or any warehouse with small changes;
-[a year of records](analysis-taxi.md) does it on fifteen months of a real
-public feed, and in Snowflake and BigQuery.
+This example models two working weeks of a vendor price feed. It runs real
+checks on local files. The schedule, write times and incidents are simulated.
 
-## A history to analyse
+## Price feed history
 
-A vendor sends a price file every business day, `prices_20261102.csv` and so
-on, into a landing folder, by 07:00. Each morning a scheduler checks that
-day's delivery: is the file there, can it be read, does it have the expected
-columns, and are its prices present and in range. This code plays two weeks
-of that, with the things that go wrong in real deliveries. Each record is
-kept, as a pipeline would store it.
+Create a record for each scheduled attempt, including the retry. Each step
+below adds one day, or one kind of incident, to the feed's history.
+
+### The vendor's files
+
+The vendor writes one CSV file of prices per day into a landing folder. These
+helpers write that file, with a chosen write time, so the history can include
+late and broken deliveries.
 
 ```python
 import os
@@ -37,7 +34,16 @@ os.makedirs(landing)
 
 
 def prices(day: date, missing: int = 0, rows: int = 50) -> str:
-    """One day's file: a price for each security, some of them missing."""
+    """Builds one day's file: a price for each security.
+
+    Args:
+        day: The day the prices are for; it sets the cents of each price.
+        missing: How many of the first securities have no price.
+        rows: How many securities the file lists.
+
+    Returns:
+        The file's CSV text, with a header row.
+    """
     lines = ["isin,price,currency"]
     for i in range(rows):
         price = "" if i < missing else f"{100 + i + day.day / 100:.2f}"
@@ -46,16 +52,43 @@ def prices(day: date, missing: int = 0, rows: int = 50) -> str:
 
 
 def deliver(day: date, text: str, at: str = "06:40") -> None:
-    """The vendor writes one day's file, at a time of that day."""
+    """Writes one day's file into the landing folder, as the vendor would.
+
+    Args:
+        day: The day the file is for; it names the file.
+        text: The file's contents.
+        at: The time of that day, in UTC, that the file was written.
+    """
     path = os.path.join(landing, f"prices_{day:%Y%m%d}.csv")
     with open(path, "w") as file:
         file.write(text)
     written = datetime.fromisoformat(f"{day}T{at}+00:00").timestamp()
     os.utime(path, (written, written))
+```
+
+### The morning check
+
+The team checks each day's file in the morning. The delivery must arrive with
+the agreed columns, and the prices must be present and within bounds. The check
+also notes when the scheduler started it, for the calendar joins below.
+
+```python
+schedule = []
+records = []
 
 
-def check(day: date, mostly: float = 0.98) -> dict:
-    """The morning's check of one day's prices; returns its record."""
+def check(day: date, mostly: float = 0.98, clock: str = "06:55") -> dict:
+    """Runs the morning check of one day's prices.
+
+    Args:
+        day: The delivery to check, by its file date.
+        mostly: The share of prices that must be present.
+        clock: The time of that day, in UTC, that the scheduler started it.
+
+    Returns:
+        The run's record, ready to save. The run's scheduled start is added
+        to ``schedule``.
+    """
     suite = qa.Suite(
         "prices",
         dataset=qa.sources.Folder(
@@ -79,36 +112,85 @@ def check(day: date, mostly: float = 0.98) -> dict:
             qa.rules.Between("price", 0, 1000),
         ],
     )
-    return qa.run(suite, runtime=PolarsRuntime()).to_dict()
+    record = qa.run(suite, runtime=PolarsRuntime()).to_dict()
+    start = datetime.fromisoformat(f"{day}T{clock}+00:00")
+    schedule.append({"run_id": record["run"]["run_id"], "scheduled_start": start})
+    return record
+```
 
+### Days that go well
 
-records = []
+On 2 and 4 November the file arrives on time and passes.
+
+```python
 for day in (2, 4):
     deliver(date(2026, 11, day), prices(date(2026, 11, day)))
     records.append(check(date(2026, 11, day)))
-# 3 November: the file is late. The first check finds nothing, a rerun passes.
+```
+
+### A late file and its rerun
+
+On 3 November the first check finds no file. The file arrives later, and a
+rerun passes. The delivery now has two attempts with the same delivery key.
+
+```python
 records.append(check(date(2026, 11, 3)))
 deliver(date(2026, 11, 3), prices(date(2026, 11, 3)), at="09:15")
-records.append(check(date(2026, 11, 3)))
-# 5 November: a row lost its last field.
+records.append(check(date(2026, 11, 3), clock="09:20"))
+```
+
+### A broken row
+
+On 5 November one row loses its last field, so the file cannot be read.
+
+```python
 deliver(date(2026, 11, 5), "isin,price,currency\nXS0000,101.05,EUR\nXS0001,99.10\n")
 records.append(check(date(2026, 11, 5)))
-# 6 November: the scheduler was down, so nobody checked.
+```
+
+### A missed run
+
+On 6 November the scheduler is down. The file arrives, but no run checks it, so
+no record exists for that delivery.
+
+```python
 deliver(date(2026, 11, 6), prices(date(2026, 11, 6)))
-# 9 November: the vendor added a column, and wrote one price as text.
+```
+
+### A changed schema
+
+On 9 November the vendor adds a column and writes one price as text. The schema
+check fails, and the row checks do not run.
+
+```python
 deliver(
     date(2026, 11, 9),
     "isin,price,currency,venue\nXS0000,101.09,EUR,X\nXS0001,n/a,EUR,X\n",
 )
 records.append(check(date(2026, 11, 9)))
-# 10 November: two prices are missing, and one is 100 times too big.
+```
+
+### Wrong prices
+
+On 10 November the delivery is as agreed, but some prices are missing and one
+is out of bounds. The row checks fail.
+
+```python
 text = prices(date(2026, 11, 10), missing=2).replace("149.10", "14910.00")
 deliver(date(2026, 11, 10), text)
 records.append(check(date(2026, 11, 10)))
-# From 11 November, the team relaxes the rule to 90% of prices present.
+```
+
+### A relaxed check and a resent file
+
+From 11 November the team accepts 90% of prices present, so the check's version
+changes. On 12 November the vendor resends an older file, which passes. On 13
+November too many prices are missing even for the relaxed check. Records keep
+each of these facts for later analysis.
+
+```python
 deliver(date(2026, 11, 11), prices(date(2026, 11, 11), missing=4))
 records.append(check(date(2026, 11, 11), mostly=0.9))
-# 12 November: the vendor sends the file of 4 November again.
 deliver(date(2026, 11, 12), prices(date(2026, 11, 4)))
 records.append(check(date(2026, 11, 12), mostly=0.9))
 deliver(date(2026, 11, 13), prices(date(2026, 11, 13), missing=6))
@@ -120,19 +202,9 @@ print(len(records), "records")
 10 records
 ```
 
-## The tables
+## Attempt and delivery counts
 
-`qa.records.to_tables()` splits the records into tables. `runs` has one row
-per run, with its source and its delivery. The facts have one row per thing a
-run saw or decided: `delivery_steps`, `check_results`, `source_files`,
-`source_columns` and `schema_mismatches`. Every fact repeats its run's
-`run_id`, `suite`, `delivery_key` and `started_at`, so most questions read
-one table. The dimensions describe what was declared, once per version, and
-two catalogues give each code its meaning, `reasons` and `mismatch_kinds`.
-[Records as tables](records.md#records-as-tables) describes each table.
-
-Here each table becomes a Polars SQL table, and Polars prints results as
-plain tables:
+Convert the records into tables for Polars SQL.
 
 ```python
 tables = qa.records.to_tables(records)
@@ -148,6 +220,7 @@ pl.Config(
 
 
 def query(text: str) -> None:
+    """Runs a query on the record tables and prints its result as a table."""
     print(sql.execute(text, eager=True))
 
 
@@ -160,26 +233,37 @@ query("SELECT COUNT(*) AS runs, COUNT(DISTINCT delivery_key) AS deliveries FROM 
 | 10   | 9          |
 ```
 
-`delivery_key` names a delivery by the values the run looked for, here
-`file_date=2026-11-03`. The rerun of 3 November has the same key as its
-first run, so the two runs are two attempts at one delivery.
+The counts have different units. A retry adds an attempt. The calendar can also
+include an expected delivery with no attempt. [Record tables](record-tables.md)
+defines the unit of each table.
 
-## Is each delivery usable now?
+## Latest state
 
-The question of a morning dashboard: for each delivery, the latest run, and
-whether it passed. The newest run of each delivery is the one with the
-latest `started_at`:
+Select one attempt per suite and dated delivery before presenting its current
+state.
+
+For this retrospective simulation, shift each actual run's observation and
+completion offsets to the model schedule. In production, use the runs table
+directly with the recorded timestamps. The run ID breaks ties between equal
+start times.
 
 ```python
-query("""
-SELECT delivery_key, status, delivery_status
-FROM (
+sql.register("schedule", pl.DataFrame(schedule))
+sql.register("attempts", sql.execute("""
+SELECT r.* EXCLUDE (started_at, delivery_looked_at, finished_at),
+       s.scheduled_start AS started_at,
+       s.scheduled_start + (r.delivery_looked_at - r.started_at) AS delivery_looked_at,
+       s.scheduled_start + (r.finished_at - r.started_at) AS finished_at
+FROM runs r JOIN schedule s USING (run_id)
+"""))
+sql.register("latest", sql.execute("""
+SELECT * EXCLUDE (attempt) FROM (
     SELECT *, ROW_NUMBER() OVER (
-        PARTITION BY suite, delivery_key ORDER BY started_at DESC) AS newest
-    FROM runs)
-WHERE newest = 1
-ORDER BY delivery_key
-""")
+        PARTITION BY suite, delivery_key ORDER BY started_at DESC, run_id DESC
+    ) AS attempt FROM attempts
+) WHERE attempt = 1
+"""))
+query("SELECT delivery_key, status, delivery_status FROM latest ORDER BY delivery_key")
 ```
 
 ```text
@@ -196,17 +280,9 @@ ORDER BY delivery_key
 | file_date=2026-11-13 | failed | passed          |
 ```
 
-`status` is the run's, `delivery_status` the delivery's. 5 and 9 November
-failed as deliveries: the file was there, but not usable, so no check ran.
-10 and 13 November were usable deliveries whose prices failed a check. 3
-November passed on its rerun. 6 November is not in the list: no run looked
-at it, which only the team's calendar can show (below).
+## Delivery deadlines
 
-## Was each delivery there when it was due?
-
-Quollara knows the runs, not what was expected. Which deliveries are due,
-and when, is the team's calendar, kept as a table of its own. Here it is
-every business day at 07:00:
+Define the due instant for every expected delivery in UTC.
 
 ```python
 days = [date(2026, 11, d) for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13)]
@@ -221,49 +297,80 @@ calendar = pl.DataFrame(
 sql.register("calendar", calendar)
 ```
 
-When the scheduler runs each check when it is due, the first run of a
-delivery tells what was there when it was due. Later runs are retries and
-reruns. The first run is a choice the team makes, so it is a view of the
-team's, written once:
-
 ```python
-sql.register("first_runs", sql.execute("""
-SELECT * EXCLUDE (attempt)
-FROM (
-    SELECT *, ROW_NUMBER() OVER (
-        PARTITION BY suite, delivery_key ORDER BY started_at) AS attempt
-    FROM runs)
-WHERE attempt = 1
+sql.register("observations", sql.execute("""
+SELECT a.suite, a.delivery_key,
+       MIN(CASE WHEN f.run_id IS NOT NULL THEN a.delivery_looked_at END) AS first_seen,
+       MIN(CASE WHEN a.status = 'passed' THEN a.finished_at END) AS first_passed,
+       COUNT(*) AS attempts
+FROM attempts a
+LEFT JOIN (SELECT DISTINCT run_id FROM source_files) f ON f.run_id = a.run_id
+GROUP BY a.suite, a.delivery_key
+"""))
+sql.register("deadlines", sql.execute("""
+SELECT c.*, o.attempts, o.first_seen <= c.due_at AS observed_by_due,
+       o.first_passed <= c.due_at AS passed_by_due, l.status AS latest_status
+FROM calendar c LEFT JOIN observations o
+  ON o.suite = c.asset AND o.delivery_key = c.delivery_key
+LEFT JOIN latest l ON l.suite = c.asset AND l.delivery_key = c.delivery_key
 """))
 query("""
-SELECT c.delivery_key,
-       COALESCE(f.delivery_status, 'nobody checked') AS when_due
-FROM calendar AS c
-LEFT JOIN first_runs AS f
-    ON f.suite = c.asset AND f.delivery_key = c.delivery_key
-WHERE f.delivery_status IS NULL OR f.delivery_status <> 'passed'
-ORDER BY c.delivery_key
+SELECT delivery_key, attempts, observed_by_due, passed_by_due, latest_status
+FROM deadlines ORDER BY delivery_key
 """)
 ```
 
 ```text
-| delivery_key         | when_due       |
-|----------------------|----------------|
-| file_date=2026-11-03 | failed         |
-| file_date=2026-11-05 | failed         |
-| file_date=2026-11-06 | nobody checked |
-| file_date=2026-11-09 | failed         |
+| delivery_key         | attempts | observed_by_due | passed_by_due | latest_status |
+|----------------------|----------|-----------------|---------------|---------------|
+| file_date=2026-11-02 | 1        | true            | true          | passed        |
+| file_date=2026-11-03 | 2        | false           | false         | passed        |
+| file_date=2026-11-04 | 1        | true            | true          | passed        |
+| file_date=2026-11-05 | 1        | true            | null          | failed        |
+| file_date=2026-11-06 | null     | null            | null          | null          |
+| file_date=2026-11-09 | 1        | true            | null          | failed        |
+| file_date=2026-11-10 | 1        | true            | null          | failed        |
+| file_date=2026-11-11 | 1        | true            | true          | passed        |
+| file_date=2026-11-12 | 1        | true            | true          | passed        |
+| file_date=2026-11-13 | 1        | true            | null          | failed        |
 ```
 
-Four deliveries were not usable when due. 3 November failed its first run,
-though it passed later. 6 November has no run at all: the calendar expected
-it and nobody checked it, which is a gap in the scheduling, not in the data.
+For these single-file local deliveries, a file entry is evidence that the
+lookup found a member, even if parsing later failed. Use the first such
+observation for presence, and the first completed PASSED run for all
+requirements, including row checks. A missing observation stays unknown. It
+earns no credit in the calendar denominator. A later successful retry can
+restore usability after a missed deadline.
 
-## How late was it written?
+## Weekly on-time rates
 
-Each file the run found is a row of `source_files`, with the time the
-storage says it was last written. Against the calendar's due time, it says
-which files were written late:
+Count each due delivery once under each policy.
+
+```python
+query("""
+SELECT week, COUNT(*) AS due,
+       COUNT(*) FILTER (WHERE observed_by_due) AS observed,
+       COUNT(*) FILTER (WHERE passed_by_due) AS passed,
+       AVG(CASE WHEN observed_by_due THEN 1.0 ELSE 0.0 END) AS observed_rate,
+       AVG(CASE WHEN passed_by_due THEN 1.0 ELSE 0.0 END) AS passed_rate
+FROM deadlines GROUP BY week ORDER BY week
+""")
+```
+
+```text
+| week | due | observed | passed | observed_rate | passed_rate |
+|------|-----|----------|--------|---------------|-------------|
+| 45   | 5   | 3        | 2      | 0.60          | 0.40        |
+| 46   | 5   | 5        | 2      | 1.00          | 0.40        |
+```
+
+Use the same calendar window for the numerator and denominator. Compare the
+chosen rate with the team's target. The latest status answers a recovery
+question. It cannot change an earlier deadline.
+
+## Write time
+
+Compare the storage modification time with the agreed deadline.
 
 ```python
 query("""
@@ -284,26 +391,13 @@ WHERE written_at > due_at
 | file_date=2026-11-03 | 2026-11-03 09:15:00 UTC | 2h 15m  |
 ```
 
-The file of 3 November was written at 09:15, two and a quarter hours after it
-was due. Every other file was written before 07:00. A late file is the
-vendor's; a file written on time and still not there when due would point at
-the copy into the landing folder.
+Copying a file can preserve its modification time. To establish the exact
+landing time or assign responsibility for a delay, use the landing system’s
+receipt.
 
-The time written is not the time the file arrived. A copy that keeps the
-file's times, as `cp -p`, `rsync -t` and many transfer tools do, lands a file
-with the vendor's time on it, however late the copy ran. What a run saw is
-the evidence of arrival: a run that found the file shows it was there when
-the run looked, and one that did not shows it was not, which is the question
-[was each delivery there when it was due](#was-each-delivery-there-when-it-was-due)
-answers. For the exact moment, keep the landing system's own receipt, such as
-a storage event, beside the records.
+## Delivery findings
 
-## Why could a delivery not be used?
-
-A delivery step that failed says why, as a reason code from one catalogue,
-such as `file_missing` or `data_invalid`. Codes keep their meaning when
-messages are reworded, so failures can be counted and grouped over months.
-The `reasons` table gives each code its meaning:
+Join failed steps to their reason codes and inspect schema differences.
 
 ```python
 query("""
@@ -322,18 +416,6 @@ ORDER BY s.delivery_key, s.started_at
 | file_date=2026-11-05 | readable        | data_invalid     | the data is not valid in its format |
 | file_date=2026-11-09 | expected_schema | columns_mismatch | the columns are not as expected     |
 ```
-
-Each failure stopped at a different step. On 3 November the file was not
-there yet. On 5 November it was there, and could not be read: a row had too
-few fields. On 9 November it was read, and its columns were not as
-expected. The step, the code and the meaning say what to tell the vendor
-without opening a log. [Reason codes](reasons.md) lists every code.
-
-## What differed from the expected columns?
-
-When the expected schema fails, each difference is a row of
-`schema_mismatches`: its kind, the column, what was expected and what was
-there. The `mismatch_kinds` table gives each kind its meaning:
 
 ```python
 query("""
@@ -359,16 +441,14 @@ query("SELECT kind, meaning FROM mismatch_kinds")
 | columns_out_of_order  | the columns are not in the expected order                      |
 ```
 
-On 9 November the vendor added a column `venue`, which the expected schema
-does not allow, and one of the two prices was not a number. A column read
-from text, as a CSV's, is read as its expected type, so `invalid` and
-`values` count the values that could not be.
+A malformed record can stop readability. A declared CSV type controls
+conversion. The expected schema checks the converted column and can report
+invalid values.
 
 ## Did a check get worse over time?
 
-A check's result keeps what it measured and what it allowed, for every run.
-`check_version` is the SHA-256 of the check's definition, so relaxing the
-rule from 98% to 90% gives it a new version, and the two stay apart:
+Compare the observed share with the required share and definition on the latest
+attempt.
 
 ```python
 query("""
@@ -377,7 +457,7 @@ SELECT delivery_key, LEFT(check_version, 8) AS version, status,
        required_minimum AS allowed
 FROM check_results
 WHERE check_id = 'not_null:price' AND applies_to IS NOT NULL
-    AND run_id IN (SELECT run_id FROM first_runs)
+    AND run_id IN (SELECT run_id FROM latest)
 ORDER BY delivery_key
 """)
 ```
@@ -386,6 +466,7 @@ ORDER BY delivery_key
 | delivery_key         | version  | status | present | allowed |
 |----------------------|----------|--------|---------|---------|
 | file_date=2026-11-02 | 03d4ac46 | passed | 1.00    | 0.98    |
+| file_date=2026-11-03 | 03d4ac46 | passed | 1.00    | 0.98    |
 | file_date=2026-11-04 | 03d4ac46 | passed | 1.00    | 0.98    |
 | file_date=2026-11-10 | 03d4ac46 | failed | 0.96    | 0.98    |
 | file_date=2026-11-11 | e6198f7d | passed | 0.92    | 0.9     |
@@ -393,21 +474,10 @@ ORDER BY delivery_key
 | file_date=2026-11-13 | e6198f7d | failed | 0.88    | 0.9     |
 ```
 
-3 November is not listed: its first run found no file, so no check ran.
-The share of prices present fell from 100% to 96% on 10 November, which
-failed the 98% rule. From 11 November the rule allowed 90%, so 92% passed,
-and the share fell to 88% on 13 November; the 100% of 12 November is the
-old file sent again, as a question below shows. Split by version, the
-history shows that the pass of 11 November came from the relaxed rule, not
-from better data. Each check result carries its run's `delivery_key`, so
-the table is read alone, with the first runs keeping one run per
-delivery.
+## Check coverage
 
-## What did nobody check?
-
-Two kinds of blind spot hide in a history. The first is checks that did not
-run. A check that did not run says what stopped it: the delivery step that
-failed, or `run` when the run stopped before its checks:
+Inspect stopped attempts and then find expected columns outside the
+declarations for one run.
 
 ```python
 query("""
@@ -430,19 +500,18 @@ ORDER BY check_id, stopped_by
 | not_null:price | readable        | 1    |
 ```
 
-The price checks did not run on three deliveries, each stopped by a
-different delivery step. Those days, nobody knows whether the prices were
-right.
-
-The second kind is columns no check looks at. `expected_columns` lists what
-the delivery is expected to hold, and `check_columns` what each check
-version reads:
-
 ```python
+sql.register("chosen", sql.execute("""
+SELECT run_id, delivery_version FROM latest
+WHERE suite = 'prices' AND delivery_key = 'file_date=2026-11-13'
+"""))
 query("""
-SELECT e.column_name
-FROM expected_columns AS e
-WHERE e.column_name NOT IN (SELECT column_name FROM check_columns)
+SELECT e.column_name FROM expected_columns e
+JOIN chosen a ON a.delivery_version = e.delivery_version
+WHERE e.column_name NOT IN (
+    SELECT k.column_name FROM check_results c JOIN check_columns k USING (check_version)
+    WHERE c.run_id IN (SELECT run_id FROM chosen)
+)
 ORDER BY e.ordinal_position
 """)
 ```
@@ -454,78 +523,28 @@ ORDER BY e.ordinal_position
 | currency    |
 ```
 
-`isin` and `currency` are delivered every day, and no check looks at them: a
-missing identifier or an unknown currency would pass unnoticed.
+This coverage query counts referenced columns, including row selections. To
+establish whether a check ran, inspect its outcome. Use error fields for ERROR
+and stopped_by for NOT_RUN.
 
-## Was the same content sent again?
+## Repeated content
 
-Each file a run read has the SHA-256 of its bytes in `source_files`. The same
-digest under two delivery keys is the same content sent as two deliveries:
+Look for identical file digests across distinct deliveries.
 
 ```python
 query("""
-SELECT sha256, STRING_AGG(delivery_key, ', ') AS deliveries
-FROM source_files
-WHERE sha256 IS NOT NULL
-GROUP BY sha256
-HAVING COUNT(DISTINCT delivery_key) > 1
+SELECT sha256, COUNT(DISTINCT delivery_key) AS deliveries
+FROM source_files WHERE suite = 'prices' AND sha256 IS NOT NULL
+GROUP BY sha256 HAVING COUNT(DISTINCT delivery_key) > 1
+ORDER BY sha256
 """)
 ```
 
 ```text
-| sha256                                                           | deliveries                                 |
-|------------------------------------------------------------------|--------------------------------------------|
-| f59c506a71189b1a26c214de390aaf8c7d50711d88a2bea2d6f3b42fb09d8cf2 | file_date=2026-11-04, file_date=2026-11-12 |
+| sha256                                                           | deliveries |
+|------------------------------------------------------------------|------------|
+| f59c506a71189b1a26c214de390aaf8c7d50711d88a2bea2d6f3b42fb09d8cf2 | 2          |
 ```
 
-The file of 12 November is the file of 4 November, byte for byte. It passed
-every check, since old prices are well-formed prices; only its digest shows
-that it is stale.
-
-## How healthy was each week?
-
-A periodic summary, such as the share of each week's deliveries that passed
-every step and every check when they were due, is the team's own, built on
-the first runs and the calendar. A delivery nobody checked counts as not
-passed:
-
-```python
-query("""
-SELECT c.week, COUNT(*) AS due,
-       COUNT(*) FILTER (WHERE f.status = 'passed') AS passed,
-       CAST(COUNT(*) FILTER (WHERE f.status = 'passed') AS DOUBLE) / COUNT(*) AS share
-FROM calendar AS c
-LEFT JOIN first_runs AS f
-    ON f.suite = c.asset AND f.delivery_key = c.delivery_key
-GROUP BY c.week
-ORDER BY c.week
-""")
-```
-
-```text
-| week | due | passed | share |
-|------|-----|--------|-------|
-| 45   | 5   | 2      | 0.40  |
-| 46   | 5   | 2      | 0.40  |
-```
-
-Two of five deliveries passed when due in each week. A share is only a
-summary: the second week's two include 12 November, whose checks passed on
-an old file. The questions above say which deliveries failed, and why.
-
-## What the records decide, and what the team decides
-
-The records hold facts: what each run saw, what it decided, and why. Some
-answers need a choice that only the team can make, so they are left to the
-team's own tables and views, as on this page. The calendar says which
-deliveries are expected and when. The first run of each delivery stands for
-"when it was due" only if the scheduler runs each check when due; a team
-that checks continuously would pick the first run after the due time
-instead. Whether a failed check is red on a dashboard, who is told, and
-whether a relaxed rule is acceptable are the team's rules. Keeping them out
-of the records keeps the records true whatever the team decides later.
-
-To store the tables, append each run's rows to the warehouse once, keyed by
-its `run_id`, and merge the dimensions on their version;
-[records as tables](records.md#loading-the-tables-into-a-warehouse) says
-how.
+An identical price file under a new date merits investigation. A reference list
+may legitimately repeat. Interpret the digest with the feed's contract.

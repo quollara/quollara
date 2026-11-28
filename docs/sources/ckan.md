@@ -1,54 +1,60 @@
-# CKAN open-data portals
+# CKAN
 
-`qa.sources.Ckan` checks the resources of a CKAN open-data portal. A portal
-lists what each dataset offers, with the IDs of its resources, and a resource
-becomes a source.
+A CKAN portal lists datasets and their resources. Choose a resource ID to
+identify the input to a suite. The source obtains metadata and data when Polars
+reads it. The record helps a team identify the public download behind a report.
 
-<!-- skip: needs the network -->
+This walkthrough uses a placeholder portal. Substitute a portal, dataset and
+resource you can access. The guide skips these service calls because the
+example has no fixed public payload.
+
+## Resource discovery
+
+List the resources published for your dataset.
+
+<!-- skip: placeholder CKAN portal -->
+```python
+import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
+
+portal = qa.sources.Ckan("https://ckan.example.org")
+for resource in portal.resources("orders"):
+    print(resource.id, resource.name)
+```
+
+## Resource checks
+
+Use the selected ID to declare a source.
+
+<!-- skip: placeholder resource ID and column -->
+```python
+orders = portal.resource("resource-id", name="orders")
+suite = qa.Suite("orders", dataset=orders, checks=[qa.rules.NotNull("order_id")])
+result = qa.run(suite, runtime=PolarsRuntime())
+print(result.status, result.source.consistency)
+```
+
+Discovery contacts the portal immediately. Declaring a resource by ID defers
+access until read time. For a datastore resource the default reader uses the
+portal's column types and removes CKAN's `_id`. It maps numeric values to
+float64 and identifies a conversion that would lose numeric accuracy as
+invalid. Use a declared decimal type when exact numbers matter.
+
+## Reader override
+
+Supply an explicit CSV reader to retain the datastore dump as text.
+
 ```python
 import quollara as qa
 
 portal = qa.sources.Ckan("https://ckan.example.org")
-portal.resources("orders")    # what the dataset offers, with IDs
-orders = portal.resource("resource-id", name="orders")
+raw = portal.resource("resource-id", format=qa.formats.Csv())
 ```
 
-## Datastore tables
-
-A resource in CKAN's datastore is a table. By default Quollara reads it with a
-CKAN reader that applies the types the portal declares and removes CKAN's own
-`_id` column. That reader builds on the same CSV reader as
-[files](files.md). The source compares the table's row count before and after
-it downloads the table with the rows it parsed, to verify that the read is
-complete.
-
-An explicit reader controls how that same download is read. With
-`format=qa.formats.Csv()`, for example, `_id` stays and every column is text
-unless you declare its type. An explicit reader still reads the datastore's
-download, not the file originally uploaded.
-
-<!-- skip: needs the network -->
-```python
-csv = qa.formats.Csv()
-remote = portal.resource("resource-id", format=csv)
-downloaded = qa.sources.File("downloaded.csv", format=csv)
-```
-
-CKAN's default reader maps the portal's `numeric` type to a 64-bit float,
-which can round large exact values. A value the float would change is invalid,
-as is any value its type cannot hold, and the run's warning says how to
-declare the column's type. When exact numbers matter, declare a decimal type
-with `schema=`, or read the text with an explicit `Csv()` reader.
-
-## File resources
-
-A resource that is a file is read with the same format readers as `File`, so
-the same bytes and options give the same table and the same outcome.
-
-## What a run records
-
-CKAN offers no snapshot of a datastore table, so a replacement that keeps the
-same number of rows while the table is read cannot be detected; the record's
-consistency is `row_count_checked`, and its fingerprint is the SHA-256 of the
-download. A file resource is copied whole, as a file is, and is a true
-snapshot.
+The explicit reader retains `_id`. A datastore read compares counts before and
+after the download with the parsed rows. Its consistency is
+`row_count_checked`. A replacement with the same row count can escape
+detection. A file resource uses a format reader on a copy and records `copy`.
+Both paths fingerprint the downloaded bytes. Use row checks on CKAN sources.
+Built-in delivery adapters take file, folder or table sources. [File
+formats](formats.md) describes the readers for file resources.

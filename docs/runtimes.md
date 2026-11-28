@@ -1,26 +1,17 @@
-# Running on another engine
+# Runtimes
 
 <!-- live -->
 
-A suite says what must be true of the data. A runtime says what computes
-it. The same suite runs with Polars in your Python process, or inside
-BigQuery, Snowflake, SQL Server, PostgreSQL, MySQL, Trino or Spark, where
-the data already is: only the results come back. Quollara defines what every
-check computes, including missing values, floating-point rounding and dates,
-and tests every engine against that definition, so a check gives the same
-answer wherever it runs. When an engine cannot compute a check exactly, the
-check is an `ERROR` that says so, never a different answer.
+A runtime holds a compatible source and computes the measures requested by the checks.
+It uses the held input for delivery decisions, row checks and any requested samples, then cleans up.
 
-This page runs one suite twice on the same rows: the green taxi trips of
-January 2024 that New York City's Taxi and Limousine Commission (TLC)
-publishes, the data of [your first real run](getting-started.md). First with
-Polars, on the TLC's Parquet file; then inside Snowflake, on a table that
-holds the same rows.
+During a migration, compare check IDs, versions, counts and required values on matched inputs.
+Start with the [four orders in memory](../README.md#quick-start). The comparison below uses a January 2024 TLC file and a previously loaded Snowflake table.
+The outputs come from the original comparison.
 
-## One suite, any dataset
+## Reusable checks
 
-The suite is made by a function, so the same checks can be given any
-dataset:
+Build each suite with the source for its runtime.
 
 ```python
 import quollara as qa
@@ -45,6 +36,14 @@ TRIP = [
 
 
 def trips_suite(dataset) -> qa.Suite:
+    """Declares the same checks of the taxi trips for any source.
+
+    Args:
+        dataset: Where the trips are: the public file, or the warehouse table.
+
+    Returns:
+        A suite with the same checks, whichever source it reads.
+    """
     return qa.Suite(
         "green_taxi_trips",
         dataset=dataset,
@@ -62,10 +61,9 @@ def trips_suite(dataset) -> qa.Suite:
     )
 ```
 
-## With Polars
+## Polars
 
-`PolarsRuntime()` reads the file into your Python process and computes every
-check there:
+Read the public Parquet file in the Python process.
 
 ```python
 trips_file = qa.sources.File(
@@ -85,12 +83,11 @@ charges_add_up failed 7121
 one_record_per_trip failed 362
 ```
 
-## Inside Snowflake
+## Snowflake
 
-Say the team loads each month into a Snowflake table, `GREEN_TRIPS`, with the
-file's twenty columns. Here it was made with the column names of the file, in
-quotes so that Snowflake keeps their case, and loaded from the file with
-`COPY INTO`:
+Identify the preloaded GREEN_TRIPS table with the original column names and matching month.
+
+The original load used the following SQL. The column declaration is abbreviated. These statements describe the preparation for the captured run.
 
 ```sql
 CREATE TABLE GREEN_TRIPS ("VendorID" NUMBER(10,0), "lpep_pickup_datetime" TIMESTAMP_NTZ(6), ...);
@@ -100,12 +97,7 @@ COPY INTO GREEN_TRIPS FROM @%GREEN_TRIPS
   MATCH_BY_COLUMN_NAME = CASE_SENSITIVE;
 ```
 
-`qa.sources.Snowflake("quollara")` connects with the connection named
-`quollara` in `~/.snowflake/connections.toml`, as Snowflake's own tools do;
-[Snowflake tables](sources/snowflake.md) explains the settings, and needs
-`pip install "quollara[snowflake]"`. `SnowflakeRuntime()` computes every check
-inside Snowflake, in a handful of queries, and only the counts come back. The
-suite is the same:
+The original session used the named connection `quollara`. [Snowflake](sources/snowflake.md) explains access and retention requirements.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -128,19 +120,9 @@ charges_add_up 7121 on Polars, 7121 in Snowflake
 one_record_per_trip 362 on Polars, 362 in Snowflake
 ```
 
-Every check gives the same answer on both, down to the trips whose charges,
-as floating-point numbers, do not add up to their total. A sum of floats can
-differ in its last digit from one engine to another, so Quollara compares
-floats up to that rounding, the same way on every engine, as
-[conditions](conditions.md#numbers) explains.
+## Read evidence
 
-## What each run records
-
-Each run records how it read the data. The run on Polars read a copy of the
-file, and records the file's SHA-256 fingerprint. The run in Snowflake read
-the table as it was at one moment, by Snowflake's time travel, and records
-the statement that pinned that moment, so its queries all saw the same rows
-while other sessions loaded more:
+Inspect the source and run details before comparing outcomes.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -208,27 +190,12 @@ Run
   Quollara version  0.1.0
 ```
 
-The two runs differ in what they read, so their records do too: the source,
-its kind and how it was held. The checks, their versions and their results
-are the same, so the two records can be compared check by check, as a team
-moving a table from one engine to another would.
+The file digest identifies copied bytes. Snowflake identifies its held read by a statement. Column widths can differ across the two sources.
+The checks shown accept the mapped types. A delivery schema may need different types on each source.
 
-## What changes from one engine to another
+## Runtime selection
 
-The checks do not change, but three things can.
-
-Each engine has its own column types, and each source translates them.
-Snowflake keeps every whole number as `NUMBER`, so `VendorID`, an `int32` in
-the file, is an `int64` in Snowflake. A check does not mind, but an expected
-schema written for one engine does, as
-[which types to write](delivery.md#which-types-to-write) explains.
-
-An engine that cannot compute a check exactly makes that check an `ERROR`
-that says why, and the other checks run. SQL Server 2019 and 2022 have no
-regular expressions, for example, so `Matches` is an `ERROR` there. Each
-[source's page](sources/README.md) says what its engine cannot do.
-
-The cost of a run differs too. Polars reads the whole file into your
-process. A warehouse computes where the data is and bills for it, as each
-source's page explains: Snowflake for its warehouse's time, BigQuery for the
-bytes a query reads.
+Use Polars for in-memory data, files, folders and CKAN. Use the matching runtime for an engine source.
+The [source lookup](sources/README.md) lists every source/runtime pair and its setup.
+If an engine cannot compute a requirement as defined, its check reports ERROR. A mean permits the [documented accuracy bound](testing.md).
+Use recorded engine jobs and service usage to investigate a particular workload.

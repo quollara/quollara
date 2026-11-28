@@ -1,130 +1,57 @@
-# NotInSet
+# `NotInSet`
 
-<!-- live -->
-
-`NotInSet(column, values)` checks that a column's values are none of the
-forbidden ones. Over several columns, it checks that no row has a forbidden
-combination. It suits values that stand in for missing or unknown data, such
-as a placeholder email, a test account, or a location of `(0, 0)`.
+`NotInSet` rejects listed values or complete combinations. After selection it
+counts forbidden entries. Use it for known placeholders or sentinel
+coordinates.
 
 ## Example
 
-New York City's Taxi and Limousine Commission (TLC) publishes a list of the
-265 zones its trip records use, as a CSV file. A list like this often holds
-placeholders, written where a value is not known, and checks downstream should
-not mistake them for real boroughs and zones:
+Identify placeholder borough codes.
 
 ```python
 import quollara as qa
-from quollara.runtimes.polars import PolarsRuntime
 
-zones = qa.sources.File(
-    "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv"
-)
-placeholders = ["Unknown", "N/A"]
-real_borough = qa.rules.NotInSet("Borough", placeholders)
-real_zone = qa.rules.NotInSet("Zone", placeholders)
-suite = qa.Suite("taxi_zones", dataset=zones, checks=[real_borough, real_zone])
-qa.report.show(qa.run(suite, runtime=PolarsRuntime()))
+check = qa.rules.NotInSet("borough", ["Unknown", "N/A"])
+rows = [{"borough": "Queens"}, {"borough": "Unknown"}, {"borough": None}]
+print(qa.testing.evaluate(check, rows))
 ```
 
 ```text
-taxi_zones: FAILED
+borough is none of 'Unknown', 'N/A'. Rows missing borough are skipped.
 
-Summary
-  Checks            0 passed, 0 warned, 2 failed, 0 errors (2 checks)
-  Rows read         265
-  Suite version     427b6150f1b6
+row  borough    verdict
+0    'Queens'   passes
+1    'Unknown'  fails
+2    —          skipped: borough is missing
 
-Data
-  Dataset           taxi_zone_lookup.csv
-  Source            https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv
-  Source kind       file
-  Data as of        2026-11-24T20:03:13+00:00
-  Modified at       2024-02-22T21:33:00+00:00
-  Fingerprint       sha256 1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed (file)
-  Consistency       copy
-  Source format     csv
-  Source encoding   utf-8
-  Source delimiter  ,
-  Missing           no value, or not a number
-
-Checks
-Status   Check                                                         Observed   Required   Failing
-────────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   not_in_set:Borough                                              99.25%       100%         2
-         Borough is none of 'Unknown', 'N/A'. Rows missing Borough
-         are skipped.
-         2 of 265 values are forbidden
-FAILED   not_in_set:Zone                                                 99.62%       100%         1
-         Zone is none of 'Unknown', 'N/A'. Rows missing Zone are
-         skipped.
-         1 of 265 values is forbidden
-
-Run
-  Run ID            ce5d9d18-9d56-466e-aeb5-a96821a42343
-  Started at        2026-11-24T20:03:13+00:00
-  Duration          0.09 s
-  Runtime           polars
-  Quollara version  0.1.0
+The check fails on these rows: 1 of 2 values is forbidden
 ```
-
-Two rows have a placeholder for a borough, and one of them for a zone too.
-The [failing rows](#failing-rows) show which.
-
-## Several columns
-
-Over several columns, no row may have a forbidden combination. A location of
-`(0, 0)` is a common placeholder for a place that is not known, while a
-latitude of 0 alone is a real place on the equator:
-
-```python
-stores = qa.sources.InMemory(
-    {"latitude": [43.65, 0.0, 0.0], "longitude": [-79.38, 9.5, 0.0]},
-    name="stores",
-)
-real_place = qa.rules.NotInSet(["latitude", "longitude"], [(0.0, 0.0)])
-stores_suite = qa.Suite("stores", dataset=stores, checks=[real_place])
-result = qa.run(stores_suite, runtime=PolarsRuntime())
-print(result.check(real_place).statement)
-print(result.check(real_place).failing)
-```
-
-```text
-(latitude, longitude) is not (0.0, 0.0). Rows missing any of these values are skipped.
-1
-```
-
-Only the third store, at `(0, 0)`, fails; the second is on the equator.
-
-## Missing values
-
-A row where the column, or any of the columns, is missing is skipped, and
-reported. `None` cannot be one of the forbidden values; to require a value,
-add [`NotNull`](not-null.md).
-
-## Options
-
-The forbidden values are compared as the column stores them, and their order
-does not change the check's version. `mostly=` tolerates a share of forbidden
-values, and `where=` limits the check to some rows. The options every rule
-shares are explained in [what every check shares](../checks.md).
 
 ## Failing rows
 
-The failing rows are the rows whose value, or combination, is forbidden:
+Forbid the coordinate pair that represents an unlocated store.
 
 ```python
-failures = qa.FailingRows()
-qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-for row in failures.for_check(real_borough).to_pylist():
-    print(row["LocationID"], row["Borough"], row["Zone"], row["service_zone"])
+from quollara.runtimes.polars import PolarsRuntime
+
+source = qa.sources.InMemory({"lat": [0, 0, None], "lon": [10, 0, 0]})
+check = qa.rules.NotInSet(["lat", "lon"], [(0, 0)])
+suite = qa.Suite("sample", dataset=source, checks=[check])
+failures = qa.FailingRows(limit=3)
+result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
+print(result.check(check).message)
+print(failures.for_check(check).to_pylist())
 ```
 
 ```text
-264 Unknown N/A N/A
-265 N/A Outside of NYC N/A
+1 of 2 rows has a forbidden combination
+[{'lat': 0, 'lon': 0}]
 ```
 
-[`InSet`](in-set.md) is the opposite rule, for values that must be among the
-allowed ones.
+## Options and missing values
+
+Match the literal types to the columns. One forbidden pair leaves other points
+on the equator eligible. Missing components skip the row. Reordering forbidden
+entries preserves the version. Use [`InSet`](in-set.md) for an allowlist. See
+[Check options](../checks.md) for severity, missing markers and passing-share
+thresholds.

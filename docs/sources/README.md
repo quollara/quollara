@@ -1,21 +1,19 @@
 # Sources
 
-A source says where data lives. Creating one reads nothing, so you can define
-suites where your scheduler imports them. Each run reads the source once, so a
-run always checks the data as it is at that moment, and records what it read.
+A source identifies the dataset a runtime will check. The runtime acquires and
+holds the input for delivery and row checks. Choose a source that fits your
+team's access and consistency requirements. Engine runtimes compute inside the
+engine and transfer requested evidence.
 
-How the data is read depends on the runtime each run names. `PolarsRuntime()`
-reads data in memory, files, folders and CKAN tables into a snapshot in your
-process. The runtimes of BigQuery, Snowflake, SQL Server, Trino, PostgreSQL,
-MySQL and Spark check their own tables inside the engine, without moving the
-data; each needs its extra, as the [README](../../README.md#checking-data-where-it-lives) explains.
+## Source and runtime
+
+Choose the source for the data your job already has.
 
 | Source | Page | Runtime |
 | --- | --- | --- |
 | `qa.sources.InMemory` | [Data in memory](in-memory.md) | Polars |
 | `qa.sources.File` | [Files](files.md) | Polars |
-| `qa.sources.Folder` | [Folders of files](folders.md) | Polars |
-| `s3://`, `gs://`, `sftp://` locations | [Files in S3, Cloud Storage and on SFTP servers](stores.md) | Polars |
+| `qa.sources.Folder` | [Folders](folders.md) | Polars |
 | `qa.sources.Ckan` | [CKAN open-data portals](ckan.md) | Polars |
 | `qa.sources.BigQuery` | [BigQuery tables](bigquery.md) | `BigQueryRuntime` |
 | `qa.sources.SparkDataFrame` | [Spark DataFrames](spark.md) | `SparkRuntime` |
@@ -25,32 +23,24 @@ data; each needs its extra, as the [README](../../README.md#checking-data-where-
 | `qa.sources.MySQL` | [MySQL tables](mysql.md) | `MySQLRuntime` |
 | `qa.sources.Snowflake` | [Snowflake tables](snowflake.md) | `SnowflakeRuntime` |
 
-Every source records, with each run, where the data came from, when it is as
-of, how the read was held consistent, and a fingerprint of what was read
-where one is available. [Results](../results.md#what-the-run-read) explains
-those fields, and what each source can promise.
-
-Files and CKAN resources share format readers, `qa.formats.Csv` and
-`qa.formats.Parquet`, which say how the bytes become a table. A reader is
-reusable, so one set of settings can serve several sources.
+`File` and `Folder` use [S3](s3.md), [Google Cloud Storage](gcs.md) and
+[SFTP](sftp.md) through a store. `File`, `Folder` and CKAN use [format
+readers](formats.md). Install the appropriate [engine
+extra](../../README.md#checking-data-where-it-lives) for engine data.
 
 ## Column types
 
-Quollara names column types with [Arrow](https://arrow.apache.org/)'s types,
-whatever the source. Each source reads its own types as Arrow types, and
-each source's page lists the ones it reads exactly.
-[Which types to write](../delivery.md#which-types-to-write) explains how to
-use them in an expected schema.
+Declare the source with the Arrow types the consumer expects.
+
+Use the observed schema to choose types for a
+[delivery](../delivery.md#which-types-to-write). A reader can expose a
+different numeric width from another source of the same business data.
 
 ### JSON columns
 
-A JSON column, such as PostgreSQL's `json` and `jsonb`, BigQuery's `JSON` or
-Snowflake's `VARIANT`, is read as JSON, Arrow's `pa.json_()`. A check can
-find the rows where it is missing: a row with no value at all, since a JSON
-`null` is a value. Quollara does not yet compare JSON values, because engines
-do not agree on when two are equal, so a check that compares them, such as
-`Unique` or `InSet`, is an `ERROR` that says so, and the other checks run.
-Failing rows show the JSON as text, as the engine writes it.
+A JSON column can contain the JSON value `null` or have no value at all. A
+presence check distinguishes them. For a comparison inside JSON, expose a typed
+field in a view.
 
 ```python
 import pyarrow as pa
@@ -84,16 +74,18 @@ unique:payload error None
 Could not compute the check: payload is json, and Quollara does not yet compare JSON values. To check a field inside it, select the field as a column in a view, and check the view.
 ```
 
-To check a field inside the JSON, such as `payload.plan`, select it as a
-column of its own type in a view, and check the view.
+```python
+print(result.source.kind, [column.column_name for column in result.source.columns])
+```
+
+```text
+in_memory ['id', 'payload']
+```
 
 ### Columns Quollara cannot read
 
-A column of a type Quollara cannot read exactly, such as a PostgreSQL array
-or a BigQuery `GEOGRAPHY`, never stops a run. A check that reads it is an
-`ERROR` that names the type, and the other checks run. An expected schema
-never matches it, whatever type it names: the delivery fails with, for
-example, `tags is int4[], which Quollara cannot read exactly, not string`.
-The run records it as `unsupported:` and its type, such as
-`unsupported: int4[]`. Failing rows leave it out, since it cannot be sent,
-and `qa.FailingRows.left_out` names each column left out, with why.
+An engine can expose an unsupported type in the observed schema. A check that
+uses it returns ERROR, and other checks can still run. An expected schema that
+names it cannot match it. SQL row capture omits unreadable columns and
+identifies them in `left_out`. For source times, fingerprint coverage and
+consistency, see [Results](../results.md#what-the-run-read).

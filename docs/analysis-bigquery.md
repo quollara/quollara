@@ -1,47 +1,16 @@
-# Analysing records in BigQuery
+# Query records in BigQuery
 
-[A year of records](analysis-taxi.md) answers twelve questions about a real
-feed from Quollara's records, with Polars SQL. This page does the same in
-BigQuery: the team's table is checked inside BigQuery, the records' tables
-are kept there, and the questions are answered with BigQuery SQL. What each
-answer means is explained on that page; this one shows the same steps in
-BigQuery, and says where its SQL differs.
+This case study queries Quollara record tables in BigQuery. Polars checked the public TLC files. The warehouse checked the team's monthly trips partition.
+The captured output comes from 24 November 2026 and covers January 2024 through March 2025. It describes a retrospective reconstruction.
 
-The code needs a Google Cloud project with BigQuery,
-`pip install "quollara[bigquery]"`, credentials, as with
-`gcloud auth application-default login`, and the project's ID in
-`GOOGLE_CLOUD_PROJECT`, so the docs tests do not run it. Its results were
-captured from one run on 24 November 2026; the data does not change, so
-another run finds the same.
+Use these questions to investigate the source of a monthly failure alongside the team's warehouse data.
+For retry-safe queries and the meaning of each comparison, see [Example: a year of taxi deliveries](analysis-taxi.md).
 
-## Where each check runs
+## Prerequisites
 
-| Asset | Lives in | Checked | Tells the team |
-| --- | --- | --- | --- |
-| `tlc_green_trips`, the TLC's file | the TLC's server | as it arrives, in Polars, `File(month=...)` | whether the TLC delivered on time and as agreed |
-| `green_trips_table`, the team's table | **BigQuery, `quollara_docs.green_trips_monthly`** | **inside BigQuery**, `TablePartition(month=...)` | whether the team loaded the month well |
-| `taxi_zones`, the TLC's zone list | the TLC's server | as it arrives, in Polars, `File(month=...)` | whether the reference list is still there and sound |
+Use the imports, MONTHS, schema, trip checks and three suite factories from the [local setup](analysis-taxi.md#the-setup).
 
-A delivery is checked where it arrives, so only the team's table moves to
-BigQuery. The team loads every month of the TLC's trips into
-`green_trips_monthly`, with the file's columns under their own names and a
-`month` column, and partitions the table by `month`: 806,704 trips from
-January 2024 to March 2025. How a team loads its tables is its own;
-Quollara checks them where they are.
-
-The table keeps the file's types. The TLC's times have no time zone, so they
-are `DATETIME` columns. Loaded as `TIMESTAMP`, which has one, they could not
-be compared with the month's bounds, which have none: the check would be an
-error that says so, rather than a guess at the time zone.
-
-## The setup
-
-The months, the agreed columns, the checks and the three suites are those of
-[a year of records](analysis-taxi.md#the-setup), unchanged; run its setup
-blocks up to `run_month` first. One step differs: the team's table is in
-BigQuery, and `BigQueryRuntime()` checks it there. Each month's run reads
-only that month's partition, only the counts leave BigQuery, and
-`maximum_bytes_billed` caps every job it runs.
+The original session used the BigQuery extra, Application Default Credentials and GOOGLE_CLOUD_PROJECT. The US dataset quollara_docs held green_trips_monthly, partitioned by month. The load used DATETIME for zone-free times and BigQuery integer fields map to int64. The cap applies to each job.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -74,18 +43,11 @@ print(len(records), "records")
 45 records
 ```
 
-## The records in BigQuery
+## Record tables
 
-`qa.records.to_tables(records)` gives the records' tables, which the team
-keeps in BigQuery beside its other data, appending each run's rows once.
-Here they are in the dataset `quollara_docs`, as `runs`, `delivery_steps`,
-`check_results` and the others, with the same columns.
-[Loading the tables into a warehouse](records.md#loading-the-tables-into-a-warehouse)
-says how to key and partition them.
+Load the fourteen tables from `qa.records.to_tables(records)` into the same schema or dataset before issuing the analysis queries.
 
-The queries run through the BigQuery client, with the dataset as the
-default, so a query names its tables alone, and the same cap on every job.
-Polars prints each result whole:
+The client sets the default dataset and a per-job byte cap. The query helper sends the displayed GoogleSQL directly. See [Loading the tables into a warehouse](record-tables.md#loading-the-tables-into-a-warehouse).
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -127,11 +89,9 @@ query("SELECT suite, COUNT(*) AS runs FROM runs GROUP BY suite ORDER BY suite")
 | tlc_green_trips   | 15   |
 ```
 
-The team's own table of expected deliveries, with when each is due, is a
-view in BigQuery SQL: fifteen months from `GENERATE_DATE_ARRAY`, for each of
-the three assets, keyed the same way as the records. A view names any table
-it reads in full, since the default dataset applies to queries only; this
-one reads none:
+## Expected calendar
+
+Use the study’s three assets and assumed due dates to interpret the saved results.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -161,12 +121,9 @@ LIMIT 3
 | tlc_green_trips | month=2024-03-01 | 2024-05-27 |
 ```
 
-## This month
+## 1. Latest state of each asset
 
-### 1. What is the latest state of each asset?
-
-BigQuery's `QUALIFY` keeps the newest row of each asset without a subquery;
-BigQuery asks for a `WHERE` beside it, so the query says `WHERE TRUE`:
+Select the most recent month for each asset. For these fixed-format keys, text order is calendar order. Inspect delivery, check and operational outcomes when a run needs attention. The captured table has one attempt per asset and month.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -187,7 +144,9 @@ ORDER BY suite
 | tlc_green_trips   | month=2025-03-01 | passed | passed          |
 ```
 
-### 2. Did every expected delivery arrive?
+## 2. Expected deliveries observed
+
+Join the expected calendar to availability evidence. Keep expected deliveries in the denominator even if the job never checked them. With retries, select one observation per expected delivery before joining. The captured join assumes one attempt.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -215,7 +174,9 @@ ORDER BY e.suite
 | tlc_green_trips   | 15       | 15      |
 ```
 
-### 3. Was it on time?
+## 3. Reported write dates
+
+Compare the reported write date with the assumed publication deadline. January 2025’s observed write date was 23 April against a model deadline of 29 March. A historical download cannot establish when the file first arrived.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -254,7 +215,9 @@ ORDER BY e.delivery_key
 | month=2025-03-01 | 2025-05-27 | 2025-05-21 | true    |
 ```
 
-### 4. Could it be used, and was it as agreed?
+## 4. Delivery requirements
+
+Inspect the failed step and the individual schema differences. The model contract accepts the additional fee column from February 2025.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -272,8 +235,6 @@ ORDER BY delivery_key, suite
 | tlc_green_trips | month=2025-01-01 | expected_schema | columns_mismatch | extra column cbd_congestion_fee |
 ```
 
-And how the columns differed:
-
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
 query("""
@@ -289,9 +250,9 @@ ORDER BY delivery_key
 | tlc_green_trips | month=2025-01-01 | column_extra | cbd_congestion_fee | double   |
 ```
 
-## Over time
+## 5. How did a check do, month by month?
 
-### 5. How did a check do, month by month?
+Compare the same check across the public file and the loaded table. A missing measurement can mean that the schema check stopped row checks.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -327,11 +288,9 @@ ORDER BY delivery_key
 | month=2025-03-01 | 155         | 155          |
 ```
 
-In January 2025 the table's check ran in BigQuery while the file's did not:
-the same 150 negative fares as on
-[a year of records](analysis-taxi.md#5-how-did-a-check-do-month-by-month).
+## 6. Failed deliveries and run errors
 
-### 6. Which asset failed most often?
+The saved counts use one run per asset and month. With retries, select a representative attempt first and count ERROR separately from FAILED.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -355,9 +314,9 @@ ORDER BY run_failed DESC, suite
 | taxi_zones        | 15         | 0               | 0          |
 ```
 
-### 7. When was it usable again?
+## 7. Changes between consecutive months
 
-`QUALIFY` filters on the window, here the status of the delivery before:
+Compare each month with its preceding month. A later month passing under a revised agreement leaves the earlier month’s outcome intact.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -382,10 +341,9 @@ ORDER BY suite, delivery_key
 | tlc_green_trips | month=2025-02-01 | failed          | passed | 060015362013 |
 ```
 
-### 8. What changed since the previous delivery?
+## 8. Data versions and volume
 
-BigQuery counts the deliveries whose version is the one before with
-`COUNTIF`:
+Compare file versions together with their fingerprint coverage. A byte digest identifies file contents. Use row counts to inspect volume for a table partition.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -415,8 +373,6 @@ ORDER BY suite
 | taxi_zones        | 15         | 15             | 14               |
 | tlc_green_trips   | 15         | 15             | 0                |
 ```
-
-The table's months, by their rows:
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -452,10 +408,9 @@ ORDER BY delivery_key
 | month=2025-03-01 | 51539         | 4918   |
 ```
 
-A month of the table has no version of its own in BigQuery either: the
-table's `etag` and last change are the whole table's, not one partition's.
+## 9. Trips outside the named month
 
-### 9. Is each delivery the month it claims to be?
+Compare pickup timestamps with the calendar month encoded in the delivery. This can uncover a mislabeled file whose schema still matches.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -491,9 +446,9 @@ ORDER BY delivery_key
 | month=2025-03-01 | 11          | 11           |
 ```
 
-## Across assets and definitions
+## 10. Public file and loaded partition
 
-### 10. How does one month look across assets?
+Join the two assets for the same month. The reconstructed loader accepts input independently of the public file’s delivery outcome.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -517,7 +472,9 @@ WHERE f.suite = 'tlc_green_trips'
 | month=2025-01-01 | failed   | passed     | passed            |
 ```
 
-### 11. What did nobody check?
+## 11. Undecided checks and column coverage
+
+Inspect stopped_by for NOT_RUN and the error fields for ERROR. To find declared coverage, use the expected schema and check versions from the same selected attempt. The saved coverage query includes all check versions seen for the suite. Use the local case study for coverage at a single attempt.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -537,8 +494,6 @@ ORDER BY suite, delivery_key, position
 | tlc_green_trips | month=2025-01-01 | one_record_per_trip      | not_run | expected_schema |
 | tlc_green_trips | month=2025-01-01 | trips_in_the_month       | not_run | expected_schema |
 ```
-
-And the agreed columns that no check reads:
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -575,7 +530,9 @@ ORDER BY e.ordinal_position
 | cbd_congestion_fee    |
 ```
 
-### 12. Did a check's definition change?
+## 12. Check definition changes
+
+Count distinct check versions per ID. A monthly date bound changes the definition even when the business policy stays the same. Inspect the fields before attributing a change in outcome.
 
 <!-- skip: needs a Google Cloud project and credentials -->
 ```python
@@ -602,12 +559,6 @@ ORDER BY suite, check_id
 | tlc_green_trips   | trips_in_the_month       | 15       |
 ```
 
-## What it costs
+## Job usage
 
-BigQuery bills each query by the bytes it reads, at least 10 MiB a query,
-and `maximum_bytes_billed` refuses any job that would bill more than its
-cap, before it bills anything. Here, checking the team's table took three
-jobs a month, 45 in all, which billed 300 MiB: each month's run read only its
-own partition, and only the columns its checks use. The view and the
-questions billed 190 MiB more. Loading tables is free. All of it fits in
-BigQuery's free tier of 1 TiB of queries a month, many times over.
+In the 24 November 2026 capture, the fifteen partition checks used 45 jobs and billed 300 MiB. The calendar view and analysis queries billed another 190 MiB. Use the recorded job IDs to reconcile this workload with job history.

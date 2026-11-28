@@ -2,14 +2,14 @@
 
 <!-- live -->
 
-`qa.run()` returns a result that holds every check's outcome, what the run
-read, and any error, in fields a program can act on. Nothing that goes wrong
-with the data, its source or the engine raises: whatever fails, and wherever,
-the result says so. Only arguments that cannot make a run raise, when `run()`
-is called and before anything is read, such as a label that is not text (see
-[pipelines](pipelines.md)).
+`RunResult` holds the evidence from one execution of a suite. Read it after the
+runtime finishes, including when an operation fails. Use the run outcome to
+decide whether a task can continue. Use individual check and delivery outcomes
+to identify who can act.
 
-The examples on this page use the quick start's checks:
+## Check outcomes
+
+Run the order checks and look up a requirement by its ID.
 
 ```python
 import quollara as qa
@@ -35,8 +35,6 @@ suite = qa.Suite(
 result = qa.run(suite, runtime=PolarsRuntime())
 ```
 
-## A check's result
-
 ```python
 check = result.check("between:quantity")
 print(check.status.value)
@@ -52,41 +50,17 @@ failed
 1 of 4 values is outside [1, 100]; values range from 1 to 250
 ```
 
-`observed` is the share of judged rows that passed. `applies_to` counts the
-rows the check applies to: those its `where=` selects, or every row read.
-`invalid` counts the rows on which one of its expressions, or its `where=`,
-failed, such as a sum that overflows, and `invalid_columns` names the columns
-whose values were invalid. A check that judges rows one by one puts every
-other row in exactly one of `passing`, `failing` and `skipped`, so the four
-counts add up to `applies_to`. A check that decides from an aggregate has
-only `applies_to` and `invalid`, and decides on the valid rows. A check that
-errored or did not run counts nothing.
+For a built-in passing share, divide passing by passing + failing + invalid.
+Excluded and skipped rows contribute nothing to that denominator. With no
+denominator a built-in row check can pass without an observed or required
+value. For decided row checks, passing, failing, skipped and invalid add up to
+`applies_to`. Invalid expressions in a check's selection count toward it.
+Custom rules can report counts or other units and decide how invalid rows
+affect their outcome.
 
-Invalid rows count against a check. They never pass, so a check that requires
-100% fails when a row is invalid. Reports say how many and why, such as
-`1 row invalid: amount is invalid`, and the failing-row view gives them.
-The record keeps no cause for a row where arithmetic failed, so the report
-names every cause arithmetic can have: a result that does not fit, a zero
-divisor, or an integer too large to convert to a float exactly.
+## Run outcome
 
-Each check also keeps `check_version`, the full hash of its definition, even
-when it did not run, and `definition`, the definition itself, which
-[reports and records](records.md#compare-runs-under-the-same-rule) explains.
-
-## Statuses
-
-A check is `PASSED` when the data keeps its rule. It is `FAILED` when the data
-breaks it, or `WARNED` when it breaks a check whose severity is a warning. It
-is `ERROR` when it could not decide, for example because its column is
-missing. Every check is `NOT_RUN` when the data could not be read, the checks
-could not be computed, or the suite's delivery was not as expected. A check
-that did not run says what stopped it in `stopped_by`: the delivery step that
-failed, such as `"availability"`, or `"run"` when the run stopped before its
-checks.
-
-The run's own status follows from its checks and its error. `result.passed`
-is true only when no check failed or errored and the run has no error. In a
-pipeline, `result.raise_for_failures()` raises when it is false.
+Inspect the run separately from the counts of check outcomes.
 
 ```python
 print(result.status.value, result.passed)
@@ -98,10 +72,25 @@ failed False
 {'failed': 3}
 ```
 
-## Run errors
+```python
+warned = qa.run(qa.Suite("orders", dataset=orders, checks=[
+    qa.rules.NotNull("order_id", severity=qa.Severity.WARN)
+]), runtime=PolarsRuntime())
+print(warned.status, warned.passed)
+```
 
-When a run cannot complete, `result.error` says where it stopped, what went
-wrong, and why. Here the file is missing:
+```text
+warned True
+```
+
+A failed delivery makes the run FAILED and stops row checks. A violation at
+warning severity yields WARNED. Operational errors give ERROR. `status_counts`
+counts checks only. `raise_for_failures()` escalates a result whose `passed` is
+false.
+
+## Run and check errors
+
+Inspect the operation, error type and component when a run stops.
 
 ```python
 missing = qa.sources.File("missing.csv")
@@ -119,48 +108,15 @@ read not_found File FileNotFoundError
 not_run
 ```
 
-The step says where the run stopped. At `read` or `compute`, no check ran. At
-`load_failing_rows` or `clean_up`, the checks were decided and keep their
-results, while the run is `ERROR` and `status_counts` counts only the checks.
-A run has one error; a later failure, such as cleaning up after the failing
-rows could not be loaded, becomes one of `result.warnings`.
+```python
+delivery = qa.run(qa.Suite("orders", dataset=missing, checks=[qa.rules.NotNull("id")],
+                          delivery=qa.Delivery(availability=qa.delivery.File())), runtime=PolarsRuntime())
+print(delivery.status, delivery.checks[0].stopped_by, delivery.source.read)
+```
 
-The type says what went wrong: `invalid_data`, `invalid_definition`,
-`not_found`, `permission_denied`, `limit_exceeded`, `timed_out`,
-`unavailable`, `not_supported` or `unknown`. `invalid_definition` means the
-suite or its source cannot work as defined, such as `member=` for a file that
-is not a ZIP archive. An `unknown` error still names its cause exactly.
-
-`raised_by` names the part that reported the error, and `cause` the class of
-the original error. `engine_code` is the service's own code, and `details`
-holds facts such as `{"http_status": 404}`. The message says what failed, why,
-what helps, and what was kept. When the part that raised the error knows a
-specific fix, such as "Select one with member=.", the message gives it;
-otherwise it gives the general advice for its type.
-
-A failed download or CKAN request is typed by its HTTP status, which
-`details` records. 401, 403 and 407 are `permission_denied`; 404 and 410
-`not_found`; 408 and 504 `timed_out`; 429 `limit_exceeded`; and 500, 502 and
-503 `unavailable`.
-
-An engine's own code decides the type where its meaning is clear: BigQuery's
-reason, as `bytesBilledLimitExceeded` is `limit_exceeded`; Trino's error
-name, as `EXCEEDED_TIME_LIMIT` is `timed_out`; Spark's condition, as
-`FAILED_READ_FILE.FILE_NOT_EXIST` is `not_found`; and SQL Server's SQLSTATE,
-as `28000`, a refused login, is `permission_denied`. `details` holds
-BigQuery's `job_id` and `location`, Trino's `query_id`, and Spark's
-`sqlstate`. A query an engine rejects is the error of the checks it computes,
-with the same code, type and details.
-
-The record holds Quollara's own words, and only the class of any other error,
-whose message could quote the data. The full error, with its traceback, is
-logged at `WARNING` by the `quollara` logger, so it shows on standard error
-unless your logging configuration says otherwise.
-
-## Check errors
-
-A check that cannot decide is `ERROR`, and its own `error` has the same
-fields. The other checks are not affected.
+```text
+failed availability False
+```
 
 ```python
 no_customer = qa.sources.InMemory({"order_id": [1, 2]}, name="orders")
@@ -179,31 +135,20 @@ compute not_found PolarsRuntime
 passed
 ```
 
-A check stops at `compute` when its definition does not fit the data, such as
-a missing column or a type that does not fit, or when the runtime or engine
-cannot compute it. It stops at `decide` when its rule's own code fails, which
-only a [custom rule](custom-rules.md) can do: its `evaluate()` raises, returns
-no outcome, or counts more rows than the check applies to. There `raised_by`
-is the rule's class, and the message gives only the class of what was raised,
-as in "Positive.evaluate raised ValueError", since its message could quote
-the data; the log has the rest, with the check's ID. A rule that raises a
-`QuollaraError` gives its own words, type and advice. A check has one error,
-the first of its problems.
-
-## Warnings
-
-`result.warnings` lists the columns with invalid values, then any later
-problem, such as a failed clean-up. A column with invalid values is a warning
-at step `read`, of type `invalid_data`, with details such as
-`{"column": "quantity", "invalid": 2, "values": 5, "expected": "a valid int64"}`,
-in the data's column order. A warning never changes the run's status. Text in
-SQL Server that is not valid Unicode is an invalid value too.
+A check error can leave other checks decided. A rule can fail at compute or
+decide. A failure during row transfer or clean-up preserves completed check
+outcomes. Inspect `result.error` for run errors and `check.error` for check
+errors. Fields include step, type, raised_by, cause, message and available
+engine details. Error types distinguish invalid data or definitions, missing
+input, permissions, limits, timeouts, unavailable operations, unsupported
+operations and unknown errors. The quollara logger has the underlying
+traceback. Run warnings can flag unrecognized marker columns, invalid input
+values after computation or a later clean-up problem. They do not change the
+run outcome.
 
 ## What the run read
 
-`result.source` records where the data came from and how it was read, with
-the same fields for every source, and the columns it read, as the checks saw
-them. It is `None` when the run could not read its data.
+Check the source kind, observed columns and fingerprint coverage.
 
 ```python
 source = result.source
@@ -217,13 +162,6 @@ in_memory shared_memory
 None None
 [('order_id', 1, 'int64'), ('quantity', 2, 'int64'), ('status', 3, 'string')]
 ```
-
-A file source also lists its files in `source.files`, each with its
-location, size, modified time and the SHA-256 of its bytes, so the same
-content can be recognized wherever and whenever it arrives. A folder lists
-each file it read. Here is what a run records about the green taxi trips of
-January 2024, which New York City's Taxi and Limousine Commission publishes
-as a Parquet file, the data of [your first real run](getting-started.md):
 
 ```python
 trips = qa.sources.File(
@@ -245,60 +183,18 @@ https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet
 1362284 2024-03-21 15:35:45+00:00 1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad
 ```
 
-The run read a copy of the file, so every check saw the same bytes, and the
-fingerprint is the SHA-256 of that copy. The modified time is the server's
-`Last-Modified`. For a suite with a `delivery=`, a delivery that was found
-but could not be read keeps its source too: where the run looked, and the
-files it found, without digests, since their bytes were not read. Then
-`source.read` is false, and `taken_at` is `None`.
-
-`data_as_of` is when the data is as of: the time the source gives for its
-data, or else when the read completed, and `None` if unknown. `taken_at` is
-when the read completed. `fingerprint_kind`, `fingerprint` and
-`fingerprint_covers` say what identifies the data read, such as the SHA-256 of
-a file; the three are all given, or all missing. `consistency` names how the
-read was held consistent, and `engine_version` the engine's version, when it
-reports one. Reports call these Data as of, Read completed, Fingerprint,
-Consistency and Engine version, with times to the second, while the record
-keeps microseconds. Read completed is shown only when it falls in another
-second than the data time, or the data time is unknown.
-
-| Source | Data as of | Consistency | Fingerprint |
-| --- | --- | --- | --- |
-| File, or CKAN file resource | the copy completed, before parsing | `copy` | SHA-256 of the whole file or archive |
-| CKAN datastore | the download completed | `row_count_checked` | SHA-256 of the download |
-| BigQuery | the server time every query used | `time_travel` | `etag` of the table's metadata |
-| Snowflake | the moment every query read, by Time Travel | `time_travel` | none |
-| SQL Server, PostgreSQL, MySQL | unknown; when the read completed is recorded | `transaction` | none |
-| Trino, Iceberg or Delta Lake | when the table version was pinned | `table_version` | the pinned snapshot ID or version |
-| Trino, other relations | the working copy completed | `working_copy` | none |
-| Spark | the checkpoint completed | `checkpoint` | none |
-| In memory | the object was presented or converted to Arrow | `shared_memory` | none |
-
-Compare file and table fingerprints together with their source, kind, coverage
-and reading options. A file's fingerprint covers the whole file even when `where=` selects
-only some rows, and an etag identifies metadata, not the rows. The data time
-does not say when upstream values were produced. Each consistency names a
-mechanism with its limits: a row-count check misses a replacement with the
-same number of rows, working copies and checkpoints keep the limits of the
-source they copy, and shared memory requires that nothing changes the input
-during a run. A time or fingerprint that is not known stays unknown.
-
-A run that checks a delivery also keeps what arrived: when its data was
-last written and its data version, taken from these facts only when the
-delivery is everything the run read. [Checking the delivery](delivery.md#what-arrived)
-explains them.
-
-The result also keeps `suite_version`, the hash of its check IDs and
-versions, `check_definitions`, each definition once, `labels`, and
-`engine_jobs`, which [pipelines](pipelines.md) explains. `finished_at` and
-`duration` include the transfer of failing rows, whether it succeeds or
-fails.
+A file lookup can leave `source.read=False`, a location and metadata-only
+files. Observed columns and file digests require a completed read. If the run
+has no source evidence, `source` can be None. A file digest identifies bytes. A
+folder digest also covers relative paths. A table metadata etag identifies
+metadata. Consult the [source page](sources/README.md) for the consistency
+mechanism and its guarantee. The record distinguishes data time, read
+completion and a source-reported write time. For a folder, interpret the data
+time and read completion as observations at the end of acquisition.
 
 ## Failing rows
 
-Rows stay out of results and reports. To see them in memory, pass the run a
-view:
+Request a bounded view when a data owner needs individual records.
 
 ```python
 failures = qa.FailingRows(limit=100)
@@ -312,25 +208,15 @@ print(failures.check_ids)
 ('not_null:order_id', 'between:quantity', 'in_set:status')
 ```
 
-Without a view, a run captures no rows. `limit=100` keeps at most 100 failing
-rows per check, selected inside the engine; `None` keeps them all, and zero
-none. The counts in the result still describe every row the check applies to.
-A check that passed within its tolerance still has its failing rows captured.
+Use `for_check(check)` for failing rows and `invalid(check)` for expression or
+conversion failures. A passing check can have failing rows within its
+threshold. The limit applies per check. Zero captures no rows and None requests
+all. `all()` includes each captured failing row once with its check IDs.
+Identical input rows remain distinct.
 
-Each check's rows keep the source's columns and types. `all()` gives every
-failing row once and adds a `failed_checks` column, with leading underscores
-if that name is taken; identical source rows stay separate. A column of a
-type Quollara
-[cannot read exactly](sources/README.md#columns-quollara-cannot-read) cannot
-be sent, so the rows leave it out, and `left_out` names each such column,
-with why. `invalid(check)`
-gives the rows a check counted as invalid. `run_id` is the run whose rows the
-view holds, and `check_ids` lists the captured checks in suite order,
-including checks with no failing rows.
-
-Before the first successful load, `all()` and `for_check()` raise
-`LookupError`, and asking for a check whose rows were not captured raises
-`KeyError`. If the transfer fails, the run becomes `ERROR`, with
-`result.error` at step `load_failing_rows`, while the checks keep their
-outcomes. The view keeps its earlier rows and `run_id`, as it does when a run
-could not read or compute its data.
+Declared CSV columns can retain their raw text in capture. Engine transfers may
+omit unsupported columns or substitute missing values for unrepresentable
+fields. Inspect `left_out` for column details. Before a successful load the
+view raises LookupError. If transfer fails it retains its last successful run
+ID and rows. Use [Reports](reports.md) to present outcomes and [Run
+records](records.md) to save evidence.

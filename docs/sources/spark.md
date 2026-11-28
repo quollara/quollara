@@ -1,9 +1,18 @@
-# Spark DataFrames
+# Spark
 
-`qa.sources.SparkDataFrame` checks a batch DataFrame in your own Spark
-session, with `SparkRuntime`. Spark keeps its readers, connectors,
-credentials, storage options and distributed execution; Quollara runs the
-same checks as on every other runtime, inside that application.
+`SparkDataFrame` identifies a batch DataFrame in a classic PySpark session.
+SparkRuntime materializes the selected read before computing checks or
+collecting samples. Use the application’s own readers and credentials to check
+a distributed feed without collecting its input on the driver.
+
+## Connection
+
+Use classic PySpark 4.0. Install `quollara[spark]` if the platform does not
+supply PySpark. Spark Connect and streaming frames require a different input.
+
+## Table and checks
+
+Wrap a batch DataFrame from the application and run its checks.
 
 <!-- skip: needs a caller-owned Spark session and input data -->
 ```python
@@ -21,13 +30,20 @@ result = qa.run(suite, runtime=SparkRuntime(), failing_rows=failures)
 qa.report.show(result)
 ```
 
-Use a classic PySpark 4.0 session. Install `quollara[spark]` when your
-environment does not already supply PySpark. Spark Connect and streaming
-DataFrames are not supported.
+## Read evidence
 
-The run keeps one materialized read of the DataFrame for its checks and its
-failing rows, then releases it without stopping your session. The record's
-consistency is `checkpoint`, and the read keeps whatever guarantees the
-DataFrame's own source gives. Your rows stay in Spark; only the failing rows
-you ask for are collected to the driver, so set a limit for large data.
-`order_by` makes those rows the same, in the same order, on every run.
+Inspect `result.source.consistency`, the source details and
+`result.engine_jobs` for the checkpoint, application and job IDs.
+
+The record identifies the checkpoint and the Spark application. The underlying
+reader determines the guarantees while the checkpoint is made. Quollara cleans
+up run-owned resources and keeps the application session open. Use a suite
+selection to narrow the read and a failing-row limit to bound transfer to the
+driver. A unique ordering key makes limited samples repeatable on the same
+data. Ties can change their relative order.
+
+## Types and expressions
+
+Checks use the types of the DataFrame's schema. Select or cast fields in the
+application's reader when a feed needs a different representation. See
+[Pipelines](../pipelines.md) for engine job attribution.

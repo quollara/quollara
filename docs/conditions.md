@@ -1,11 +1,13 @@
 # Conditions
 
-`Satisfies` checks a condition of your own, for what no built-in rule says,
-such as one column against another. Conditions are built from `ir`, Quollara's
-expression language, which also gives `where=` its conditions. Each condition
-means the same on every engine, and describes itself in words.
+A condition expresses a requirement or selects rows using Quollara expressions.
+The runtime checks column types after it acquires the input. Use conditions for
+requirements that span fields, such as a shipment date relative to its order
+date, without changing the source.
 
 ## Across columns
+
+Compare fields with an expression method.
 
 ```python
 from datetime import date
@@ -37,26 +39,13 @@ shipped_at ≥ created_at. Rows are skipped if a missing value leaves the condit
 1 1
 ```
 
-Order 2 shipped before it was made, so it fails. Order 3 has not shipped, so
-the condition cannot decide it, and the check skips it. The report names the
-column that was missing.
-`where=` and `mostly=` work as for every rule.
-
-Conditions compare with methods: `.eq()`, `.ne()`, `.lt()`, `.le()`, `.gt()`,
-`.ge()`, `.is_in()`, `.between()`, `.matches()`, `.is_null()` and
-`.is_not_null()`. Python's `==` compares two expressions as objects, so a
-suite refuses a condition built with it and says to use `.eq()`. Join
-conditions with `&` for "and" and `|` for "or", and negate one with `~`.
+Use `.eq()`, `.ne()`, `.lt()`, `.le()`, `.gt()` and `.ge()`. Python's `==`
+compares the expression objects and returns a Boolean. Satisfies requires a
+condition. Combine conditions with `&` and `|`, and negate with `~`.
 
 ## Conditions in words
 
-Every condition has words, which reports show as the check's sentence. A
-negation reads as one: `~ir.col("sku").matches("^X")` reads "sku does not
-match '^X'". A count of true conditions reads as a count:
-`ir.count_true(a, b).eq(1)` reads "exactly 1 of (…; …) is true". A condition
-over the items of a list reads "item.quantity > 0 for every item in
-order.items". A condition without words, such as one using
-`ir.is_duplicated`, shows as code.
+Preview the requirement with the data owner.
 
 ```python
 for condition in [
@@ -71,15 +60,14 @@ sku does not match '^X'. Rows are skipped if a missing value leaves the conditio
 subtotal ≤ total. Rows are skipped if a missing value leaves the condition undecided.
 ```
 
-`ir.count_true(first, second, ...)` counts the conditions that are true on
-the current row; a false or undecided condition counts zero. It differs from
-`ir.count_where(condition)`, which counts rows. When an undecided condition
-must not be ignored, check the values it needs with `NotNull`.
+A condition can fall back to code when it has no wording. Give the check a
+description for readers. Use `ir.count_true(a, b)` to count true conditions
+within one row. A missing decision contributes zero. Use
+`ir.count_where(condition)` to count rows.
 
-## Nested structs and lists
+## Nested fields and lists
 
-Select a field of a struct with `.field()`, and an item of a list with
-`.list_get()`:
+Select fields by name and list items by position.
 
 ```python
 email = ir.col("customer").field("contact").field("email")
@@ -93,31 +81,14 @@ checks = [
 ]
 ```
 
-Selections go as deep as the source and the runtime can represent; Quollara
-sets no limit of its own, though engines do, and
-[BigQuery allows 15 nested levels](https://docs.cloud.google.com/bigquery/docs/nested-repeated).
-SQL Server has no struct or list columns.
+A dotted column name is literal. Use `.field()` to enter a struct. A missing
+parent or an out-of-range list index gives a missing value. An unknown or
+ambiguous field name produces a type error. `list_len()` counts all items,
+including missing ones. An empty list has length zero.
 
-Names are literal. `ir.col("customer.email")` selects a column of that name,
-while `ir.col("customer").field("email")` selects a field of a struct. A field
-that is missing, or ambiguous, is a type error. When a column holds only
-untyped missing values, declare its struct or list type.
+## Every item or any item
 
-`list_len()` is the number of items, zero for an empty list and missing for a
-missing list; missing items count toward it. `list_get(0)` selects the first
-item and `list_get(-1)` the last. A missing parent, a missing item, or an
-index past the end gives a missing value, and so does every selection after
-it. To require a value, check `selection.is_not_null()`; other conditions skip
-the row, as with any missing value.
-
-Each selection keeps the exact type of what it selects, including a decimal's
-precision and scale and a timestamp's unit and time zone. Reports name a
-missing selection, and failing rows keep the whole original row. Several
-`Satisfies` checks on the same root column need distinct names.
-
-### Every item, or any item
-
-`list_all` and `list_any` judge every item of a list, without selecting one:
+Apply a condition to each item without expanding the input rows.
 
 ```python
 all_positive = items.list_all(lambda item: item.field("quantity").gt(0))
@@ -133,27 +104,15 @@ groups_valid = ir.col("groups").list_all(
 )
 ```
 
-The function runs once, to build the condition; the runtime then judges it on
-each item. A missing list gives an undecided result. An empty list satisfies
-`list_all` and not `list_any`. For a list with items, one false item makes
-`list_all` false, and one true item makes `list_any` true, even when other
-items are undecided; otherwise an undecided item leaves the result undecided.
-To make a missing quantity fail, require it, as `strict` does.
-
-Every item is judged, so an early verdict never hides an error in a later
-item. A condition on items can use the row's other columns and the enclosing
-items, but not conditions that compare rows, such as `ir.is_duplicated`; apply
-those to the row's result instead. Each condition gives one verdict per row,
-and failing rows keep the whole row. The cost grows with the number of items
-and the depth of nesting. Comparing whole collections and reading JSON or maps
-by key are not supported.
+An empty list satisfies `list_all` and fails `list_any`. A missing list gives a
+missing decision. A false item decides `list_all`. A true item decides
+`list_any`. Otherwise a missing item decision can leave the result missing.
+Every item is evaluated, so another item's expression error still counts.
+Nested expressions may refer to the enclosing item and row.
 
 ## Calendar dates
 
-`.is_valid_date()` checks that text is a real date of the calendar, which a
-regular expression cannot: `2025-02-30` has the shape of a date but is not
-one. A value that is not a valid date fails; a missing value is skipped, and
-`NotNull` requires it.
+Validate the specified calendar parts before converting text.
 
 ```python
 dates = qa.sources.InMemory({"evaluated_on": ["2024-02-29", "2025-02-30", None]})
@@ -168,22 +127,37 @@ print(check.failing, check.skipped)
 1 1
 ```
 
-The format is `%Y-%m-%d` by default. `.is_valid_date(format=)`, like the
-`DateFormat` rule, takes others made of fixed-width parts: `%Y`, four digits;
-`%m`, `%d`, `%H`, `%M` and `%S`, two digits each; and `%%`, with letters,
-spaces and `- / . : , _` between them, such as `"%d/%m/%Y"` or
-`"%Y-%m-%dT%H:%M:%S"`. A valid value has exactly the format's shape, each part
-within its range, and a real day of its month, so `" 2024-01-01"`, with a
-space, is not a date written `%Y-%m-%d`. Two-digit years are refused because
-they guess a century, and month names because they depend on a language.
-Every runtime checks the same way, and none parses the format itself.
+The default requires a full ISO date. A year/month format checks only those
+parts. See [`DateFormat`](rules/date-format.md) for directives and literal
+characters.
+
+## Patterns
+
+Use an explicit character set when engines interpret a shorthand differently.
+
+```python
+try:
+    qa.rules.Matches("sku", r"^\w+$")
+except ValueError as error:
+    print(error)
+```
+
+```text
+pattern '^\\w+$' uses \w, which regex engines interpret differently; write the characters you mean, such as [A-Za-z0-9_]
+```
+
+A pattern searches within present text. Use anchors to constrain the beginning
+and end. Use explicit ranges such as `[0-9]`. Portable patterns exclude `\d`,
+`\w`, `\s` and their uppercase forms, word boundaries, named characters, octal
+escapes, inline comments and open lower bounds such as `{,3}`. Inside a set,
+escape a literal opening bracket. Avoid `&&`, `--`, `~~` and `||`. Inline flags
+`m` and `s` control multiline anchors and dot matching. An engine can reject a
+syntactically portable pattern it cannot compute. See its [source
+page](sources/README.md).
 
 ## Arithmetic
 
-`+`, `-`, `*` and `/`, or `.add()`, `.sub()`, `.mul()` and `.div()`, compute
-with columns within the condition, so a row can be reconciled without adding a
-column to the source. `-x`, or `.neg()`, negates a value, and `abs(x)`, or
-`.abs()`, is its absolute value.
+Compare the components of a transaction with its recorded total.
 
 ```python
 scores = qa.sources.InMemory(
@@ -201,9 +175,6 @@ print(check.failing)
 ```text
 1
 ```
-
-A position's market value is its quantity times its price, kept to the cent.
-The check's sentence writes the arithmetic with the signs people use:
 
 ```python
 positions = qa.sources.InMemory(
@@ -228,78 +199,30 @@ quantity × price is within 0.005 of market_value. Rows are skipped if a missing
 1
 ```
 
-Arithmetic takes integers, floats and decimals, and gives the same result on
-every engine. Integers compute in 64 bits, and a result that does not fit is
-never wrapped around. An integer with a float is converted to a 64-bit float,
-which is exact for integers up to 2⁵³ in size; a larger one fails its row. An
-integer with a decimal is read as a decimal, exactly. A decimal with a float is
-refused before the run, since decimals are exact and floats are not; declare
-one number type for both.
+Arithmetic accepts integer, floating-point and decimal expressions. Integer
+operations use signed 64-bit results. A row overflows if an exact result cannot
+fit. Integer/float arithmetic rejects a row when an integer exceeds the
+permitted exact-conversion range. Integer/decimal arithmetic stays exact.
+Decimal/float mixing and a decimal result needing more than 38 digits cause a
+type error when the runtime checks the column types. Division takes integers or
+floats and returns float64. Division by zero makes the row invalid. Missing
+operands produce a missing value.
 
-Decimals add and subtract at the same scale, with enough precision for one more
-digit. A product of decimals keeps every digit: its scale is the sum of the two
-scales. A decimal result that could need more than 38 digits is refused before
-the run. Floats widen to 64 bits and follow the usual floating-point
-arithmetic.
-
-Division always gives a 64-bit float. Integers and floats divide, and a row
-whose divisor is zero fails, so a quotient is never silently infinite. Decimals
-do not divide yet: engines disagree on the scale of a decimal quotient, so it
-has no result that means the same everywhere. A missing operand, in any
-operation, gives a missing result, and the check skips the row.
-
-A row where arithmetic fails, because a result does not fit, a divisor is zero,
-or an integer is too large to convert to a float exactly, is invalid for the
-checks that compute it. The check counts it as `invalid`, judges the other
-rows, and counts the invalid row against what it requires, as it would a
-failing row. The failure is never decided away by the other side of `&` or
-`|`. `ir.fails(expression)` is true where an expression fails on the row.  A suite's
-`where=` cannot compute arithmetic, since a row where it fails could be
-neither kept nor left out of the run.
-
-`.parse(pa.int64())` reads text as a type, by the same rules as a file's
-declared columns; a value that does not fit fails on its row.
+Use `.parse(pa.int64())` to convert text explicitly. A bad conversion is
+invalid even inside a condition. Use [Row selection](row-selection.md) for
+restrictions on a suite's `where=`.
 
 ## Numbers
 
-Integers and decimals are exact within their ranges. Floats follow IEEE 754
-arithmetic, so `0.1 + 0.2` is not `0.3`. Comparisons use the stored values,
-with no hidden tolerance. A condition sees what the suite counts as missing,
-as every check does (see [what counts as missing](checks.md#what-counts-as-missing)):
-by default a NaN is missing, so `ir.col("price").is_null()` is true for it,
-and `ir.col("price").gt(0)` is missing, as for an empty price. In a suite
-with `missing=[]`, a NaN is a value: it equals NaN, and sorts above every
-other number. `.is_not_null()` selects the present values, including zero
-and infinities.
-Only a mean is approximate: its allowed error grows with the number of values
-and their average size, as `ir.Mean` defines. The error usually stays in the
-last few digits, but large positive and negative values can cancel and lose a
-small mean entirely.
+Compare compatible numeric families. Different integer widths can compare, and
+a comparison literal need not fit the column's storage width. Exact comparisons
+of integers and decimals have no rounding allowance. Float equality compares
+stored values. NaN is missing by default. With `missing=[]`, it compares equal
+to NaN and above other numbers.
 
-To compare floats that were added, or stored with rounding, use `.near()`:
-
-```python
-reconciles = qa.rules.Satisfies(
-    (ir.col("subtotal") + ir.col("tax")).near(ir.col("total"))
-)
-kept_to_the_cent = qa.rules.Satisfies(
-    (ir.col("subtotal") + ir.col("tax")).near(ir.col("total"), within=0.005)
-)
-```
-
-Without `within=`, floats are near when they differ by no more than storing
-and adding them can cause, which grows with their size: `0.1 + 0.2` is near
-`0.3`, while a cent off on a billion is not. `ir.Near` states that allowance
-step by step, and every runtime computes it in the same order, so all of them
-decide every row alike. `within=` adds a tolerance of your own, for data that
-rounds too, such as a total kept to the cent: `1.01` is within `0.01` of
-`1.0`.
-
-Products and quotients round too, once more each, and `.near()` allows for
-that by the sizes of the values they multiply or divide: the market value
-above holds to half a cent at any size. Where a divisor is itself computed,
-such as `a / (b + c)`, its rounding has no bound, so `.near()` refuses it;
-divide by a column or a number.
-
-`.near()` compares integers and decimals exactly, as `.eq()` does, and refuses
-`within=` for them. `.eq()` on floats compares the stored values exactly.
+Use `.near()` for the rounding allowance of floating-point expressions. Add
+`within=` for a business tolerance in the same units. A computed divisor has no
+bounded rounding allowance here. Use a column or a literal divisor. For integer
+or decimal comparisons, omit `within=`. A mean has a separate runtime accuracy
+bound that depends on the number and magnitude of its inputs. See [Testing
+checks](testing.md).

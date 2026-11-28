@@ -1,37 +1,35 @@
-# The built-in rules
+# Built-in rules
 
-The built-in rules check rows. Each one judges the values in one or more
-columns of every row, and can show the rows that fail. A rule may compare rows
-to reach its verdict: `Unique`, for example, fails every row of a group of
-duplicates. Checks on a dataset as a whole, such as a minimum number of rows,
-and checks on the structure of a file are not built-in rules.
+A rule defines a data requirement. Applying it to specified columns or a
+condition creates a check. After any delivery steps pass, the runtime computes
+the checks and each rule decides its outcome. Choose a rule whose statement the
+data owner can review.
 
-Each rule covers one kind of promise, and no two rules overlap, so there is
-one way to say each thing. Each rule's page shows how to use it, with an
-example and its report. When no rule fits, `Satisfies` takes a condition of
-your own. [What every check shares](../checks.md) explains the options and
-behavior common to all of them.
+## Rule selection
 
-| Rule | Checks that |
-| --- | --- |
-| [`NotNull(column)`](not-null.md) | the column has no missing values |
-| [`Absent(column)`](absent.md) | the column has no value, usually with `where=` |
-| [`Unique(columns)`](unique.md) | each value, or combination of values, appears once |
-| [`InSet(column, values)`](in-set.md) | values are among the allowed ones; with several columns, combinations are |
-| [`NotInSet(column, values)`](not-in-set.md) | values are none of the forbidden ones, such as placeholders; with several columns, combinations are |
-| [`Between(column, low=, high=)`](between.md) | values are within the bounds |
-| [`Matches(column, pattern)`](matches.md) | text matches a regular expression |
-| [`NotMatches(column, pattern)`](not-matches.md) | text does not match a regular expression |
-| [`LengthBetween(column, low=, high=)`](length-between.md) | text has a number of characters within the bounds |
-| [`DateFormat(column, format)`](date-format.md) | text is a real date written in a format, such as `"%d/%m/%Y"` |
-| [`ColumnsAscending(columns)`](columns-ascending.md) | values never go down from one column to a later one, such as an order's timestamps |
-| [`ColumnsEqual(columns)`](columns-equal.md) | the columns hold the same value |
-| [`SumEquals(columns, total)`](sum-equals.md) | the columns add up to a column, or a number |
-| [`AllOrNone(columns)`](all-or-none.md) | the columns are all present or all missing |
-| [`Satisfies(condition)`](satisfies.md) | every row satisfies a condition of your own |
+Choose a requirement by intent or constructor.
 
-Here four rules check one table of orders, and each finds the one row that
-breaks it:
+| Rule | Checks that | Missing values |
+| --- | --- | --- |
+| [`NotNull(column)`](not-null.md) | the column has no missing values | Missing fails |
+| [`Absent(column)`](absent.md) | the column has no value, usually with `where=` | Missing passes |
+| [`Unique(columns)`](unique.md) | each value, or combination of values, appears once | Incomplete key skips |
+| [`InSet(column, values)`](in-set.md) | the value or complete combination belongs to the allowed set | Incomplete key skips |
+| [`NotInSet(column, values)`](not-in-set.md) | the value or complete combination falls outside the forbidden set | Incomplete key skips |
+| [`Between(column, low=, high=)`](between.md) | values are within the bounds | Missing skips |
+| [`Matches(column, pattern)`](matches.md) | text matches a regular expression | Missing skips |
+| [`NotMatches(column, pattern)`](not-matches.md) | text does not match a regular expression | Missing skips |
+| [`LengthBetween(column, low=, high=)`](length-between.md) | text has a number of characters within the bounds | Missing skips |
+| [`DateFormat(column, format)`](date-format.md) | text has valid calendar parts in the stated format, such as `"%d/%m/%Y"` | Missing skips |
+| [`ColumnsAscending(columns)`](columns-ascending.md) | values never go down from one column to a later one, such as an order's timestamps | Fewer than two present skips |
+| [`ColumnsEqual(columns)`](columns-equal.md) | the columns hold the same value | Fewer than two present skips |
+| [`SumEquals(columns, total)`](sum-equals.md) | the columns add up to a column, or a number | Missing operand skips |
+| [`AllOrNone(columns)`](all-or-none.md) | the columns are all present or all missing | All missing passes |
+| [`Satisfies(condition)`](satisfies.md) | every row satisfies a condition of your own | Missing decision skips |
+
+## Declarations and outcomes
+
+Declare a suite with four rules on a small table of orders.
 
 ```python
 from datetime import date
@@ -65,6 +63,26 @@ suite = qa.Suite(
         qa.rules.Absent("cancel_reason", where=ir.col("status").ne("cancelled")),
     ],
 )
+```
+
+Review each check's sentence before you run it. The sentence is what the check
+computes, so a reviewer can agree on it without reading the code.
+
+```python
+for check in suite.checks:
+    print(check.describe())
+```
+
+```text
+created_at ≤ shipped_at, where both are present. Rows with fewer than two present values are skipped.
+subtotal + tax = total. Rows missing any of these values are skipped.
+(country, currency) is one of ('CA', 'CAD'), ('US', 'USD'). Rows missing any of these values are skipped.
+For rows where status is not 'cancelled', cancel_reason is missing
+```
+
+Then run the suite and read how many rows fail each check.
+
+```python
 for check in qa.run(suite, runtime=PolarsRuntime()).checks:
     print(f"{check.check_id}: {check.failing} failing")
 ```
@@ -75,3 +93,7 @@ sum_equals:subtotal,tax,total: 1 failing
 in_set:country,currency: 1 failing
 absent:cancel_reason: 1 failing
 ```
+
+Use [Delivery checks](../delivery.md) for minimum batch size. Use [Check
+options](../checks.md), [Row selection](../row-selection.md) and [Testing
+checks](../testing.md) to configure and test a requirement.

@@ -1,4 +1,4 @@
-"""Quollara: check the data your reports and decisions depend on, over time.
+"""Quollara: a data-quality library that exactly implements your intent.
 
 Example::
 

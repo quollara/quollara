@@ -1,7 +1,7 @@
 [project]
 name = "quollara"
 version = "0.1.0"
-description = "Bad data rarely announces itself. Quollara checks the data your reports and decisions depend on, tells you in plain words when something is wrong, and helps you understand how its quality changes over time."
+description = "A Python data-quality library that exactly implements your intent, runs the same on any source, and gives you consistent records for understanding quality over time."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

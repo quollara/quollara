@@ -1,8 +1,36 @@
-# Folders of files
+# Folders
 
-`qa.sources.Folder` reads the files in a folder as one table, with one
-format. The folder can be local, or in a [store](stores.md): S3, Cloud
-Storage or an SFTP server, reached as files are.
+`Folder` combines matching files with one format into one table. Polars reads
+the selected members before the row checks. Use a folder to check a batch
+together while retaining the origin and digest of each file.
+
+## Flat files
+
+Select the basenames that belong to the batch.
+
+```python
+import quollara as qa
+from quollara.runtimes.polars import PolarsRuntime
+
+from pathlib import Path
+from datetime import date
+
+root = Path("daily")
+root.mkdir()
+for day in ("20261111", "20261112"):
+    (root / f"prices_{day}.csv").write_text("account_id\nA1\n", encoding="utf-8")
+
+flat = qa.sources.Folder(root, format="csv", files="prices_*.csv")
+print(flat.snapshot().table.num_rows)
+```
+
+```text
+2
+```
+
+## Hive layouts
+
+Derive typed partition columns from directory names.
 
 ```python
 from pathlib import Path
@@ -35,44 +63,33 @@ print(len(snapshot.info.files), snapshot.info.fingerprint_covers)
 2 files
 ```
 
-## Layouts
+## Filename layouts
 
-A layout says how file and folder names hold column values, and those values
-become columns of the files' rows, after the files' own columns.
+Select one dated file as a delivery.
 
-`qa.layouts.Hive(file_date=pa.date32())` reads folders named
-`file_date=2026-11-12`, one level per column, in the order given, with the
-files inside. A value is read as its column's type by the same rules as a
-CSV value.
+```python
+daily = qa.sources.Folder(root, format="csv", layout=qa.layouts.Names("prices_{file_date:%Y%m%d}.csv"))
+suite = qa.Suite("prices", dataset=daily, checks=[qa.rules.NotNull("account_id")],
+                 delivery=qa.Delivery(availability=qa.delivery.FilePartition(file_date=date(2026, 11, 12))))
+result = qa.run(suite, runtime=PolarsRuntime())
+print(result.row_count, Path(result.source.files[0].location).name)
+```
 
-`qa.layouts.Names("prices_{file_date:%Y%m%d}.csv")` reads values written in
-names. A field `{name:format}` is a date, or a date and time, in a
-fixed-width format, as [`DateFormat`](../rules/date-format.md) reads one,
-and its column is a date, or a timestamp when the format has a time. A field
-`{name}` is text, up to the next `/`, and `*` stands for any text within a
-name. A pattern can name folders too, as in
-`"{file_date:%Y-%m-%d}/positions.csv"`.
+```text
+1 prices_20261112.csv
+```
 
-Without a layout, the folder's files are those directly in it. `files=`
-limits them by name, as in `files="*.parquet"`. Names starting with `.` or
-`_`, such as `_SUCCESS`, are never files of the folder.
+A `Names` layout can include directories, text fields and fixed-width dates.
+Layout columns follow the file columns. A name collision or a difference in
+file column names, order or types stops the read.
 
-## One delivery at a time
+Without a layout, `Folder` reads direct children. It ignores names starting
+with a dot or underscore. A partition narrows the directory prefix where
+possible. A date embedded in a basename can require listing the entire
+directory. Only matching files are copied.
 
-With a [delivery](../delivery.md#a-folder-for-each-month),
-`qa.delivery.FilePartition(file_date=run_date)` lists only the folder or
-files that the layout names for those values, and reads only them.
-
-## What a run reads and records
-
-Each run lists the files, copies and checks each one as a file source does,
-reads them, and lists the folder again. A folder that changed while it was
-read fails the read, so a run never checks half of a delivery. Every file
-must have the same columns, of the same types; a file that differs fails the
-read, naming the file and the difference.
-
-The record holds the folder, the number of files, the newest file's
-modification time, and one SHA-256 that covers the files read, by name and
-content. Folders run on the Polars runtime, in your process. For a large
-lake, read it with Spark and check the DataFrame with
-[`SparkDataFrame`](spark.md).
+`Folder` lists again after copying and compares membership, size and
+modification time. A stable listing can still be incomplete from the producer's
+perspective. The folder fingerprint combines relative paths and file digests.
+Use a delivery requirement for the expected volume. See [S3](s3.md), [Google
+Cloud Storage](gcs.md) or [SFTP](sftp.md) for remote folders.

@@ -1,39 +1,16 @@
-# Analysing records in Snowflake
+# Query records in Snowflake
 
-[A year of records](analysis-taxi.md) answers twelve questions about a real
-feed from Quollara's records, with Polars SQL. This page does the same in
-Snowflake: the team's table is checked inside Snowflake, the records' tables
-are kept there, and the questions are answered with Snowflake SQL. What each
-answer means is explained on that page; this one shows the same steps in
-Snowflake, and says where its SQL differs.
+This case study queries Quollara record tables in Snowflake. Polars checked the public TLC files. The warehouse checked the team's monthly trips partition.
+The captured output comes from 24 November 2026 and covers January 2024 through March 2025. It describes a retrospective reconstruction.
 
-The code needs a Snowflake account, `pip install "quollara[snowflake]"`, and
-a connection named `quollara` in `~/.snowflake/connections.toml`, as
-[Snowflake tables](sources/snowflake.md) explains, so the docs tests do not
-run it. Its results were captured from one run on 24 November 2026; the data
-does not change, so another run finds the same.
+Use these questions to investigate the source of a monthly failure alongside the team's warehouse data.
+For retry-safe queries and the meaning of each comparison, see [Example: a year of taxi deliveries](analysis-taxi.md).
 
-## Where each check runs
+## Prerequisites
 
-| Asset | Lives in | Checked | Tells the team |
-| --- | --- | --- | --- |
-| `tlc_green_trips`, the TLC's file | the TLC's server | as it arrives, in Polars, `File(month=...)` | whether the TLC delivered on time and as agreed |
-| `green_trips_table`, the team's table | **Snowflake, `GREEN_TRIPS_MONTHLY`** | **inside Snowflake**, `TablePartition(month=...)` | whether the team loaded the month well |
-| `taxi_zones`, the TLC's zone list | the TLC's server | as it arrives, in Polars, `File(month=...)` | whether the reference list is still there and sound |
+Use the imports, MONTHS, schema, trip checks and three suite factories from the [local setup](analysis-taxi.md#the-setup).
 
-A delivery is checked where it arrives, so only the team's table moves to
-Snowflake. The team loads every month of the TLC's trips into
-`GREEN_TRIPS_MONTHLY`, with the file's columns under their own names and a
-`month` column: 806,704 trips from January 2024 to March 2025. How a team
-loads its tables is its own; Quollara checks them where they are.
-
-## The setup
-
-The months, the agreed columns, the checks and the three suites are those of
-[a year of records](analysis-taxi.md#the-setup), unchanged; run its setup
-blocks up to `run_month` first. One step differs: the team's table is in
-Snowflake, and `SnowflakeRuntime()` checks it there. Each month's run reads
-only that month's rows, and only the counts leave Snowflake.
+The original session used the Snowflake extra, the named connection `quollara` and a preloaded GREEN_TRIPS_MONTHLY table. The trip columns retain their quoted case and the table includes a month column. The acquisition count pins the whole table before selected checks run.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -60,18 +37,11 @@ print(len(records), "records")
 45 records
 ```
 
-## The records in Snowflake
+## Record tables
 
-`qa.records.to_tables(records)` gives the records' tables, which the team
-keeps in Snowflake beside its other data, appending each run's rows once.
-Here they are in the same schema as the trips, as `RUNS`, `DELIVERY_STEPS`,
-`CHECK_RESULTS` and the others, with the same columns.
-[Loading the tables into a warehouse](records.md#loading-the-tables-into-a-warehouse)
-says how to key and partition them.
+Load the fourteen tables from `qa.records.to_tables(records)` into the same schema or dataset before issuing the analysis queries.
 
-The queries run through the Snowflake connector, and Polars prints each
-result whole, with the column names in lower case. Snowflake keeps names
-written without quotes in capitals, so a query may write `runs` for `RUNS`:
+Snowflake resolves unquoted identifiers in uppercase. The display helper normalizes the returned column names. See [Loading the tables into a warehouse](record-tables.md#loading-the-tables-into-a-warehouse).
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -112,9 +82,9 @@ query("SELECT suite, COUNT(*) AS runs FROM runs GROUP BY suite ORDER BY suite")
 | tlc_green_trips   | 15   |
 ```
 
-The team's own table of expected deliveries, with when each is due, is
-written in Snowflake SQL: fifteen months from `GENERATOR`, for each of the
-three assets, keyed the same way as the records:
+## Expected calendar
+
+Use the study’s three assets and assumed due dates to interpret the saved results.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -151,11 +121,9 @@ LIMIT 3
 | tlc_green_trips | month=2024-03-01 | 2024-05-27 |
 ```
 
-## This month
+## 1. Latest state of each asset
 
-### 1. What is the latest state of each asset?
-
-Snowflake's `QUALIFY` keeps the newest row of each asset without a subquery:
+Select the most recent month for each asset. For these fixed-format keys, text order is calendar order. Inspect delivery, check and operational outcomes when a run needs attention. The captured table has one attempt per asset and month.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -175,7 +143,9 @@ ORDER BY suite
 | tlc_green_trips   | month=2025-03-01 | passed | passed          |
 ```
 
-### 2. Did every expected delivery arrive?
+## 2. Expected deliveries observed
+
+Join the expected calendar to availability evidence. Keep expected deliveries in the denominator even if the job never checked them. With retries, select one observation per expected delivery before joining. The captured join assumes one attempt.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -203,7 +173,9 @@ ORDER BY e.suite
 | tlc_green_trips   | 15       | 15      |
 ```
 
-### 3. Was it on time?
+## 3. Reported write dates
+
+Compare the reported write date with the assumed publication deadline. January 2025’s observed write date was 23 April against a model deadline of 29 March. A historical download cannot establish when the file first arrived.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -242,7 +214,9 @@ ORDER BY e.delivery_key
 | month=2025-03-01 | 2025-05-27 | 2025-05-21 | true    |
 ```
 
-### 4. Could it be used, and was it as agreed?
+## 4. Delivery requirements
+
+Inspect the failed step and the individual schema differences. The model contract accepts the additional fee column from February 2025.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -260,8 +234,6 @@ ORDER BY delivery_key, suite
 | tlc_green_trips | month=2025-01-01 | expected_schema | columns_mismatch | extra column cbd_congestion_fee |
 ```
 
-And how the columns differed:
-
 <!-- skip: needs a Snowflake account -->
 ```python
 query("""
@@ -277,9 +249,9 @@ ORDER BY delivery_key
 | tlc_green_trips | month=2025-01-01 | column_extra | cbd_congestion_fee | double   |
 ```
 
-## Over time
+## 5. How did a check do, month by month?
 
-### 5. How did a check do, month by month?
+Compare the same check across the public file and the loaded table. A missing measurement can mean that the schema check stopped row checks.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -315,11 +287,9 @@ ORDER BY delivery_key
 | month=2025-03-01 | 155         | 155          |
 ```
 
-In January 2025 the table's check ran in Snowflake while the file's did not:
-the same 150 negative fares as on
-[a year of records](analysis-taxi.md#5-how-did-a-check-do-month-by-month).
+## 6. Failed deliveries and run errors
 
-### 6. Which asset failed most often?
+The saved counts use one run per asset and month. With retries, select a representative attempt first and count ERROR separately from FAILED.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -343,9 +313,9 @@ ORDER BY run_failed DESC, suite
 | taxi_zones        | 15         | 0               | 0          |
 ```
 
-### 7. When was it usable again?
+## 7. Changes between consecutive months
 
-`QUALIFY` filters on the window, here the status of the delivery before:
+Compare each month with its preceding month. A later month passing under a revised agreement leaves the earlier month’s outcome intact.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -369,10 +339,9 @@ ORDER BY suite, delivery_key
 | tlc_green_trips | month=2025-02-01 | failed          | passed | 060015362013 |
 ```
 
-### 8. What changed since the previous delivery?
+## 8. Data versions and volume
 
-Snowflake counts the deliveries whose version is the one before with
-`COUNT_IF`:
+Compare file versions together with their fingerprint coverage. A byte digest identifies file contents. Use row counts to inspect volume for a table partition.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -402,8 +371,6 @@ ORDER BY suite
 | taxi_zones        | 15         | 15             | 14               |
 | tlc_green_trips   | 15         | 15             | 0                |
 ```
-
-The table's months, by their rows:
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -439,10 +406,9 @@ ORDER BY delivery_key
 | month=2025-03-01 | 51539         | 4918   |
 ```
 
-A month of the table has no version of its own in Snowflake either:
-Snowflake keeps when a table last changed, but that is the whole table's.
+## 9. Trips outside the named month
 
-### 9. Is each delivery the month it claims to be?
+Compare pickup timestamps with the calendar month encoded in the delivery. This can uncover a mislabeled file whose schema still matches.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -478,9 +444,9 @@ ORDER BY delivery_key
 | month=2025-03-01 | 11          | 11           |
 ```
 
-## Across assets and definitions
+## 10. Public file and loaded partition
 
-### 10. How does one month look across assets?
+Join the two assets for the same month. The reconstructed loader accepts input independently of the public file’s delivery outcome.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -504,7 +470,9 @@ WHERE f.suite = 'tlc_green_trips'
 | month=2025-01-01 | failed   | passed     | passed            |
 ```
 
-### 11. What did nobody check?
+## 11. Undecided checks and column coverage
+
+Inspect stopped_by for NOT_RUN and the error fields for ERROR. To find declared coverage, use the expected schema and check versions from the same selected attempt. The saved coverage query includes all check versions seen for the suite. Use the local case study for coverage at a single attempt.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -524,8 +492,6 @@ ORDER BY suite, delivery_key, position
 | tlc_green_trips | month=2025-01-01 | one_record_per_trip      | not_run | expected_schema |
 | tlc_green_trips | month=2025-01-01 | trips_in_the_month       | not_run | expected_schema |
 ```
-
-And the agreed columns that no check reads:
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -562,7 +528,9 @@ ORDER BY e.ordinal_position
 | cbd_congestion_fee    |
 ```
 
-### 12. Did a check's definition change?
+## 12. Check definition changes
+
+Count distinct check versions per ID. A monthly date bound changes the definition even when the business policy stays the same. Inspect the fields before attributing a change in outcome.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -589,11 +557,6 @@ ORDER BY suite, check_id
 | tlc_green_trips   | trips_in_the_month       | 15       |
 ```
 
-## What it costs
+## Warehouse usage
 
-The team's table is checked with a handful of queries a month inside
-Snowflake, and the twelve questions are small queries on tables of a few
-hundred rows. Snowflake bills the warehouse by the second while it runs, for
-at least a minute each time it starts, so an extra-small warehouse is enough
-for all of it. Every query a run sent is in its record's `engine_jobs`, by
-Snowflake's query ID, so `QUERY_HISTORY` shows what each run did.
+The 24 November 2026 workload checked fifteen monthly partitions and queried small record tables. The original discussion used an extra-small warehouse and a one-minute minimum on start. The capture provides no measured credit total. Use recorded query IDs with QUERY_HISTORY and warehouse metering for attributable usage.
