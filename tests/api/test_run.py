@@ -913,8 +913,11 @@ class TestRun:
             ("quollara.api", logging.WARNING, result.error.message),
             ("quollara.api", logging.WARNING, result.warnings[0].message),
         ]
-        assert "ConnectionError: private value" in caplog.text
-        assert "RuntimeError: socket closed" in caplog.text
+        # The records are formatted here, not read from caplog.text: PySpark
+        # puts its JSON formatter on pytest's handlers once a Spark test runs.
+        logged = "\n".join(logging.Formatter().format(r) for r in caplog.records)
+        assert "ConnectionError: private value" in logged
+        assert "RuntimeError: socket closed" in logged
 
     def test_one_overflowing_rule_preserves_other_rule_outcomes(self) -> None:
         failures = qa.FailingRows()
