@@ -65,7 +65,10 @@ for row in failures.for_check(fare).to_pylist():
 
 Supply at least one bound. Endpoints are inclusive by default. Use
 `include_low=False` or `include_high=False` for an open endpoint. Use ordered
-bounds and compatible literals for the column. Quollara checks column-dependent
+bounds and compatible literals for the column. Reversed bounds, and equal
+bounds with an open endpoint, admit no value: the rule refuses them when you
+create it. Numbers of different kinds compare by value, so `1` equals `1.0`
+and `Decimal("2")` is greater than `1.5`. Quollara checks column-dependent
 types against the observed schema. Missing values skip the row. Invalid values
 count against the required passing share. Use [`NotNull`](not-null.md) to
 require presence. [Conditions](../conditions.md#numbers) explains compatible

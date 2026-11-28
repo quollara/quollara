@@ -27,3 +27,8 @@ SFTP and each engine.
 - `qa.report` shows a result in the terminal or a notebook, or as text,
   HTML or JSON. `qa.records` validates saved run records and turns many of
   them into tables.
+
+### Fixed
+
+- `Between` refuses empty or reversed bounds that are numbers of different
+  kinds, such as `1` and `1.0`, when it is created.

@@ -448,6 +448,17 @@ class TestBetween:
 
     @pytest.mark.parametrize(
         ("low", "high"),
+        [(2, 1.5), (decimal.Decimal("2"), 1), (1.5, decimal.Decimal("1.25"))],
+        ids=["int-and-float", "decimal-and-int", "float-and-decimal"],
+    )
+    def test_rejects_reversed_numbers_of_different_kinds(
+        self, low: float | decimal.Decimal, high: float | decimal.Decimal
+    ) -> None:
+        with pytest.raises(ValueError, match="between bounds are reversed"):
+            ir.col("Fee").between(low, high)
+
+    @pytest.mark.parametrize(
+        ("low", "high"),
         [
             (1, "z"),
             (

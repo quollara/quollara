@@ -141,7 +141,7 @@ class Between(Rule):
             both = c.between(low, high)
             if self.include_low and self.include_high:
                 return both
-            if type(low) is type(high) and low == high:
+            if ir.written_order(low, high) == 0:
                 raise ValueError(
                     f"no value is within {written(low)} and {written(high)} with "
                     "an end left out; include both ends to require that value"

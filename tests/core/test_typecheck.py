@@ -846,16 +846,18 @@ class TestCheckPlan:
         assert "columns of different number types" in str(checked.errors["bad"])
 
     def test_bound_order_after_resolution_is_an_isolated_plan_error(self) -> None:
-        schema = pa.schema([("x", pa.decimal128(20, 18))])
-        node = ir.col("x").between(Decimal("0.100000000000000001"), 0.1)
+        # As written, 1.1529215046068472e+18 is less than the integer bound;
+        # read in an integer column, it is 1152921504606847232, and greater.
+        schema = pa.schema([("x", pa.int64())])
+        node = ir.col("x").between(1.1529215046068472e18, 1152921504606847210)
         plan = Plan(metrics={"bad": ir.count_where(node), "ok": ir.row_count()})
 
         checked = typecheck.check_plan(plan, schema)
 
         assert checked.plan == Plan(metrics={"ok": ir.row_count()})
         assert messages(checked.errors) == {
-            "bad": "between bounds are reversed: 0.100000000000000001 is greater "
-            "than 0.1"
+            "bad": "between bounds are reversed: 1152921504606847232 is greater "
+            "than 1152921504606847210"
         }
 
     def test_keeps_a_well_typed_plan_whole(self) -> None:

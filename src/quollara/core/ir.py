@@ -1004,18 +1004,19 @@ class Between(Expr):
     high: Lit
 
     def __post_init__(self) -> None:
-        """Rejects reversed bounds of one type.
+        """Rejects bounds that are reversed as written.
 
-        Bounds of different types, such as ``1`` and ``2.5``, are ordered by
-        the type rules, once both are read as values of the operand's type.
+        Bounds of one type, and numbers of any kind, such as ``2`` and
+        ``1.5``, compare as written (see ``written_order``). Other bounds of
+        different types are ordered by the type rules, once both are read as
+        values of the operand's type.
 
         Raises:
             ValueError: If ``low`` is greater than ``high``.
         """
         if not (isinstance(self.low, Lit) and isinstance(self.high, Lit)):
             return  # validate() names a bound that is not a literal
-        same_type = type(self.low.value) is type(self.high.value)
-        if same_type and bounds_reversed(self.low, self.high):
+        if bounds_reversed(self.low, self.high):
             low, high = _argument(self.low), _argument(self.high)
             raise ValueError(
                 f"between bounds are reversed: {low} is greater than {high}"
@@ -1864,23 +1865,59 @@ def rebuild[N: Node](node: N, transform: Callable[[Node], Node]) -> N:
     return dataclasses.replace(node, **changes) if changes else node
 
 
+def written_order(first: object, second: object) -> int | None:
+    """Compares two literal values as written.
+
+    Values of one type compare as they are. Numbers of different kinds, an
+    integer, a float and a decimal, compare by the number each one writes: a
+    float by its shortest form, so ``0.1`` is ``Decimal("0.1")``, as the type
+    rules read it in a decimal column. Other values of different types, such
+    as a date and a number, are left to the type rules.
+
+    Args:
+        first: One literal value.
+        second: The other literal value.
+
+    Returns:
+        -1, 0 or 1 if ``first`` is less than, equal to or greater than
+        ``second``, or None if they do not order with each other as written.
+    """
+    if type(first) is not type(second):
+        if not (_is_number(first) and _is_number(second)):
+            return None
+        first, second = _written_number(first), _written_number(second)
+    try:
+        # Literal values order only with their own kind.
+        ordered: Any = first
+        return -1 if ordered < second else 1 if ordered > second else 0
+    except TypeError:
+        # Such as a naive and an aware datetime.
+        return None
+
+
 def bounds_reversed(low: Lit, high: Lit) -> bool:
-    """Reports whether a lower bound is greater than an upper bound.
+    """Reports whether a lower bound is greater than an upper bound, as written.
 
     Args:
         low: The lower bound.
         high: The upper bound.
 
     Returns:
-        True if ``low`` is greater than ``high``. Values that do not order
-        with each other, such as a date and a number, are not reversed: the
-        type rules refuse them.
+        True if ``low`` is greater than ``high`` by ``written_order``. Values
+        that do not order with each other, such as a date and a number, are
+        not reversed: the type rules refuse them.
     """
-    first: Any = low.value  # literal values order only with their own kind
-    try:
-        return bool(first > high.value)
-    except TypeError:
-        return False
+    return written_order(low.value, high.value) == 1
+
+
+def _is_number(value: object) -> bool:
+    """Reports whether a literal value is an integer, a float or a decimal."""
+    return isinstance(value, int | float | Decimal) and not isinstance(value, bool)
+
+
+def _written_number(value: object) -> object:
+    """Returns a float as the decimal it writes, and other numbers as they are."""
+    return Decimal(repr(value)) if isinstance(value, float) else value
 
 
 def referenced_columns(*nodes: Node) -> tuple[str, ...]:

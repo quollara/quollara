@@ -1,3 +1,4 @@
+import decimal
 from datetime import date
 
 import pytest
@@ -242,6 +243,32 @@ class TestBetween:
                 {"low": 25, "high": 1, "include_low": False},
                 "bounds are reversed",
             ),
+            (
+                {"low": 5, "high": 5.0, "include_low": False},
+                "no value is within 5 and 5.0 with an end left out",
+            ),
+            (
+                {"low": decimal.Decimal("5"), "high": 5, "include_high": False},
+                "no value is within 5 and 5 with an end left out",
+            ),
+            (
+                {"low": 2, "high": 1.5, "include_low": False},
+                "bounds are reversed: 2 is greater than 1.5",
+            ),
+            (
+                {"low": 0.1, "high": decimal.Decimal("0.1"), "include_low": False},
+                "no value is within 0.1 and 0.1 with an end left out",
+            ),
+        ],
+        ids=[
+            "equal",
+            "low-left-out-without-low",
+            "high-left-out-without-high",
+            "reversed",
+            "equal-int-and-float",
+            "equal-decimal-and-int",
+            "reversed-int-and-float",
+            "equal-float-and-decimal-as-written",
         ],
     )
     def test_ends_that_admit_nothing_fail_when_created(
