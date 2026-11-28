@@ -1,7 +1,9 @@
 import hashlib
 import os
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, tzinfo
+from itertools import count
 from pathlib import Path
+from typing import Self
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -15,10 +17,22 @@ from quollara.formats import Csv
 from quollara.layouts import Hive, Names
 from quollara.runtimes.polars import PolarsRuntime
 from quollara.sources import Folder
+from quollara.sources import folder as folder_module
 
 DAY = date(2026, 11, 12)
 WRITTEN = datetime(2026, 11, 12, 5, 41, 9, tzinfo=UTC)
 HIVE = Hive(file_date=pa.date32())
+
+
+class TickingClock(datetime):
+    """A clock that moves on a microsecond each time it is read."""
+
+    ticks = count()
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        """Returns a time one microsecond after the one it last returned."""
+        return cls(2026, 11, 12, 5, 41, 9, next(cls.ticks), tzinfo=UTC)
 
 
 def parquet(path: Path, table: pa.Table) -> Path:
@@ -50,6 +64,17 @@ class TestFolder:
         assert "files" not in snapshot.info.details
         assert snapshot.info.modified_at == WRITTEN
         assert snapshot.info.fingerprint_covers is FingerprintCovers.FILES
+
+    def test_the_data_time_is_the_moment_the_read_completed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        holdings(tmp_path)
+        monkeypatch.setattr(folder_module, "datetime", TickingClock)
+
+        info = Folder(tmp_path, format="parquet", layout=HIVE).snapshot().info
+
+        assert info.taken_at is not None
+        assert info.data_as_of == info.taken_at
 
     def test_fingerprints_the_files_by_name_and_content(self, tmp_path: Path) -> None:
         first = holdings(tmp_path)

@@ -305,11 +305,14 @@ class Folder:
             )
         _, read = first
         times = [e.modified_at for e in entries if e.modified_at is not None]
+        # The listing just confirmed the files are unchanged, so the read and
+        # the data it holds are both as of this one moment.
+        finished = datetime.now(UTC)
         info = SourceInfo(
             name=shown,
             kind=SourceKind.FILE,
-            taken_at=datetime.now(UTC),
-            data_as_of=datetime.now(UTC),
+            taken_at=finished,
+            data_as_of=finished,
             modified_at=max(times) if times else None,
             fingerprint_kind=FingerprintKind.SHA256,
             fingerprint=hashlib.sha256("".join(digests).encode()).hexdigest(),

@@ -37,3 +37,5 @@ SFTP and each engine.
 - Looking for a file over HTTP(S) asks with `GET` when the server refuses
   `HEAD`, so `FileChangedSince` can decide, and a missing file is
   `file_missing`.
+- A folder records one moment for its data time and its read completion, so
+  the data time never comes after the read.
