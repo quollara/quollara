@@ -60,7 +60,10 @@ readability reason.
 
 The record includes the location, byte count, digest and modification time when
 available. `File` compares size and modification time around a local or store
-copy. HTTP checks the received length when the server supplies it. The download
+copy. HTTP checks the received length when the server supplies it. To look for
+a file without reading it, as a delivery check does, `File` asks an HTTP(S)
+server for the file's headers with `HEAD`. A server that refuses `HEAD` is
+asked with `GET`, and the connection closes when the headers arrive. The download
 describes the bytes received. Its completion time and the server's write time
 describe different events.
 

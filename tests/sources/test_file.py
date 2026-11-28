@@ -760,12 +760,36 @@ class TestFileLook:
         assert File(url).look().missing == f"no file {url} (HTTP {status})"
 
     @pytest.mark.parametrize("status", [405, 501])
-    def test_a_server_without_head_leaves_it_to_the_read(
+    def test_a_server_without_head_is_asked_with_get_for_the_headers(
         self, web_server: LocalWebServer, status: int
     ) -> None:
-        url = web_server.serve("/orders.csv", Response(CSV, head_status=status))
+        url = web_server.serve(
+            "/orders.csv",
+            Response(CSV, headers={"Last-Modified": LAST_MODIFIED}, head_status=status),
+        )
 
-        assert File(url).look().found == (SourceFile(url),)
+        looked = File(url).look()
+
+        assert looked.found == (SourceFile(url, len(CSV), MODIFIED),)
+        assert web_server.requests == ["HEAD /orders.csv", "/orders.csv"]
+
+    @pytest.mark.parametrize("status", [404, 410])
+    def test_a_server_without_head_can_say_the_file_is_not_there(
+        self, web_server: LocalWebServer, status: int
+    ) -> None:
+        url = web_server.serve(
+            "/orders.csv", Response(b"", status=status, head_status=405)
+        )
+
+        assert File(url).look().missing == f"no file {url} (HTTP {status})"
+
+    def test_a_server_that_answers_neither_head_nor_get_is_an_error(
+        self, web_server: LocalWebServer
+    ) -> None:
+        url = web_server.serve("/orders.csv", Response(b"", status=405))
+
+        with pytest.raises(SourceError, match="HTTP 405"):
+            File(url).look()
 
     def test_a_refusal_to_look_is_an_error(self, web_server: LocalWebServer) -> None:
         url = web_server.serve("/orders.csv", Response(b"", status=403))

@@ -34,3 +34,6 @@ SFTP and each engine.
   kinds, such as `1` and `1.0`, when it is created.
 - `qa.Suite` refuses a suite, dataset or check name that is not text, which
   the run record cannot hold.
+- Looking for a file over HTTP(S) asks with `GET` when the server refuses
+  `HEAD`, so `FileChangedSince` can decide, and a missing file is
+  `file_missing`.

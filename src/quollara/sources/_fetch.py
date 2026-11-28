@@ -175,8 +175,9 @@ def look(location: Location) -> Looked:
     """Looks for a file without reading its contents.
 
     A local file is looked for with ``stat``; a URL with a ``HEAD`` request.
-    A server that does not answer ``HEAD`` is taken to have the file: the
-    read then decides.
+    A server that does not answer ``HEAD`` is asked with ``GET``, and the
+    connection is closed once its headers arrive, so the body is never
+    downloaded.
 
     Args:
         location: An absolute local path, or an http(s) URL.
@@ -208,6 +209,9 @@ def look(location: Location) -> Looked:
         response = httpx.head(
             location, headers=_HEADERS, follow_redirects=True, timeout=_TIMEOUT
         )
+        # The server does not answer HEAD.
+        if response.status_code in (405, 501):
+            response = _headers_only(location)
     except httpx.HTTPError as exc:
         raise _unreachable(f"{shown}: could not reach the server", exc) from exc
     if response.status_code in (404, 410):
@@ -216,8 +220,6 @@ def look(location: Location) -> Looked:
             missing=f"no file {shown} (HTTP {response.status_code})",
             reason="file_missing",
         )
-    if response.status_code in (405, 501):
-        return Looked(shown, (SourceFile(shown),))
     if not response.is_success:
         raise http_error(
             f"{shown}: HTTP {response.status_code} {response.reason_phrase}",
@@ -511,6 +513,18 @@ def _unreachable(failed: str, error: httpx.HTTPError) -> SourceError:
     else:
         error_type = ErrorType.UNKNOWN
     return SourceError(f"{failed} ({type(error).__name__})", error_type=error_type)
+
+
+def _headers_only(url: str) -> httpx.Response:
+    """Asks for a file with ``GET``, and closes the connection after its headers.
+
+    Raises:
+        httpx.HTTPError: If the server cannot be reached.
+    """
+    with httpx.stream(
+        "GET", url, headers=_HEADERS, follow_redirects=True, timeout=_TIMEOUT
+    ) as response:
+        return response
 
 
 def _last_modified(response: httpx.Response) -> datetime | None:
