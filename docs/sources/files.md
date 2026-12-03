@@ -53,7 +53,8 @@ batch.zip True
 The extension selects the format unless you supply a reader. An archive with
 one file needs no member name. The file fingerprint covers the entire archive.
 Source details identify the selected member and its digest. A missing or
-ambiguous member stops reading. A delivery records the corresponding
+ambiguous member stops reading. With `member=`, the file is an archive
+whatever its name, so a damaged or empty one is `data_invalid`. A delivery records the corresponding
 readability reason.
 
 ## Copy evidence

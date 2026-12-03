@@ -66,9 +66,11 @@ def selected_payload(
 ) -> Generator[Payload]:
     """Selects a ZIP member, or yields an uncompressed file unchanged.
 
-    The payload is an archive when its name ends in ``.zip``, or when its
-    bytes are a ZIP file and either ``detect`` is true or ``member`` is
-    given.
+    The payload is an archive when its name ends in ``.zip``, when
+    ``member`` is given, or when ``detect`` is true and its bytes are a ZIP
+    file. A payload declared an archive whose bytes are not a valid one is
+    invalid data, whatever its name: a vendor's damaged or empty archive is
+    the data's problem, not the definition's.
 
     Args:
         path: The verified local copy.
@@ -84,16 +86,11 @@ def selected_payload(
 
     Raises:
         SourceError: If the archive is corrupt, ambiguous, empty, or missing
-            the requested member, or a member was requested for a plain file.
+            the requested member, or a member was requested from a file that
+            is not a valid ZIP archive.
     """
-    opens = detect or member is not None
-    archive = _zip_name(name) or (opens and zipfile.is_zipfile(path))
-    if not archive:
-        if member is not None:
-            raise SourceError(
-                "member was specified, but the source is not a ZIP archive",
-                error_type=ErrorType.INVALID_DEFINITION,
-            )
+    declared = _zip_name(name) or member is not None
+    if not (declared or (detect and zipfile.is_zipfile(path))):
         yield Payload(path, name, {})
         return
     # zipfile's messages can name the archive's contents, so only their class

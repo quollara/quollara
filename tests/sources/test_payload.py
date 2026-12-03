@@ -227,13 +227,26 @@ class TestReadFile:
             "Pass format='csv' or format='parquet'.",
         )
 
-    def test_a_member_option_for_plain_file_fails(self, tmp_path: Path) -> None:
-        path = tmp_path / "orders.csv"
-        path.write_text("id\n1\n")
-        with pytest.raises(SourceError, match="not a ZIP archive") as failure:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param(archive_bytes({"orders.csv": b"id\n1\n"})[:40], id="cut"),
+            pytest.param(b"", id="empty"),
+            pytest.param(b"id\n1\n", id="plain"),
+        ],
+    )
+    def test_a_member_of_a_file_that_is_not_a_valid_archive_is_invalid_data(
+        self, tmp_path: Path, body: bytes
+    ) -> None:
+        # member= declares an archive, so bytes that are not one are the
+        # data's problem, whatever the file's name.
+        path = tmp_path / "orders_20261130.dat"
+        path.write_bytes(body)
+        with pytest.raises(SourceError) as failure:
             File(path, member="orders.csv").snapshot()
 
-        assert failure.value.error_type == ErrorType.INVALID_DEFINITION
+        assert str(failure.value) == "the file is not a valid ZIP archive (BadZipFile)"
+        assert failure.value.error_type == ErrorType.INVALID_DATA
 
     def test_a_custom_reader_gets_a_zip_container_as_is(self, tmp_path: Path) -> None:
         path = tmp_path / "orders.bundle"

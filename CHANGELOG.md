@@ -39,3 +39,8 @@ SFTP and each engine.
   `file_missing`.
 - A folder records one moment for its data time and its read completion, so
   the data time never comes after the read.
+- A file read with `member=` that is not a valid ZIP archive, such as a
+  vendor's archive cut short under its own name, is invalid data
+  (`data_invalid`), as it is for a file named `*.zip`. It was a definition
+  error, which pointed at the suite and left the delivery's readable step
+  undecided.

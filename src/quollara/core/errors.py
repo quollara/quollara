@@ -18,7 +18,7 @@ class ErrorType(StrEnum):
 
     INVALID_DEFINITION = "invalid_definition"
     """The suite or its source is defined in a way that cannot work here,
-    such as ``member=`` for a file that is not a ZIP archive: fix the
+    such as ``member=`` for a CKAN resource that is a table: fix the
     definition."""
 
     NOT_FOUND = "not_found"

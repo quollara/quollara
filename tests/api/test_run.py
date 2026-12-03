@@ -831,7 +831,7 @@ class TestRun:
 
     def test_a_definition_that_cannot_work_says_to_fix_it(self) -> None:
         error = SourceError(
-            "member was specified, but the source is not a ZIP archive",
+            "member applies to CKAN file resources only",
             error_type=ErrorType.INVALID_DEFINITION,
         )
 
@@ -840,9 +840,8 @@ class TestRun:
         assert result.error is not None
         assert result.error.type is ErrorType.INVALID_DEFINITION
         assert result.error.message == (
-            "Could not read dataset 'failing': member was specified, but the "
-            "source is not a ZIP archive. Fix the definition and run again. No "
-            "check ran."
+            "Could not read dataset 'failing': member applies to CKAN file "
+            "resources only. Fix the definition and run again. No check ran."
         )
 
     def test_the_raisers_advice_replaces_the_general_one(self) -> None:
@@ -2962,6 +2961,7 @@ class TestRun:
             ("a quote never closed", "readable", "data_invalid"),
             ("not parquet", "readable", "data_invalid"),
             ("not a zip", "readable", "data_invalid"),
+            ("a member from a damaged archive", "readable", "data_invalid"),
             ("no such member", "readable", "zip_member_missing"),
             ("two members", "readable", "zip_member_ambiguous"),
             ("files with other columns", "readable", "files_columns_mismatch"),
@@ -3093,6 +3093,11 @@ def _delivery_that_fails(case: str, root: Path) -> qa.Suite:
         case "not a zip":
             (root / "a.zip").write_bytes(b"not a zip")
             dataset = qa.sources.File(root / "a.zip")
+        case "a member from a damaged archive":
+            # A vendor's archive, named by the vendor, cut short in transfer.
+            archive = archive_bytes({"a.csv": b"id\n1\n"})
+            (root / "a.dat").write_bytes(archive[: len(archive) // 2])
+            dataset = qa.sources.File(root / "a.dat", member="a.csv")
         case "no such member" | "two members":
             members = {"a.csv": b"id\n1\n", "b.csv": b"id\n2\n"}
             (root / "a.zip").write_bytes(archive_bytes(members))
