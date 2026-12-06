@@ -8,9 +8,8 @@
 
 site_name: Quollara
 site_description: >-
-  A Python data-quality library that exactly implements your intent, runs the
-  same on any source, and gives you consistent records for understanding
-  quality over time.
+  A Python library that gives your team the evidence for every step of the
+  data incident loop.
 repo_url: https://github.com/quollara/quollara
 repo_name: quollara/quollara
 edit_uri: edit/main/docs/

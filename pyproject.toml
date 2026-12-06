@@ -1,7 +1,7 @@
 [project]
 name = "quollara"
 version = "0.1.0"
-description = "A Python data-quality library that exactly implements your intent, runs the same on any source, and gives you consistent records for understanding quality over time."
+description = "A Python library that gives your team the evidence for every step of the data incident loop."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

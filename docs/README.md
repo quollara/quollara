@@ -1,22 +1,39 @@
 # Quollara user guide
 
-Your supplier sends a file each month. If a column changes, a delivery check
-can identify the difference before your team uses the rows. If a price falls
-outside the agreed range, the report names the check and the run can collect
-the prices that need attention. Save the record to compare this month with
-earlier deliveries.
+This guide follows the data incident loop that the [README](../README.md)
+describes. Each step below links the pages that support it.
+[Concepts](concepts.md) follows one run from declaration to record, and the
+[glossary](glossary.md) defines its terms.
 
-The [README](../README.md) starts with four orders in memory.
-
-## Start with a question
+## Detect
 
 - [Check a file](tutorial.md). Run three checks on a month of New York taxi trips.
-- [Check a delivery](delivery.md). Verify that a supplier sent a readable file with the agreed columns.
-- [Find a failing row](results.md). Inspect the outcome and collect a sample for the data owner.
 - [Connect a source](sources/README.md). Choose a file, folder, frame or database table.
-- [Choose a rule](rules/README.md). Find a requirement for a column or a group of fields.
-- [Compare deliveries](analysis.md). Join records to the dates your team expected a delivery.
+- [Check a delivery](delivery.md). Check a data delivery against its contract with the producer.
+- [Choose a rule](rules/README.md). Write a business requirement as a check on a column or a group of fields.
 
-[Concepts](concepts.md) follows one run from declaration to record. The
-[glossary](glossary.md) defines its terms. [Reason codes](reasons.md) explains
-delivery findings.
+## Triage
+
+- [Read a result](results.md). Tell a failed delivery from a failed requirement and from a check that could not run.
+- [Compare the landed and loaded data](analysis-taxi.md#10-public-file-and-loaded-partition). Join the records of a delivery where it lands and after your pipeline loads it.
+
+## Diagnose
+
+- [Look up a reason](reasons.md). Find why a delivery step failed, with its details.
+- [Find a failing row](results.md#failing-rows). Collect the rows that broke a requirement.
+
+## Resolve
+
+- [Show a report](reports.md). Share the full account of a run as text, HTML or JSON.
+- [Save a run record](records.md). Keep the evidence of each attempt under its delivery.
+
+## Prevent
+
+- [Test a check](testing.md). Try a check on rows you write before it goes live.
+- [Set check options](checks.md). Agree with the data owner on tolerable exceptions, severity and wording.
+
+## Report
+
+- [Measure delivery SLOs](analysis.md). Join records to the dates your team expected a delivery.
+- [Follow a year of deliveries](analysis-taxi.md). Answer the questions of engineers, data owners and management from saved records.
+- [Load records into a warehouse](record-tables.md). Turn records into tables and join them with your own data.

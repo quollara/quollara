@@ -1,4 +1,4 @@
-"""Quollara: a data-quality library that exactly implements your intent.
+"""Quollara: the evidence for every step of the data incident loop.
 
 Example::
 

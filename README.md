@@ -2,15 +2,86 @@
   <img src="docs/assets/wordmark.png" alt="Quollara" width="560">
 </p>
 
-Quollara is a Python data-quality library that exactly implements your intent,
-runs the same on any source, and gives you consistent records for understanding
-quality over time.
+**Quollara is a Python library that gives your team the evidence for every
+step of the data incident loop.** It checks each data delivery against its contract
+with the producer and the data against your business requirements, and
+records what it found, so engineers and data owners can detect, triage,
+diagnose, resolve, prevent and report data incidents from the same facts.
 
-You write down what must be true of a dataset, such as "every trip records how
-many passengers it carried", "no fare is negative" or "this month's file
-arrived with the agreed columns", and Quollara checks it, on a file, a folder,
-a DataFrame or a table in your warehouse. Each run leaves a record of what it
-checked, on which data, and what it found.
+Data teams depend on data deliveries they do not control, and on business
+requirements that keep evolving. When something goes wrong, the first sign is
+often a consumer's question. Answering it means rebuilding what happened from
+records scattered across pipelines, checks and conversations with the
+producer. The same rebuilding starts again when someone asks why the problem
+came back, whether the producer keeps its contract, or how reliable the data
+has been this quarter.
+
+## The data incident loop
+
+### Detect
+
+*Find out before it affects your consumers.* Quollara checks each data
+delivery against its contract with the producer, and turns your business
+requirements into checks on the data itself. Each check gives the same answer
+wherever the data lives, in files or in your warehouse. Every run tells you
+whether the delivery arrived as agreed and whether the data meets each
+requirement, where it lands. With that answer, your pipeline can hold back
+data that fails, and your team can warn consumers before they use it.
+
+### Triage
+
+*Understand what kind of failure it is.* Every result tells you whether the
+data delivery broke its contract or the data broke a requirement, and keeps a
+check that could not run apart from both, so a broken check never looks like
+bad data. Check a delivery where it lands and again after your pipeline loads
+it, and you also see whether it went wrong before your pipeline or inside it.
+Your team knows from the first minute whether the response is a request to
+the producer, a fix in its own pipeline, or a correction to a check.
+
+### Diagnose
+
+*Find the exact cause.* Every failure comes with its cause. A delivery that
+broke its contract says how, and a requirement that failed says how many rows
+broke it and can collect them. Engineers start the fix from the cause, and
+data owners can tell consumers what is wrong and how much of the data it
+affects.
+
+### Resolve
+
+*Resolve incidents faster.* The report gives the full account of a failure,
+from the data delivery to each requirement that failed and why. With the
+failing rows the run collected, it is ready to share in the incident ticket
+with every stakeholder, from the producer to the consumers waiting for the
+data. After the fix, the next run is recorded under the same delivery and
+confirms the recovery. Your team closes the incident with evidence and can
+tell stakeholders when the data became usable again.
+
+### Prevent
+
+*Stop the same problem from coming back.* Add a check for what the incident
+taught you, and every later data delivery is held to it. Each check states
+its requirement in plain words, so the data owner can confirm it means what
+was intended before it goes live. Afterwards, the records show whether the
+problem has returned, so you can show consumers and management that the fix
+holds.
+
+### Report
+
+*Show how your datasets are doing, the same way whoever asks.* Engineers look
+for what keeps failing and which data is not checked at all. Data owners need
+to say how often each cause occurred and whether producers kept their
+contracts. Senior management needs the overall state of data quality and its
+trend, to decide where to invest.
+
+Quollara records every run in one data model, designed backwards from these
+questions. It records what happened and leaves the judgement to your team,
+since what counts as late, healthy or an incident differs from team to team.
+Those facts stay comparable over time. Every record names the version of each
+check that ran, so your team can always tell whether the data improved or the
+check was loosened. The records also fit the tools your team already uses.
+They load as tables into your warehouse and join with the calendars, owners
+and producers you already keep. Run after run, they grow into a history of
+your data quality that answers your questions.
 
 ## Install
 
@@ -107,49 +178,6 @@ Run
 The report reads from top to bottom. The summary says how the run went, the
 data section says what was read and when, and each check shows its status, what
 it asks in plain words, how many rows failed it, and why.
-
-## Why use Quollara
-
-A check is useful only if people can trust its result. Quollara makes each
-check say what it asks, give the same answer on every engine, and leave
-evidence that you can question later.
-
-### You can read what each check asks
-
-Each check describes itself in a plain sentence, such as "fare_amount is at
-least 0. Rows missing fare_amount are skipped." Quollara builds the sentence
-from the check's definition, so the sentence always matches what runs.
-Engineers, data owners and AI agents review the same sentence.
-
-### You can try a check before it meets real data
-
-`qa.testing.evaluate` runs a check on a few rows that you write. It shows the
-outcome of each row: passed, failed, or skipped because a value is missing. Put
-it in a unit test to confirm that a check means what you intended, whether you
-or an AI agent wrote it.
-
-### The same check gives the same answer on every engine
-
-Quollara defines what each rule computes, including missing values, rounding
-and dates, and tests every supported engine against that definition. If an
-engine cannot compute a check as defined, the check reports an error, not a
-different answer. When you move a table to another engine, run the same suite
-on both sides to compare them.
-
-### It checks the delivery, not only the rows
-
-A missing file has no rows to fail a check. A suite can require each delivery
-to be present and readable, to have the agreed columns and enough rows, or to
-be written after a given time. The run checks the delivery first, and reports a
-missing month or a changed schema with its reason.
-
-### Every run leaves a record you can question
-
-Each run gives a record of what was read and when, each check's words, version,
-counts and outcome, and why anything was left undecided. Records become tables
-with the same columns every time. Query them to find which deliveries failed,
-when a check was relaxed, or whether a pass came from repaired data. The
-dashboards and alerts that you build on them are yours to shape.
 
 ## Checking data where it lives
 
