@@ -16,6 +16,7 @@ from quollara.runtimes.polars import PolarsRuntime
 from pathlib import Path
 import logging
 
+
 def run_task(suite: qa.Suite, labels: dict[str, str]) -> qa.RunResult:
     """Runs a suite as a scheduled task: save the record, log, then escalate.
 
@@ -31,13 +32,21 @@ def run_task(suite: qa.Suite, labels: dict[str, str]) -> qa.RunResult:
             task as failed after the record is saved.
     """
     result = qa.run(suite, runtime=PolarsRuntime(), labels=labels)
-    Path(f"{result.run_id}.json").write_text(qa.report.to_json(result), encoding="utf-8")
+    Path(f"{result.run_id}.json").write_text(
+        qa.report.to_json(result),
+        encoding="utf-8",
+    )
     logging.getLogger("quality").info("%s", qa.report.to_text(result))
     result.raise_for_failures()
     return result
 
+
 orders = qa.sources.InMemory({"order_id": [1, 2, 3]})
-suite = qa.Suite("orders", dataset=orders, checks=[qa.rules.Unique("order_id")])
+suite = qa.Suite(
+    "orders",
+    dataset=orders,
+    checks=[qa.rules.Unique("order_id")],
+)
 result = run_task(suite, {"pipeline": "daily_orders", "commit": "a1b2c3d"})
 print(result.status, result.labels)
 ```
@@ -59,9 +68,19 @@ Reuse the scheduled date on a retry.
 from datetime import date
 
 Path("prices_20261112.csv").write_text("price\n5\n", encoding="utf-8")
-drops = qa.sources.Folder(".", format="csv", layout=qa.layouts.Names("prices_{day:%Y%m%d}.csv"))
-suite = qa.Suite("prices", dataset=drops, checks=[qa.rules.NotNull("price")],
-                 delivery=qa.Delivery(availability=qa.delivery.FilePartition(day=date(2026, 11, 12))))
+drops = qa.sources.Folder(
+    ".",
+    format="csv",
+    layout=qa.layouts.Names("prices_{day:%Y%m%d}.csv"),
+)
+suite = qa.Suite(
+    "prices",
+    dataset=drops,
+    checks=[qa.rules.NotNull("price")],
+    delivery=qa.Delivery(
+        availability=qa.delivery.FilePartition(day=date(2026, 11, 12))
+    ),
+)
 first = run_task(suite, {"attempt": "1"})
 retry = run_task(suite, {"attempt": "2"})
 print(first.run_id != retry.run_id, first.delivery.key == retry.delivery.key)

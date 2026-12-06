@@ -15,6 +15,7 @@ import pyarrow.fs as pafs
 import quollara as qa
 from quollara.sources.stores import Store
 
+
 class ExampleStore(Store):
     """Serves exampleorders:// locations from the local filesystem."""
 
@@ -40,7 +41,10 @@ folder = Path("orders/incoming")
 folder.mkdir(parents=True)
 (folder / "one.csv").write_text("id\n001\n", encoding="utf-8")
 base = "exampleorders://orders/incoming"
-for source in [qa.sources.File(base + "/one.csv"), qa.sources.Folder(base, format="csv")]:
+for source in [
+    qa.sources.File(base + "/one.csv"),
+    qa.sources.Folder(base, format="csv"),
+]:
     read = source.snapshot()
     print(read.table.column("id").to_pylist(), read.info.fingerprint_covers)
 ```

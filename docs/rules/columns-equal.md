@@ -12,7 +12,10 @@ Compare the billing and shipping countries.
 import quollara as qa
 
 check = qa.rules.ColumnsEqual(["billing", "shipping"])
-rows = [{"billing": "CA", "shipping": "CA"}, {"billing": "US", "shipping": "CA"}]
+rows = [
+    {"billing": "CA", "shipping": "CA"},
+    {"billing": "US", "shipping": "CA"},
+]
 print(qa.testing.evaluate(check, rows))
 ```
 
@@ -33,7 +36,11 @@ Include an optional third source of the country code.
 ```python
 from quollara.runtimes.polars import PolarsRuntime
 
-source = qa.sources.InMemory({"billing": ["CA", "US", "CA"], "shipping": ["CA", None, None], "account": [None, "CA", None]})
+source = qa.sources.InMemory({
+    "billing": ["CA", "US", "CA"],
+    "shipping": ["CA", None, None],
+    "account": [None, "CA", None],
+})
 check = qa.rules.ColumnsEqual(["billing", "shipping", "account"])
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)

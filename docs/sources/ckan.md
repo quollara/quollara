@@ -29,7 +29,11 @@ Use the selected ID to declare a source.
 <!-- skip: placeholder resource ID and column -->
 ```python
 orders = portal.resource("resource-id", name="orders")
-suite = qa.Suite("orders", dataset=orders, checks=[qa.rules.NotNull("order_id")])
+suite = qa.Suite(
+    "orders",
+    dataset=orders,
+    checks=[qa.rules.NotNull("order_id")],
+)
 result = qa.run(suite, runtime=PolarsRuntime())
 print(result.status, result.source.consistency)
 ```

@@ -26,10 +26,14 @@ def run_month(table: Dataset, month: date) -> list[dict]:
         (team_table(table, month), SnowflakeRuntime()),
         (zone_list(month), PolarsRuntime()),
     )
-    return [qa.run(suite, runtime=runtime).to_dict() for suite, runtime in runs]
+    return [
+        qa.run(suite, runtime=runtime).to_dict() for suite, runtime in runs
+    ]
 
 
-records = [record for month in MONTHS for record in run_month(green_trips, month)]
+records = [
+    record for month in MONTHS for record in run_month(green_trips, month)
+]
 print(len(records), "records")
 ```
 

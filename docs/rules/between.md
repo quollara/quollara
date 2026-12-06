@@ -38,7 +38,12 @@ Exclude the start of the next accounting year.
 ```python
 from datetime import date
 
-year = qa.rules.Between("day", date(2025, 1, 1), date(2026, 1, 1), include_high=False)
+year = qa.rules.Between(
+    "day",
+    date(2025, 1, 1),
+    date(2026, 1, 1),
+    include_high=False,
+)
 print(year.describe())
 ```
 

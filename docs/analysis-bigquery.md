@@ -20,7 +20,9 @@ from quollara.runtimes.bigquery import BigQueryRuntime
 
 project = os.environ["GOOGLE_CLOUD_PROJECT"]  # the project that runs the jobs
 warehouse = qa.sources.BigQuery(
-    project=project, location="US", maximum_bytes_billed=100 * 1024**2
+    project=project,
+    location="US",
+    maximum_bytes_billed=100 * 1024**2,
 )
 green_trips = warehouse.table(f"{project}.quollara_docs.green_trips_monthly")
 
@@ -32,10 +34,14 @@ def run_month(table: Dataset, month: date) -> list[dict]:
         (team_table(table, month), BigQueryRuntime()),
         (zone_list(month), PolarsRuntime()),
     )
-    return [qa.run(suite, runtime=runtime).to_dict() for suite, runtime in runs]
+    return [
+        qa.run(suite, runtime=runtime).to_dict() for suite, runtime in runs
+    ]
 
 
-records = [record for month in MONTHS for record in run_month(green_trips, month)]
+records = [
+    record for month in MONTHS for record in run_month(green_trips, month)
+]
 print(len(records), "records")
 ```
 

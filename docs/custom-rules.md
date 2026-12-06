@@ -94,7 +94,8 @@ Try the rule on a boundary value before using it in a job.
 
 ```python
 tried = qa.testing.evaluate(
-    Positive("quantity"), [{"quantity": 1}, {"quantity": 0}, {"quantity": None}]
+    Positive("quantity"),
+    [{"quantity": 1}, {"quantity": 0}, {"quantity": None}],
 )
 print(tried.failing, tried.skipped, tried.passed)
 ```
@@ -140,7 +141,10 @@ class HasPositive(Rule):
         """Passes if at least one value is positive."""
         count = values["positive"]
         return Outcome.within(
-            count, minimum=1, unit=Unit.COUNT, message=f"{count} positive quantities"
+            count,
+            minimum=1,
+            unit=Unit.COUNT,
+            message=f"{count} positive quantities",
         )
 
     def describe(self) -> str:
@@ -153,7 +157,8 @@ no verdict per row.
 
 ```python
 tried = qa.testing.evaluate(
-    HasPositive("quantity"), [{"quantity": 0}, {"quantity": None}]
+    HasPositive("quantity"),
+    [{"quantity": 0}, {"quantity": None}],
 )
 print(tried.passed, tried.verdicts)
 ```

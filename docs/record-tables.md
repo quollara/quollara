@@ -15,9 +15,15 @@ from quollara.runtimes.polars import PolarsRuntime
 
 source = qa.sources.InMemory({"id": [1, None]})
 suite = qa.Suite("orders", dataset=source, checks=[qa.rules.NotNull("id")])
-first, retry = [qa.run(suite, runtime=PolarsRuntime()).to_dict() for _ in range(2)]
+first, retry = [
+    qa.run(suite, runtime=PolarsRuntime()).to_dict() for _ in range(2)
+]
 tables = qa.records.to_tables([first, retry, first])
-print(len(tables), tables["runs"].num_rows, tables["check_definitions"].num_rows)
+print(
+    len(tables),
+    tables["runs"].num_rows,
+    tables["check_definitions"].num_rows,
+)
 ```
 
 ```text
@@ -29,9 +35,24 @@ print(len(tables), tables["runs"].num_rows, tables["check_definitions"].num_rows
 Join an outcome to the definition used in that attempt.
 
 ```python
-checks = tables["check_results"].select(["check_id", "check_version", "status"])
-definitions = tables["check_definitions"].select(["check_version", "rule_type"])
-print(checks.join(definitions, keys="check_version").select(["check_id", "status", "rule_type"]).to_pylist())
+checks = tables["check_results"].select([
+    "check_id",
+    "check_version",
+    "status",
+])
+definitions = tables["check_definitions"].select([
+    "check_version",
+    "rule_type",
+])
+print(
+    checks
+    .join(
+        definitions,
+        keys="check_version",
+    )
+    .select(["check_id", "status", "rule_type"])
+    .to_pylist()
+)
 print(qa.records.to_tables([])["runs"].schema == tables["runs"].schema)
 ```
 

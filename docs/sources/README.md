@@ -49,12 +49,10 @@ import quollara as qa
 from quollara.runtimes.polars import PolarsRuntime
 
 events = qa.sources.InMemory(
-    pa.table(
-        {
-            "id": [1, 2, 3],
-            "payload": pa.array(['{"plan": "pro"}', None, "null"], pa.json_()),
-        }
-    ),
+    pa.table({
+        "id": [1, 2, 3],
+        "payload": pa.array(['{"plan": "pro"}', None, "null"], pa.json_()),
+    }),
     name="events",
 )
 suite = qa.Suite(
@@ -75,7 +73,10 @@ Could not compute the check: payload is json, and Quollara does not yet compare 
 ```
 
 ```python
-print(result.source.kind, [column.column_name for column in result.source.columns])
+print(
+    result.source.kind,
+    [column.column_name for column in result.source.columns],
+)
 ```
 
 ```text

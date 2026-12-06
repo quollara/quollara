@@ -64,7 +64,11 @@ Inspect the run separately from the counts of check outcomes.
 
 ```python
 print(result.status.value, result.passed)
-print({status.value: count for status, count in result.status_counts.items() if count})
+print({
+    status.value: count
+    for status, count in result.status_counts.items()
+    if count
+})
 ```
 
 ```text
@@ -73,9 +77,14 @@ failed False
 ```
 
 ```python
-warned = qa.run(qa.Suite("orders", dataset=orders, checks=[
-    qa.rules.NotNull("order_id", severity=qa.Severity.WARN)
-]), runtime=PolarsRuntime())
+warned = qa.run(
+    qa.Suite(
+        "orders",
+        dataset=orders,
+        checks=[qa.rules.NotNull("order_id", severity=qa.Severity.WARN)],
+    ),
+    runtime=PolarsRuntime(),
+)
 print(warned.status, warned.passed)
 ```
 
@@ -109,8 +118,15 @@ not_run
 ```
 
 ```python
-delivery = qa.run(qa.Suite("orders", dataset=missing, checks=[qa.rules.NotNull("id")],
-                          delivery=qa.Delivery(availability=qa.delivery.File())), runtime=PolarsRuntime())
+delivery = qa.run(
+    qa.Suite(
+        "orders",
+        dataset=missing,
+        checks=[qa.rules.NotNull("id")],
+        delivery=qa.Delivery(availability=qa.delivery.File()),
+    ),
+    runtime=PolarsRuntime(),
+)
 print(delivery.status, delivery.checks[0].stopped_by, delivery.source.read)
 ```
 
@@ -120,11 +136,14 @@ failed availability False
 
 ```python
 no_customer = qa.sources.InMemory({"order_id": [1, 2]}, name="orders")
-customers = qa.run(qa.Suite(
-    "orders",
-    dataset=no_customer,
-    checks=[qa.rules.NotNull("order_id"), qa.rules.NotNull("customer")],
-), runtime=PolarsRuntime())
+customers = qa.run(
+    qa.Suite(
+        "orders",
+        dataset=no_customer,
+        checks=[qa.rules.NotNull("order_id"), qa.rules.NotNull("customer")],
+    ),
+    runtime=PolarsRuntime(),
+)
 error = customers.check("not_null:customer").error
 print(error.step.value, error.type.value, error.raised_by)
 print(customers.check("not_null:order_id").status.value)
@@ -154,7 +173,9 @@ Check the source kind, observed columns and fingerprint coverage.
 source = result.source
 print(source.kind.value, source.consistency.value)
 print(source.fingerprint_kind, source.fingerprint)
-print([(c.column_name, c.ordinal_position, c.data_type) for c in source.columns])
+print([
+    (c.column_name, c.ordinal_position, c.data_type) for c in source.columns
+])
 ```
 
 ```text
@@ -168,7 +189,9 @@ trips = qa.sources.File(
     "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
 )
 trips_suite = qa.Suite(
-    "green_taxi_trips", dataset=trips, checks=[qa.rules.NotNull("VendorID")]
+    "green_taxi_trips",
+    dataset=trips,
+    checks=[qa.rules.NotNull("VendorID")],
 )
 read = qa.run(trips_suite, runtime=PolarsRuntime()).source
 print(read.kind.value, read.consistency.value, read.fingerprint_kind)

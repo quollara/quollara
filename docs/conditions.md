@@ -19,12 +19,18 @@ from quollara.core import ir
 shipments = qa.sources.InMemory(
     {
         "order_id": [1, 2, 3],
-        "created_at": [date(2026, 10, 1), date(2026, 10, 2), date(2026, 10, 3)],
+        "created_at": [
+            date(2026, 10, 1),
+            date(2026, 10, 2),
+            date(2026, 10, 3),
+        ],
         "shipped_at": [date(2026, 10, 2), date(2026, 10, 1), None],
     },
     name="shipments",
 )
-shipped_after = qa.rules.Satisfies(ir.col("shipped_at").ge(ir.col("created_at")))
+shipped_after = qa.rules.Satisfies(
+    ir.col("shipped_at").ge(ir.col("created_at"))
+)
 shipped = qa.run(
     qa.Suite("shipments", dataset=shipments, checks=[shipped_after]),
     runtime=PolarsRuntime(),
@@ -94,7 +100,9 @@ Apply a condition to each item without expanding the input rows.
 all_positive = items.list_all(lambda item: item.field("quantity").gt(0))
 any_positive = items.list_any(lambda item: item.field("quantity").gt(0))
 strict = items.list_all(
-    lambda item: item.field("quantity").is_not_null() & item.field("quantity").gt(0)
+    lambda item: (
+        item.field("quantity").is_not_null() & item.field("quantity").gt(0)
+    )
 )
 # Conditions nest, and can refer to the enclosing item.
 groups_valid = ir.col("groups").list_all(
@@ -115,10 +123,13 @@ Nested expressions may refer to the enclosing item and row.
 Validate the specified calendar parts before converting text.
 
 ```python
-dates = qa.sources.InMemory({"evaluated_on": ["2024-02-29", "2025-02-30", None]})
+dates = qa.sources.InMemory({
+    "evaluated_on": ["2024-02-29", "2025-02-30", None]
+})
 valid_date = qa.rules.Satisfies(ir.col("evaluated_on").is_valid_date())
 check = qa.run(
-    qa.Suite("dates", dataset=dates, checks=[valid_date]), runtime=PolarsRuntime()
+    qa.Suite("dates", dataset=dates, checks=[valid_date]),
+    runtime=PolarsRuntime(),
 ).check(valid_date)
 print(check.failing, check.skipped)
 ```
@@ -160,14 +171,17 @@ page](sources/README.md).
 Compare the components of a transaction with its recorded total.
 
 ```python
-scores = qa.sources.InMemory(
-    {"current": [85, 91], "proactive": [64, 91], "reactive": [0, 0]}
-)
+scores = qa.sources.InMemory({
+    "current": [85, 91],
+    "proactive": [64, 91],
+    "reactive": [0, 0],
+})
 reconciles = qa.rules.Satisfies(
     ir.col("current").eq(ir.col("proactive") + ir.col("reactive"))
 )
 check = qa.run(
-    qa.Suite("scores", dataset=scores, checks=[reconciles]), runtime=PolarsRuntime()
+    qa.Suite("scores", dataset=scores, checks=[reconciles]),
+    runtime=PolarsRuntime(),
 ).check(reconciles)
 print(check.failing)
 ```
@@ -177,19 +191,21 @@ print(check.failing)
 ```
 
 ```python
-positions = qa.sources.InMemory(
-    {
-        "quantity": [100, 250, 40],
-        "price": [12.5, 3.2, 7.25],
-        "market_value": [1250.0, 800.0, 291.0],
-    }
-)
+positions = qa.sources.InMemory({
+    "quantity": [100, 250, 40],
+    "price": [12.5, 3.2, 7.25],
+    "market_value": [1250.0, 800.0, 291.0],
+})
 priced = qa.rules.Satisfies(
-    (ir.col("quantity") * ir.col("price")).near(ir.col("market_value"), within=0.005)
+    (ir.col("quantity") * ir.col("price")).near(
+        ir.col("market_value"),
+        within=0.005,
+    )
 )
 print(priced.describe())
 check = qa.run(
-    qa.Suite("positions", dataset=positions, checks=[priced]), runtime=PolarsRuntime()
+    qa.Suite("positions", dataset=positions, checks=[priced]),
+    runtime=PolarsRuntime(),
 ).check(priced)
 print(check.failing)
 ```

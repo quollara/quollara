@@ -20,7 +20,10 @@ from quollara.runtimes.polars import PolarsRuntime
 
 source = qa.sources.File("gs://landing/monthly/holdings_2026-11.parquet")
 check = qa.rules.NotNull("account_id")
-result = qa.run(qa.Suite("monthly_holdings", dataset=source, checks=[check]), runtime=PolarsRuntime())
+result = qa.run(
+    qa.Suite("monthly_holdings", dataset=source, checks=[check]),
+    runtime=PolarsRuntime(),
+)
 print(result.status)
 if result.source is not None:
     for member in result.source.files:
@@ -38,12 +41,22 @@ from datetime import date
 import pyarrow as pa
 
 folder = qa.sources.Folder(
-    "gs://landing/daily/holdings/", format="parquet",
+    "gs://landing/daily/holdings/",
+    format="parquet",
     layout=qa.layouts.Hive(file_date=pa.date32()),
 )
-delivery = qa.Delivery(availability=qa.delivery.FilePartition(file_date=date(2026, 11, 12)))
-result = qa.run(qa.Suite("daily_holdings", dataset=folder, delivery=delivery, checks=[check]),
-                runtime=PolarsRuntime())
+delivery = qa.Delivery(
+    availability=qa.delivery.FilePartition(file_date=date(2026, 11, 12))
+)
+result = qa.run(
+    qa.Suite(
+        "daily_holdings",
+        dataset=folder,
+        delivery=delivery,
+        checks=[check],
+    ),
+    runtime=PolarsRuntime(),
+)
 print(result.status)
 if result.source is not None:
     for member in result.source.files:
@@ -59,7 +72,10 @@ Pass a configured filesystem to the source that needs it.
 import pyarrow.fs as pafs
 
 filesystem = pafs.GcsFileSystem()
-source = qa.sources.File("gs://landing/monthly/holdings_2026-11.parquet", filesystem=filesystem)
+source = qa.sources.File(
+    "gs://landing/monthly/holdings_2026-11.parquet",
+    filesystem=filesystem,
+)
 ```
 
 ## Source evidence

@@ -33,7 +33,12 @@ Declare the numeric type and the supplier’s missing marker.
 reader = qa.formats.Csv(schema={"quantity": pa.int64()})
 orders = qa.sources.File(path, format=reader)
 rule = qa.rules.Between("quantity", low=1)
-suite = qa.Suite("orders", dataset=orders, checks=[rule], missing=qa.Missing([qa.NAN], quantity=["NA"]))
+suite = qa.Suite(
+    "orders",
+    dataset=orders,
+    checks=[rule],
+    missing=qa.Missing([qa.NAN], quantity=["NA"]),
+)
 rows = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=rows)
 check = result.check(rule)
@@ -82,7 +87,10 @@ declaration for an absent column does not create it.
 Use Parquet to keep the types stored in the file.
 
 ```python
-pq.write_table(pa.table({"quantity": pa.array([5], pa.int32())}), "orders.parquet")
+pq.write_table(
+    pa.table({"quantity": pa.array([5], pa.int32())}),
+    "orders.parquet",
+)
 print(qa.sources.File("orders.parquet").snapshot().table.schema)
 ```
 

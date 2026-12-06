@@ -12,6 +12,7 @@ refused. A page that holds ``<!-- live -->`` reads data over the network, and
 runs only with ``--live``.
 """
 
+import ast
 import contextlib
 import io
 import re
@@ -95,6 +96,42 @@ def _blocks(text: str) -> Iterator[_Block]:
         skip = None
 
 
+def _hugged(code: str) -> list[int]:
+    """Returns the lines where a split call or literal keeps its items together.
+
+    The formatter keeps the items of a call that is too long for one line
+    together on their own line when they fit there; a page puts each on its
+    own line instead, as a trailing comma makes the formatter do.
+    """
+    hugged: list[int] = []
+    for node in ast.walk(ast.parse(code)):
+        match node:
+            case ast.Call():
+                items = [*map(_lines, node.args), *map(_lines, node.keywords)]
+            case ast.List() | ast.Tuple() | ast.Set():
+                items = [_lines(item) for item in node.elts]
+            case ast.Dict():
+                items = [
+                    (_lines(key)[0] if key else _lines(value)[0], _lines(value)[1])
+                    for key, value in zip(node.keys, node.values, strict=True)
+                ]
+            case _:
+                continue
+        if len(items) < 2 or node.lineno == node.end_lineno:
+            continue
+        rows = {line for item in items for line in item}
+        if len(rows) == 1 and node.lineno not in rows:
+            hugged.extend(rows)
+    return sorted(hugged)
+
+
+def _lines(node: ast.expr | ast.keyword) -> tuple[int, int]:
+    """Returns the first and last line of a node."""
+    end = node.end_lineno
+    assert end is not None
+    return node.lineno, end
+
+
 def _normalized(text: str) -> list[str]:
     """Returns the lines of an output, without what varies between runs."""
     for pattern, replacement in _VARIES:
@@ -176,6 +213,11 @@ class TestDocumentation:
             prose = False
             _, index = _fenced(lines, index)
 
+    def test_splits_a_call_one_item_per_line(self, page: Path) -> None:
+        for block in _blocks(page.read_text(encoding="utf-8")):
+            lines = [block.line + row for row in _hugged(block.code)]
+            assert not lines, f"{page.name}: put one item on each line at {lines}"
+
     def test_links_lead_to_pages_and_headings(self, page: Path) -> None:
         text = page.read_text(encoding="utf-8")
         for target in _LINK.findall(_prose(text)):
@@ -187,6 +229,28 @@ class TestDocumentation:
             if anchor and linked.suffix == ".md":
                 headings = _HEADING.findall(_prose(linked.read_text(encoding="utf-8")))
                 assert anchor in {_anchor(h) for h in headings}, (page.name, target)
+
+
+class TestHugged:
+    def test_finds_items_kept_together_on_their_own_line(self) -> None:
+        code = 'run(\n    "orders", dataset=orders, checks=checks\n)\n'
+        assert _hugged(code) == [2]
+
+    def test_accepts_one_item_per_line(self) -> None:
+        code = 'run(\n    "orders",\n    dataset=orders,\n)\n'
+        assert _hugged(code) == []
+
+    def test_accepts_a_call_on_one_line(self) -> None:
+        assert _hugged('run("orders", dataset=orders)\n') == []
+
+    def test_accepts_a_single_item_on_its_own_line(self) -> None:
+        assert _hugged('print(\n    f"{check.check_id} passed"\n)\n') == []
+
+    def test_finds_hugged_dictionary_entries(self) -> None:
+        assert _hugged('row = {\n    "card": 80, "gift": 20\n}\n') == [2]
+
+    def test_accepts_a_single_dictionary_entry_on_its_own_line(self) -> None:
+        assert _hugged('row = {\n    "card": [80, 90]\n}\n') == []
 
 
 class TestAnchor:

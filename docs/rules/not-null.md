@@ -33,7 +33,12 @@ failed 56551 3415 0
 Inspect a few trips with incomplete counts.
 
 ```python
-print(failures.for_check(rule).select(["lpep_pickup_datetime", "passenger_count"]).to_pylist())
+print(
+    failures
+    .for_check(rule)
+    .select(["lpep_pickup_datetime", "passenger_count"])
+    .to_pylist()
+)
 ```
 
 ```text
@@ -48,10 +53,18 @@ Require a reason only for cancelled orders.
 from quollara.core import ir
 
 cancellations = qa.sources.InMemory(
-    {"status": ["paid", "cancelled"], "cancel_reason": [None, None]}, name="orders"
+    {"status": ["paid", "cancelled"], "cancel_reason": [None, None]},
+    name="orders",
 )
-reason = qa.rules.NotNull("cancel_reason", where=ir.col("status").eq("cancelled"))
-cancellations_suite = qa.Suite("orders", dataset=cancellations, checks=[reason])
+reason = qa.rules.NotNull(
+    "cancel_reason",
+    where=ir.col("status").eq("cancelled"),
+)
+cancellations_suite = qa.Suite(
+    "orders",
+    dataset=cancellations,
+    checks=[reason],
+)
 checked = qa.run(cancellations_suite, runtime=PolarsRuntime())
 print(checked.check(reason).statement)
 print(checked.check(reason).failing)

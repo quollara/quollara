@@ -34,7 +34,10 @@ Declare the valid country and currency pairs.
 ```python
 from quollara.runtimes.polars import PolarsRuntime
 
-source = qa.sources.InMemory({"country": ["US", "CA", None], "currency": ["USD", "USD", "CAD"]})
+source = qa.sources.InMemory({
+    "country": ["US", "CA", None],
+    "currency": ["USD", "USD", "CAD"],
+})
 check = qa.rules.InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")])
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)

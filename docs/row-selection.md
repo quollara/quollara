@@ -51,8 +51,9 @@ Select a calendar interval for all checks.
 ```python
 from datetime import datetime
 
-in_january = (ir.col("lpep_pickup_datetime").ge(datetime(2024, 1, 1))
-              & ir.col("lpep_pickup_datetime").lt(datetime(2024, 2, 1)))
+in_january = ir.col("lpep_pickup_datetime").ge(datetime(2024, 1, 1)) & ir.col(
+    "lpep_pickup_datetime"
+).lt(datetime(2024, 2, 1))
 january = qa.Suite(
     "green_taxi_trips",
     dataset=trips,
@@ -111,12 +112,27 @@ Compare missing, false and invalid inputs to the same condition.
 from pathlib import Path
 import pyarrow as pa
 
-Path("orders.csv").write_text("id,qty\n1,3\n2,bad\n3,\n4,0\n", encoding="utf-8")
-orders = qa.sources.File("orders.csv", format=qa.formats.Csv(schema={"qty": pa.int64()}))
+Path("orders.csv").write_text(
+    "id,qty\n1,3\n2,bad\n3,\n4,0\n",
+    encoding="utf-8",
+)
+orders = qa.sources.File(
+    "orders.csv",
+    format=qa.formats.Csv(schema={"qty": pa.int64()}),
+)
 positive = ir.col("qty").gt(0)
 for sample in (
-    qa.Suite("orders", dataset=orders, checks=[qa.rules.NotNull("id", where=positive)]),
-    qa.Suite("orders", dataset=orders, where=positive, checks=[qa.rules.NotNull("id")]),
+    qa.Suite(
+        "orders",
+        dataset=orders,
+        checks=[qa.rules.NotNull("id", where=positive)],
+    ),
+    qa.Suite(
+        "orders",
+        dataset=orders,
+        where=positive,
+        checks=[qa.rules.NotNull("id")],
+    ),
 ):
     check = qa.run(sample, runtime=PolarsRuntime()).checks[0]
     print(check.applies_to, check.passing, check.invalid)

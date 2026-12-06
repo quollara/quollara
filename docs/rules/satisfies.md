@@ -20,8 +20,11 @@ trips = qa.sources.File(
 )
 from quollara.core import ir
 
-rule = qa.rules.Satisfies(ir.col("fare_amount").eq(70), where=ir.col("RatecodeID").eq(2),
-                          name="jfk_flat_fare")
+rule = qa.rules.Satisfies(
+    ir.col("fare_amount").eq(70),
+    where=ir.col("RatecodeID").eq(2),
+    name="jfk_flat_fare",
+)
 print(rule.describe())
 
 suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[rule])
@@ -41,7 +44,9 @@ failed 127 7 0
 Inspect a sample of fares that break the requirement.
 
 ```python
-print(failures.for_check(rule).select(["RatecodeID", "fare_amount"]).to_pylist())
+print(
+    failures.for_check(rule).select(["RatecodeID", "fare_amount"]).to_pylist()
+)
 ```
 
 ```text
@@ -55,8 +60,13 @@ Try a missing amount while its rate code still selects the trip.
 ```python
 import pyarrow as pa
 
-print(qa.testing.evaluate(rule, [{"RatecodeID": 2, "fare_amount": None}],
-                          schema={"fare_amount": pa.float64()}).verdicts)
+print(
+    qa.testing.evaluate(
+        rule,
+        [{"RatecodeID": 2, "fare_amount": None}],
+        schema={"fare_amount": pa.float64()},
+    ).verdicts
+)
 ```
 
 ```text

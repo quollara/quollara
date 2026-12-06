@@ -94,9 +94,15 @@ In-memory data has no link target.
 Render the delivery finding when a supplier file is absent.
 
 ```python
-absent = qa.run(qa.Suite("supplier", dataset=qa.sources.File("orders.csv"),
-                         checks=[qa.rules.NotNull("order_id")],
-                         delivery=qa.Delivery(availability=qa.delivery.File())), runtime=PolarsRuntime())
+absent = qa.run(
+    qa.Suite(
+        "supplier",
+        dataset=qa.sources.File("orders.csv"),
+        checks=[qa.rules.NotNull("order_id")],
+        delivery=qa.Delivery(availability=qa.delivery.File()),
+    ),
+    runtime=PolarsRuntime(),
+)
 html = qa.report.to_html(absent)
 ```
 

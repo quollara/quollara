@@ -35,7 +35,10 @@ Test whether borough and zone name together identify a zone.
 ```python
 from quollara.runtimes.polars import PolarsRuntime
 
-source = qa.sources.InMemory({"borough": ["Q", "Q", "B", "B"], "zone": ["Park", "Park", "Park", None]})
+source = qa.sources.InMemory({
+    "borough": ["Q", "Q", "B", "B"],
+    "zone": ["Park", "Park", "Park", None],
+})
 check = qa.rules.Unique(["borough", "zone"])
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)

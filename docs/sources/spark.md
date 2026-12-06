@@ -22,7 +22,11 @@ from quollara.runtimes.spark import SparkRuntime
 frame = spark.read.parquet("/data/orders")  # or any configured Spark reader
 suite = qa.Suite(
     "orders",
-    dataset=qa.sources.SparkDataFrame(frame, name="orders", order_by=["order_id"]),
+    dataset=qa.sources.SparkDataFrame(
+        frame,
+        name="orders",
+        order_by=["order_id"],
+    ),
     checks=[qa.rules.NotNull("order_id"), qa.rules.Between("amount", low=0)],
 )
 failures = qa.FailingRows(limit=100)

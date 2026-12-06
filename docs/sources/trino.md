@@ -22,15 +22,26 @@ from quollara.runtimes.trino import TrinoRuntime
 
 source = qa.sources.Trino(
     connect=lambda: connect(
-        host="trino.example.com", port=443, user="quality", http_scheme="https"
+        host="trino.example.com",
+        port=443,
+        user="quality",
+        http_scheme="https",
     ),
 )
-orders = source.table("orders", catalog="lake", schema="sales", order_by=["order_id"])
+orders = source.table(
+    "orders",
+    catalog="lake",
+    schema="sales",
+    order_by=["order_id"],
+)
 result = qa.run(
     qa.Suite(
         "orders",
         dataset=orders,
-        checks=[qa.rules.NotNull("order_id"), qa.rules.Between("amount", low=0)],
+        checks=[
+            qa.rules.NotNull("order_id"),
+            qa.rules.Between("amount", low=0),
+        ],
     ),
     runtime=TrinoRuntime(),
     failing_rows=qa.FailingRows(limit=100),

@@ -18,7 +18,10 @@ from datetime import date
 root = Path("daily")
 root.mkdir()
 for day in ("20261111", "20261112"):
-    (root / f"prices_{day}.csv").write_text("account_id\nA1\n", encoding="utf-8")
+    (root / f"prices_{day}.csv").write_text(
+        "account_id\nA1\n",
+        encoding="utf-8",
+    )
 
 flat = qa.sources.Folder(root, format="csv", files="prices_*.csv")
 print(flat.snapshot().table.num_rows)
@@ -40,7 +43,10 @@ import pyarrow.parquet as pq
 
 import quollara as qa
 
-for day, accounts in (("2026-11-11", ["A1", "A2", "A3"]), ("2026-11-12", ["A1", "A2"])):
+for day, accounts in (
+    ("2026-11-11", ["A1", "A2", "A3"]),
+    ("2026-11-12", ["A1", "A2"]),
+):
     folder = Path(f"holdings/file_date={day}")
     folder.mkdir(parents=True)
     pq.write_table(
@@ -68,9 +74,19 @@ print(len(snapshot.info.files), snapshot.info.fingerprint_covers)
 Select one dated file as a delivery.
 
 ```python
-daily = qa.sources.Folder(root, format="csv", layout=qa.layouts.Names("prices_{file_date:%Y%m%d}.csv"))
-suite = qa.Suite("prices", dataset=daily, checks=[qa.rules.NotNull("account_id")],
-                 delivery=qa.Delivery(availability=qa.delivery.FilePartition(file_date=date(2026, 11, 12))))
+daily = qa.sources.Folder(
+    root,
+    format="csv",
+    layout=qa.layouts.Names("prices_{file_date:%Y%m%d}.csv"),
+)
+suite = qa.Suite(
+    "prices",
+    dataset=daily,
+    checks=[qa.rules.NotNull("account_id")],
+    delivery=qa.Delivery(
+        availability=qa.delivery.FilePartition(file_date=date(2026, 11, 12))
+    ),
+)
 result = qa.run(suite, runtime=PolarsRuntime())
 print(result.row_count, Path(result.source.files[0].location).name)
 ```

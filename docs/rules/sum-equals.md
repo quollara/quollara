@@ -14,7 +14,12 @@ Reconcile integer payment shares against a fixed total.
 import quollara as qa
 
 shares = qa.rules.SumEquals(["card", "gift"], 100)
-print(qa.testing.evaluate(shares, [{"card": 80, "gift": 20}, {"card": 90, "gift": 20}]).verdicts)
+print(
+    qa.testing.evaluate(
+        shares,
+        [{"card": 80, "gift": 20}, {"card": 90, "gift": 20}],
+    ).verdicts
+)
 ```
 
 ```text
@@ -32,8 +37,15 @@ from quollara.runtimes.polars import PolarsRuntime
 trips = qa.sources.File(
     "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
 )
-charges = ["fare_amount", "extra", "mta_tax", "tip_amount", "tolls_amount",
-           "improvement_surcharge", "congestion_surcharge"]
+charges = [
+    "fare_amount",
+    "extra",
+    "mta_tax",
+    "tip_amount",
+    "tolls_amount",
+    "improvement_surcharge",
+    "congestion_surcharge",
+]
 rule = qa.rules.SumEquals(charges, "total_amount", name="charges_add_up")
 
 suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[rule])
@@ -53,7 +65,11 @@ Add a tolerance in the units used for the floating-point total.
 
 ```python
 weights = qa.sources.InMemory(
-    {"item_kg": [1.204, 2.5], "box_kg": [0.3, 0.25], "shipped_kg": [1.5, 2.76]},
+    {
+        "item_kg": [1.204, 2.5],
+        "box_kg": [0.3, 0.25],
+        "shipped_kg": [1.5, 2.76],
+    },
     name="shipments",
 )
 weighed = qa.rules.SumEquals(["item_kg", "box_kg"], "shipped_kg", within=0.01)
@@ -72,7 +88,11 @@ Inspect a discrepancy before deciding which amount needs correction.
 
 ```python
 for row in failures.for_check(rule).to_pylist():
-    print(row["lpep_pickup_datetime"], round(sum(row[name] for name in charges), 2), row["total_amount"])
+    print(
+        row["lpep_pickup_datetime"],
+        round(sum(row[name] for name in charges), 2),
+        row["total_amount"],
+    )
 ```
 
 ```text

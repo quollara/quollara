@@ -19,7 +19,12 @@ from quollara.runtimes.snowflake import SnowflakeRuntime
 warehouse = qa.sources.Snowflake("analytics")
 suite = qa.Suite(
     "orders",
-    dataset=warehouse.table("ORDERS", database="SALES", schema="RAW", order_by=["ID"]),
+    dataset=warehouse.table(
+        "ORDERS",
+        database="SALES",
+        schema="RAW",
+        order_by=["ID"],
+    ),
     checks=[qa.rules.NotNull("ID"), qa.rules.Between("AMOUNT", 0, None)],
 )
 result = qa.run(

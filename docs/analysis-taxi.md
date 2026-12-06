@@ -103,7 +103,11 @@ def trip_checks(month: date) -> list[Rule]:
         qa.rules.Between("fare_amount", 0, None, mostly=0.99),
         qa.rules.Unique(TRIP, name="one_record_per_trip", mostly=0.99),
         qa.rules.Between(
-            "lpep_pickup_datetime", first, last, mostly=0.99, name="trips_in_the_month"
+            "lpep_pickup_datetime",
+            first,
+            last,
+            mostly=0.99,
+            name="trips_in_the_month",
         ),
     ]
 ```
@@ -131,7 +135,9 @@ def team_table(table: Dataset, month: date) -> qa.Suite:
     return qa.Suite(
         "green_trips_table",
         dataset=table,
-        delivery=qa.Delivery(availability=qa.delivery.TablePartition(month=month)),
+        delivery=qa.Delivery(
+            availability=qa.delivery.TablePartition(month=month)
+        ),
         checks=trip_checks(month),
     )
 
@@ -156,9 +162,12 @@ def load_team_table(months: list[date]) -> qa.sources.InMemory:
     loaded = []
     for month in months:
         rows = pq.read_table(io.BytesIO(urlopen(trips_url(month)).read()))
-        loaded.append(rows.append_column("month", pa.array([month] * rows.num_rows)))
+        loaded.append(
+            rows.append_column("month", pa.array([month] * rows.num_rows))
+        )
     return qa.sources.InMemory(
-        pa.concat_tables(loaded, promote_options="default"), name="green_trips"
+        pa.concat_tables(loaded, promote_options="default"),
+        name="green_trips",
     )
 ```
 
@@ -170,7 +179,9 @@ Run the three suites for one month, then repeat for the rest of the calendar.
 def run_month(table: Dataset, month: date) -> list[dict]:
     """Runs the month's three suites and returns their records."""
     suites = (tlc_file(month), team_table(table, month), zone_list(month))
-    return [qa.run(suite, runtime=PolarsRuntime()).to_dict() for suite in suites]
+    return [
+        qa.run(suite, runtime=PolarsRuntime()).to_dict() for suite in suites
+    ]
 
 
 green_trips = load_team_table(MONTHS)
@@ -191,7 +202,9 @@ for the comparisons.
 
 ```python
 tables = qa.records.to_tables(records)
-sql = pl.SQLContext({name: pl.from_arrow(table) for name, table in tables.items()})
+sql = pl.SQLContext({
+    name: pl.from_arrow(table) for name, table in tables.items()
+})
 pl.Config(
     tbl_formatting="ASCII_MARKDOWN",
     tbl_hide_column_data_types=True,
@@ -219,17 +232,23 @@ query("SELECT suite, COUNT(*) AS runs FROM runs GROUP BY suite ORDER BY suite")
 ```
 
 ```python
-sql.register("latest", sql.execute("""
+sql.register(
+    "latest",
+    sql.execute("""
 SELECT * EXCLUDE (attempt) FROM (
     SELECT *, ROW_NUMBER() OVER (
         PARTITION BY suite, delivery_key ORDER BY started_at DESC, run_id DESC
     ) AS attempt FROM runs
 ) WHERE attempt = 1
-"""))
+"""),
+)
 for name in ("delivery_steps", "schema_mismatches", "check_results"):
-    sql.register("latest_" + name, sql.execute(
-        f"SELECT * FROM {name} WHERE run_id IN (SELECT run_id FROM latest)"
-    ))
+    sql.register(
+        "latest_" + name,
+        sql.execute(
+            f"SELECT * FROM {name} WHERE run_id IN (SELECT run_id FROM latest)"
+        ),
+    )
 ```
 
 ```python
@@ -239,13 +258,11 @@ def due_date(month: date) -> date:
     return next_month + timedelta(weeks=8)
 
 
-expected = pl.DataFrame(
-    [
-        {"suite": suite, "delivery_key": f"month={month}", "due": due_date(month)}
-        for suite in ("tlc_green_trips", "green_trips_table", "taxi_zones")
-        for month in MONTHS
-    ]
-)
+expected = pl.DataFrame([
+    {"suite": suite, "delivery_key": f"month={month}", "due": due_date(month)}
+    for suite in ("tlc_green_trips", "green_trips_table", "taxi_zones")
+    for month in MONTHS
+])
 sql.register("expected", expected)
 query("SELECT * FROM expected WHERE suite = 'tlc_green_trips' LIMIT 3")
 ```

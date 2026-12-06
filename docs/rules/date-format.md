@@ -33,7 +33,9 @@ Check the declared day-first format including whitespace and missing input.
 ```python
 from quollara.runtimes.polars import PolarsRuntime
 
-source = qa.sources.InMemory({"date": ["29/02/2024", "31/09/2025", " 01/09/2025", None]})
+source = qa.sources.InMemory({
+    "date": ["29/02/2024", "31/09/2025", " 01/09/2025", None]
+})
 check = qa.rules.DateFormat("date", "%d/%m/%Y")
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)

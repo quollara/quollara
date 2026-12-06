@@ -17,8 +17,12 @@ from quollara.runtimes.polars import PolarsRuntime
 from pathlib import Path
 
 path = Path("prices.csv")
-suite = qa.Suite("prices", dataset=qa.sources.File(path), checks=[qa.rules.NotNull("price")],
-                 delivery=qa.Delivery(availability=qa.delivery.File()))
+suite = qa.Suite(
+    "prices",
+    dataset=qa.sources.File(path),
+    checks=[qa.rules.NotNull("price")],
+    delivery=qa.Delivery(availability=qa.delivery.File()),
+)
 missing = qa.run(suite, runtime=PolarsRuntime())
 step = missing.delivery.availability
 print(step.status, step.reason, missing.checks[0].stopped_by)
@@ -52,8 +56,12 @@ tables = qa.records.to_tables([missing.to_dict(), broken.to_dict()])
 steps = tables["delivery_steps"].select(["step", "reason"])
 catalogue = tables["reasons"].select(["step", "code", "meaning"])
 failed_steps = steps.filter(steps.column("reason").is_valid())
-issues = failed_steps.join(catalogue, keys=["step", "reason"], right_keys=["step", "code"],
-                           join_type="left outer")
+issues = failed_steps.join(
+    catalogue,
+    keys=["step", "reason"],
+    right_keys=["step", "code"],
+    join_type="left outer",
+)
 for issue in issues.sort_by("step").to_pylist():
     print(issue["step"], issue["reason"], issue["meaning"])
 ```

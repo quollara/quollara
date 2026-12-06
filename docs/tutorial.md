@@ -126,7 +126,11 @@ Inspect the fare alongside the total charge for the same trip.
 ```python
 negative = failures.for_check("between:fare_amount")
 for trip in negative.to_pylist():
-    print(trip["lpep_pickup_datetime"], trip["fare_amount"], trip["total_amount"])
+    print(
+        trip["lpep_pickup_datetime"],
+        trip["fare_amount"],
+        trip["total_amount"],
+    )
 ```
 
 ```text

@@ -31,8 +31,13 @@ Supply an Arrow type when a column contains only missing values.
 ```python
 import pyarrow as pa
 
-typed = qa.sources.InMemory(pa.table({"order_id": pa.array([None], pa.int64())}))
-run = qa.run(qa.Suite("orders", dataset=typed, checks=[qa.rules.NotNull("order_id")]), runtime=PolarsRuntime())
+typed = qa.sources.InMemory(
+    pa.table({"order_id": pa.array([None], pa.int64())})
+)
+run = qa.run(
+    qa.Suite("orders", dataset=typed, checks=[qa.rules.NotNull("order_id")]),
+    runtime=PolarsRuntime(),
+)
 print(run.checks[0].status, run.source.fingerprint)
 ```
 

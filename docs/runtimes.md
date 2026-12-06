@@ -107,7 +107,11 @@ trips_table = qa.sources.Snowflake("quollara").table("GREEN_TRIPS")
 on_snowflake = qa.run(trips_suite(trips_table), runtime=SnowflakeRuntime())
 for polars, snowflake in zip(on_polars.checks, on_snowflake.checks):
     print(
-        polars.check_id, polars.failing, "on Polars,", snowflake.failing, "in Snowflake"
+        polars.check_id,
+        polars.failing,
+        "on Polars,",
+        snowflake.failing,
+        "in Snowflake",
     )
 ```
 

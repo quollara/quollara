@@ -17,10 +17,12 @@ from pathlib import Path
 path = Path("orders.csv")
 path.write_text("id,status\n001,paid\n", encoding="utf-8")
 
+
 def check_file(source: qa.sources.File) -> qa.RunResult:
     """Checks that every order in a file has an ID."""
     suite = qa.Suite("orders", dataset=source, checks=[qa.rules.NotNull("id")])
     return qa.run(suite, runtime=PolarsRuntime())
+
 
 result = check_file(qa.sources.File(path))
 print(result.status, result.source.fingerprint_covers)
@@ -41,9 +43,16 @@ with ZipFile("batch.zip", "w") as archive:
     archive.write(path)
     archive.writestr("notes.txt", "weekly orders")
 
-source = qa.sources.File("batch.zip", member="orders.csv", format=qa.formats.Csv())
+source = qa.sources.File(
+    "batch.zip",
+    member="orders.csv",
+    format=qa.formats.Csv(),
+)
 result = check_file(source)
-print(Path(result.source.files[0].location).name, result.source.fingerprint == result.source.details["member_sha256"])
+print(
+    Path(result.source.files[0].location).name,
+    result.source.fingerprint == result.source.details["member_sha256"],
+)
 ```
 
 ```text

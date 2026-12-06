@@ -25,8 +25,12 @@ import pyarrow as pa
 
 path = Path("prices.csv")
 path.write_text("id,price\n001,12.50\n", encoding="utf-8")
-source = qa.sources.File(path, format=qa.formats.Csv(schema={"price": pa.float64()}))
+source = qa.sources.File(
+    path,
+    format=qa.formats.Csv(schema={"price": pa.float64()}),
+)
 rule = qa.rules.NotNull("price")
+
 
 def check_prices(delivery: qa.Delivery) -> qa.RunResult:
     """Checks the prices file against one delivery declaration.
@@ -37,8 +41,14 @@ def check_prices(delivery: qa.Delivery) -> qa.RunResult:
     Returns:
         The run's result.
     """
-    suite = qa.Suite("prices", dataset=source, checks=[rule], delivery=delivery)
+    suite = qa.Suite(
+        "prices",
+        dataset=source,
+        checks=[rule],
+        delivery=delivery,
+    )
     return qa.run(suite, runtime=PolarsRuntime())
+
 
 result = check_prices(qa.Delivery(availability=qa.delivery.File()))
 print(result.delivery.status, result.check(rule).status)
@@ -54,7 +64,9 @@ Add the agreed column names, order and types.
 
 ```python
 schema = qa.Schema([("id", pa.string()), ("price", pa.float64())])
-result = check_prices(qa.Delivery(availability=qa.delivery.File(), expected_schema=schema))
+result = check_prices(
+    qa.Delivery(availability=qa.delivery.File(), expected_schema=schema)
+)
 print(result.delivery.expected_schema.status)
 ```
 
@@ -73,8 +85,18 @@ if the expected schema names them.
 Require the expected volume for the selected delivery.
 
 ```python
-result = check_prices(qa.Delivery(availability=qa.delivery.File(), expected_schema=schema, min_rows=2))
-print(result.delivery.rows.reason, result.check(rule).status, result.check(rule).stopped_by)
+result = check_prices(
+    qa.Delivery(
+        availability=qa.delivery.File(),
+        expected_schema=schema,
+        min_rows=2,
+    )
+)
+print(
+    result.delivery.rows.reason,
+    result.check(rule).status,
+    result.check(rule).stopped_by,
+)
 ```
 
 ```text
@@ -99,30 +121,28 @@ import quollara as qa
 from quollara.runtimes.polars import PolarsRuntime
 
 TLC = "https://d37ci6vzurychx.cloudfront.net/trip-data"
-AGREED_COLUMNS = qa.Schema(
-    [
-        ("VendorID", pa.int32()),
-        ("lpep_pickup_datetime", pa.timestamp("us")),
-        ("lpep_dropoff_datetime", pa.timestamp("us")),
-        ("store_and_fwd_flag", pa.string()),
-        ("RatecodeID", pa.int64()),
-        ("PULocationID", pa.int32()),
-        ("DOLocationID", pa.int32()),
-        ("passenger_count", pa.int64()),
-        ("trip_distance", pa.float64()),
-        ("fare_amount", pa.float64()),
-        ("extra", pa.float64()),
-        ("mta_tax", pa.float64()),
-        ("tip_amount", pa.float64()),
-        ("tolls_amount", pa.float64()),
-        ("ehail_fee", pa.float64()),
-        ("improvement_surcharge", pa.float64()),
-        ("total_amount", pa.float64()),
-        ("payment_type", pa.int64()),
-        ("trip_type", pa.int64()),
-        ("congestion_surcharge", pa.float64()),
-    ]
-)
+AGREED_COLUMNS = qa.Schema([
+    ("VendorID", pa.int32()),
+    ("lpep_pickup_datetime", pa.timestamp("us")),
+    ("lpep_dropoff_datetime", pa.timestamp("us")),
+    ("store_and_fwd_flag", pa.string()),
+    ("RatecodeID", pa.int64()),
+    ("PULocationID", pa.int32()),
+    ("DOLocationID", pa.int32()),
+    ("passenger_count", pa.int64()),
+    ("trip_distance", pa.float64()),
+    ("fare_amount", pa.float64()),
+    ("extra", pa.float64()),
+    ("mta_tax", pa.float64()),
+    ("tip_amount", pa.float64()),
+    ("tolls_amount", pa.float64()),
+    ("ehail_fee", pa.float64()),
+    ("improvement_surcharge", pa.float64()),
+    ("total_amount", pa.float64()),
+    ("payment_type", pa.int64()),
+    ("trip_type", pa.int64()),
+    ("congestion_surcharge", pa.float64()),
+])
 ```
 
 Declare one month's file as a delivery that must have those columns.
@@ -142,7 +162,8 @@ def monthly_trips(month: date, schema: qa.Schema = AGREED_COLUMNS) -> qa.Suite:
         "green_taxi_trips",
         dataset=qa.sources.File(f"{TLC}/green_tripdata_{month:%Y-%m}.parquet"),
         delivery=qa.Delivery(
-            availability=qa.delivery.File(month=month), expected_schema=schema
+            availability=qa.delivery.File(month=month),
+            expected_schema=schema,
         ),
         checks=[qa.rules.NotNull("lpep_pickup_datetime")],
     )
@@ -182,7 +203,10 @@ extra column cbd_congestion_fee
 
 ```python
 open_to_new = qa.Schema(AGREED_COLUMNS.columns, extra="allow")
-result = qa.run(monthly_trips(date(2025, 1, 1), open_to_new), runtime=PolarsRuntime())
+result = qa.run(
+    monthly_trips(date(2025, 1, 1), open_to_new),
+    runtime=PolarsRuntime(),
+)
 print(result.status, result.delivery.status)
 ```
 
@@ -200,10 +224,18 @@ must keep their relative order. Inspect individual differences in
 Look up the expected file before deciding what to do with the rows.
 
 ```python
-missing = qa.Suite("prices", dataset=qa.sources.File("next_month.csv"), checks=[rule],
-                   delivery=qa.Delivery(availability=qa.delivery.File()))
+missing = qa.Suite(
+    "prices",
+    dataset=qa.sources.File("next_month.csv"),
+    checks=[rule],
+    delivery=qa.Delivery(availability=qa.delivery.File()),
+)
 absent = qa.run(missing, runtime=PolarsRuntime())
-print(absent.status, absent.delivery.availability.reason, absent.check(rule).stopped_by)
+print(
+    absent.status,
+    absent.delivery.availability.reason,
+    absent.check(rule).stopped_by,
+)
 ```
 
 ```text
@@ -224,7 +256,10 @@ Compare the reported modification time with a timezone-aware cutoff.
 ```python
 from datetime import UTC, datetime
 
-for since in (datetime(2024, 3, 1, tzinfo=UTC), datetime(2024, 4, 1, tzinfo=UTC)):
+for since in (
+    datetime(2024, 3, 1, tzinfo=UTC),
+    datetime(2024, 4, 1, tzinfo=UTC),
+):
     suite = qa.Suite(
         "green_taxi_trips",
         dataset=qa.sources.File(f"{TLC}/green_tripdata_2024-01.parquet"),
@@ -294,7 +329,9 @@ for month in (date(2024, 2, 1), date(2024, 3, 1)):
     step = result.delivery.availability
     # The message names the full path; shown here from this folder.
     message = (step.message or "").replace(str(Path.cwd()), ".")
-    print(f"{month} {result.status} {result.row_count} {step.reason} {message}".rstrip())
+    print(
+        f"{month} {result.status} {result.row_count} {step.reason} {message}".rstrip()
+    )
 ```
 
 ```text
@@ -316,19 +353,30 @@ import pyarrow.parquet as pq
 
 loaded = []
 for month in (date(2024, 1, 1), date(2024, 2, 1)):
-    rows = pq.read_table(Path("trips", f"green_tripdata_{month:%Y-%m}.parquet"))
-    loaded.append(rows.append_column("month", pa.array([month] * rows.num_rows)))
+    rows = pq.read_table(
+        Path("trips", f"green_tripdata_{month:%Y-%m}.parquet")
+    )
+    loaded.append(
+        rows.append_column("month", pa.array([month] * rows.num_rows))
+    )
 green_trips = qa.sources.InMemory(pa.concat_tables(loaded), name="green_trips")
 
 for month in (date(2024, 2, 1), date(2024, 3, 1)):
     suite = qa.Suite(
         "green_taxi_trips",
         dataset=green_trips,
-        delivery=qa.Delivery(availability=qa.delivery.TablePartition(month=month)),
+        delivery=qa.Delivery(
+            availability=qa.delivery.TablePartition(month=month)
+        ),
         checks=[qa.rules.NotNull("lpep_pickup_datetime")],
     )
     result = qa.run(suite, runtime=PolarsRuntime())
-    print(month, result.status, result.row_count, result.delivery.availability.message)
+    print(
+        month,
+        result.status,
+        result.row_count,
+        result.delivery.availability.message,
+    )
 ```
 
 ```text
@@ -345,8 +393,14 @@ existing warehouse table, use its source and runtime with the same declaration.
 from quollara.runtimes.postgres import PostgreSQLRuntime
 
 source = qa.sources.PostgreSQL().table("green_trips", schema="public")
-suite = qa.Suite("green_trips", dataset=source, checks=[qa.rules.NotNull("fare_amount")],
-                 delivery=qa.Delivery(availability=qa.delivery.TablePartition(month=date(2024, 2, 1))))
+suite = qa.Suite(
+    "green_trips",
+    dataset=source,
+    checks=[qa.rules.NotNull("fare_amount")],
+    delivery=qa.Delivery(
+        availability=qa.delivery.TablePartition(month=date(2024, 2, 1))
+    ),
+)
 result = qa.run(suite, runtime=PostgreSQLRuntime())
 ```
 

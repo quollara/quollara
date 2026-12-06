@@ -26,7 +26,8 @@ orders = qa.sources.InMemory(
 def checked(*checks):
     """Runs the checks on the orders, and returns the result."""
     return qa.run(
-        qa.Suite("orders", dataset=orders, checks=list(checks)), runtime=PolarsRuntime()
+        qa.Suite("orders", dataset=orders, checks=list(checks)),
+        runtime=PolarsRuntime(),
     )
 ```
 
@@ -47,7 +48,9 @@ Set `mostly` to the minimum passing share the team requires.
 loose = qa.rules.Between("quantity", 1, 100, mostly=0.6, name="loose")
 strict = qa.rules.Between("quantity", 1, 100, mostly=0.9, name="strict")
 for check in checked(loose, strict).checks:
-    print(f"{check.check_id}: {check.status.value}, {check.observed:.0%} passed")
+    print(
+        f"{check.check_id}: {check.status.value}, {check.observed:.0%} passed"
+    )
 ```
 
 ```text
@@ -65,7 +68,9 @@ still identifying failing rows.
 Set warning severity for a violation that the job may continue past.
 
 ```python
-warned = checked(qa.rules.Between("quantity", 1, 100, severity=qa.Severity.WARN))
+warned = checked(
+    qa.rules.Between("quantity", 1, 100, severity=qa.Severity.WARN)
+)
 print(warned.checks[0].status.value, warned.passed)
 ```
 
@@ -84,10 +89,12 @@ Name checks that would otherwise have the same ID and review their wording.
 
 ```python
 sku_check = qa.rules.Matches(
-    "sku", "^[A-Z]{2}-[0-9]+$", description="sku is a catalog code"
+    "sku",
+    "^[A-Z]{2}-[0-9]+$",
+    description="sku is a catalog code",
 )
-print(sku_check.describe())     # the sentence the check generates
-print(sku_check.description)    # the words reports show instead
+print(sku_check.describe())  # the sentence the check generates
+print(sku_check.description)  # the words reports show instead
 ```
 
 ```text
@@ -107,7 +114,10 @@ Declare missing markers for the suite or for a particular column.
 
 ```python
 prices = qa.sources.InMemory(
-    {"price": [101.25, float("nan"), None, -999.0], "status": ["new", "N/A", "", None]},
+    {
+        "price": [101.25, float("nan"), None, -999.0],
+        "status": ["new", "N/A", "", None],
+    },
     name="prices",
 )
 result = qa.run(
@@ -116,7 +126,8 @@ result = qa.run(
         dataset=prices,
         missing=qa.Missing([qa.NAN], price=[qa.NAN, -999], status=["N/A"]),
         checks=[qa.rules.NotNull("price"), qa.rules.NotNull("status")],
-    ), runtime=PolarsRuntime()
+    ),
+    runtime=PolarsRuntime(),
 )
 for check in result.checks:
     print(check.message)

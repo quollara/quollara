@@ -99,13 +99,11 @@ def check(day: date, mostly: float = 0.98, clock: str = "06:55") -> dict:
         ),
         delivery=qa.Delivery(
             availability=qa.delivery.FilePartition(file_date=day),
-            expected_schema=qa.Schema(
-                [
-                    ("isin", pa.string()),
-                    ("price", pa.float64()),
-                    ("currency", pa.string()),
-                ]
-            ),
+            expected_schema=qa.Schema([
+                ("isin", pa.string()),
+                ("price", pa.float64()),
+                ("currency", pa.string()),
+            ]),
         ),
         checks=[
             qa.rules.NotNull("price", mostly=mostly),
@@ -114,7 +112,10 @@ def check(day: date, mostly: float = 0.98, clock: str = "06:55") -> dict:
     )
     record = qa.run(suite, runtime=PolarsRuntime()).to_dict()
     start = datetime.fromisoformat(f"{day}T{clock}+00:00")
-    schedule.append({"run_id": record["run"]["run_id"], "scheduled_start": start})
+    schedule.append({
+        "run_id": record["run"]["run_id"],
+        "scheduled_start": start,
+    })
     return record
 ```
 
@@ -144,7 +145,10 @@ records.append(check(date(2026, 11, 3), clock="09:20"))
 On 5 November one row loses its last field, so the file cannot be read.
 
 ```python
-deliver(date(2026, 11, 5), "isin,price,currency\nXS0000,101.05,EUR\nXS0001,99.10\n")
+deliver(
+    date(2026, 11, 5),
+    "isin,price,currency\nXS0000,101.05,EUR\nXS0001,99.10\n",
+)
 records.append(check(date(2026, 11, 5)))
 ```
 
@@ -208,7 +212,9 @@ Convert the records into tables for Polars SQL.
 
 ```python
 tables = qa.records.to_tables(records)
-sql = pl.SQLContext({name: pl.from_arrow(table) for name, table in tables.items()})
+sql = pl.SQLContext({
+    name: pl.from_arrow(table) for name, table in tables.items()
+})
 pl.Config(
     tbl_formatting="ASCII_MARKDOWN",
     tbl_hide_column_data_types=True,
@@ -224,7 +230,9 @@ def query(text: str) -> None:
     print(sql.execute(text, eager=True))
 
 
-query("SELECT COUNT(*) AS runs, COUNT(DISTINCT delivery_key) AS deliveries FROM runs")
+query(
+    "SELECT COUNT(*) AS runs, COUNT(DISTINCT delivery_key) AS deliveries FROM runs"
+)
 ```
 
 ```text
@@ -249,21 +257,29 @@ start times.
 
 ```python
 sql.register("schedule", pl.DataFrame(schedule))
-sql.register("attempts", sql.execute("""
+sql.register(
+    "attempts",
+    sql.execute("""
 SELECT r.* EXCLUDE (started_at, delivery_looked_at, finished_at),
        s.scheduled_start AS started_at,
        s.scheduled_start + (r.delivery_looked_at - r.started_at) AS delivery_looked_at,
        s.scheduled_start + (r.finished_at - r.started_at) AS finished_at
 FROM runs r JOIN schedule s USING (run_id)
-"""))
-sql.register("latest", sql.execute("""
+"""),
+)
+sql.register(
+    "latest",
+    sql.execute("""
 SELECT * EXCLUDE (attempt) FROM (
     SELECT *, ROW_NUMBER() OVER (
         PARTITION BY suite, delivery_key ORDER BY started_at DESC, run_id DESC
     ) AS attempt FROM attempts
 ) WHERE attempt = 1
-"""))
-query("SELECT delivery_key, status, delivery_status FROM latest ORDER BY delivery_key")
+"""),
+)
+query(
+    "SELECT delivery_key, status, delivery_status FROM latest ORDER BY delivery_key"
+)
 ```
 
 ```text
@@ -286,19 +302,19 @@ Define the due instant for every expected delivery in UTC.
 
 ```python
 days = [date(2026, 11, d) for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13)]
-calendar = pl.DataFrame(
-    {
-        "asset": "prices",
-        "delivery_key": [f"file_date={d}" for d in days],
-        "week": [d.isocalendar().week for d in days],
-        "due_at": [datetime(d.year, d.month, d.day, 7, tzinfo=UTC) for d in days],
-    }
-).with_columns(pl.col("due_at").dt.cast_time_unit("us"))
+calendar = pl.DataFrame({
+    "asset": "prices",
+    "delivery_key": [f"file_date={d}" for d in days],
+    "week": [d.isocalendar().week for d in days],
+    "due_at": [datetime(d.year, d.month, d.day, 7, tzinfo=UTC) for d in days],
+}).with_columns(pl.col("due_at").dt.cast_time_unit("us"))
 sql.register("calendar", calendar)
 ```
 
 ```python
-sql.register("observations", sql.execute("""
+sql.register(
+    "observations",
+    sql.execute("""
 SELECT a.suite, a.delivery_key,
        MIN(CASE WHEN f.run_id IS NOT NULL THEN a.delivery_looked_at END) AS first_seen,
        MIN(CASE WHEN a.status = 'passed' THEN a.finished_at END) AS first_passed,
@@ -306,14 +322,18 @@ SELECT a.suite, a.delivery_key,
 FROM attempts a
 LEFT JOIN (SELECT DISTINCT run_id FROM source_files) f ON f.run_id = a.run_id
 GROUP BY a.suite, a.delivery_key
-"""))
-sql.register("deadlines", sql.execute("""
+"""),
+)
+sql.register(
+    "deadlines",
+    sql.execute("""
 SELECT c.*, o.attempts, o.first_seen <= c.due_at AS observed_by_due,
        o.first_passed <= c.due_at AS passed_by_due, l.status AS latest_status
 FROM calendar c LEFT JOIN observations o
   ON o.suite = c.asset AND o.delivery_key = c.delivery_key
 LEFT JOIN latest l ON l.suite = c.asset AND l.delivery_key = c.delivery_key
-"""))
+"""),
+)
 query("""
 SELECT delivery_key, attempts, observed_by_due, passed_by_due, latest_status
 FROM deadlines ORDER BY delivery_key
@@ -501,10 +521,13 @@ ORDER BY check_id, stopped_by
 ```
 
 ```python
-sql.register("chosen", sql.execute("""
+sql.register(
+    "chosen",
+    sql.execute("""
 SELECT run_id, delivery_version FROM latest
 WHERE suite = 'prices' AND delivery_key = 'file_date=2026-11-13'
-"""))
+"""),
+)
 query("""
 SELECT e.column_name FROM expected_columns e
 JOIN chosen a ON a.delivery_version = e.delivery_version

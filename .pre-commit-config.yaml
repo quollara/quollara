@@ -11,6 +11,14 @@ repos:
         entry: uv run --locked ruff format --force-exclude
         language: unsupported
         types_or: [python, pyi]
+      # The Python in the README and docs/ is formatted narrower than the
+      # code, so a block fits the site's code width without scrolling.
+      # Formatting code in Markdown is a preview feature of ruff.
+      - id: ruff-format-docs
+        name: ruff format (docs code)
+        entry: uv run --locked ruff format --preview --line-length 79 --force-exclude
+        language: unsupported
+        files: ^(README\.md|docs/.*\.md)$
       - id: mypy
         name: mypy
         entry: uv run --locked mypy

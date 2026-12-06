@@ -33,7 +33,11 @@ Require a strict increase through the present milestones.
 ```python
 from quollara.runtimes.polars import PolarsRuntime
 
-source = qa.sources.InMemory({"ordered": [2, 2, 1], "paid": [None, None, 2], "shipped": [1, 2, 3]})
+source = qa.sources.InMemory({
+    "ordered": [2, 2, 1],
+    "paid": [None, None, 2],
+    "shipped": [1, 2, 3],
+})
 check = qa.rules.ColumnsAscending(["ordered", "paid", "shipped"], strict=True)
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)

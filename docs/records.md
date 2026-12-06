@@ -70,14 +70,23 @@ Check and delivery definitions carry version keys.
 Compare a changed bound on the same input.
 
 ```python
-changed = qa.Suite("orders", dataset=orders, checks=[
-    qa.rules.NotNull("order_id"), qa.rules.Between("quantity", 1, 300),
-    qa.rules.InSet("status", ["new", "paid", "shipped"]),
-])
+changed = qa.Suite(
+    "orders",
+    dataset=orders,
+    checks=[
+        qa.rules.NotNull("order_id"),
+        qa.rules.Between("quantity", 1, 300),
+        qa.rules.InSet("status", ["new", "paid", "shipped"]),
+    ],
+)
 other = qa.run(changed, runtime=PolarsRuntime())
 for run in (result, other):
     bound = run.check("between:quantity")
-    print(bound.check_id, bound.definition.to_dict()["definition"]["fields"]["high"], bound.status)
+    print(
+        bound.check_id,
+        bound.definition.to_dict()["definition"]["fields"]["high"],
+        bound.status,
+    )
 print(result.suite_version == other.suite_version)
 ```
 

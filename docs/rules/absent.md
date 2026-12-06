@@ -44,7 +44,10 @@ orders = qa.sources.InMemory(
     },
     name="orders",
 )
-check = qa.rules.Absent("cancel_reason", where=ir.col("status").ne("cancelled"))
+check = qa.rules.Absent(
+    "cancel_reason",
+    where=ir.col("status").ne("cancelled"),
+)
 orders_suite = qa.Suite("orders", dataset=orders, checks=[check])
 result = qa.run(orders_suite, runtime=PolarsRuntime())
 print(result.check(check).statement)

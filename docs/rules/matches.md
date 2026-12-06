@@ -34,7 +34,9 @@ Use multiline mode when a sign-off may appear on a line inside a longer value.
 ```python
 from quollara.runtimes.polars import PolarsRuntime
 
-source = qa.sources.InMemory({"note": ["received\napproved", "unapproved", None]})
+source = qa.sources.InMemory({
+    "note": ["received\napproved", "unapproved", None]
+})
 check = qa.rules.Matches("note", "(?m)^approved$")
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)

@@ -20,9 +20,14 @@ Run the check using the credentials of the worker.
 import quollara as qa
 from quollara.runtimes.polars import PolarsRuntime
 
-source = qa.sources.File("sftp://acme@sftp.vendor.example/prices/prices_20261112.csv")
+source = qa.sources.File(
+    "sftp://acme@sftp.vendor.example/prices/prices_20261112.csv"
+)
 check = qa.rules.NotNull("price")
-result = qa.run(qa.Suite("prices", dataset=source, checks=[check]), runtime=PolarsRuntime())
+result = qa.run(
+    qa.Suite("prices", dataset=source, checks=[check]),
+    runtime=PolarsRuntime(),
+)
 print(result.status, result.source.files)
 ```
 
@@ -35,12 +40,22 @@ Select the delivery for the scheduled date.
 from datetime import date
 
 folder = qa.sources.Folder(
-    "sftp://acme@sftp.vendor.example/prices/", format="csv",
+    "sftp://acme@sftp.vendor.example/prices/",
+    format="csv",
     layout=qa.layouts.Names("prices_{file_date:%Y%m%d}.csv"),
 )
-delivery = qa.Delivery(availability=qa.delivery.FilePartition(file_date=date(2026, 11, 12)))
-result = qa.run(qa.Suite("daily_prices", dataset=folder, delivery=delivery, checks=[check]),
-                runtime=PolarsRuntime())
+delivery = qa.Delivery(
+    availability=qa.delivery.FilePartition(file_date=date(2026, 11, 12))
+)
+result = qa.run(
+    qa.Suite(
+        "daily_prices",
+        dataset=folder,
+        delivery=delivery,
+        checks=[check],
+    ),
+    runtime=PolarsRuntime(),
+)
 print(result.status, result.source.files)
 ```
 
@@ -59,7 +74,9 @@ def connect() -> paramiko.SFTPClient:
     client = paramiko.SSHClient()
     client.load_host_keys("/etc/quollara/known_hosts")
     client.connect(
-        "sftp.vendor.example", username="acme", key_filename="/secrets/vendor_key"
+        "sftp.vendor.example",
+        username="acme",
+        key_filename="/secrets/vendor_key",
     )
     return client.open_sftp()
 

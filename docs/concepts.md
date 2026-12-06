@@ -45,7 +45,11 @@ not_null:order_id passed
 Add a check for a field the source does not supply.
 
 ```python
-suite = qa.Suite("orders", dataset=orders, checks=[required_id, qa.rules.NotNull("customer")])
+suite = qa.Suite(
+    "orders",
+    dataset=orders,
+    checks=[required_id, qa.rules.NotNull("customer")],
+)
 record = qa.run(suite, runtime=PolarsRuntime()).to_dict()
 for check in record["checks"]:
     print(check["check_id"], check["status"])

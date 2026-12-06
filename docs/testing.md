@@ -73,7 +73,11 @@ import pyarrow as pa
 quantity = ir.col("raw").parse(pa.int64())
 check = qa.rules.Satisfies(quantity.gt(0), where=ir.col("paid").eq(True))
 sample = [{"paid": True, "raw": "ten"}, {"paid": False, "raw": "0"}]
-trial = qa.testing.evaluate(check, sample, schema={"raw": pa.string(), "paid": pa.bool_()})
+trial = qa.testing.evaluate(
+    check,
+    sample,
+    schema={"raw": pa.string(), "paid": pa.bool_()},
+)
 print(trial.invalid, trial.verdicts)
 ```
 

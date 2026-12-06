@@ -43,7 +43,11 @@ orders = qa.sources.InMemory(
     {
         "status": ["paid", "cancelled", "paid"],
         "cancel_reason": [None, "fraud", "fraud"],
-        "created_at": [date(2026, 10, 1), date(2026, 10, 1), date(2026, 10, 2)],
+        "created_at": [
+            date(2026, 10, 1),
+            date(2026, 10, 1),
+            date(2026, 10, 2),
+        ],
         "shipped_at": [date(2026, 10, 3), None, date(2026, 10, 1)],
         "country": ["CA", "US", "CA"],
         "currency": ["CAD", "USD", "USD"],
@@ -59,8 +63,14 @@ suite = qa.Suite(
     checks=[
         qa.rules.ColumnsAscending(["created_at", "shipped_at"]),
         qa.rules.SumEquals(["subtotal", "tax"], "total"),
-        qa.rules.InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")]),
-        qa.rules.Absent("cancel_reason", where=ir.col("status").ne("cancelled")),
+        qa.rules.InSet(
+            ["country", "currency"],
+            [("CA", "CAD"), ("US", "USD")],
+        ),
+        qa.rules.Absent(
+            "cancel_reason",
+            where=ir.col("status").ne("cancelled"),
+        ),
     ],
 )
 ```

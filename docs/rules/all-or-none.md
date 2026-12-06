@@ -14,8 +14,11 @@ Try the requirement on a complete, empty and partial group.
 import quollara as qa
 
 pair = qa.rules.AllOrNone(["carrier", "tracking"])
-rows = [{"carrier": "A", "tracking": "123"}, {"carrier": None, "tracking": None},
-        {"carrier": "A", "tracking": None}]
+rows = [
+    {"carrier": "A", "tracking": "123"},
+    {"carrier": None, "tracking": None},
+    {"carrier": "A", "tracking": None},
+]
 print(qa.testing.evaluate(pair, rows).verdicts)
 ```
 
@@ -34,8 +37,14 @@ from quollara.runtimes.polars import PolarsRuntime
 trips = qa.sources.File(
     "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet"
 )
-details = ["passenger_count", "RatecodeID", "store_and_fwd_flag", "payment_type",
-           "congestion_surcharge", "trip_type"]
+details = [
+    "passenger_count",
+    "RatecodeID",
+    "store_and_fwd_flag",
+    "payment_type",
+    "congestion_surcharge",
+    "trip_type",
+]
 rule = qa.rules.AllOrNone(details, name="details_together")
 
 suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[rule])
