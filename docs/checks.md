@@ -107,12 +107,9 @@ pipeline:
 A warned check is in the report and the record like any other, so you can
 count warnings over time and decide when to make a check an error.
 
-If you know Databricks DQX: its `criticality` also chooses between `error`
-and `warn`, and it also splits the rows, so that failing rows go to a
-quarantine table. Quollara does not split or change your data. It decides
-each check over the rows, and keeps the failing rows as evidence when you
-ask for them with `qa.FailingRows`. What to do with those rows is up to your
-pipeline.
+Severity does not change your data. Quollara decides each check over the
+rows and keeps the failing rows as evidence when you ask for them with
+`qa.FailingRows`. What to do with those rows is up to your pipeline.
 
 ## Accept some failing rows
 
