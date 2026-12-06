@@ -84,6 +84,7 @@ dev = [
     "mssql-python>=1.16.0,<2",
     "trino>=0.331,<1",
     "types-jsonschema>=4.26.0.20261006",
+    "grimp>=3.17",
 ]
 docs = [
     "mkdocs-material>=9.8.2",

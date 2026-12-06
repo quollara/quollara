@@ -21,6 +21,7 @@ uv run pre-commit install            # install the git hooks
 ```sh
 uv run pytest                        # the fast test suite
 uv run pytest -m bigquery            # one integration's tests, by its name
+uv run pytest --affected-since=main  # only the tests your changes can affect
 uv run pytest --live -m live         # tests that need the network or a running service
 uv run pre-commit run --all-files    # every check
 ```
@@ -37,7 +38,13 @@ BigQuery and Snowflake bill each query, so they run the contract alone, when
 
 Continuous integration runs every pre-commit hook, and the fast test suite on
 Python 3.12, 3.13 and 3.14, for each push to `main` and each pull request.
-It runs no live tests, so run them by hand before a release.
+A pull request leaves out the tests of integrations its changes cannot
+affect: those whose code, the code they import, and the code that reaches
+them, such as `Folder` for a store, are all unchanged. Changes to shared code
+(`core`, `rules`, the Polars runtime and others), to dependencies or to the
+test setup run every test. A push to `main` runs every test, and so does the
+label `full tests needed` on a pull request. CI runs no live tests, so run
+them by hand before a release.
 
 Coverage before a merge counts the live tests too, since the SQL engines'
 dialects run only there:

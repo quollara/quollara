@@ -16,8 +16,8 @@ from quollara.core.result import FingerprintCovers, FingerprintKind
 from quollara.formats import Csv, Parquet
 from quollara.sources import Ckan, File
 
-# Every test compares a CKAN resource with the same file read directly.
-pytestmark = pytest.mark.ckan
+# Every test compares a CKAN resource with the same file read directly, so a
+# change to either must run it: it is not marked ckan, and always runs.
 
 
 def hosted_sources(

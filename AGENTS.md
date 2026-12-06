@@ -35,9 +35,11 @@ Each integration's tests carry its marker, a single word, so a change to one run
 | `sources/stores`, for `s3`, `gcs`, `sftp` | `uv run --locked pytest -m <store>` |
 | anything else | `uv run --locked pytest` |
 
+A pull request's CI runs `pytest --affected-since` with its base, which leaves out the tests of integrations the change cannot affect (`tests/support/affected.py`); a push to `main` runs every test. Run the same locally with `uv run --locked pytest --affected-since=main`.
+
 Tests that need the network or a running service are marked `live` (every test in `tests/live` is), and run only with `--live`, whatever `-m` selects: `uv run --locked pytest -m bigquery --live` adds BigQuery's live tests.
 
-Before merging, run the whole suite and the live tests with coverage (`uv run --locked coverage run -m pytest`, then `uv run --locked coverage run -a -m pytest --live -m live`, then `uv run --locked coverage report`), and the thorough generated-data profile (`uv run --locked pytest --hypothesis-profile=thorough`). The SQL engines' dialects are exercised only by their live tests, so coverage counts them. A new runtime or source connector registers its marker in `pyproject.toml` and its folder in `tests/conftest.py`, and a SQL engine joins `SQL_ENGINES` there.
+Before merging, run the whole suite and the live tests with coverage (`uv run --locked coverage run -m pytest`, then `uv run --locked coverage run -a -m pytest --live -m live`, then `uv run --locked coverage report`), and the thorough generated-data profile (`uv run --locked pytest --hypothesis-profile=thorough`). The SQL engines' dialects are exercised only by their live tests, so coverage counts them. A new runtime or source connector registers its marker in `pyproject.toml` and its folder in `tests/conftest.py`, and a SQL engine joins `SQL_ENGINES` there. Its code lives in `sources/<marker>`, `runtimes/<marker>` or `sources/stores/<marker>`, so `--affected-since` can find it. A test that checks an integration together with code the integration does not import, such as a `File` compared with a CKAN resource, is not marked, so it always runs.
 
 ## Mocking
 

@@ -24,7 +24,7 @@ from quollara.core.result import (
     SourceKind,
 )
 from quollara.formats import Csv, Parquet
-from quollara.sources import Ckan, CkanResource, File
+from quollara.sources import Ckan, CkanResource
 
 
 @pytest.fixture
@@ -607,18 +607,6 @@ class TestCkanResource:
         }
         assert snapshot.schema == pa.schema(expected)
         assert snapshot.table["quantity"].to_pylist() == ["2", None]
-
-    def test_same_reader_means_same_dump_interpretation_for_file_and_ckan(
-        self,
-        table_portal: Ckan,
-    ) -> None:
-        csv = Csv()
-        through_ckan = table_portal.resource("orders-1", format=csv).snapshot()
-        through_file = File(through_ckan.info.name, format=csv).snapshot()
-
-        assert through_ckan.table.equals(through_file.table)
-        assert through_ckan.info.details == through_file.info.details
-        assert through_ckan.info.fingerprint == through_file.info.fingerprint
 
     def test_malformed_datastore_dump_fails_for_default_and_explicit_csv(
         self,

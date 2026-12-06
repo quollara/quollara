@@ -1,6 +1,11 @@
 # Runs every check and the offline test suite on each push to main and each
 # pull request, on every Python version the package declares.
 #
+# A pull request leaves out the tests of integrations its changes cannot affect
+# (pytest --affected-since; see tests/support/affected.py). A push to main runs
+# every test, so whatever a pull request left out is checked when it merges. The
+# label "full tests needed" runs every test on a pull request.
+#
 # Live tests are not run here. They need the network, running services or
 # credentials, and BigQuery and Snowflake bill for each query. Run them by hand
 # before a release (see "Development" in the README).
@@ -10,7 +15,15 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
+    inputs:
+      affected_since:
+        description: >-
+          Run only the tests that changes since this commit can affect; leave
+          empty to run every test
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -38,6 +51,9 @@ jobs:
         python: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The whole history, so the changes can be listed since any commit.
+          fetch-depth: 0
       # The Spark tests start a local Spark, which needs Java 17 or later.
       - uses: actions/setup-java@v4
         with:
@@ -48,4 +64,10 @@ jobs:
           enable-cache: true
           python-version: ${{ matrix.python }}
       - name: Run the offline test suite
-        run: uv run --locked pytest
+        env:
+          SINCE: >-
+            ${{ github.event_name == 'pull_request'
+            && !contains(github.event.pull_request.labels.*.name, 'full tests needed')
+            && github.event.pull_request.base.sha
+            || inputs.affected_since }}
+        run: uv run --locked pytest ${SINCE:+--affected-since="$SINCE"}
