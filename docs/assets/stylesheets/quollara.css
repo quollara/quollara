@@ -263,6 +263,21 @@
 .qa-diagram .qa-edge-label { fill: var(--md-default-fg-color--light); font-size: 13px; font-style: italic; }
 .qa-diagram .qa-head { fill: color-mix(in srgb, var(--md-default-fg-color) 45%, transparent); }
 
+[data-md-color-scheme="default"] .qa-diagram {
+  --qa-detect: #e11d48; --qa-triage: #c2410c; --qa-diagnose: #7c3aed;
+  --qa-resolve: #2563eb; --qa-prevent: #15803d; --qa-report: #0e7490;
+}
+[data-md-color-scheme="slate"] .qa-diagram {
+  --qa-detect: #fb7185; --qa-triage: #fb923c; --qa-diagnose: #a78bfa;
+  --qa-resolve: #60a5fa; --qa-prevent: #4ade80; --qa-report: #22d3ee;
+}
+.qa-diagram .detect { --c: var(--qa-detect); }
+.qa-diagram .triage { --c: var(--qa-triage); }
+.qa-diagram .diagnose { --c: var(--qa-diagnose); }
+.qa-diagram .resolve { --c: var(--qa-resolve); }
+.qa-diagram .prevent { --c: var(--qa-prevent); }
+.qa-diagram .report { --c: var(--qa-report); }
+.qa-diagram .qa-node .o { fill: var(--c); font-size: 13px; font-weight: 600; }
 .qa-diagram .qa-light path {
   fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round;
   opacity: 0; filter: drop-shadow(0 0 5px var(--c));

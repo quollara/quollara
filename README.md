@@ -18,6 +18,8 @@ has been this quarter.
 
 ## The data incident loop
 
+<!-- diagram: loop -->
+
 ### Detect
 
 *Find out before it affects your consumers.* Quollara checks each data

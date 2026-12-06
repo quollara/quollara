@@ -3,11 +3,12 @@
 A page places a diagram with a line ``<!-- diagram: parts -->``, which the
 site's hooks replace with the SVG when the site is built.
 
-Every diagram uses the same three layers, each with its colour: Declare
-(blue) for what you declare, Run (green) for what a run does, and Analyze
-(violet) for what you use afterwards. A box shows an icon, its name, its
-role and, in the layer's colour, the code you write for it. A hub, the
-part everything flows through, is filled with its layer's colour. A
+The diagrams of how Quollara works use three layers, each with its colour:
+Declare (blue) for what you declare, Run (green) for what a run does, and
+Analyze (violet) for what you use afterwards. The incident loop instead
+gives each of its steps a colour. A box shows an icon, its name, its role
+and, in its colour, the code you write for it or what it gives you. A hub,
+the part everything flows through, is filled with its colour. A
 light moves along the arrows in the order of the flow, stage by stage, at
 one speed on every arrow; it stops for readers who ask for reduced motion.
 The styles are in ``docs/assets/stylesheets/quollara.css``.
@@ -15,8 +16,9 @@ The styles are in ``docs/assets/stylesheets/quollara.css``.
 
 from __future__ import annotations
 
+import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from html import escape
 from pathlib import Path
@@ -48,7 +50,8 @@ class Box:
     """One part of a diagram.
 
     Attributes:
-        layer: ``declare``, ``run`` or ``use``, which sets its colour.
+        layer: Its colour's class: a layer (``declare``, ``run`` or ``use``)
+            or an incident loop step (``detect`` to ``report``).
         x: The left edge.
         y: The top edge.
         width: The width.
@@ -57,6 +60,8 @@ class Box:
             ships it, such as ``database-outline``.
         role: What the part is, in a few words; a hub has none.
         code: The code you write for it, in code type, or None.
+        offer: What it gives you, in the box's colour, or None; a line break
+            in it makes the box taller by a line.
         hub: Whether everything flows through it; it is then filled.
     """
 
@@ -68,15 +73,22 @@ class Box:
     icon: str
     role: str | None = None
     code: str | None = None
+    offer: str | None = None
     hub: bool = False
+
+    @property
+    def height(self) -> float:
+        """Its height: taller by a line for each line its offer adds."""
+        extra = self.offer.count("\n") if self.offer else 0
+        return HEIGHT + 17 * extra
 
     def left(self) -> tuple[float, float]:
         """Returns the middle of its left side."""
-        return self.x, self.y + HEIGHT / 2
+        return self.x, self.y + self.height / 2
 
     def right(self) -> tuple[float, float]:
         """Returns the middle of its right side."""
-        return self.x + self.width, self.y + HEIGHT / 2
+        return self.x + self.width, self.y + self.height / 2
 
     def top(self, at: float = 0.5) -> tuple[float, float]:
         """Returns a point on its top side, ``at`` its width from the left."""
@@ -84,7 +96,7 @@ class Box:
 
     def bottom(self, at: float = 0.5) -> tuple[float, float]:
         """Returns a point on its bottom side, ``at`` its width from the left."""
-        return self.x + self.width * at, self.y + HEIGHT
+        return self.x + self.width * at, self.y + self.height
 
 
 @dataclass(frozen=True)
@@ -179,7 +191,7 @@ def render(name: str) -> str:
         f'<desc id="{description}">{escape(diagram.description)}</desc>',
         "<defs>",
     ]
-    for layer in ("declare", "run", "use"):
+    for layer in sorted({arrow.layer for arrow in diagram.arrows}):
         out.append(
             f'<marker id="qa-{name}-head-{layer}" viewBox="0 0 10 10" refX="9" '
             'refY="5" markerWidth="7" markerHeight="7" orient="auto">'
@@ -309,12 +321,13 @@ def _box(box: Box) -> list[str]:
     x, y = box.x, box.y
     out = [
         f'<g class="{kind}">',
-        f'<rect x="{x:g}" y="{y:g}" width="{box.width:g}" height="{HEIGHT}" rx="12"/>',
+        f'<rect x="{x:g}" y="{y:g}" width="{box.width:g}" '
+        f'height="{box.height:g}" rx="12"/>',
     ]
     if not box.hub:
         out.append(
             f'<rect class="bar" x="{x:g}" y="{y + 14:g}" width="4" '
-            f'height="{HEIGHT - 28}" rx="2"/>'
+            f'height="{box.height - 28:g}" rx="2"/>'
         )
     out.append(
         f'<svg class="icon" x="{x + 16:g}" y="{y + 13:g}" width="22" height="22" '
@@ -324,9 +337,10 @@ def _box(box: Box) -> list[str]:
         f'<text class="t" x="{x + 46:g}" y="{y + 30:g}">{escape(box.title)}</text>'
     )
     lines = [(box.role, "s"), (box.code, "c")]
+    lines += [(line, "o") for line in (box.offer or "").splitlines()]
     shown = [(text, kind) for text, kind in lines if text is not None]
     left = x + 16 if box.hub else x + 46
-    for (text, style), line_y in zip(shown, (y + 49, y + 67), strict=False):
+    for (text, style), line_y in zip(shown, (y + 49, y + 67, y + 84), strict=False):
         if box.hub:
             line_y = y + 60
         out.append(
@@ -598,5 +612,105 @@ def _run() -> Diagram:
     )
 
 
-DIAGRAMS = {"parts": _parts(), "run": _run()}
+def _ring(
+    centre: tuple[float, float],
+    radii: tuple[float, float],
+    angles: tuple[float, float],
+    avoid: tuple[Box, Box],
+) -> str:
+    """Returns an arc of an ellipse between two angles, outside two boxes."""
+    (cx, cy), (rx, ry), (start, end) = centre, radii, angles
+    points = []
+    for step in range(97):
+        angle = math.radians(start + (end - start) * step / 96)
+        x, y = cx + rx * math.cos(angle), cy + ry * math.sin(angle)
+        inside = any(
+            box.x - 10 <= x <= box.x + box.width + 10
+            and box.y - 10 <= y <= box.y + box.height + 10
+            for box in avoid
+        )
+        if not inside:
+            points.append(f"{x:.1f} {y:.1f}")
+    return "M" + " L".join(points)
+
+
+def _loop() -> Diagram:
+    """The data incident loop, and what Quollara gives each step."""
+    centre, radii, width = (500.0, 285.0), (335.0, 205.0), 280
+    steps = [
+        (
+            "detect",
+            "Detect",
+            "bell-ring-outline",
+            "Find out before consumers do",
+            "a run checks each delivery",
+        ),
+        (
+            "triage",
+            "Triage",
+            "directions-fork",
+            "Identify the type of failure",
+            "contract, requirement or check",
+        ),
+        (
+            "diagnose",
+            "Diagnose",
+            "microscope",
+            "Find the exact cause",
+            "the cause and the failing rows",
+        ),
+        (
+            "resolve",
+            "Resolve",
+            "wrench-check-outline",
+            "Close the incident with evidence",
+            "a full report to share",
+        ),
+        (
+            "prevent",
+            "Prevent",
+            "shield-check-outline",
+            "Stop it from coming back",
+            "define a check and verify it\nexactly implements the intent",
+        ),
+        (
+            "report",
+            "Report",
+            "chart-line",
+            "Show how datasets are doing",
+            "a long-run history to analyze",
+        ),
+    ]
+    angles = [-90 + 60 * i for i in range(len(steps))]
+    boxes = []
+    for (layer, title, icon, role, offer), angle in zip(steps, angles, strict=True):
+        box = Box(layer, 0, 0, width, title, icon, role=role, offer=offer)
+        x = centre[0] + radii[0] * math.cos(math.radians(angle))
+        y = centre[1] + radii[1] * math.sin(math.radians(angle))
+        boxes.append(replace(box, x=x - width / 2, y=y - box.height / 2))
+    arrows = []
+    for i, box in enumerate(boxes):
+        after = boxes[(i + 1) % len(boxes)]
+        path = _ring(centre, radii, (angles[i], angles[i] + 60), (box, after))
+        arrows.append(Arrow(path, after.layer, i + 1))
+    return Diagram(
+        width=1000,
+        height=570,
+        title="The data incident loop",
+        description=(
+            "Six steps in a loop. Detect: find out before consumers do; a run "
+            "checks each delivery. Triage: identify the type of failure; the "
+            "result says whether the contract, a requirement or a check "
+            "failed. Diagnose: find the exact cause, with the failing rows. "
+            "Resolve: close the incident with evidence, from a full report. "
+            "Prevent: stop it from coming back: define a check and verify it "
+            "exactly implements the intent. Report: show how datasets are "
+            "doing, from a long-run history to analyze over time."
+        ),
+        boxes=boxes,
+        arrows=arrows,
+    )
+
+
+DIAGRAMS = {"parts": _parts(), "run": _run(), "loop": _loop()}
 """Every diagram, by the name a page uses."""
