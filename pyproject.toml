@@ -85,6 +85,8 @@ dev = [
     "trino>=0.331,<1",
     "types-jsonschema>=4.26.0.20261006",
     "grimp>=3.17",
+    "s3fs>=2026.9.0",
+    "boto3>=1.43.115",
 ]
 docs = [
     "mkdocs-material>=9.8.2",

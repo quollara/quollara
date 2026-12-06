@@ -10,7 +10,9 @@ which is shown only when the read ends in a later second than it started.
 A block can be indented, as a step of a numbered list is; its output is
 the next block at any indent. An output is always whole: no page cuts one, so
 ``<!-- excerpt -->`` is refused. A page that holds ``<!-- live -->`` reads
-data over the network, and runs only with ``--live``.
+data over the network, and runs only with ``--live``. A page that holds
+``<!-- service: NAME -->`` runs with that local service started, as
+``support.pages`` defines it, and carries the service's marker.
 """
 
 import ast
@@ -27,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from support.pages import SERVICES
 
 _ROOT = Path(__file__).parents[1]
 _PAGES = sorted([_ROOT / "README.md", *(_ROOT / "docs").rglob("*.md")])
@@ -67,6 +70,7 @@ _SKIP = re.compile(r"^ *<!-- skip: (.+) -->$")
 _EXCERPT = "<!-- excerpt -->"
 _DIAGRAM = re.compile(r"^<!-- diagram: (.+) -->$", re.MULTILINE)
 _LIVE = "<!-- live -->"
+_SERVICE = re.compile(r"^<!-- service: (\S+) -->$", re.MULTILINE)
 # A report line that is there or not depending on how long the read took.
 _SOMETIMES = re.compile(r"^\s*Read completed\s")
 
@@ -210,13 +214,16 @@ def _anchor(heading: str) -> str:
 
 
 def _page(page: Path) -> object:
-    """Returns a page as a test parameter, marked live if it reads the network."""
-    live = _LIVE in page.read_text(encoding="utf-8").splitlines()
-    return pytest.param(
-        page,
-        id=str(page.relative_to(_ROOT)),
-        marks=[pytest.mark.live] if live else [],
-    )
+    """Returns a page as a test parameter, with the marks of what it needs.
+
+    It is marked live if it reads the network, and with each service it runs
+    against, so that a change to that integration runs it.
+    """
+    text = page.read_text(encoding="utf-8")
+    marks = [getattr(pytest.mark, name) for name in _SERVICE.findall(text)]
+    if _LIVE in text.splitlines():
+        marks.append(pytest.mark.live)
+    return pytest.param(page, id=str(page.relative_to(_ROOT)), marks=marks)
 
 
 @pytest.mark.parametrize("page", [_page(page) for page in _PAGES])
@@ -226,18 +233,24 @@ class TestDocumentationCode:
     ) -> None:
         monkeypatch.chdir(tmp_path)
         monkeypatch.delenv("FORCE_COLOR", raising=False)
+        text = page.read_text(encoding="utf-8")
         namespace: dict[str, object] = {"__name__": "__docs__"}
-        for block in _blocks(page.read_text(encoding="utf-8")):
-            if block.skip is not None:
-                continue
-            where = f"{page.relative_to(_ROOT)}:{block.line}"
-            printed = io.StringIO()
-            with contextlib.redirect_stdout(printed):
-                exec(compile(block.code, where, "exec"), namespace)
-            if block.output is None:
-                continue
-            wanted = _normalized(block.output)
-            assert _normalized(printed.getvalue()) == wanted, where
+        with contextlib.ExitStack() as services:
+            for name in _SERVICE.findall(text):
+                settings = services.enter_context(SERVICES[name]())
+                for variable, value in settings.items():
+                    monkeypatch.setenv(variable, value)
+            for block in _blocks(text):
+                if block.skip is not None:
+                    continue
+                where = f"{page.relative_to(_ROOT)}:{block.line}"
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(printed):
+                    exec(compile(block.code, where, "exec"), namespace)
+                if block.output is None:
+                    continue
+                wanted = _normalized(block.output)
+                assert _normalized(printed.getvalue()) == wanted, where
 
 
 @pytest.mark.parametrize(
@@ -275,6 +288,22 @@ class TestDocumentation:
         for block in _blocks(page.read_text(encoding="utf-8")):
             lines = [block.line + row for row in _hugged(block.code)]
             assert not lines, f"{page.name}: put one item on each line at {lines}"
+
+    def test_indents_a_block_in_a_list_by_four_spaces(self, page: Path) -> None:
+        # The site's Markdown nests a block in a list item only at four
+        # spaces; at fewer, the block would render after the list.
+        lines = page.read_text(encoding="utf-8").splitlines()
+        indents = [
+            (number, len(opened.group(1)))
+            for number, line in enumerate(lines, start=1)
+            if (opened := _FENCE.match(line)) and len(opened.group(1)) % 4
+        ]
+        assert not indents, f"{page.name}: indent by four spaces at {indents}"
+
+    def test_needs_only_services_that_exist(self, page: Path) -> None:
+        needed = _SERVICE.findall(page.read_text(encoding="utf-8"))
+        unknown = [name for name in needed if name not in SERVICES]
+        assert not unknown, f"{page.name}: no such service {unknown}"
 
     def test_places_only_diagrams_that_exist(self, page: Path) -> None:
         # The site's hooks draw each diagram a page places, from website/.
