@@ -43,13 +43,17 @@ check = qa.rules.Unique(["borough", "zone"])
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-print(result.check(check).message)
-print(failures.for_check(check).to_pylist())
+print(f"Message:  {result.check(check).message}")
+print("Failing rows:")
+for row in failures.for_check(check).to_pylist():
+    print(f"  {row}")
 ```
 
 ```text
-2 of 3 rows have a duplicate
-[{'borough': 'Q', 'zone': 'Park'}, {'borough': 'Q', 'zone': 'Park'}]
+Message:  2 of 3 rows have a duplicate
+Failing rows:
+  {'borough': 'Q', 'zone': 'Park'}
+  {'borough': 'Q', 'zone': 'Park'}
 ```
 
 ## Options and missing values

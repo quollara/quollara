@@ -25,11 +25,13 @@ def check_file(source: qa.sources.File) -> qa.RunResult:
 
 
 result = check_file(qa.sources.File(path))
-print(result.status, result.source.fingerprint_covers)
+print(f"Run status:          {result.status.value}")
+print(f"Fingerprint covers:  {result.source.fingerprint_covers}")
 ```
 
 ```text
-passed file
+Run status:          passed
+Fingerprint covers:  file
 ```
 
 ## Archive members
@@ -49,14 +51,16 @@ source = qa.sources.File(
     format=qa.formats.Csv(),
 )
 result = check_file(source)
+member = result.source.details["member_sha256"]
 print(
-    Path(result.source.files[0].location).name,
-    result.source.fingerprint == result.source.details["member_sha256"],
+    f"File read:                     {Path(result.source.files[0].location).name}"
 )
+print(f"Fingerprint is the member's:   {result.source.fingerprint == member}")
 ```
 
 ```text
-batch.zip True
+File read:                     batch.zip
+Fingerprint is the member's:   True
 ```
 
 The extension selects the format unless you supply a reader. An archive with

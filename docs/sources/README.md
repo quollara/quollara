@@ -62,25 +62,31 @@ suite = qa.Suite(
 )
 result = qa.run(suite, runtime=PolarsRuntime())
 for check in result.checks:
-    print(check.check_id, check.status, check.failing)
-print(result.checks[1].error.message)
+    print(check.check_id)
+    print(f"  Status:   {check.status.value}")
+    print(f"  Failing:  {check.failing}")
+print(f"Error:  {result.checks[1].error.message}")
 ```
 
 ```text
-not_null:payload failed 1
-unique:payload error None
-Could not compute the check: payload is json, and Quollara does not yet compare JSON values. To check a field inside it, select the field as a column in a view, and check the view.
+not_null:payload
+  Status:   failed
+  Failing:  1
+unique:payload
+  Status:   error
+  Failing:  None
+Error:  Could not compute the check: payload is json, and Quollara does not yet compare JSON values. To check a field inside it, select the field as a column in a view, and check the view.
 ```
 
 ```python
-print(
-    result.source.kind,
-    [column.column_name for column in result.source.columns],
-)
+print(f"Source kind:  {result.source.kind.value}")
+names = [column.column_name for column in result.source.columns]
+print(f"Columns:      {', '.join(names)}")
 ```
 
 ```text
-in_memory ['id', 'payload']
+Source kind:  in_memory
+Columns:      id, payload
 ```
 
 ### Columns Quollara cannot read

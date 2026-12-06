@@ -15,13 +15,16 @@ import quollara as qa
 positive = qa.rules.Between("quantity", low=1)
 rows = [{"quantity": 1}, {"quantity": 0}, {"quantity": None}]
 tried = qa.testing.evaluate(positive, rows)
-print(tried.verdicts)
+for row, verdict in zip(rows, tried.verdicts):
+    print(f"{row}:  {verdict}")
 assert tried.failing == (1,)
 assert tried.skipped == (2,)
 ```
 
 ```text
-('passes', 'fails', 'skipped: quantity is missing')
+{'quantity': 1}:  passes
+{'quantity': 0}:  fails
+{'quantity': None}:  skipped: quantity is missing
 ```
 
 ## Selected rows
@@ -78,11 +81,15 @@ trial = qa.testing.evaluate(
     sample,
     schema={"raw": pa.string(), "paid": pa.bool_()},
 )
-print(trial.invalid, trial.verdicts)
+print(f"Invalid rows:  {list(trial.invalid)}")
+for row, verdict in zip(sample, trial.verdicts):
+    print(f"{row}:  {verdict}")
 ```
 
 ```text
-(0,) ('invalid: raw is not a valid int64', 'out of scope')
+Invalid rows:  [0]
+{'paid': True, 'raw': 'ten'}:  invalid: raw is not a valid int64
+{'paid': False, 'raw': '0'}:  out of scope
 ```
 
 An omitted field gives a missing value in that row. Supply a schema or typed

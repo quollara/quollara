@@ -115,11 +115,12 @@ from pathlib import Path
 
 saved = json.loads(qa.report.to_json(result))
 Path("orders.html").write_text(qa.report.to_html(saved), encoding="utf-8")
-print(qa.report.to_text(saved) == qa.report.to_text(result))
+same = qa.report.to_text(saved) == qa.report.to_text(result)
+print(f"The saved record gives the same report:  {same}")
 ```
 
 ```text
-True
+The saved record gives the same report:  True
 ```
 
 Rendering validates a decoded record without accessing the source. HTML is

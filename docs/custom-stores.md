@@ -46,12 +46,18 @@ for source in [
     qa.sources.Folder(base, format="csv"),
 ]:
     read = source.snapshot()
-    print(read.table.column("id").to_pylist(), read.info.fingerprint_covers)
+    print(type(source).__name__)
+    print(f"  Values of id:        {read.table.column('id').to_pylist()}")
+    print(f"  Fingerprint covers:  {read.info.fingerprint_covers}")
 ```
 
 ```text
-['001'] file
-['001'] files
+File
+  Values of id:        ['001']
+  Fingerprint covers:  file
+Folder
+  Values of id:        ['001']
+  Fingerprint covers:  files
 ```
 
 Keep URI validation free of network access. Open connections inside `reach`.

@@ -18,11 +18,12 @@ from quollara.runtimes.polars import PolarsRuntime
 
 path = Path("orders.csv")
 path.write_text("id,quantity\n001,5\n002,NA\n003,ten\n", encoding="utf-8")
-print(qa.sources.File(path).snapshot().table.column("id").to_pylist())
+ids = qa.sources.File(path).snapshot().table.column("id").to_pylist()
+print(f"Values of id:  {ids}")
 ```
 
 ```text
-['001', '002', '003']
+Values of id:  ['001', '002', '003']
 ```
 
 ## Declared column types
@@ -42,13 +43,18 @@ suite = qa.Suite(
 rows = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=rows)
 check = result.check(rule)
-print(check.passing, check.skipped, check.invalid)
-print(rows.invalid(rule).column("quantity").to_pylist())
+print(f"Passing:  {check.passing}")
+print(f"Skipped:  {check.skipped}")
+print(f"Invalid:  {check.invalid}")
+invalid = rows.invalid(rule).column("quantity").to_pylist()
+print(f"Invalid values of quantity:  {invalid}")
 ```
 
 ```text
-1 1 1
-['ten']
+Passing:  1
+Skipped:  1
+Invalid:  1
+Invalid values of quantity:  ['ten']
 ```
 
 ## Missing values
@@ -66,11 +72,15 @@ Compare a malformed row with an invalid value in a readable row.
 ```python
 path.write_text("id,quantity\n003,1,extra\n", encoding="utf-8")
 malformed = qa.run(suite, runtime=PolarsRuntime())
-print(malformed.status, malformed.error.type, malformed.check(rule).status)
+print(f"Run status:    {malformed.status.value}")
+print(f"Error type:    {malformed.error.type.value}")
+print(f"Check status:  {malformed.check(rule).status.value}")
 ```
 
 ```text
-error invalid_data not_run
+Run status:    error
+Error type:    invalid_data
+Check status:  not_run
 ```
 
 A wrong field count, invalid quoting or undecodable bytes can stop the entire
@@ -91,11 +101,15 @@ pq.write_table(
     pa.table({"quantity": pa.array([5], pa.int32())}),
     "orders.parquet",
 )
-print(qa.sources.File("orders.parquet").snapshot().table.schema)
+schema = qa.sources.File("orders.parquet").snapshot().table.schema
+print("Columns as read:")
+for field in schema:
+    print(f"  {field.name}: {field.type}")
 ```
 
 ```text
-quantity: int32
+Columns as read:
+  quantity: int32
 ```
 
 A custom reader implements `quollara.core.format.Format.read(path)`. It

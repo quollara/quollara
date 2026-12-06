@@ -199,11 +199,11 @@ deliver(date(2026, 11, 12), prices(date(2026, 11, 4)))
 records.append(check(date(2026, 11, 12), mostly=0.9))
 deliver(date(2026, 11, 13), prices(date(2026, 11, 13), missing=6))
 records.append(check(date(2026, 11, 13), mostly=0.9))
-print(len(records), "records")
+print(f"Records:  {len(records)}")
 ```
 
 ```text
-10 records
+Records:  10
 ```
 
 ## Attempt and delivery counts

@@ -19,11 +19,15 @@ rows = [
     {"carrier": None, "tracking": None},
     {"carrier": "A", "tracking": None},
 ]
-print(qa.testing.evaluate(pair, rows).verdicts)
+tried = qa.testing.evaluate(pair, rows)
+for row, verdict in zip(rows, tried.verdicts):
+    print(f"{row}:  {verdict}")
 ```
 
 ```text
-('passes', 'passes', 'fails')
+{'carrier': 'A', 'tracking': '123'}:  passes
+{'carrier': None, 'tracking': None}:  passes
+{'carrier': 'A', 'tracking': None}:  fails
 ```
 
 ## Trip details
@@ -51,11 +55,17 @@ suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[rule])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 check = result.check(rule)
-print(check.status, check.applies_to, check.failing, check.skipped)
+print(f"Status:      {check.status.value}")
+print(f"Applies to:  {check.applies_to} rows")
+print(f"Failing:     {check.failing}")
+print(f"Skipped:     {check.skipped}")
 ```
 
 ```text
-failed 56551 3 0
+Status:      failed
+Applies to:  56551 rows
+Failing:     3
+Skipped:     0
 ```
 
 ## Failing rows
@@ -64,13 +74,13 @@ Inspect the selected group on each captured trip.
 
 ```python
 for row in failures.for_check(rule).to_pylist():
-    print([row[name] for name in details])
+    print({name: row[name] for name in details})
 ```
 
 ```text
-[1, 99, 'N', 1, 0.0, None]
-[1, 99, 'N', 1, 0.0, None]
-[1, 99, 'N', 1, 0.0, None]
+{'passenger_count': 1, 'RatecodeID': 99, 'store_and_fwd_flag': 'N', 'payment_type': 1, 'congestion_surcharge': 0.0, 'trip_type': None}
+{'passenger_count': 1, 'RatecodeID': 99, 'store_and_fwd_flag': 'N', 'payment_type': 1, 'congestion_surcharge': 0.0, 'trip_type': None}
+{'passenger_count': 1, 'RatecodeID': 99, 'store_and_fwd_flag': 'N', 'payment_type': 1, 'congestion_surcharge': 0.0, 'trip_type': None}
 ```
 
 Supply at least two distinct columns. The suite's missing markers apply to

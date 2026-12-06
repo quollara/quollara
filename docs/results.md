@@ -37,17 +37,25 @@ result = qa.run(suite, runtime=PolarsRuntime())
 
 ```python
 check = result.check("between:quantity")
-print(check.status.value)
-print(check.observed, check.applies_to, check.passing, check.failing)
-print(check.skipped, check.invalid)
-print(check.message)
+print(f"Status:         {check.status.value}")
+print(f"Passing share:  {check.observed:.0%}")
+print(f"Applies to:     {check.applies_to} rows")
+print(f"Passing:        {check.passing}")
+print(f"Failing:        {check.failing}")
+print(f"Skipped:        {check.skipped}")
+print(f"Invalid:        {check.invalid}")
+print(f"Message:        {check.message}")
 ```
 
 ```text
-failed
-0.75 4 3 1
-0 0
-1 of 4 values is outside [1, 100]; values range from 1 to 250
+Status:         failed
+Passing share:  75%
+Applies to:     4 rows
+Passing:        3
+Failing:        1
+Skipped:        0
+Invalid:        0
+Message:        1 of 4 values is outside [1, 100]; values range from 1 to 250
 ```
 
 For a built-in passing share, divide passing by passing + failing + invalid.
@@ -63,17 +71,19 @@ affect their outcome.
 Inspect the run separately from the counts of check outcomes.
 
 ```python
-print(result.status.value, result.passed)
-print({
-    status.value: count
-    for status, count in result.status_counts.items()
-    if count
-})
+print(f"Run status:  {result.status.value}")
+print(f"Passed:      {result.passed}")
+print("Checks by status:")
+for status, count in result.status_counts.items():
+    if count:
+        print(f"  {status.value}:  {count}")
 ```
 
 ```text
-failed False
-{'failed': 3}
+Run status:  failed
+Passed:      False
+Checks by status:
+  failed:  3
 ```
 
 ```python
@@ -85,11 +95,13 @@ warned = qa.run(
     ),
     runtime=PolarsRuntime(),
 )
-print(warned.status, warned.passed)
+print(f"Run status:  {warned.status.value}")
+print(f"Passed:      {warned.passed}")
 ```
 
 ```text
-warned True
+Run status:  warned
+Passed:      True
 ```
 
 A failed delivery makes the run FAILED and stops row checks. A violation at
@@ -108,13 +120,19 @@ failed = qa.run(
     runtime=PolarsRuntime(),
 )
 error = failed.error
-print(error.step.value, error.type.value, error.raised_by, error.cause)
-print(failed.checks[0].status.value)
+print(f"Step:          {error.step.value}")
+print(f"Type:          {error.type.value}")
+print(f"Raised by:     {error.raised_by}")
+print(f"Cause:         {error.cause}")
+print(f"Check status:  {failed.checks[0].status.value}")
 ```
 
 ```text
-read not_found File FileNotFoundError
-not_run
+Step:          read
+Type:          not_found
+Raised by:     File
+Cause:         FileNotFoundError
+Check status:  not_run
 ```
 
 ```python
@@ -127,11 +145,15 @@ delivery = qa.run(
     ),
     runtime=PolarsRuntime(),
 )
-print(delivery.status, delivery.checks[0].stopped_by, delivery.source.read)
+print(f"Run status:          {delivery.status.value}")
+print(f"Check stopped by:    {delivery.checks[0].stopped_by}")
+print(f"Source was read:     {delivery.source.read}")
 ```
 
 ```text
-failed availability False
+Run status:          failed
+Check stopped by:    availability
+Source was read:     False
 ```
 
 ```python
@@ -145,13 +167,22 @@ customers = qa.run(
     runtime=PolarsRuntime(),
 )
 error = customers.check("not_null:customer").error
-print(error.step.value, error.type.value, error.raised_by)
-print(customers.check("not_null:order_id").status.value)
+print("not_null:customer")
+print(f"  Step:       {error.step.value}")
+print(f"  Type:       {error.type.value}")
+print(f"  Raised by:  {error.raised_by}")
+order_id = customers.check("not_null:order_id")
+print("not_null:order_id")
+print(f"  Status:     {order_id.status.value}")
 ```
 
 ```text
-compute not_found PolarsRuntime
-passed
+not_null:customer
+  Step:       compute
+  Type:       not_found
+  Raised by:  PolarsRuntime
+not_null:order_id
+  Status:     passed
 ```
 
 A check error can leave other checks decided. A rule can fail at compute or
@@ -171,17 +202,26 @@ Check the source kind, observed columns and fingerprint coverage.
 
 ```python
 source = result.source
-print(source.kind.value, source.consistency.value)
-print(source.fingerprint_kind, source.fingerprint)
-print([
-    (c.column_name, c.ordinal_position, c.data_type) for c in source.columns
-])
+print(f"Kind:              {source.kind.value}")
+print(f"Consistency:       {source.consistency.value}")
+print(f"Fingerprint kind:  {source.fingerprint_kind}")
+print(f"Fingerprint:       {source.fingerprint}")
+print("Columns:")
+for column in source.columns:
+    print(
+        f"  {column.ordinal_position}. {column.column_name}: {column.data_type}"
+    )
 ```
 
 ```text
-in_memory shared_memory
-None None
-[('order_id', 1, 'int64'), ('quantity', 2, 'int64'), ('status', 3, 'string')]
+Kind:              in_memory
+Consistency:       shared_memory
+Fingerprint kind:  None
+Fingerprint:       None
+Columns:
+  1. order_id: int64
+  2. quantity: int64
+  3. status: string
 ```
 
 ```python
@@ -194,16 +234,24 @@ trips_suite = qa.Suite(
     checks=[qa.rules.NotNull("VendorID")],
 )
 read = qa.run(trips_suite, runtime=PolarsRuntime()).source
-print(read.kind.value, read.consistency.value, read.fingerprint_kind)
+print(f"Kind:              {read.kind.value}")
+print(f"Consistency:       {read.consistency.value}")
+print(f"Fingerprint kind:  {read.fingerprint_kind}")
 for file in read.files:
-    print(file.location)
-    print(file.size, file.modified_at, file.sha256)
+    print(f"File:              {file.location}")
+    print(f"  Size:            {file.size} bytes")
+    print(f"  Modified at:     {file.modified_at}")
+    print(f"  SHA-256:         {file.sha256}")
 ```
 
 ```text
-file copy sha256
-https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet
-1362284 2024-03-21 15:35:45+00:00 1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad
+Kind:              file
+Consistency:       copy
+Fingerprint kind:  sha256
+File:              https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet
+  Size:            1362284 bytes
+  Modified at:     2024-03-21 15:35:45+00:00
+  SHA-256:         1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad
 ```
 
 A file lookup can leave `source.read=False`, a location and metadata-only
@@ -222,13 +270,16 @@ Request a bounded view when a data owner needs individual records.
 ```python
 failures = qa.FailingRows(limit=100)
 qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-print(failures.for_check("between:quantity").to_pylist())
-print(failures.check_ids)
+print("Failing rows of between:quantity:")
+for row in failures.for_check("between:quantity").to_pylist():
+    print(f"  {row}")
+print(f"Checks captured:  {', '.join(failures.check_ids)}")
 ```
 
 ```text
-[{'order_id': 3, 'quantity': 250, 'status': 'lost'}]
-('not_null:order_id', 'between:quantity', 'in_set:status')
+Failing rows of between:quantity:
+  {'order_id': 3, 'quantity': 250, 'status': 'lost'}
+Checks captured:  not_null:order_id, between:quantity, in_set:status
 ```
 
 Use `for_check(check)` for failing rows and `invalid(check)` for expression or

@@ -36,13 +36,15 @@ shipped = qa.run(
     runtime=PolarsRuntime(),
 )
 check = shipped.check(shipped_after)
-print(check.statement)
-print(check.failing, check.skipped)
+print(f"Statement:  {check.statement}")
+print(f"Failing:    {check.failing}")
+print(f"Skipped:    {check.skipped}")
 ```
 
 ```text
-shipped_at ≥ created_at. Rows are skipped if a missing value leaves the condition undecided.
-1 1
+Statement:  shipped_at ≥ created_at. Rows are skipped if a missing value leaves the condition undecided.
+Failing:    1
+Skipped:    1
 ```
 
 Use `.eq()`, `.ne()`, `.lt()`, `.le()`, `.gt()` and `.ge()`. Python's `==`
@@ -58,12 +60,12 @@ for condition in [
     ~ir.col("sku").matches("^X"),
     ir.col("subtotal").le(ir.col("total")),
 ]:
-    print(qa.rules.Satisfies(condition).describe())
+    print(f"Statement:  {qa.rules.Satisfies(condition).describe()}")
 ```
 
 ```text
-sku does not match '^X'. Rows are skipped if a missing value leaves the condition undecided.
-subtotal ≤ total. Rows are skipped if a missing value leaves the condition undecided.
+Statement:  sku does not match '^X'. Rows are skipped if a missing value leaves the condition undecided.
+Statement:  subtotal ≤ total. Rows are skipped if a missing value leaves the condition undecided.
 ```
 
 A condition can fall back to code when it has no wording. Give the check a
@@ -131,11 +133,13 @@ check = qa.run(
     qa.Suite("dates", dataset=dates, checks=[valid_date]),
     runtime=PolarsRuntime(),
 ).check(valid_date)
-print(check.failing, check.skipped)
+print(f"Failing:  {check.failing}")
+print(f"Skipped:  {check.skipped}")
 ```
 
 ```text
-1 1
+Failing:  1
+Skipped:  1
 ```
 
 The default requires a full ISO date. A year/month format checks only those
@@ -150,11 +154,11 @@ Use an explicit character set when engines interpret a shorthand differently.
 try:
     qa.rules.Matches("sku", r"^\w+$")
 except ValueError as error:
-    print(error)
+    print(f"Refused:  {error}")
 ```
 
 ```text
-pattern '^\\w+$' uses \w, which regex engines interpret differently; write the characters you mean, such as [A-Za-z0-9_]
+Refused:  pattern '^\\w+$' uses \w, which regex engines interpret differently; write the characters you mean, such as [A-Za-z0-9_]
 ```
 
 A pattern searches within present text. Use anchors to constrain the beginning
@@ -183,11 +187,11 @@ check = qa.run(
     qa.Suite("scores", dataset=scores, checks=[reconciles]),
     runtime=PolarsRuntime(),
 ).check(reconciles)
-print(check.failing)
+print(f"Failing:  {check.failing}")
 ```
 
 ```text
-1
+Failing:  1
 ```
 
 ```python
@@ -202,17 +206,17 @@ priced = qa.rules.Satisfies(
         within=0.005,
     )
 )
-print(priced.describe())
 check = qa.run(
     qa.Suite("positions", dataset=positions, checks=[priced]),
     runtime=PolarsRuntime(),
 ).check(priced)
-print(check.failing)
+print(f"Statement:  {check.statement}")
+print(f"Failing:    {check.failing}")
 ```
 
 ```text
-quantity × price is within 0.005 of market_value. Rows are skipped if a missing value leaves the condition undecided.
-1
+Statement:  quantity × price is within 0.005 of market_value. Rows are skipped if a missing value leaves the condition undecided.
+Failing:    1
 ```
 
 Arithmetic accepts integer, floating-point and decimal expressions. Integer

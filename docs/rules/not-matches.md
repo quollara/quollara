@@ -39,13 +39,17 @@ check = qa.rules.NotMatches("coupon", "TEST", mostly=0.5)
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-print(result.check(check).message)
-print(failures.for_check(check).to_pylist())
+print(f"Message:  {result.check(check).message}")
+print("Failing rows:")
+for row in failures.for_check(check).to_pylist():
+    print(f"  {row}")
 ```
 
 ```text
-2 of 3 values match 'TEST'
-[{'coupon': 'TEST5'}, {'coupon': 'LATEST5'}]
+Message:  2 of 3 values match 'TEST'
+Failing rows:
+  {'coupon': 'TEST5'}
+  {'coupon': 'LATEST5'}
 ```
 
 ## Options and missing values

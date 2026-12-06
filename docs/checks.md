@@ -33,11 +33,17 @@ def checked(*checks):
 
 ```python
 check = checked(qa.rules.Between("quantity", 1, 100)).checks[0]
-print(check.applies_to, check.passing, check.failing, check.skipped)
+print(f"Applies to:  {check.applies_to} rows")
+print(f"Passing:     {check.passing}")
+print(f"Failing:     {check.failing}")
+print(f"Skipped:     {check.skipped}")
 ```
 
 ```text
-4 2 1 1
+Applies to:  4 rows
+Passing:     2
+Failing:     1
+Skipped:     1
 ```
 
 ## Passing-share threshold
@@ -48,14 +54,18 @@ Set `mostly` to the minimum passing share the team requires.
 loose = qa.rules.Between("quantity", 1, 100, mostly=0.6, name="loose")
 strict = qa.rules.Between("quantity", 1, 100, mostly=0.9, name="strict")
 for check in checked(loose, strict).checks:
-    print(
-        f"{check.check_id}: {check.status.value}, {check.observed:.0%} passed"
-    )
+    print(check.check_id)
+    print(f"  Status:         {check.status.value}")
+    print(f"  Passing share:  {check.observed:.0%} of the rows not skipped")
 ```
 
 ```text
-loose: passed, 67% passed
-strict: failed, 67% passed
+loose
+  Status:         passed
+  Passing share:  67% of the rows not skipped
+strict
+  Status:         failed
+  Passing share:  67% of the rows not skipped
 ```
 
 For built-in row checks the share is passing / (passing + failing + invalid).
@@ -71,11 +81,13 @@ Set warning severity for a violation that the job may continue past.
 warned = checked(
     qa.rules.Between("quantity", 1, 100, severity=qa.Severity.WARN)
 )
-print(warned.checks[0].status.value, warned.passed)
+print(f"Check status:  {warned.checks[0].status.value}")
+print(f"Run passed:    {warned.passed}")
 ```
 
 ```text
-warned True
+Check status:  warned
+Run passed:    True
 ```
 
 A warning-severity violation gives the check WARNED. If this is the worst
@@ -93,13 +105,14 @@ sku_check = qa.rules.Matches(
     "^[A-Z]{2}-[0-9]+$",
     description="sku is a catalog code",
 )
-print(sku_check.describe())  # the sentence the check generates
-print(sku_check.description)  # the words reports show instead
+# The sentence the check generates, then the words reports show instead.
+print(f"Generated:    {sku_check.describe()}")
+print(f"Description:  {sku_check.description}")
 ```
 
 ```text
-sku matches '^[A-Z]{2}-[0-9]+$'. Rows missing sku are skipped.
-sku is a catalog code
+Generated:    sku matches '^[A-Z]{2}-[0-9]+$'. Rows missing sku are skipped.
+Description:  sku is a catalog code
 ```
 
 Use `describe()` for the generated statement. A supplied description controls
@@ -130,17 +143,23 @@ result = qa.run(
     runtime=PolarsRuntime(),
 )
 for check in result.checks:
-    print(check.message)
-print(qa.report.to_text(result).split("Data\n")[1].split("\n\n")[0])
+    print(check.check_id)
+    print(f"  Message:  {check.message}")
+data = qa.report.to_text(result).split("Data\n")[1].split("\n\n")[0]
+print("The report's Data section:")
+print(data)
 ```
 
 ```text
-3 of 4 rows are missing price
-2 of 4 rows are missing status
+not_null:price
+  Message:  3 of 4 rows are missing price
+not_null:status
+  Message:  2 of 4 rows are missing status
+The report's Data section:
   Dataset           prices
   Source            in-memory dict
   Source kind       in memory
-  Data as of        2026-11-27T22:29:34+00:00
+  Data as of        2026-12-06T22:21:31+00:00
   Fingerprint       unavailable
   Consistency       shared memory
   Missing           no value, or not a number

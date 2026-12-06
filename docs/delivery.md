@@ -51,11 +51,13 @@ def check_prices(delivery: qa.Delivery) -> qa.RunResult:
 
 
 result = check_prices(qa.Delivery(availability=qa.delivery.File()))
-print(result.delivery.status, result.check(rule).status)
+print(f"Delivery status:  {result.delivery.status.value}")
+print(f"Check status:     {result.check(rule).status.value}")
 ```
 
 ```text
-passed passed
+Delivery status:  passed
+Check status:     passed
 ```
 
 ## Expected schema
@@ -67,11 +69,11 @@ schema = qa.Schema([("id", pa.string()), ("price", pa.float64())])
 result = check_prices(
     qa.Delivery(availability=qa.delivery.File(), expected_schema=schema)
 )
-print(result.delivery.expected_schema.status)
+print(f"Expected schema:  {result.delivery.expected_schema.status.value}")
 ```
 
 ```text
-passed
+Expected schema:  passed
 ```
 
 The format reader declares how to parse CSV text. The schema compares the
@@ -92,15 +94,15 @@ result = check_prices(
         min_rows=2,
     )
 )
-print(
-    result.delivery.rows.reason,
-    result.check(rule).status,
-    result.check(rule).stopped_by,
-)
+print(f"Rows step reason:  {result.delivery.rows.reason}")
+print(f"Check status:      {result.check(rule).status.value}")
+print(f"Check stopped by:  {result.check(rule).stopped_by}")
 ```
 
 ```text
-rows_too_few not_run rows
+Rows step reason:  rows_too_few
+Check status:      not_run
+Check stopped by:  rows
 ```
 
 The default minimum is one. A readable empty table can pass its row-count step
@@ -173,11 +175,13 @@ Run the suite on January 2024.
 
 ```python
 january = qa.run(monthly_trips(date(2024, 1, 1)), runtime=PolarsRuntime())
-print(january.delivery.expected_schema.status, january.row_count)
+print(f"Expected schema:  {january.delivery.expected_schema.status.value}")
+print(f"Rows:             {january.row_count}")
 ```
 
 ```text
-passed 56551
+Expected schema:  passed
+Rows:             56551
 ```
 
 Parquet presents its stored Arrow types. An engine may map the same business
@@ -192,13 +196,17 @@ Compare the next January file with the earlier agreement.
 ```python
 result = qa.run(monthly_trips(date(2025, 1, 1)), runtime=PolarsRuntime())
 step = result.delivery.expected_schema
-print(result.status, step.status, step.reason)
-print(step.message)
+print(f"Run status:       {result.status.value}")
+print(f"Expected schema:  {step.status.value}")
+print(f"Reason:           {step.reason}")
+print(f"Message:          {step.message}")
 ```
 
 ```text
-failed failed columns_mismatch
-extra column cbd_congestion_fee
+Run status:       failed
+Expected schema:  failed
+Reason:           columns_mismatch
+Message:          extra column cbd_congestion_fee
 ```
 
 ```python
@@ -207,11 +215,13 @@ result = qa.run(
     monthly_trips(date(2025, 1, 1), open_to_new),
     runtime=PolarsRuntime(),
 )
-print(result.status, result.delivery.status)
+print(f"Run status:       {result.status.value}")
+print(f"Delivery status:  {result.delivery.status.value}")
 ```
 
 ```text
-passed passed
+Run status:       passed
+Delivery status:  passed
 ```
 
 By default the schema checks exact order and fails extra columns. Use
@@ -231,15 +241,15 @@ missing = qa.Suite(
     delivery=qa.Delivery(availability=qa.delivery.File()),
 )
 absent = qa.run(missing, runtime=PolarsRuntime())
-print(
-    absent.status,
-    absent.delivery.availability.reason,
-    absent.check(rule).stopped_by,
-)
+print(f"Run status:           {absent.status.value}")
+print(f"Availability reason:  {absent.delivery.availability.reason}")
+print(f"Check stopped by:     {absent.check(rule).stopped_by}")
 ```
 
 ```text
-failed file_missing availability
+Run status:           failed
+Availability reason:  file_missing
+Check stopped by:     availability
 ```
 
 An explicit missing-file finding fails availability. A permission or network
@@ -267,12 +277,18 @@ for since in (
         checks=[qa.rules.NotNull("lpep_pickup_datetime")],
     )
     result = qa.run(suite, runtime=PolarsRuntime())
-    print(since.date(), result.status, result.delivery.availability.message)
+    print(f"Written since {since.date()}")
+    print(f"  Run status:  {result.status.value}")
+    print(f"  Message:     {result.delivery.availability.message}")
 ```
 
 ```text
-2024-03-01 passed None
-2024-04-01 failed last written 2024-03-21T15:35:45+00:00, before 2024-04-01T00:00:00+00:00
+Written since 2024-03-01
+  Run status:  passed
+  Message:     None
+Written since 2024-04-01
+  Run status:  failed
+  Message:     last written 2024-03-21T15:35:45+00:00, before 2024-04-01T00:00:00+00:00
 ```
 
 `FileChangedSince` requires a reported write time at or after the cutoff. Write
@@ -329,14 +345,24 @@ for month in (date(2024, 2, 1), date(2024, 3, 1)):
     step = result.delivery.availability
     # The message names the full path; shown here from this folder.
     message = (step.message or "").replace(str(Path.cwd()), ".")
-    print(
-        f"{month} {result.status} {result.row_count} {step.reason} {message}".rstrip()
-    )
+    print(month)
+    print(f"  Run status:  {result.status.value}")
+    print(f"  Rows:        {result.row_count}")
+    print(f"  Reason:      {step.reason}")
+    print(f"  Message:     {message or None}")
 ```
 
 ```text
-2024-02-01 passed 53577 None
-2024-03-01 failed None file_missing no file ./trips/green_tripdata_2024-03.parquet
+2024-02-01
+  Run status:  passed
+  Rows:        53577
+  Reason:      None
+  Message:     None
+2024-03-01
+  Run status:  failed
+  Rows:        None
+  Reason:      file_missing
+  Message:     no file ./trips/green_tripdata_2024-03.parquet
 ```
 
 A layout derives typed columns from names. Folder lists the available directory
@@ -371,17 +397,21 @@ for month in (date(2024, 2, 1), date(2024, 3, 1)):
         checks=[qa.rules.NotNull("lpep_pickup_datetime")],
     )
     result = qa.run(suite, runtime=PolarsRuntime())
-    print(
-        month,
-        result.status,
-        result.row_count,
-        result.delivery.availability.message,
-    )
+    print(month)
+    print(f"  Run status:  {result.status.value}")
+    print(f"  Rows:        {result.row_count}")
+    print(f"  Message:     {result.delivery.availability.message}")
 ```
 
 ```text
-2024-02-01 passed 53577 None
-2024-03-01 failed 0 no rows where month is 2024-03-01
+2024-02-01
+  Run status:  passed
+  Rows:        53577
+  Message:     None
+2024-03-01
+  Run status:  failed
+  Rows:        0
+  Message:     no rows where month is 2024-03-01
 ```
 
 `TablePartition` applies to an in-memory table, a Spark DataFrame or a
@@ -445,18 +475,21 @@ february = qa.run(
 )
 for run in (january, february):
     arrived = run.delivery
-    print(arrived.key, arrived.observed_rows)
-    print("  written at:  ", arrived.written_at)
-    print("  data version:", arrived.data_version)
+    print(f"Delivery key:    {arrived.key}")
+    print(f"  Rows:          {arrived.observed_rows}")
+    print(f"  Written at:    {arrived.written_at}")
+    print(f"  Data version:  {arrived.data_version}")
 ```
 
 ```text
-month=2024-01-01 56551
-  written at:   2024-03-21 15:35:45+00:00
-  data version: sha256:1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad
-month=2024-02-01 53577
-  written at:   None
-  data version: None
+Delivery key:    month=2024-01-01
+  Rows:          56551
+  Written at:    2024-03-21 15:35:45+00:00
+  Data version:  sha256:1512a953bed564ac68dcb622827424dfb4f68ad93c2a4572e50ef6ab0b09c1ad
+Delivery key:    month=2024-02-01
+  Rows:          53577
+  Written at:    None
+  Data version:  None
 ```
 
 ## The record of a delivery

@@ -14,16 +14,15 @@ Reconcile integer payment shares against a fixed total.
 import quollara as qa
 
 shares = qa.rules.SumEquals(["card", "gift"], 100)
-print(
-    qa.testing.evaluate(
-        shares,
-        [{"card": 80, "gift": 20}, {"card": 90, "gift": 20}],
-    ).verdicts
-)
+payments = [{"card": 80, "gift": 20}, {"card": 90, "gift": 20}]
+tried = qa.testing.evaluate(shares, payments)
+for row, verdict in zip(payments, tried.verdicts):
+    print(f"{row}:  {verdict}")
 ```
 
 ```text
-('passes', 'fails')
+{'card': 80, 'gift': 20}:  passes
+{'card': 90, 'gift': 20}:  fails
 ```
 
 ## Trip charges
@@ -52,11 +51,17 @@ suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[rule])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 check = result.check(rule)
-print(check.status, check.applies_to, check.failing, check.skipped)
+print(f"Status:      {check.status.value}")
+print(f"Applies to:  {check.applies_to} rows")
+print(f"Failing:     {check.failing}")
+print(f"Skipped:     {check.skipped}")
 ```
 
 ```text
-failed 56551 7121 3415
+Status:      failed
+Applies to:  56551 rows
+Failing:     7121
+Skipped:     3415
 ```
 
 ## Rounded measurements
@@ -75,11 +80,13 @@ weights = qa.sources.InMemory(
 weighed = qa.rules.SumEquals(["item_kg", "box_kg"], "shipped_kg", within=0.01)
 shipments = qa.Suite("shipments", dataset=weights, checks=[weighed])
 check = qa.run(shipments, runtime=PolarsRuntime()).check(weighed)
-print(check.passing, check.failing)
+print(f"Passing:  {check.passing}")
+print(f"Failing:  {check.failing}")
 ```
 
 ```text
-2 0
+Passing:  2
+Failing:  0
 ```
 
 ## Failing rows
@@ -88,17 +95,21 @@ Inspect a discrepancy before deciding which amount needs correction.
 
 ```python
 for row in failures.for_check(rule).to_pylist():
-    print(
-        row["lpep_pickup_datetime"],
-        round(sum(row[name] for name in charges), 2),
-        row["total_amount"],
-    )
+    print(f"Pickup:  {row['lpep_pickup_datetime']}")
+    print(f"  Sum of charges:  {round(sum(row[name] for name in charges), 2)}")
+    print(f"  Total amount:    {row['total_amount']}")
 ```
 
 ```text
-2024-01-01 00:30:20 17.7 16.7
-2024-01-01 00:43:41 28.0 24.25
-2024-01-01 00:31:56 32.1 28.35
+Pickup:  2024-01-01 00:30:20
+  Sum of charges:  17.7
+  Total amount:    16.7
+Pickup:  2024-01-01 00:43:41
+  Sum of charges:  28.0
+  Total amount:    24.25
+Pickup:  2024-01-01 00:31:56
+  Sum of charges:  32.1
+  Total amount:    28.35
 ```
 
 A missing component or total skips the row. Invalid arithmetic counts against

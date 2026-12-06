@@ -25,18 +25,24 @@ rule = qa.rules.Satisfies(
     where=ir.col("RatecodeID").eq(2),
     name="jfk_flat_fare",
 )
-print(rule.describe())
+print(f"Statement:  {rule.describe()}")
 
 suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[rule])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 check = result.check(rule)
-print(check.status, check.applies_to, check.failing, check.skipped)
+print(f"Status:      {check.status.value}")
+print(f"Applies to:  {check.applies_to} rows")
+print(f"Failing:     {check.failing}")
+print(f"Skipped:     {check.skipped}")
 ```
 
 ```text
-For rows where RatecodeID is 2, fare_amount is 70. Rows are skipped if a missing value leaves the condition undecided.
-failed 127 7 0
+Statement:  For rows where RatecodeID is 2, fare_amount is 70. Rows are skipped if a missing value leaves the condition undecided.
+Status:      failed
+Applies to:  127 rows
+Failing:     7
+Skipped:     0
 ```
 
 ## Failing rows
@@ -44,13 +50,17 @@ failed 127 7 0
 Inspect a sample of fares that break the requirement.
 
 ```python
-print(
-    failures.for_check(rule).select(["RatecodeID", "fare_amount"]).to_pylist()
-)
+failing = failures.for_check(rule).select(["RatecodeID", "fare_amount"])
+print("Failing rows:")
+for row in failing.to_pylist():
+    print(f"  {row}")
 ```
 
 ```text
-[{'RatecodeID': 2, 'fare_amount': -70.0}, {'RatecodeID': 2, 'fare_amount': -70.0}, {'RatecodeID': 2, 'fare_amount': -70.0}]
+Failing rows:
+  {'RatecodeID': 2, 'fare_amount': -70.0}
+  {'RatecodeID': 2, 'fare_amount': -70.0}
+  {'RatecodeID': 2, 'fare_amount': -70.0}
 ```
 
 ## Missing inputs
@@ -60,17 +70,13 @@ Try a missing amount while its rate code still selects the trip.
 ```python
 import pyarrow as pa
 
-print(
-    qa.testing.evaluate(
-        rule,
-        [{"RatecodeID": 2, "fare_amount": None}],
-        schema={"fare_amount": pa.float64()},
-    ).verdicts
-)
+row = {"RatecodeID": 2, "fare_amount": None}
+tried = qa.testing.evaluate(rule, [row], schema={"fare_amount": pa.float64()})
+print(f"{row}:  {tried.verdicts[0]}")
 ```
 
 ```text
-('skipped: fare_amount is missing',)
+{'RatecodeID': 2, 'fare_amount': None}:  skipped: fare_amount is missing
 ```
 
 An expression failure makes a row invalid. A missing input can leave a decision

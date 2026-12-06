@@ -19,15 +19,15 @@ first, retry = [
     qa.run(suite, runtime=PolarsRuntime()).to_dict() for _ in range(2)
 ]
 tables = qa.records.to_tables([first, retry, first])
-print(
-    len(tables),
-    tables["runs"].num_rows,
-    tables["check_definitions"].num_rows,
-)
+print(f"Tables:             {len(tables)}")
+print(f"Runs:               {tables['runs'].num_rows}")
+print(f"Check definitions:  {tables['check_definitions'].num_rows}")
 ```
 
 ```text
-14 2 1
+Tables:             14
+Runs:               2
+Check definitions:  1
 ```
 
 ## Definitions and facts
@@ -44,21 +44,20 @@ definitions = tables["check_definitions"].select([
     "check_version",
     "rule_type",
 ])
-print(
-    checks
-    .join(
-        definitions,
-        keys="check_version",
-    )
-    .select(["check_id", "status", "rule_type"])
-    .to_pylist()
-)
-print(qa.records.to_tables([])["runs"].schema == tables["runs"].schema)
+joined = checks.join(definitions, keys="check_version")
+print("Check results with their rule type:")
+for row in joined.select(["check_id", "status", "rule_type"]).to_pylist():
+    print(f"  {row}")
+empty = qa.records.to_tables([])
+same = empty["runs"].schema == tables["runs"].schema
+print(f"No records, same columns:  {same}")
 ```
 
 ```text
-[{'check_id': 'not_null:id', 'status': 'failed', 'rule_type': 'not_null'}, {'check_id': 'not_null:id', 'status': 'failed', 'rule_type': 'not_null'}]
-True
+Check results with their rule type:
+  {'check_id': 'not_null:id', 'status': 'failed', 'rule_type': 'not_null'}
+  {'check_id': 'not_null:id', 'status': 'failed', 'rule_type': 'not_null'}
+No records, same columns:  True
 ```
 
 Facts repeat run_id, suite, delivery_key and started_at. Definition tables have

@@ -39,13 +39,16 @@ check = qa.rules.NotInSet(["lat", "lon"], [(0, 0)])
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-print(result.check(check).message)
-print(failures.for_check(check).to_pylist())
+print(f"Message:  {result.check(check).message}")
+print("Failing rows:")
+for row in failures.for_check(check).to_pylist():
+    print(f"  {row}")
 ```
 
 ```text
-1 of 2 rows has a forbidden combination
-[{'lat': 0, 'lon': 0}]
+Message:  1 of 2 rows has a forbidden combination
+Failing rows:
+  {'lat': 0, 'lon': 0}
 ```
 
 ## Options and missing values

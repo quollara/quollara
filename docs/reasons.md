@@ -25,11 +25,15 @@ suite = qa.Suite(
 )
 missing = qa.run(suite, runtime=PolarsRuntime())
 step = missing.delivery.availability
-print(step.status, step.reason, missing.checks[0].stopped_by)
+print(f"Availability:      {step.status.value}")
+print(f"Reason:            {step.reason}")
+print(f"Check stopped by:  {missing.checks[0].stopped_by}")
 ```
 
 ```text
-failed file_missing availability
+Availability:      failed
+Reason:            file_missing
+Check stopped by:  availability
 ```
 
 ## Unreadable input
@@ -40,11 +44,21 @@ Run the same declaration against a malformed CSV file.
 path.write_text("id,price\n1,10,extra\n", encoding="utf-8")
 broken = qa.run(suite, runtime=PolarsRuntime())
 step = broken.delivery.readable
-print(step.status, step.reason, dict(step.details))
+print(f"Readable:  {step.status.value}")
+print(f"Reason:    {step.reason}")
+print("Details:")
+for name, value in step.details.items():
+    print(f"  {name}: {value}")
 ```
 
 ```text
-failed data_invalid {'rows': 1, 'first_row': 2, 'fields': 3, 'expected_fields': 2}
+Readable:  failed
+Reason:    data_invalid
+Details:
+  rows: 1
+  first_row: 2
+  fields: 3
+  expected_fields: 2
 ```
 
 ## Reason lookup
@@ -63,12 +77,15 @@ issues = failed_steps.join(
     join_type="left outer",
 )
 for issue in issues.sort_by("step").to_pylist():
-    print(issue["step"], issue["reason"], issue["meaning"])
+    print(f"{issue['step']}: {issue['reason']}")
+    print(f"  Meaning:  {issue['meaning']}")
 ```
 
 ```text
-availability file_missing no file at the place
-readable data_invalid the data is not valid in its format
+availability: file_missing
+  Meaning:  no file at the place
+readable: data_invalid
+  Meaning:  the data is not valid in its format
 ```
 
 Use `step` with the code when grouping findings. Passed and undecided steps

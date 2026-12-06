@@ -34,11 +34,11 @@ def run_month(table: Dataset, month: date) -> list[dict]:
 records = [
     record for month in MONTHS for record in run_month(green_trips, month)
 ]
-print(len(records), "records")
+print(f"Records:  {len(records)}")
 ```
 
 ```text
-45 records
+Records:  45
 ```
 
 ## Record tables

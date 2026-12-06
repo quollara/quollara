@@ -17,11 +17,13 @@ result = qa.run(
     qa.Suite("orders", dataset=orders, checks=[qa.rules.Unique("order_id")]),
     runtime=PolarsRuntime(),
 )
-print(result.source.kind.value, result.source.consistency.value)
+print(f"Source kind:  {result.source.kind.value}")
+print(f"Consistency:  {result.source.consistency.value}")
 ```
 
 ```text
-in_memory shared_memory
+Source kind:  in_memory
+Consistency:  shared_memory
 ```
 
 ## Typed columns
@@ -38,11 +40,13 @@ run = qa.run(
     qa.Suite("orders", dataset=typed, checks=[qa.rules.NotNull("order_id")]),
     runtime=PolarsRuntime(),
 )
-print(run.checks[0].status, run.source.fingerprint)
+print(f"Check status:  {run.checks[0].status.value}")
+print(f"Fingerprint:   {run.source.fingerprint}")
 ```
 
 ```text
-failed None
+Check status:  failed
+Fingerprint:   None
 ```
 
 `InMemory` converts mappings and consumes a one-shot RecordBatchReader at

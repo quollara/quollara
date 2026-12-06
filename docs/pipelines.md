@@ -48,11 +48,13 @@ suite = qa.Suite(
     checks=[qa.rules.Unique("order_id")],
 )
 result = run_task(suite, {"pipeline": "daily_orders", "commit": "a1b2c3d"})
-print(result.status, result.labels)
+print(f"Run status:  {result.status.value}")
+print(f"Labels:      {result.labels}")
 ```
 
 ```text
-passed {'commit': 'a1b2c3d', 'pipeline': 'daily_orders'}
+Run status:  passed
+Labels:      {'commit': 'a1b2c3d', 'pipeline': 'daily_orders'}
 ```
 
 Choose durable storage for the task's records. A failed delivery, an error or a
@@ -83,11 +85,13 @@ suite = qa.Suite(
 )
 first = run_task(suite, {"attempt": "1"})
 retry = run_task(suite, {"attempt": "2"})
-print(first.run_id != retry.run_id, first.delivery.key == retry.delivery.key)
+print(f"Different run IDs:  {first.run_id != retry.run_id}")
+print(f"Same delivery key:  {first.delivery.key == retry.delivery.key}")
 ```
 
 ```text
-True True
+Different run IDs:  True
+Same delivery key:  True
 ```
 
 Labels use nonempty text keys and text values. Reports and records expose them,

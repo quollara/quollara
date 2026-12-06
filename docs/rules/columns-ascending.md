@@ -42,13 +42,17 @@ check = qa.rules.ColumnsAscending(["ordered", "paid", "shipped"], strict=True)
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-print(result.check(check).message)
-print(failures.for_check(check).to_pylist())
+print(f"Message:  {result.check(check).message}")
+print("Failing rows:")
+for row in failures.for_check(check).to_pylist():
+    print(f"  {row}")
 ```
 
 ```text
-2 of 3 rows are out of order
-[{'ordered': 2, 'paid': None, 'shipped': 1}, {'ordered': 2, 'paid': None, 'shipped': 2}]
+Message:  2 of 3 rows are out of order
+Failing rows:
+  {'ordered': 2, 'paid': None, 'shipped': 1}
+  {'ordered': 2, 'paid': None, 'shipped': 2}
 ```
 
 ## Options and missing values

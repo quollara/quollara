@@ -21,11 +21,17 @@ suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[rule])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 check = result.check(rule)
-print(check.status, check.applies_to, check.failing, check.skipped)
+print(f"Status:      {check.status.value}")
+print(f"Applies to:  {check.applies_to} rows")
+print(f"Failing:     {check.failing}")
+print(f"Skipped:     {check.skipped}")
 ```
 
 ```text
-failed 56551 3415 0
+Status:      failed
+Applies to:  56551 rows
+Failing:     3415
+Skipped:     0
 ```
 
 ## Failing rows
@@ -33,16 +39,20 @@ failed 56551 3415 0
 Inspect a few trips with incomplete counts.
 
 ```python
-print(
-    failures
-    .for_check(rule)
-    .select(["lpep_pickup_datetime", "passenger_count"])
-    .to_pylist()
-)
+print("Failing rows:")
+for row in failures.for_check(rule).to_pylist():
+    print(f"  Pickup {row['lpep_pickup_datetime']}")
+    print(f"    passenger_count:  {row['passenger_count']}")
 ```
 
 ```text
-[{'lpep_pickup_datetime': datetime.datetime(2024, 1, 1, 0, 49), 'passenger_count': None}, {'lpep_pickup_datetime': datetime.datetime(2024, 1, 1, 0, 36), 'passenger_count': None}, {'lpep_pickup_datetime': datetime.datetime(2024, 1, 1, 0, 15), 'passenger_count': None}]
+Failing rows:
+  Pickup 2024-01-01 00:49:00
+    passenger_count:  None
+  Pickup 2024-01-01 00:36:00
+    passenger_count:  None
+  Pickup 2024-01-01 00:15:00
+    passenger_count:  None
 ```
 
 ## Conditional presence
@@ -66,13 +76,13 @@ cancellations_suite = qa.Suite(
     checks=[reason],
 )
 checked = qa.run(cancellations_suite, runtime=PolarsRuntime())
-print(checked.check(reason).statement)
-print(checked.check(reason).failing)
+print(f"Statement:  {checked.check(reason).statement}")
+print(f"Failing:    {checked.check(reason).failing}")
 ```
 
 ```text
-For rows where status is 'cancelled', cancel_reason has no missing values
-1
+Statement:  For rows where status is 'cancelled', cancel_reason has no missing values
+Failing:    1
 ```
 
 None and floating-point NaN count as missing by default. Empty text in memory

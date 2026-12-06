@@ -24,11 +24,11 @@ for day in ("20261111", "20261112"):
     )
 
 flat = qa.sources.Folder(root, format="csv", files="prices_*.csv")
-print(flat.snapshot().table.num_rows)
+print(f"Rows:  {flat.snapshot().table.num_rows}")
 ```
 
 ```text
-2
+Rows:  2
 ```
 
 ## Hive layouts
@@ -60,13 +60,17 @@ holdings = qa.sources.Folder(
     layout=qa.layouts.Hive(file_date=pa.date32()),
 )
 snapshot = holdings.snapshot()
-print(snapshot.table.column_names, snapshot.table.num_rows)
-print(len(snapshot.info.files), snapshot.info.fingerprint_covers)
+print(f"Columns:             {', '.join(snapshot.table.column_names)}")
+print(f"Rows:                {snapshot.table.num_rows}")
+print(f"Files:               {len(snapshot.info.files)}")
+print(f"Fingerprint covers:  {snapshot.info.fingerprint_covers}")
 ```
 
 ```text
-['account_id', 'quantity', 'file_date'] 5
-2 files
+Columns:             account_id, quantity, file_date
+Rows:                5
+Files:               2
+Fingerprint covers:  files
 ```
 
 ## Filename layouts
@@ -88,11 +92,13 @@ suite = qa.Suite(
     ),
 )
 result = qa.run(suite, runtime=PolarsRuntime())
-print(result.row_count, Path(result.source.files[0].location).name)
+print(f"Rows:       {result.row_count}")
+print(f"File read:  {Path(result.source.files[0].location).name}")
 ```
 
 ```text
-1 prices_20261112.csv
+Rows:       1
+File read:  prices_20261112.csv
 ```
 
 A `Names` layout can include directories, text fields and fixed-width dates.

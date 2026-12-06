@@ -71,16 +71,30 @@ trips_file = qa.sources.File(
 )
 on_polars = qa.run(trips_suite(trips_file), runtime=PolarsRuntime())
 for check in on_polars.checks:
-    print(check.check_id, check.status, check.failing)
+    print(check.check_id)
+    print(f"  Status:   {check.status.value}")
+    print(f"  Failing:  {check.failing}")
 ```
 
 ```text
-not_null:passenger_count failed 3415
-between:fare_amount failed 182
-between:passenger_count failed 515
-dropoff_after_pickup passed 0
-charges_add_up failed 7121
-one_record_per_trip failed 362
+not_null:passenger_count
+  Status:   failed
+  Failing:  3415
+between:fare_amount
+  Status:   failed
+  Failing:  182
+between:passenger_count
+  Status:   failed
+  Failing:  515
+dropoff_after_pickup
+  Status:   passed
+  Failing:  0
+charges_add_up
+  Status:   failed
+  Failing:  7121
+one_record_per_trip
+  Status:   failed
+  Failing:  362
 ```
 
 ## Snowflake
@@ -106,22 +120,30 @@ from quollara.runtimes.snowflake import SnowflakeRuntime
 trips_table = qa.sources.Snowflake("quollara").table("GREEN_TRIPS")
 on_snowflake = qa.run(trips_suite(trips_table), runtime=SnowflakeRuntime())
 for polars, snowflake in zip(on_polars.checks, on_snowflake.checks):
-    print(
-        polars.check_id,
-        polars.failing,
-        "on Polars,",
-        snowflake.failing,
-        "in Snowflake",
-    )
+    print(polars.check_id)
+    print(f"  Failing on Polars:     {polars.failing}")
+    print(f"  Failing in Snowflake:  {snowflake.failing}")
 ```
 
 ```text
-not_null:passenger_count 3415 on Polars, 3415 in Snowflake
-between:fare_amount 182 on Polars, 182 in Snowflake
-between:passenger_count 515 on Polars, 515 in Snowflake
-dropoff_after_pickup 0 on Polars, 0 in Snowflake
-charges_add_up 7121 on Polars, 7121 in Snowflake
-one_record_per_trip 362 on Polars, 362 in Snowflake
+not_null:passenger_count
+  Failing on Polars:     3415
+  Failing in Snowflake:  3415
+between:fare_amount
+  Failing on Polars:     182
+  Failing in Snowflake:  182
+between:passenger_count
+  Failing on Polars:     515
+  Failing in Snowflake:  515
+dropoff_after_pickup
+  Failing on Polars:     0
+  Failing in Snowflake:  0
+charges_add_up
+  Failing on Polars:     7121
+  Failing in Snowflake:  7121
+one_record_per_trip
+  Failing on Polars:     362
+  Failing in Snowflake:  362
 ```
 
 ## Read evidence

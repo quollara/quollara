@@ -188,11 +188,11 @@ green_trips = load_team_table(MONTHS)
 records = run_month(green_trips, MONTHS[0])
 for month in MONTHS[1:]:
     records.extend(run_month(green_trips, month))
-print(len(records), "records")
+print(f"Records:  {len(records)}")
 ```
 
 ```text
-45 records
+Records:  45
 ```
 
 ## Evidence and calendar
@@ -629,11 +629,13 @@ resent = qa.Suite(
     checks=trip_checks(date(2025, 2, 1)),
 )
 outcome = qa.run(resent, runtime=PolarsRuntime()).check("trips_in_the_month")
-print(outcome.status, outcome.message)
+print(f"Status:   {outcome.status.value}")
+print(f"Message:  {outcome.message}")
 ```
 
 ```text
-failed 48289 of 48326 values are outside [2025-02-01 00:00:00, 2025-02-28 23:59:59.999999]; values range from 2024-12-25 23:13:15 to 2025-02-05 18:46:24
+Status:   failed
+Message:  48289 of 48326 values are outside [2025-02-01 00:00:00, 2025-02-28 23:59:59.999999]; values range from 2024-12-25 23:13:15 to 2025-02-05 18:46:24
 ```
 
 ## 10. Public file and loaded partition

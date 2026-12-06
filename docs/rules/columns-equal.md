@@ -45,13 +45,16 @@ check = qa.rules.ColumnsEqual(["billing", "shipping", "account"])
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-print(result.check(check).message)
-print(failures.for_check(check).to_pylist())
+print(f"Message:  {result.check(check).message}")
+print("Failing rows:")
+for row in failures.for_check(check).to_pylist():
+    print(f"  {row}")
 ```
 
 ```text
-1 of 2 rows has different values
-[{'billing': 'US', 'shipping': None, 'account': 'CA'}]
+Message:  1 of 2 rows has different values
+Failing rows:
+  {'billing': 'US', 'shipping': None, 'account': 'CA'}
 ```
 
 ## Options and missing values

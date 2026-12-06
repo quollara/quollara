@@ -50,11 +50,13 @@ Decode and validate the saved record before using it.
 ```python
 saved = json.loads(path.read_text(encoding="utf-8"))
 qa.records.validate(saved)
-print(saved["schema_version"], saved["run"]["status"])
+print(f"Schema version:  {saved['schema_version']}")
+print(f"Run status:      {saved['run']['status']}")
 ```
 
 ```text
-1 failed
+Schema version:  1
+Run status:      failed
 ```
 
 Use `qa.records.schema()` for the published JSON Schema. The schema version
@@ -82,18 +84,21 @@ changed = qa.Suite(
 other = qa.run(changed, runtime=PolarsRuntime())
 for run in (result, other):
     bound = run.check("between:quantity")
-    print(
-        bound.check_id,
-        bound.definition.to_dict()["definition"]["fields"]["high"],
-        bound.status,
-    )
-print(result.suite_version == other.suite_version)
+    high = bound.definition.to_dict()["definition"]["fields"]["high"]
+    print(bound.check_id)
+    print(f"  Upper limit:  {high}")
+    print(f"  Status:       {bound.status.value}")
+print(f"Same suite version:  {result.suite_version == other.suite_version}")
 ```
 
 ```text
-between:quantity 100 failed
-between:quantity 300 passed
-False
+between:quantity
+  Upper limit:  100
+  Status:       failed
+between:quantity
+  Upper limit:  300
+  Status:       passed
+Same suite version:  False
 ```
 
 The check ID identifies a requirement within a suite. Its version hashes the

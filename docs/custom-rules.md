@@ -81,11 +81,17 @@ check = qa.run(
     qa.Suite("orders", dataset=orders, checks=[Positive("quantity")]),
     runtime=PolarsRuntime(),
 ).checks[0]
-print(check.check_id, check.status.value, check.failing, check.skipped)
+print(check.check_id)
+print(f"  Status:   {check.status.value}")
+print(f"  Failing:  {check.failing}")
+print(f"  Skipped:  {check.skipped}")
 ```
 
 ```text
-positive:quantity failed 1 1
+positive:quantity
+  Status:   failed
+  Failing:  1
+  Skipped:  1
 ```
 
 ## Reference evaluation
@@ -97,11 +103,16 @@ tried = qa.testing.evaluate(
     Positive("quantity"),
     [{"quantity": 1}, {"quantity": 0}, {"quantity": None}],
 )
-print(tried.failing, tried.skipped, tried.passed)
+# Rows are numbered by their position in the list, from 0.
+print(f"Failing rows:  {list(tried.failing)}")
+print(f"Skipped rows:  {list(tried.skipped)}")
+print(f"Passed:        {tried.passed}")
 ```
 
 ```text
-(1,) (2,) False
+Failing rows:  [1]
+Skipped rows:  [2]
+Passed:        False
 ```
 
 Supply failing and skipped counts together for a row check. Keep those counts
@@ -160,11 +171,13 @@ tried = qa.testing.evaluate(
     HasPositive("quantity"),
     [{"quantity": 0}, {"quantity": None}],
 )
-print(tried.passed, tried.verdicts)
+print(f"Passed:    {tried.passed}")
+print(f"Verdicts:  {list(tried.verdicts) or 'none, as no row is judged'}")
 ```
 
 ```text
-False ()
+Passed:    False
+Verdicts:  none, as no row is judged
 ```
 
 ## Definition versions

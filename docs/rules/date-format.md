@@ -40,13 +40,17 @@ check = qa.rules.DateFormat("date", "%d/%m/%Y")
 suite = qa.Suite("sample", dataset=source, checks=[check])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
-print(result.check(check).message)
-print(failures.for_check(check).to_pylist())
+print(f"Message:  {result.check(check).message}")
+print("Failing rows:")
+for row in failures.for_check(check).to_pylist():
+    print(f"  {row}")
 ```
 
 ```text
-2 of 3 values are not dates written DD/MM/YYYY
-[{'date': '31/09/2025'}, {'date': ' 01/09/2025'}]
+Message:  2 of 3 values are not dates written DD/MM/YYYY
+Failing rows:
+  {'date': '31/09/2025'}
+  {'date': ' 01/09/2025'}
 ```
 
 ## Options and missing values

@@ -29,15 +29,24 @@ suite = qa.Suite(
     ],
 )
 for check in qa.run(suite, runtime=PolarsRuntime()).checks:
-    print(check.check_id, check.status, check.applies_to, check.failing)
-    print("   ", check.statement)
+    print(check.check_id)
+    print(f"  Status:      {check.status.value}")
+    print(f"  Applies to:  {check.applies_to} rows")
+    print(f"  Failing:     {check.failing}")
+    print(f"  Statement:   {check.statement}")
 ```
 
 ```text
-between:fare_amount failed 56551 182
-    fare_amount is at least 0. Rows missing fare_amount are skipped.
-paid_fare passed 52573 0
-    For rows where payment_type is one of 1, 2, fare_amount is at least 0. Rows missing fare_amount are skipped.
+between:fare_amount
+  Status:      failed
+  Applies to:  56551 rows
+  Failing:     182
+  Statement:   fare_amount is at least 0. Rows missing fare_amount are skipped.
+paid_fare
+  Status:      passed
+  Applies to:  52573 rows
+  Failing:     0
+  Statement:   For rows where payment_type is one of 1, 2, fare_amount is at least 0. Rows missing fare_amount are skipped.
 ```
 
 A false or missing decision excludes a row. A condition that fails to evaluate
@@ -61,15 +70,15 @@ january = qa.Suite(
     checks=[qa.rules.NotNull("passenger_count")],
 )
 result = qa.run(january, runtime=PolarsRuntime())
-print(result.row_count)
-print(result.where)
-print(result.slice)
+print(f"Rows checked:  {result.row_count}")
+print(f"Where:         {result.where}")
+print(f"Slice:         {result.slice}")
 ```
 
 ```text
-56549
-lpep_pickup_datetime ≥ 2024-01-01 00:00:00 and lpep_pickup_datetime < 2024-02-01 00:00:00
-None
+Rows checked:  56549
+Where:         lpep_pickup_datetime ≥ 2024-01-01 00:00:00 and lpep_pickup_datetime < 2024-02-01 00:00:00
+Slice:         None
 ```
 
 Use an exclusive next-month boundary to include the whole final day. A suite
@@ -90,11 +99,13 @@ vendor = qa.Suite(
     checks=[qa.rules.NotNull("passenger_count")],
 )
 result = qa.run(vendor, runtime=PolarsRuntime())
-print(result.row_count, result.slice)
+print(f"Rows checked:  {result.row_count}")
+print(f"Slice:         {result.slice}")
 ```
 
 ```text
-49213 {'VendorID': 2}
+Rows checked:  49213
+Slice:         {'VendorID': 2}
 ```
 
 One literal equality per distinct column, joined only by AND, gives a
@@ -121,26 +132,34 @@ orders = qa.sources.File(
     format=qa.formats.Csv(schema={"qty": pa.int64()}),
 )
 positive = ir.col("qty").gt(0)
-for sample in (
-    qa.Suite(
-        "orders",
-        dataset=orders,
-        checks=[qa.rules.NotNull("id", where=positive)],
-    ),
-    qa.Suite(
-        "orders",
-        dataset=orders,
-        where=positive,
-        checks=[qa.rules.NotNull("id")],
-    ),
-):
+on_the_check = qa.Suite(
+    "orders",
+    dataset=orders,
+    checks=[qa.rules.NotNull("id", where=positive)],
+)
+on_the_suite = qa.Suite(
+    "orders",
+    dataset=orders,
+    where=positive,
+    checks=[qa.rules.NotNull("id")],
+)
+for name, sample in (("check", on_the_check), ("suite", on_the_suite)):
     check = qa.run(sample, runtime=PolarsRuntime()).checks[0]
-    print(check.applies_to, check.passing, check.invalid)
+    print(f"where= on the {name}")
+    print(f"  Applies to:  {check.applies_to} rows")
+    print(f"  Passing:     {check.passing}")
+    print(f"  Invalid:     {check.invalid}")
 ```
 
 ```text
-2 1 1
-2 1 1
+where= on the check
+  Applies to:  2 rows
+  Passing:     1
+  Invalid:     1
+where= on the suite
+  Applies to:  2 rows
+  Passing:     1
+  Invalid:     1
 ```
 
 For a suite selection on a declared CSV column, Polars retains a conversion
@@ -176,9 +195,10 @@ recent = qa.Suite(
         )
     ],
 )
-print(qa.run(recent, runtime=PolarsRuntime()).check("new_ids_are_new").failing)
+new_ids = qa.run(recent, runtime=PolarsRuntime()).check("new_ids_are_new")
+print(f"Failing:  {new_ids.failing}")
 ```
 
 ```text
-1
+Failing:  1
 ```

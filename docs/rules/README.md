@@ -80,14 +80,19 @@ computes, so a reviewer can agree on it without reading the code.
 
 ```python
 for check in suite.checks:
-    print(check.describe())
+    print(check.check_id)
+    print(f"  {check.describe()}")
 ```
 
 ```text
-created_at ≤ shipped_at, where both are present. Rows with fewer than two present values are skipped.
-subtotal + tax = total. Rows missing any of these values are skipped.
-(country, currency) is one of ('CA', 'CAD'), ('US', 'USD'). Rows missing any of these values are skipped.
-For rows where status is not 'cancelled', cancel_reason is missing
+columns_ascending:created_at,shipped_at
+  created_at ≤ shipped_at, where both are present. Rows with fewer than two present values are skipped.
+sum_equals:subtotal,tax,total
+  subtotal + tax = total. Rows missing any of these values are skipped.
+in_set:country,currency
+  (country, currency) is one of ('CA', 'CAD'), ('US', 'USD'). Rows missing any of these values are skipped.
+absent:cancel_reason
+  For rows where status is not 'cancelled', cancel_reason is missing
 ```
 
 Then run the suite and read how many rows fail each check.

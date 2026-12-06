@@ -23,12 +23,15 @@ passengers = qa.rules.Between("passenger_count", 1, 6)
 suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[fare, passengers])
 result = qa.run(suite, runtime=PolarsRuntime())
 for check in result.checks:
-    print(check.check_id, check.message)
+    print(check.check_id)
+    print(f"  Message:  {check.message}")
 ```
 
 ```text
-between:fare_amount 182 of 56551 values are below 0; values range from -70.0 to 1422.6
-between:passenger_count 515 of 53136 values are outside [1, 6]; values range from 0 to 9
+between:fare_amount
+  Message:  182 of 56551 values are below 0; values range from -70.0 to 1422.6
+between:passenger_count
+  Message:  515 of 53136 values are outside [1, 6]; values range from 0 to 9
 ```
 
 ## Date boundaries
@@ -44,11 +47,11 @@ year = qa.rules.Between(
     date(2026, 1, 1),
     include_high=False,
 )
-print(year.describe())
+print(f"Statement:  {year.describe()}")
 ```
 
 ```text
-day is at least 2025-01-01 and less than 2026-01-01. Rows missing day are skipped.
+Statement:  day is at least 2025-01-01 and less than 2026-01-01. Rows missing day are skipped.
 ```
 
 ## Failing rows
@@ -59,13 +62,21 @@ Inspect a bounded sample of out-of-range fares.
 failures = qa.FailingRows(limit=3)
 qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 for row in failures.for_check(fare).to_pylist():
-    print(row["lpep_pickup_datetime"], row["fare_amount"], row["total_amount"])
+    print(f"Pickup:  {row['lpep_pickup_datetime']}")
+    print(f"  Fare:   {row['fare_amount']}")
+    print(f"  Total:  {row['total_amount']}")
 ```
 
 ```text
-2024-01-01 07:54:11 -7.2 -8.7
-2024-01-01 08:56:36 -3.7 -5.2
-2024-01-01 19:19:50 -3.0 -4.5
+Pickup:  2024-01-01 07:54:11
+  Fare:   -7.2
+  Total:  -8.7
+Pickup:  2024-01-01 08:56:36
+  Fare:   -3.7
+  Total:  -5.2
+Pickup:  2024-01-01 19:19:50
+  Fare:   -3.0
+  Total:  -4.5
 ```
 
 Supply at least one bound. Endpoints are inclusive by default. Use

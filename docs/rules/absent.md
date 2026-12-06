@@ -22,11 +22,17 @@ suite = qa.Suite("green_taxi_trips", dataset=trips, checks=[rule])
 failures = qa.FailingRows(limit=3)
 result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
 check = result.check(rule)
-print(check.status, check.applies_to, check.failing, check.skipped)
+print(f"Status:      {check.status.value}")
+print(f"Applies to:  {check.applies_to} rows")
+print(f"Failing:     {check.failing}")
+print(f"Skipped:     {check.skipped}")
 ```
 
 ```text
-passed 56551 0 0
+Status:      passed
+Applies to:  56551 rows
+Failing:     0
+Skipped:     0
 ```
 
 ## Conditional absence
@@ -50,13 +56,13 @@ check = qa.rules.Absent(
 )
 orders_suite = qa.Suite("orders", dataset=orders, checks=[check])
 result = qa.run(orders_suite, runtime=PolarsRuntime())
-print(result.check(check).statement)
-print(result.check(check).message)
+print(f"Statement:  {result.check(check).statement}")
+print(f"Message:    {result.check(check).message}")
 ```
 
 ```text
-For rows where status is not 'cancelled', cancel_reason is missing
-1 of 2 rows has cancel_reason
+Statement:  For rows where status is not 'cancelled', cancel_reason is missing
+Message:    1 of 2 rows has cancel_reason
 ```
 
 ## Failing rows
@@ -66,12 +72,14 @@ Inspect the order carrying an unexpected reason.
 ```python
 failures = qa.FailingRows(limit=1)
 qa.run(orders_suite, runtime=PolarsRuntime(), failing_rows=failures)
+print("Failing rows:")
 for row in failures.for_check(check).to_pylist():
-    print(row)
+    print(f"  {row}")
 ```
 
 ```text
-{'order_id': 3, 'status': 'paid', 'cancel_reason': 'fraud'}
+Failing rows:
+  {'order_id': 3, 'status': 'paid', 'cancel_reason': 'fraud'}
 ```
 
 An empty text string in memory is present unless a marker makes it missing.
