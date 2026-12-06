@@ -494,7 +494,7 @@ def _run() -> Diagram:
         222,
         "Find the delivery",
         "magnify",
-        role="is it there?",
+        role="whether it arrived",
     )
     read = Box(
         "run",
@@ -503,7 +503,7 @@ def _run() -> Diagram:
         222,
         "Read the data",
         "database-arrow-down-outline",
-        role="one read, every check",
+        role="one read all checks share",
     )
     agreed = Box(
         "run",
@@ -512,7 +512,7 @@ def _run() -> Diagram:
         222,
         "Check the delivery",
         "package-variant-closed",
-        role="columns and row count",
+        role="columns and rows as agreed",
     )
     compute = Box(
         "run",
@@ -521,7 +521,7 @@ def _run() -> Diagram:
         222,
         "Compute the checks",
         "playlist-check",
-        role="each rule decides",
+        role="every requirement decided",
     )
     capture = Box(
         "run",
@@ -530,7 +530,7 @@ def _run() -> Diagram:
         222,
         "Load failing rows",
         "table-alert",
-        role="rows that broke a check",
+        role="evidence from the same read",
     )
     clean = Box(
         "run",
@@ -539,7 +539,7 @@ def _run() -> Diagram:
         222,
         "Clean up",
         "broom",
-        role="end the read",
+        role="nothing left behind",
     )
     result = Box(
         "use",
