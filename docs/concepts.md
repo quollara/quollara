@@ -211,21 +211,31 @@ See [Reports](reports.md), [Run records](records.md) and
 
 ## How a run works
 
+`qa.run` takes the same steps for every suite. The delivery steps run only
+when the suite declares a delivery, and the failing rows load only when you
+ask for them.
+
 <!-- diagram: run -->
 
-A run takes these steps in order:
+1. The run finds the delivery, if the suite declares one. Where the source
+   can look before it reads, such as a folder of files, a delivery that is
+   not there is never read.
+2. The run reads the data once. Every check uses this one read, so all the
+   checks judge the same rows. With a delivery, this step also decides
+   whether the delivery can be read.
+3. The run checks the delivery against its contract, if the suite declares
+   one. It compares the columns with the expected schema and the number of
+   rows with the minimum.
+4. The run computes every check on the read. Each check's rule then decides
+   the check's status from the computed values.
+5. The run loads the failing rows, if you give `qa.run` a `qa.FailingRows`.
+   The rows come from the same read as the counts.
+6. The run cleans up what it created to hold the read, such as a copy of a
+   table.
 
-1. With a delivery, the run looks for it first, where the source can look
-   before reading. A delivery that is not there is then never read.
-2. The run reads the data once. Every check uses this read. With a delivery,
-   this step decides whether it is readable.
-3. With a delivery, the run compares its columns with the expected schema,
-   if you declared one, and counts its rows.
-4. The run computes every check on the read, and each check's rule decides
-   its status.
-5. If you asked for failing rows, the run loads them from the same read.
-6. The run cleans up what it created to hold the read.
-
-If the delivery is not as agreed, no check runs: each check is `not_run` and
-says which delivery step stopped it. The run then cleans up and returns its
-result.
+If the delivery breaks its contract in steps 1 to 3, no check runs. Each
+check is `not_run` and names the delivery step that stopped it. The run then
+cleans up and returns its result. A check that cannot decide is `error`, and
+the other checks keep their results. Every outcome is in the result, so you
+always learn where a run stopped and why, even when it could not read the
+data.

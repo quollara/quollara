@@ -202,10 +202,8 @@ raises `qa.MissingDependencyError` with the command that installs it.
 
 ## Where to go next
 
-The [tutorial](docs/tutorial.md) checks a month of New York taxi trips, read
-straight from the city's website, and walks through the report and the failing
-rows. [Concepts](docs/concepts.md) names the parts of Quollara and the promises
-it keeps during a run. From there, the [user guide](docs/README.md) takes each
+[Concepts](docs/concepts.md) explains the parts of Quollara and how they fit
+together, with a first run you can copy. From there, the [user guide](docs/README.md) takes each
 part in the order a run uses it: [sources](docs/sources/README.md), [delivery
 checks](docs/delivery.md), [check options](docs/checks.md) and [testing
 checks](docs/testing.md), [runtimes](docs/runtimes.md),

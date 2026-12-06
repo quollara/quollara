@@ -79,6 +79,6 @@ asked with `GET`, and the connection closes when the headers arrive. The downloa
 describes the bytes received. Its completion time and the server's write time
 describe different events.
 
-Use the [Tutorial](../tutorial.md) for HTTPS and [File formats](formats.md) for
-parsing. For remote credentials and settings see [S3](s3.md), [Google Cloud
+[Delivery checks](../delivery.md) reads monthly files over HTTPS. See [File
+formats](formats.md) for parsing. For remote credentials and settings see [S3](s3.md), [Google Cloud
 Storage](gcs.md) or [SFTP](sftp.md).

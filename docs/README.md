@@ -7,7 +7,7 @@ together.
 
 ## Detect
 
-- [Check a file](tutorial.md). Run three checks on a month of New York taxi trips.
+- [Run a first suite](concepts.md#a-first-run). Check two requirements on a few orders, and read the result.
 - [Connect a source](sources/README.md). Choose a file, folder, frame or database table.
 - [Check a delivery](delivery.md). Check a data delivery against its contract with the producer.
 - [Choose a rule](rules/README.md). Write a business requirement as a check on a column or a group of fields.

@@ -257,7 +257,6 @@
 .qa-diagram .hub > rect:first-of-type { fill: var(--c); stroke: var(--c); }
 .qa-diagram .hub .icon path, .qa-diagram .hub .t, .qa-diagram .hub .c { fill: var(--qa-node-bg); }
 .qa-diagram .hub .c { opacity: .9; }
-.qa-diagram .qa-node .n { fill: var(--c); font-size: 12.5px; font-style: italic; }
 
 .qa-diagram .qa-edge { fill: none; stroke: color-mix(in srgb, var(--md-default-fg-color) 30%, transparent); stroke-width: 1.5; }
 .qa-diagram .qa-edge.dashed { stroke-dasharray: 5 5; }

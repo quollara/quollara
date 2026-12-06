@@ -6,10 +6,10 @@ site's hooks replace with the SVG when the site is built.
 Every diagram uses the same three layers, each with its colour: Declare
 (blue) for what you declare, Run (green) for what a run does, and Analyze
 (violet) for what you use afterwards. A box shows an icon, its name, its
-role and, in the layer's colour, the code you write for it or when it
-happens. A hub, the part everything flows through, is filled with its
-layer's colour. Along each arrow a light moves in the order of the flow,
-one stage after another; it stops for readers who ask for reduced motion.
+role and, in the layer's colour, the code you write for it. A hub, the
+part everything flows through, is filled with its layer's colour. Along
+each arrow a light moves in the order of the flow, one stage after
+another; it stops for readers who ask for reduced motion.
 The styles are in ``docs/assets/stylesheets/quollara.css``.
 """
 
@@ -39,7 +39,6 @@ class Box:
             ships it, such as ``database-outline``.
         role: What the part is, in a few words; a hub has none.
         code: The code you write for it, in code type, or None.
-        note: When the step happens, such as "when asked", or None.
         hub: Whether everything flows through it; it is then filled.
     """
 
@@ -51,7 +50,6 @@ class Box:
     icon: str
     role: str | None = None
     code: str | None = None
-    note: str | None = None
     hub: bool = False
 
     def left(self) -> tuple[float, float]:
@@ -222,7 +220,7 @@ def _box(box: Box) -> list[str]:
     out.append(
         f'<text class="t" x="{x + 46:g}" y="{y + 30:g}">{escape(box.title)}</text>'
     )
-    lines = [(box.role, "s"), (box.code, "c"), (box.note, "n")]
+    lines = [(box.role, "s"), (box.code, "c")]
     shown = [(text, kind) for text, kind in lines if text is not None]
     left = x + 16 if box.hub else x + 46
     for (text, style), line_y in zip(shown, (y + 49, y + 67), strict=False):
@@ -398,7 +396,6 @@ def _run() -> Diagram:
         "Find the delivery",
         "magnify",
         role="is it there?",
-        note="with a delivery",
     )
     read = Box(
         "run",
@@ -417,7 +414,6 @@ def _run() -> Diagram:
         "Check the delivery",
         "package-variant-closed",
         role="columns and row count",
-        note="with a delivery",
     )
     compute = Box(
         "run",
@@ -436,7 +432,6 @@ def _run() -> Diagram:
         "Load failing rows",
         "table-alert",
         role="rows that broke a check",
-        note="when asked",
     )
     clean = Box(
         "run",
