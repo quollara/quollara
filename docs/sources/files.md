@@ -43,7 +43,7 @@ with ZipFile("batch.zip", "w") as archive:
 
 source = qa.sources.File("batch.zip", member="orders.csv", format=qa.formats.Csv())
 result = check_file(source)
-print(Path(result.source.files[0].location).name, result.source.fingerprint == result.source.files[0].sha256)
+print(Path(result.source.files[0].location).name, result.source.fingerprint == result.source.details["member_sha256"])
 ```
 
 ```text
@@ -51,11 +51,13 @@ batch.zip True
 ```
 
 The extension selects the format unless you supply a reader. An archive with
-one file needs no member name. The file fingerprint covers the entire archive.
-Source details identify the selected member and its digest. A missing or
-ambiguous member stops reading. With `member=`, the file is an archive
-whatever its name, so a damaged or empty one is `data_invalid`. A delivery records the corresponding
-readability reason.
+one file needs no member name. The fingerprint covers the data read: the
+selected member's bytes, uncompressed. The same data zipped again has the same
+fingerprint. The file's SHA-256 in `result.source.files` identifies the archive
+as delivered. Source details identify the selected member and its digest. A
+missing or ambiguous member stops reading. With `member=`, the file is an
+archive whatever its name, so a damaged or empty one is `data_invalid`. A
+delivery records the corresponding readability reason.
 
 ## Copy evidence
 

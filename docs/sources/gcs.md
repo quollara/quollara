@@ -66,7 +66,8 @@ source = qa.sources.File("gs://landing/monthly/holdings_2026-11.parquet", filesy
 
 Inspect `result.source.files` after a completed read for each URI, size,
 reported modification time when available and SHA-256. A `File` fingerprint
-covers its bytes. A `Folder` fingerprint covers member paths and digests. Put
+covers the data it read: its bytes, or the selected archive member's. A
+`Folder` fingerprint covers the data of its files, without their names. Put
 credentials in the platform configuration and use credential-free paths. A
 password written in a location shows as `***` in descriptions, messages and
 records.

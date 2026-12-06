@@ -398,7 +398,13 @@ class FingerprintKind(StrEnum):
 
 
 class FingerprintCovers(StrEnum):
-    """What a fingerprint identifies; different scopes are not comparable."""
+    """What a fingerprint identifies; different scopes are not comparable.
+
+    ``file`` is the data read from one file: its bytes, or the selected ZIP
+    member's uncompressed bytes. ``files`` is the data read from a folder's
+    files, without their names, so the same files sent again under other
+    names have the same fingerprint.
+    """
 
     FILE = "file"
     FILES = "files"

@@ -12,46 +12,78 @@ from pathlib import Path, PurePath
 
 from quollara.core.errors import ErrorType, SourceError
 from quollara.core.format import ReadResult
+from quollara.sources._fetch import Fetched
 from quollara.sources._reading import Reading, ReadingError, reject_compressed_name
 
 
 @dataclass(frozen=True)
 class Payload:
-    """One format's bytes, possibly selected from a ZIP archive."""
+    """One format's bytes, possibly selected from a ZIP archive.
+
+    Attributes:
+        path: Where the bytes are.
+        name: Their file name: the member's, for an archive.
+        details: Which member was selected, and its digest; empty for a
+            file that is not an archive.
+        sha256: The SHA-256 of the selected member's uncompressed bytes;
+            None for a file that is not an archive, whose own digest is
+            its copy's.
+    """
 
     path: Path
     name: str
     details: dict[str, str]
+    sha256: str | None = None
 
 
-def read_file(path: Path, name: str, reading: Reading) -> ReadResult:
+@dataclass(frozen=True, slots=True)
+class FileRead:
+    """One file, read.
+
+    Attributes:
+        result: The table, with how it was read and which archive member it
+            came from.
+        sha256: The SHA-256 of the bytes the format reader parsed: the
+            selected member's, uncompressed, for an archive, and the file's
+            own otherwise. The same data read from a file zipped again, or
+            sent again under another name, has the same digest.
+    """
+
+    result: ReadResult
+    sha256: str
+
+
+def read_file(copy: Fetched, name: str, reading: Reading) -> FileRead:
     """Reads one fetched payload, the same way for every file source.
 
     Args:
-        path: The verified local copy.
+        copy: The verified local copy.
         name: The payload's file name, as the source knows it.
         reading: How the source interprets its payloads.
 
     Returns:
         The table, with how it was read and which archive member it came
-        from.
+        from, and the digest of the bytes parsed.
 
     Raises:
         SourceError: If the payload cannot be selected or parsed completely.
     """
     member, detect = reading.member, reading.opens_zip_bytes
     with selected_payload(
-        path, name, member, detect=detect, built_in=reading.built_in
+        copy.path, name, member, detect=detect, built_in=reading.built_in
     ) as payload:
         try:
             reader = reading.reader_for(payload.name)
         except ReadingError as exc:
             raise exc.source_error() from exc
         result = reader.read(payload.path)
-        return ReadResult(
-            result.table,
-            {**result.details, **payload.details},
-            result.declared,
+        return FileRead(
+            ReadResult(
+                result.table,
+                {**result.details, **payload.details},
+                result.declared,
+            ),
+            copy.sha256 if payload.sha256 is None else payload.sha256,
         )
 
 
@@ -122,6 +154,7 @@ def selected_payload(
             output,
             selected.filename,
             {"member": selected.filename, "member_sha256": digest},
+            digest,
         )
 
 

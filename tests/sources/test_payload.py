@@ -32,7 +32,8 @@ class TestReadFile:
 
         assert snapshot.table.to_pylist() == [{"code": "001", "name": "café"}]
         assert snapshot.info.name == str(path)
-        assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
+        assert snapshot.info.fingerprint == hashlib.sha256(content).hexdigest()
+        assert snapshot.info.files[0].sha256 == hashlib.sha256(body).hexdigest()
         assert snapshot.info.details == {
             "member": "nested/orders.csv",
             "member_sha256": hashlib.sha256(content).hexdigest(),
@@ -323,7 +324,8 @@ class TestReadFile:
 
         assert snapshot.table.to_pylist() == [{"name": "café"}]
         assert snapshot.info.name == url
-        assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
+        assert snapshot.info.fingerprint == hashlib.sha256(payload).hexdigest()
+        assert snapshot.info.files[0].sha256 == hashlib.sha256(body).hexdigest()
         assert web_server.requests == ["/orders.zip"]
 
     def test_zip_malformed_csv_fails_without_a_partial_snapshot(

@@ -366,7 +366,8 @@ class CkanResource:
         except ReadingError as exc:
             raise exc.source_error(f"resource {self._id!r}") from exc
         with fetched(url) as copy:
-            parsed = read_file(copy.path, payload_name, reading)
+            read = read_file(copy, payload_name, reading)
+        parsed = read.result
         shown = described(url)
         info = SourceInfo(
             name=shown,
@@ -375,7 +376,7 @@ class CkanResource:
             data_as_of=copy.copied_at,
             modified_at=copy.modified_at,
             fingerprint_kind=FingerprintKind.SHA256,
-            fingerprint=copy.sha256,
+            fingerprint=read.sha256,
             fingerprint_covers=FingerprintCovers.FILE,
             consistency=Consistency.COPY,
             details=parsed.details,

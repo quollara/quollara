@@ -44,3 +44,7 @@ SFTP and each engine.
   (`data_invalid`), as it is for a file named `*.zip`. It was a definition
   error, which pointed at the suite and left the delivery's readable step
   undecided.
+- The data version of a file or folder identifies the data read: a ZIP
+  file's member, not the archive, and a folder's files without their names.
+  The same data sent again, zipped again or under another name, has the
+  same version. Each file's own SHA-256 still identifies it as delivered.

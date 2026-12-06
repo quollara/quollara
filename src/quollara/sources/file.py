@@ -137,9 +137,10 @@ class File:
         Returns:
             The file's data, recorded with its path or URL, its modification
             time (a URL's ``Last-Modified`` header), and the SHA-256 of the
-            source bytes. For ZIP files, the fingerprint identifies the archive;
-            ``details`` records the selected member, its uncompressed digest,
-            and the parsing options.
+            source bytes. The fingerprint is the SHA-256 of the data read: for
+            a ZIP file, the selected member's uncompressed bytes, so the same
+            data zipped again has the same fingerprint; ``details`` records
+            the selected member, its digest, and the parsing options.
 
         Raises:
             SourceError: If the file cannot be read or downloaded, is
@@ -147,7 +148,8 @@ class File:
                 format.
         """
         with fetched(self._location) as copy:
-            parsed = read_file(copy.path, file_name(self._location), self._reading)
+            read = read_file(copy, file_name(self._location), self._reading)
+        parsed = read.result
         shown = described(self._location)
         info = SourceInfo(
             name=shown,
@@ -156,7 +158,7 @@ class File:
             data_as_of=copy.copied_at,
             modified_at=copy.modified_at,
             fingerprint_kind=FingerprintKind.SHA256,
-            fingerprint=copy.sha256,
+            fingerprint=read.sha256,
             fingerprint_covers=FingerprintCovers.FILE,
             consistency=Consistency.COPY,
             details=parsed.details,

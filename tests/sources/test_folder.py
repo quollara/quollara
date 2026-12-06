@@ -8,6 +8,7 @@ from typing import Self
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from support.archives import GZIPPED_CSV, GzipCsv, archive_bytes
 from support.s3 import LocalS3
 
 import quollara as qa
@@ -76,16 +77,89 @@ class TestFolder:
         assert info.taken_at is not None
         assert info.data_as_of == info.taken_at
 
-    def test_fingerprints_the_files_by_name_and_content(self, tmp_path: Path) -> None:
-        first = holdings(tmp_path)
-        expected = hashlib.sha256(
-            f"file_date=2026-11-12/part-0.parquet\t"
-            f"{hashlib.sha256(first.read_bytes()).hexdigest()}\n".encode()
-        ).hexdigest()
+    def test_fingerprints_the_content_of_the_files_sorted_without_names(
+        self, tmp_path: Path
+    ) -> None:
+        digests = sorted(
+            hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (
+                holdings(tmp_path, "2026-11-12", rows=2),
+                holdings(tmp_path, "2026-11-13", rows=3),
+            )
+        )
+        expected = "".join(f"{digest}\n" for digest in digests)
 
         info = Folder(tmp_path, format="parquet", layout=HIVE).snapshot().info
 
-        assert info.fingerprint == expected
+        assert info.fingerprint == hashlib.sha256(expected.encode()).hexdigest()
+
+    @pytest.mark.parametrize(
+        ("suffix", "format", "content"),
+        [(".csv", Csv(), b"id\n1\n2\n"), (".csv.gz", GzipCsv(), GZIPPED_CSV)],
+        ids=["csv", "gzip"],
+    )
+    def test_the_same_files_sent_again_under_other_names_have_one_fingerprint(
+        self, tmp_path: Path, suffix: str, format: Csv | GzipCsv, content: bytes
+    ) -> None:
+        for name in ("sales_20261112", "sales_20261113"):
+            (tmp_path / f"{name}{suffix}").write_bytes(content)
+        layout = Names(f"sales_{{day:%Y%m%d}}{suffix}")
+        folder = Folder(tmp_path, format=format, layout=layout)
+
+        fingerprints = {
+            folder.partition({"day": day}).snapshot().info.fingerprint  # type: ignore[attr-defined]
+            for day in (DAY, date(2026, 11, 13))
+        }
+
+        assert fingerprints == {
+            hashlib.sha256(
+                f"{hashlib.sha256(content).hexdigest()}\n".encode()
+            ).hexdigest()
+        }
+
+    def test_archives_are_fingerprinted_by_the_members_read(
+        self, tmp_path: Path
+    ) -> None:
+        csv = b"id\n1\n2\n"
+        packed = (datetime(2026, 11, 30, 5, 9), datetime(2026, 12, 1, 5, 11))
+        for name, at in zip(("sales_20261112", "sales_20261113"), packed, strict=True):
+            body = archive_bytes({"sales.csv": csv}, at)
+            (tmp_path / f"{name}.zip").write_bytes(body)
+        folder = Folder(tmp_path, format="csv", layout=Names("sales_{day:%Y%m%d}.zip"))
+
+        infos = [
+            folder.partition({"day": day}).snapshot().info  # type: ignore[attr-defined]
+            for day in (DAY, date(2026, 11, 13))
+        ]
+
+        assert infos[0].files[0].sha256 != infos[1].files[0].sha256
+        assert {info.fingerprint for info in infos} == {
+            hashlib.sha256(f"{hashlib.sha256(csv).hexdigest()}\n".encode()).hexdigest()
+        }
+
+    @pytest.mark.parametrize(
+        "change",
+        ["a file changed", "a file added", "a file sent twice"],
+    )
+    def test_other_content_has_another_fingerprint(
+        self, tmp_path: Path, change: str
+    ) -> None:
+        holdings(tmp_path / "before", rows=2)
+        after = tmp_path / "after"
+        first = holdings(after, rows=2)
+        if change == "a file changed":
+            holdings(after, rows=3)
+        elif change == "a file added":
+            holdings(after, "2026-11-13", rows=3)
+        else:
+            (first.parent / "part-1.parquet").write_bytes(first.read_bytes())
+
+        fingerprints = {
+            Folder(root, format="parquet", layout=HIVE).snapshot().info.fingerprint
+            for root in (tmp_path / "before", after)
+        }
+
+        assert len(fingerprints) == 2
 
     def test_lists_each_file_read_with_its_own_digest(self, tmp_path: Path) -> None:
         first = holdings(tmp_path)
@@ -380,3 +454,33 @@ class TestFolderDelivery:
         # Found, but not read: listed without digests.
         assert result.source is not None
         assert [f.sha256 for f in result.source.files] == [None, None]
+
+    def test_old_data_zipped_again_has_the_data_version_it_had(
+        self, tmp_path: Path
+    ) -> None:
+        csv = b"id\n1\n2\n"
+        layout = Names("sales_{day:%Y%m%d}.zip")
+        days = (DAY, date(2026, 11, 13))
+        packed = (datetime(2026, 11, 30, 5, 9), datetime(2026, 12, 1, 5, 11))
+        for name, at in zip(("sales_20261112", "sales_20261113"), packed, strict=True):
+            body = archive_bytes({"sales.csv": csv}, at)
+            (tmp_path / f"{name}.zip").write_bytes(body)
+
+        def delivered(day: date) -> qa.DeliveryResult:
+            suite = qa.Suite(
+                "sales",
+                dataset=Folder(tmp_path, format="csv", layout=layout),
+                delivery=qa.Delivery(availability=qa.delivery.FilePartition(day=day)),
+                checks=[],
+            )
+            result = qa.run(suite, runtime=PolarsRuntime())
+            assert result.delivery is not None
+            return result.delivery
+
+        versions = [delivered(day).data_version for day in days]
+        content = hashlib.sha256(csv).hexdigest()
+
+        assert (
+            versions
+            == ["sha256:" + hashlib.sha256(f"{content}\n".encode()).hexdigest()] * 2
+        )

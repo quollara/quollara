@@ -68,7 +68,8 @@ class Folder:
     never checks half a delivery. Every file must have the same columns, of
     the same types; a file that differs fails the read, naming it. The run
     records the folder, the newest file's modification time, and one
-    SHA-256 for the files read, by name and content.
+    SHA-256 for the data read: of each file's content, sorted, so the same
+    files sent again under other names have the same fingerprint.
 
     Example::
 
@@ -285,13 +286,16 @@ class Folder:
                 else Stored(entry.location, filesystem)
             )
             with fetched(location) as copy:
-                parsed = read_file(copy.path, _last(entry.path), self._reading)
+                read = read_file(copy, _last(entry.path), self._reading)
+            parsed = read.result
             if first is None:
                 first = (entry, parsed)
             else:
                 _same_columns(first[0], first[1].table, entry, parsed.table)
             tables.append(_with_values(entry, parsed.table, self.partition_columns))
-            digests.append(f"{entry.path}\t{copy.sha256}\n")
+            # Names are left out: they hold the delivery's values, which its
+            # key records, while the fingerprint identifies its content.
+            digests.append(f"{read.sha256}\n")
             files.append(
                 SourceFile(entry.location, copy.size, entry.modified_at, copy.sha256)
             )
@@ -303,7 +307,7 @@ class Folder:
                 error_type=ErrorType.UNAVAILABLE,
                 helps="Run again once the delivery is complete.",
             )
-        _, read = first
+        _, first_read = first
         times = [e.modified_at for e in entries if e.modified_at is not None]
         # The listing just confirmed the files are unchanged, so the read and
         # the data it holds are both as of this one moment.
@@ -315,13 +319,13 @@ class Folder:
             data_as_of=finished,
             modified_at=max(times) if times else None,
             fingerprint_kind=FingerprintKind.SHA256,
-            fingerprint=hashlib.sha256("".join(digests).encode()).hexdigest(),
+            fingerprint=hashlib.sha256("".join(sorted(digests)).encode()).hexdigest(),
             fingerprint_covers=FingerprintCovers.FILES,
             consistency=Consistency.COPY,
-            details=read.details,
+            details=first_read.details,
             files=tuple(files),
         )
-        return Snapshot(pa.concat_tables(tables), info, read.declared)
+        return Snapshot(pa.concat_tables(tables), info, first_read.declared)
 
 
 class _Part:

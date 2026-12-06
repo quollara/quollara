@@ -48,13 +48,27 @@ def hosted_sources(
     ]
 
 
-def assert_same_interpretation(snapshots: list[Snapshot], body: bytes) -> None:
-    """Checks both interpreted data and the options recorded as provenance."""
+def assert_same_interpretation(
+    snapshots: list[Snapshot], body: bytes, read: bytes | None = None
+) -> None:
+    """Checks both interpreted data and the options recorded as provenance.
+
+    Args:
+        snapshots: The same file, read by each source.
+        body: The file's bytes, as delivered.
+        read: The bytes the format reader parsed, such as an archive's
+            member; the file's own when None.
+    """
     first, *others = snapshots
+    parsed = body if read is None else read
     for snapshot in snapshots:
         assert snapshot.info.fingerprint_kind is FingerprintKind.SHA256
-        assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
+        assert snapshot.info.fingerprint == hashlib.sha256(parsed).hexdigest()
         assert snapshot.info.fingerprint_covers is FingerprintCovers.FILE
+        assert [f.sha256 for f in snapshot.info.files] in (
+            [],
+            [hashlib.sha256(body).hexdigest()],
+        )
     for snapshot in others:
         assert snapshot.table.schema == first.table.schema
         assert snapshot.table.equals(first.table)
@@ -150,7 +164,7 @@ class TestFormatsAcrossSources:
             snapshots[0].info.details["member_sha256"]
             == hashlib.sha256(payload).hexdigest()
         )
-        assert_same_interpretation(snapshots, body)
+        assert_same_interpretation(snapshots, body, payload)
 
     def test_parquet_uses_the_same_format_contract_across_sources(
         self, tmp_path: Path, ckan_portal: FakeCkanPortal

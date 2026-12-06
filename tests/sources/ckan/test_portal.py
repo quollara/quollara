@@ -230,7 +230,8 @@ class TestCkanResource:
 
         assert snapshot.table.to_pylist() == [{"name": "café"}]
         assert snapshot.info.name == url
-        assert snapshot.info.fingerprint == hashlib.sha256(body).hexdigest()
+        assert snapshot.info.fingerprint == hashlib.sha256(payload).hexdigest()
+        assert snapshot.info.files[0].sha256 == hashlib.sha256(body).hexdigest()
         assert (
             snapshot.info.details["member_sha256"]
             == hashlib.sha256(payload).hexdigest()

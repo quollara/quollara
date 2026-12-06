@@ -90,6 +90,8 @@ directory. Only matching files are copied.
 
 `Folder` lists again after copying and compares membership, size and
 modification time. A stable listing can still be incomplete from the producer's
-perspective. The folder fingerprint combines relative paths and file digests.
+perspective. The folder fingerprint combines the digests of the data read from
+its files, without their names. The same files sent again under other names
+have the same fingerprint.
 Use a delivery requirement for the expected volume. See [S3](s3.md), [Google
 Cloud Storage](gcs.md) or [SFTP](sftp.md) for remote folders.

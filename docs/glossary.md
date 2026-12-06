@@ -34,7 +34,7 @@ outcome of a specific requirement.
 | Expected schema | The agreed column names, types and order, including the policy for extra columns. |
 | FAILED | A check with error severity or a delivery step missed its requirement. |
 | Failing rows | Rows that violate a check's row condition, available through a separate capture view when requested. |
-| Fingerprint | The identifier of the bytes, files, table version or metadata described by its kind and coverage. |
+| Fingerprint | The identifier of the data read from a file or a folder's files, a table version or metadata, described by its kind and coverage. |
 | Format | The representation of a file's contents, such as CSV or Parquet. |
 | Format reader | The object that reads a local payload in a given format, such as CSV or Parquet. |
 | Invalid row | A row on which a required expression or conversion failed for this check. |

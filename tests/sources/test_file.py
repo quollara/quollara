@@ -13,7 +13,7 @@ import pyarrow as pa
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
-from support.archives import GZIPPED_CSV, GzipCsv
+from support.archives import GZIPPED_CSV, GzipCsv, archive_bytes
 from support.datasets import typed
 from support.s3 import LocalS3
 from support.web import LocalWebServer, Response
@@ -334,6 +334,26 @@ class TestFile:
         assert info.data_as_of is not None
         assert info.taken_at is not None
         assert info.data_as_of <= info.taken_at
+
+    def test_an_archive_is_fingerprinted_by_the_member_read(
+        self, tmp_path: Path
+    ) -> None:
+        first = archive_bytes({"orders.csv": CSV}, datetime(2026, 11, 30, 5, 9))
+        again = archive_bytes({"orders.csv": CSV}, datetime(2026, 12, 1, 5, 11))
+        assert first != again
+
+        infos = [
+            File(write(tmp_path / name, body)).snapshot().info
+            for name, body in (("first.zip", first), ("again.zip", again))
+        ]
+
+        assert [info.fingerprint for info in infos] == [
+            hashlib.sha256(CSV).hexdigest()
+        ] * 2
+        assert [info.files[0].sha256 for info in infos] == [
+            hashlib.sha256(first).hexdigest(),
+            hashlib.sha256(again).hexdigest(),
+        ]
 
     @pytest.mark.parametrize("remote", [False, True], ids=["local", "http"])
     def test_the_copy_time_precedes_parsing(
