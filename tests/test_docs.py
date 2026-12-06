@@ -7,9 +7,10 @@ such as a cloud account. A ``text`` block right after a Python block is that
 block's output and must match what it prints, apart from run IDs, times,
 durations and the Quollara version, and the report's "Read completed" line,
 which is shown only when the read ends in a later second than it started.
-An output is always whole: no page cuts one, so ``<!-- excerpt -->`` is
-refused. A page that holds ``<!-- live -->`` reads data over the network, and
-runs only with ``--live``.
+A block can be indented, as a step of a numbered list is; its output is
+the next block at any indent. An output is always whole: no page cuts one, so
+``<!-- excerpt -->`` is refused. A page that holds ``<!-- live -->`` reads
+data over the network, and runs only with ``--live``.
 """
 
 import ast
@@ -59,10 +60,10 @@ _PUBLIC_MODULES = (
     ),
 )
 
-_FENCE = re.compile(r"^```(\S*)\s*$")
+_FENCE = re.compile(r"^( *)```(\S*)\s*$")
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
-_SKIP = re.compile(r"^<!-- skip: (.+) -->$")
+_SKIP = re.compile(r"^ *<!-- skip: (.+) -->$")
 _EXCERPT = "<!-- excerpt -->"
 _DIAGRAM = re.compile(r"^<!-- diagram: (.+) -->$", re.MULTILINE)
 _LIVE = "<!-- live -->"
@@ -92,11 +93,17 @@ class _Block:
 
 
 def _fenced(lines: list[str], start: int) -> tuple[str, int]:
-    """Returns the body of the fence opened at ``start``, and the next line."""
+    """Returns the body of the fence opened at ``start``, and the next line.
+
+    The body loses the fence's indent, so a block in a list item reads as
+    it would at the margin.
+    """
+    indent = lines[start][: len(lines[start]) - len(lines[start].lstrip())]
     end = start + 1
-    while lines[end].rstrip() != "```":
+    while lines[end].rstrip() != f"{indent}```":
         end += 1
-    return "\n".join(lines[start + 1 : end]) + "\n", end + 1
+    body = [line.removeprefix(indent) for line in lines[start + 1 : end]]
+    return "\n".join(body) + "\n", end + 1
 
 
 def _blocks(text: str) -> Iterator[_Block]:
@@ -117,7 +124,7 @@ def _blocks(text: str) -> Iterator[_Block]:
             continue
         start = index + 1  # the opening fence, counting from 1
         body, index = _fenced(lines, index)
-        if opened.group(1) != "python":
+        if opened.group(2) != "python":
             skip = None
             continue
         output: str | None = None
@@ -125,7 +132,7 @@ def _blocks(text: str) -> Iterator[_Block]:
         ahead = index
         while ahead < len(lines) and not lines[ahead].strip():
             ahead += 1
-        if ahead < len(lines) and lines[ahead] == "```text":
+        if ahead < len(lines) and lines[ahead].strip() == "```text":
             output, index = _fenced(lines, ahead)
         yield _Block(body, start, skip, output)
         skip = None
@@ -193,7 +200,7 @@ def _normalized(text: str) -> list[str]:
 
 def _prose(text: str) -> str:
     """Returns a page without its code blocks."""
-    return re.sub(r"^```.*?^```$", "", text, flags=re.MULTILINE | re.DOTALL)
+    return re.sub(r"^ *```.*?^ *```$", "", text, flags=re.MULTILINE | re.DOTALL)
 
 
 def _anchor(heading: str) -> str:
@@ -253,14 +260,14 @@ class TestDocumentation:
             line = lines[index]
             opened = _FENCE.match(line)
             if opened is None:
-                if line.strip() and not line.startswith("<!--"):
+                if line.strip() and not line.lstrip().startswith("<!--"):
                     prose = True
                 index += 1
                 continue
             skipped = index > 0 and bool(_SKIP.match(lines[index - 1]))
-            if opened.group(1) == "text" and ran_last and prose:
+            if opened.group(2) == "text" and ran_last and prose:
                 pytest.fail(f"{page.name}:{index + 1}: output after prose")
-            ran_last = opened.group(1) == "python" and not skipped
+            ran_last = opened.group(2) == "python" and not skipped
             prose = False
             _, index = _fenced(lines, index)
 
@@ -369,6 +376,29 @@ class TestBlocks:
 
         assert first.skip == "needs a server"
         assert second.skip is None
+
+    def test_reads_a_block_in_a_list_item_at_the_margin(self) -> None:
+        page = (
+            "1. Run it.\n\n"
+            "   ```python\n   if True:\n       print(1)\n   ```\n\n"
+            "   ```text\n   1\n   ```\n"
+        )
+
+        (block,) = _blocks(page)
+
+        assert block.code == "if True:\n    print(1)\n"
+        assert block.output == "1\n"
+
+    def test_skip_mark_in_a_list_item_applies(self) -> None:
+        page = (
+            "1. Connect.\n\n"
+            "   <!-- skip: needs a server -->\n"
+            "   ```python\n   connect()\n   ```\n"
+        )
+
+        (block,) = _blocks(page)
+
+        assert block.skip == "needs a server"
 
     def test_text_block_after_prose_is_not_output(self) -> None:
         page = "```python\nx = 1\n```\n\nA tree:\n\n```text\nsrc/\n```\n"
