@@ -1,13 +1,27 @@
 # Check options
 
-Check options set the required passing share, severity, identity, wording and
-row selection. The suite declares these before the runtime computes the checks.
-Use them to agree with the data owner on how many exceptions are tolerable and
-whether a violation should stop a job.
+Every rule takes the same options. They set how a check is named and worded,
+what a violation means for the run, how many failing rows you accept, and
+the rows it applies to. Agree on them with the data owner: they turn a rule
+into the requirement you both mean.
 
-## Strict requirements
+| Option | What it sets | Use it when |
+| --- | --- | --- |
+| `name` | The check's ID. | Two checks would have the same ID, or you want a name the team knows. |
+| `description` | The words reports show for the check. | The generated sentence is correct but not how the team says it. |
+| `severity` | What a violation means for the run: `ERROR` fails it, `WARN` warns. | A violation should be reported but not stop a pipeline. |
+| `mostly` | The share of rows that must pass. | A few failing rows are acceptable, by agreement. |
+| `where` | The rows the check applies to. | The requirement holds only for some rows. See [Row selection](row-selection.md). |
 
-Run the check at its default threshold.
+What counts as a missing value is set on the suite, for every check. See
+[What counts as missing](#what-counts-as-missing).
+
+## Name and word a check
+
+A check's ID is made from its rule and its columns, such as
+`between:quantity`. Give a check a `name` when two checks would have the same
+ID, or when the team already has a name for the requirement. Give it a
+`description` to choose the words that reports show.
 
 ```python
 import quollara as qa
@@ -29,7 +43,81 @@ def checked(*checks):
         qa.Suite("orders", dataset=orders, checks=list(checks)),
         runtime=PolarsRuntime(),
     )
+
+
+sku_check = qa.rules.Matches(
+    "sku",
+    "^[A-Z]{2}-[0-9]+$",
+    name="sku_is_catalog_code",
+    description="sku is a catalog code",
+)
+# The sentence the check generates, then the words reports show instead.
+print(f"Check ID:     {sku_check.check_id}")
+print(f"Generated:    {sku_check.describe()}")
+print(f"Description:  {sku_check.description}")
 ```
+
+```text
+Check ID:     sku_is_catalog_code
+Generated:    sku matches '^[A-Z]{2}-[0-9]+$'. Rows missing sku are skipped.
+Description:  sku is a catalog code
+```
+
+The generated sentence says exactly what the check computes. Review it with
+the data owner before the check goes live. The record keeps both the
+sentence and the description. A name changes the check's ID, and so the
+suite's version; neither option changes the check's version.
+
+## Decide what a violation means
+
+`severity` says what a violated check means for the run. With the default,
+`qa.Severity.ERROR`, the check fails and so does the run. With
+`qa.Severity.WARN`, the check is `warned` and the run still passes.
+
+```python
+warned = checked(
+    qa.rules.Between("quantity", 1, 100, severity=qa.Severity.WARN)
+)
+print(f"Check status:  {warned.checks[0].status.value}")
+print(f"Run status:    {warned.status.value}")
+print(f"Run passed:    {warned.passed}")
+warned.raise_for_failures()
+print("raise_for_failures() did not raise")
+```
+
+```text
+Check status:  warned
+Run status:    warned
+Run passed:    True
+raise_for_failures() did not raise
+```
+
+`qa.run` does not raise when a check fails: severity decides only the
+status. A pipeline
+stops when it calls `raise_for_failures()`, which raises for a failed run and
+not for a warned one. So use severity to choose which violations stop the
+pipeline:
+
+- `ERROR` for what breaks the people who use the data, such as a missing
+  key or a negative price.
+- `WARN` for what the team should see but not block on: a new check that you
+  are still trying out, a soft expectation, or a known issue that you are
+  already resolving with the producer.
+
+A warned check is in the report and the record like any other, so you can
+count warnings over time and decide when to make a check an error.
+
+If you know Databricks DQX: its `criticality` also chooses between `error`
+and `warn`, and it also splits the rows, so that failing rows go to a
+quarantine table. Quollara does not split or change your data. It decides
+each check over the rows, and keeps the failing rows as evidence when you
+ask for them with `qa.FailingRows`. What to do with those rows is up to your
+pipeline.
+
+## Accept some failing rows
+
+A row check judges each row it applies to. A row passes or fails, or it is
+skipped because a value the rule needs is missing.
 
 ```python
 check = checked(qa.rules.Between("quantity", 1, 100)).checks[0]
@@ -46,9 +134,9 @@ Failing:     1
 Skipped:     1
 ```
 
-## Passing-share threshold
-
-Set `mostly` to the minimum passing share the team requires.
+By default every row that is judged must pass. When the team accepts a few
+exceptions, such as "99% of postcodes are valid", set `mostly` to the share
+of rows that must pass.
 
 ```python
 loose = qa.rules.Between("quantity", 1, 100, mostly=0.6, name="loose")
@@ -68,62 +156,17 @@ strict
   Passing share:  67% of the rows not skipped
 ```
 
-For built-in row checks the share is passing / (passing + failing + invalid).
-Excluded and skipped rows contribute nothing. With no denominator the check
-passes without an observed share or required bound. A check can pass while
-still identifying failing rows.
-
-## Severity
-
-Set warning severity for a violation that the job may continue past.
-
-```python
-warned = checked(
-    qa.rules.Between("quantity", 1, 100, severity=qa.Severity.WARN)
-)
-print(f"Check status:  {warned.checks[0].status.value}")
-print(f"Run passed:    {warned.passed}")
-```
-
-```text
-Check status:  warned
-Run passed:    True
-```
-
-A warning-severity violation gives the check WARNED. If this is the worst
-outcome, the run also has status WARNED and `passed=True`. A run warning in
-`result.warnings` describes an operational or input issue and has no effect on
-status.
-
-## Names and descriptions
-
-Name checks that would otherwise have the same ID and review their wording.
-
-```python
-sku_check = qa.rules.Matches(
-    "sku",
-    "^[A-Z]{2}-[0-9]+$",
-    description="sku is a catalog code",
-)
-# The sentence the check generates, then the words reports show instead.
-print(f"Generated:    {sku_check.describe()}")
-print(f"Description:  {sku_check.description}")
-```
-
-```text
-Generated:    sku matches '^[A-Z]{2}-[0-9]+$'. Rows missing sku are skipped.
-Description:  sku is a catalog code
-```
-
-Use `describe()` for the generated statement. A supplied description controls
-the display wording. The record keeps both. A name changes the ID and can
-change the suite version. Neither option changes the check version. A check's
-own `where=`, severity and passing-share threshold enter its definition. [Row
-selection](row-selection.md) explains how `where=` selects rows.
+The share is passing / (passing + failing + invalid): skipped rows and rows
+outside `where=` do not count. A check with no rows to judge passes. A check
+that passes with `mostly` still finds its failing rows, so you can see the
+exceptions you accepted.
 
 ## What counts as missing
 
-Declare missing markers for the suite or for a particular column.
+No value always counts as missing, and by default so does a floating-point
+NaN. Producers often write a missing value another way, such as `-999` or
+`"N/A"`. Declare those markers on the suite with `missing=`, for every column
+or for one column.
 
 ```python
 prices = qa.sources.InMemory(
@@ -159,7 +202,7 @@ The report's Data section:
   Dataset           prices
   Source            in-memory dict
   Source kind       in memory
-  Data as of        2026-12-06T22:21:31+00:00
+  Data as of        2026-12-06T22:33:52+00:00
   Fingerprint       unavailable
   Consistency       shared memory
   Missing           no value, or not a number
@@ -167,11 +210,10 @@ The report's Data section:
   Missing status    no value, or 'N/A'
 ```
 
-No value always counts as missing. By default floating-point NaN also counts.
-Use `missing=[]` to keep NaN present. A column-specific list replaces the
-suite's default list for that column. Use `qa.EMPTY` to treat empty text as
-missing. In a declared CSV column, a text marker applies before conversion.
-Capture can retain the original marker. Changing relevant markers changes the
-version of a check that reads the column, including in its selection. See
-[Conditions](conditions.md#numbers) for numbers and
-[Patterns](conditions.md#patterns) for pattern syntax.
+A missing value is missing for every check: `NotNull` fails on it, and other
+rules skip the row. A list for one column replaces the suite's list for that
+column. Use `missing=[]` to count NaN as a value, and `qa.EMPTY` to count
+empty text as missing. In a CSV column with a declared type, a text marker
+applies before the value is converted. Changing the markers a check reads
+changes the check's version. See [Conditions](conditions.md#numbers) for
+numbers.
