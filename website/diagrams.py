@@ -30,6 +30,9 @@ SPEED = 200
 SHORTEST = 0.5
 """The fewest seconds the light takes along an arrow, however short."""
 
+LONGEST = 1.0
+"""The most seconds the light takes along an arrow, however long."""
+
 PAUSE = 0.15
 """The seconds between one stage's light and the next."""
 
@@ -212,14 +215,15 @@ def render(name: str) -> str:
 def _light(name: str, arrows: list[Arrow]) -> list[str]:
     """Returns the light along the arrows, and the timing that moves it.
 
-    The light moves at one speed, so it takes longer along a longer arrow.
+    The light moves at one speed, so it takes longer along a longer arrow,
+    between SHORTEST and LONGEST seconds.
     Each stage starts when the stage before has finished, and the whole
     cycle repeats after a rest. Each path gets its own keyframes, since its
     share of the cycle depends on its length.
     """
     lit = sorted((a for a in arrows if a.stage is not None), key=_stage)
     lengths = [_length(arrow.path) for arrow in lit]
-    seconds = [max(SHORTEST, length / SPEED) for length in lengths]
+    seconds = [min(LONGEST, max(SHORTEST, length / SPEED)) for length in lengths]
     starts, time = [], 0.0
     for stage in sorted({_stage(arrow) for arrow in lit}):
         here = [i for i, arrow in enumerate(lit) if _stage(arrow) == stage]
@@ -494,7 +498,7 @@ def _run() -> Diagram:
         222,
         "Find the delivery",
         "magnify",
-        role="whether it arrived",
+        role="arrived, and fresh enough",
     )
     read = Box(
         "run",
@@ -503,7 +507,7 @@ def _run() -> Diagram:
         222,
         "Read the data",
         "database-arrow-down-outline",
-        role="one read all checks share",
+        role="readable, not corrupt",
     )
     agreed = Box(
         "run",
@@ -512,7 +516,7 @@ def _run() -> Diagram:
         222,
         "Check the delivery",
         "package-variant-closed",
-        role="columns and rows as agreed",
+        role="schema and row count",
     )
     compute = Box(
         "run",
@@ -521,7 +525,7 @@ def _run() -> Diagram:
         222,
         "Compute the checks",
         "playlist-check",
-        role="every requirement decided",
+        role="business requirements",
     )
     capture = Box(
         "run",
@@ -530,7 +534,7 @@ def _run() -> Diagram:
         222,
         "Load failing rows",
         "table-alert",
-        role="evidence from the same read",
+        role="rows that broke a check",
     )
     clean = Box(
         "run",

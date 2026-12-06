@@ -217,17 +217,21 @@ ask for them.
 
 <!-- diagram: run -->
 
-1. The run finds the delivery, if the suite declares one. Where the source
-   can look before it reads, such as a folder of files, a delivery that is
-   not there is never read.
+1. The run finds the delivery, if the suite declares one. This step decides
+   whether the delivery arrived and, if you declared a time, whether it is
+   fresh: `qa.delivery.FileChangedSince` fails a file written before that
+   time. Where the source can look before it reads, such as a folder of
+   files, a delivery that is not there is never read.
 2. The run reads the data once. Every check uses this one read, so all the
    checks judge the same rows. With a delivery, this step also decides
-   whether the delivery can be read.
+   whether the delivery is readable: a damaged archive, a row with the wrong
+   number of fields or text in the wrong encoding stops it here.
 3. The run checks the delivery against its contract, if the suite declares
-   one. It compares the columns with the expected schema and the number of
-   rows with the minimum.
-4. The run computes every check on the read. Each check's rule then decides
-   the check's status from the computed values.
+   one. It compares the columns, their types and their order with the
+   expected schema, and the number of rows with the minimum.
+4. The run computes every check on the read: your business requirements on
+   the values. Each check's rule then decides the check's status from the
+   computed values.
 5. The run loads the failing rows, if you give `qa.run` a `qa.FailingRows`.
    The rows come from the same read as the counts.
 6. The run cleans up what it created to hold the read, such as a copy of a
