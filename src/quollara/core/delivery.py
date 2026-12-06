@@ -288,10 +288,10 @@ class Schema:
     Names are exact: case and spaces count. Types compare by what they hold,
     not how it is stored: ``string`` and ``large_string`` are the same, as
     are timestamps of any unit with the same time zone; integer width,
-    float width, decimal precision and scale, and time zones count. A file
-    whose columns have no types of their own, as CSV's, is read as these
-    types; a value that cannot be read as its column's type fails the
-    schema.
+    float width, decimal precision and scale, and time zones count. A CSV
+    file's columns are text unless its format declares their types, as
+    ``qa.formats.Csv(schema=...)`` does; a value that cannot be read as its
+    declared type fails the schema as invalid values.
 
     Attributes:
         columns: The expected columns, as ``(name, type)`` pairs, in order.
