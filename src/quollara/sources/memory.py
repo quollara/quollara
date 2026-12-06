@@ -29,7 +29,7 @@ class ArrowStreamExportable(Protocol):
 type TabularData = (
     pa.Table | pa.RecordBatchReader | ArrowStreamExportable | Mapping[str, Any]
 )
-"""Data that :class:`InMemory` accepts."""
+"""Data that ``InMemory`` accepts."""
 
 
 class InMemory:
@@ -45,10 +45,11 @@ class InMemory:
     mapping of column names to values are converted to a table when the
     dataset is created.
 
-    Example::
-
+    Example:
+        ```python
         orders = qa.sources.InMemory(df, name="orders")  # exports Arrow
         orders = qa.sources.InMemory({"order_id": [1, 2, None]}, name="orders")
+        ```
     """
 
     def __init__(self, data: TabularData, *, name: str = "in_memory") -> None:

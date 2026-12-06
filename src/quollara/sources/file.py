@@ -48,13 +48,14 @@ class File:
     keys of its own, and records none. Creating a ``File`` reads nothing and
     connects to nothing.
 
-    Example::
-
+    Example:
+        ```python
         orders = qa.sources.File(
             "orders.csv", format=qa.formats.Csv(schema={"quantity": pa.int64()})
         )
         events = qa.sources.File("https://example.org/exports/events.parquet")
         prices = qa.sources.File("s3://landing/prices/prices_20261112.csv")
+        ```
     """
 
     def __init__(

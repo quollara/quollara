@@ -129,7 +129,7 @@ class ComputeResult:
 class Execution(Protocol):
     """A runtime's hold on one read of a dataset, for one run.
 
-    It exists only inside the ``with`` block of :meth:`Runtime.bind`.
+    It exists only inside the ``with`` block of ``Runtime.bind``.
     Everything it computes, failing rows included, stays valid until that
     block ends, so the runner transfers failing rows inside it.
     """
@@ -144,8 +144,8 @@ class Execution(Protocol):
         """The columns of what was read, as Arrow types.
 
         The runner type-checks the plan against this schema with
-        :func:`quollara.core.typecheck.check_plan` before calling
-        :meth:`compute`, so type errors are identical on every runtime.
+        ``quollara.core.typecheck.check_plan`` before calling
+        ``compute``, so type errors are identical on every runtime.
         """
         ...
 
@@ -163,8 +163,8 @@ class Execution(Protocol):
     def compute(self, plan: Plan) -> ComputeResult:
         """Computes every metric and failing-row condition in a plan.
 
-        The plan has passed :func:`quollara.core.typecheck.check_plan` for
-        :attr:`schema`, so a runtime does not type-check. It computes each
+        The plan has passed ``quollara.core.typecheck.check_plan`` for
+        ``schema``, so a runtime does not type-check. It computes each
         key exactly as the IR defines it, or reports that key's error in
         ``ComputeResult.errors``, such as a node it cannot translate or a
         value it cannot hold, without affecting the other keys. The error's
@@ -210,7 +210,7 @@ class Runtime(Protocol):
         """Chooses how to read the dataset, without reading anything.
 
         Entering the returned context reads the data and yields the
-        :class:`Execution` that computes on it. Leaving it releases what the
+        ``Execution`` that computes on it. Leaving it releases what the
         runtime holds.
 
         Args:
@@ -221,7 +221,7 @@ class Runtime(Protocol):
                 false or null are left out. It never reads another row's
                 values (no ``is_duplicated``) and never fails on a row (no
                 ``add``). The runtime checks it against the schema with
-                :func:`quollara.core.typecheck.check_rows`.
+                ``quollara.core.typecheck.check_rows``.
 
         Returns:
             A context that reads the dataset on entering. Entering raises

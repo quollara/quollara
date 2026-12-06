@@ -330,7 +330,7 @@ def to_predicate(
     Args:
         node: A condition that passed ``typecheck.check_predicate``.
         schema: The source schema.
-        invalid: As for :func:`translate`.
+        invalid: As for ``translate``.
 
     Returns:
         A Boolean expression, true where the condition holds.

@@ -25,9 +25,10 @@ class NotMatches(Rule):
     Patterns are those of ``Matches``. Rows where the column is missing are
     skipped, and reported; use ``NotNull`` to require a value.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.NotMatches("coupon", r"^TEST-")
+        ```
 
     Attributes:
         column: The string column to check.

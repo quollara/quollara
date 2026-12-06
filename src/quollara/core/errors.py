@@ -66,7 +66,7 @@ class QuollaraError(Exception):
             error's note, so it is shown under the message wherever the
             error itself is shown, as in a traceback.
         reason: Why the data could not be read or found, as a code from
-            :mod:`quollara.core.reasons`, such as ``"data_invalid"``, when
+            ``quollara.core.reasons``, such as ``"data_invalid"``, when
             the raiser knows; otherwise None. A delivery records it.
     """
 

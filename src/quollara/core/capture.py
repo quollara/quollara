@@ -52,7 +52,7 @@ class FailingRows:
 
     @property
     def failed_checks_column(self) -> str:
-        """The name of the column :meth:`combined` adds.
+        """The name of the column ``combined`` adds.
 
         ``failed_checks``, with leading underscores added until it differs
         from the dataset's own columns.
@@ -64,7 +64,7 @@ class FailingRows:
 
         Returns:
             The dataset's columns, plus a column listing the keys (check
-            IDs) each row failed, in order, named :attr:`failed_checks_column`.
+            IDs) each row failed, in order, named ``failed_checks_column``.
             A row held only because it was invalid is left out.
         """
         reasons: list[list[str]] = [[] for _ in range(self.rows.num_rows)]
@@ -91,7 +91,7 @@ class FailingRows:
 
         Raises:
             KeyError: If the run looked for neither the check's failing rows
-                nor its invalid rows, as :meth:`for_check` says.
+                nor its invalid rows, as ``for_check`` says.
         """
         check_id = check if isinstance(check, str) else check.check_id
         if check_id not in self.invalid:
@@ -128,7 +128,7 @@ class FailingRows:
 class CapturedRows(Protocol):
     """The failing rows a runtime captured, transferable while it holds the read.
 
-    A runtime that reads into memory has them already (:class:`InMemoryRows`);
+    A runtime that reads into memory has them already (``InMemoryRows``);
     one that reads in place transfers them only when asked, into the view.
 
     Counts describe successfully captured rows, keyed by plan key, including

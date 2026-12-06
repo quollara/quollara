@@ -15,10 +15,11 @@ def to_json(result: RecordInput, *, indent: int | None = 2) -> str:
     text with type fields; counts remain integers. Text outside ASCII is
     kept as is.
 
-    Example::
-
+    Example:
+        ```python
         report = qa.report.to_json(result)
         pathlib.Path("report.json").write_text(report, encoding="utf-8")
+        ```
 
     Args:
         result: A live result or decoded run-record document.

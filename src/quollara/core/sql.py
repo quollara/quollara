@@ -170,7 +170,7 @@ class SqlDataset(Dataset, Protocol):
 
         Raises:
             SourceError: On entering, if the read cannot be made. The message
-                describes the problem; :func:`open_read` adds the dataset's
+                describes the problem; ``open_read`` adds the dataset's
                 name, so sources leave it out.
             ExecutionError: On exiting, if releasing the read fails.
         """
@@ -196,7 +196,7 @@ def open_read(
 
     Raises:
         QuollaraError: If the read cannot be opened: the source's own error,
-            or a ``SourceError`` from :func:`read_error` for an unexpected
+            or a ``SourceError`` from ``read_error`` for an unexpected
             one. Errors as the source cleans up are raised unchanged.
     """
     with ExitStack() as stack:

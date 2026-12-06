@@ -19,10 +19,11 @@ class InSet(Rule):
     Rows where a column is missing are skipped, and reported; use
     ``NotNull`` to require a value.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.InSet("status", ["pending", "shipped", "delivered"])
         qa.rules.InSet(["country", "currency"], [("CA", "CAD"), ("US", "USD")])
+        ```
 
     Attributes:
         column: The column to check; or several, stored as a tuple, whose

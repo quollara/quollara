@@ -35,10 +35,11 @@ def to_html(result: RecordInput) -> str:
     the result is escaped, and only ``http``, ``https``, and ``file``
     locations become links. Light and dark follow the reader's system.
 
-    Example::
-
+    Example:
+        ```python
         html = qa.report.to_html(result)
         Path("orders-report.html").write_text(html, encoding="utf-8")
+        ```
 
     Args:
         result: A live result or decoded run-record document.

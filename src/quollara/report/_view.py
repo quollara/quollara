@@ -1,6 +1,6 @@
 """What a report shows, decided once for every format.
 
-Renderers lay out a :class:`ReportView` and decide nothing about content, so
+Renderers lay out a ``ReportView`` and decide nothing about content, so
 the console, text, and HTML reports always show the same facts, under
 the same labels, in the same order.
 """

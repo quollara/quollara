@@ -64,6 +64,35 @@ extra_css:
 hooks:
   - website/hooks.py
 
+# The API reference is made from the docstrings each time the site is built,
+# so it always shows the code's current signatures.
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            docstring_options:
+              returns_multiple_items: false
+              ignore_init_summary: true
+            show_root_heading: true
+            show_root_full_path: true
+            show_source: false
+            show_bases: false
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            line_length: 79
+            filters: ["!^_"]
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            merge_init_into_class: true
+            docstring_section_style: table
+            heading_level: 2
+
 markdown_extensions:
   - admonition
   - attr_list
@@ -150,6 +179,21 @@ nav:
       - 'Example: a year of taxi deliveries': analysis-taxi.md
       - Query records in Snowflake: analysis-snowflake.md
       - Query records in BigQuery: analysis-bigquery.md
+  - Reference:
+      - reference/README.md
+      - quollara: reference/quollara.md
+      - quollara.rules: reference/rules.md
+      - quollara.core.ir: reference/conditions.md
+      - quollara.sources: reference/sources.md
+      - quollara.sources.stores: reference/stores.md
+      - quollara.delivery: reference/delivery.md
+      - quollara.layouts: reference/layouts.md
+      - quollara.formats: reference/formats.md
+      - quollara.runtimes: reference/runtimes.md
+      - quollara.report: reference/report.md
+      - quollara.records: reference/records.md
+      - quollara.testing: reference/testing.md
+      - quollara.core.rule: reference/custom-rules.md
   - Advanced:
       - Conditions: conditions.md
       - Custom rules: custom-rules.md

@@ -28,7 +28,7 @@ class Snapshot:
         info: Where the data came from and when, recorded in the run result.
         declared: The columns the table holds as text, each with the type
             its values are read as. A run checks them as that type, as
-            :class:`~quollara.core.ir.Parse` reads them. Copied into an
+            ``Parse`` reads them. Copied into an
             immutable mapping.
     """
 
@@ -59,7 +59,7 @@ its missing-value markers can be text, compared before it is read."""
 def typed_schema(schema: pa.Schema, declared: Mapping[str, Declared]) -> pa.Schema:
     """Returns a schema with each declared column of its declared type.
 
-    Each declared column's field carries :data:`FROM_TEXT` in its metadata.
+    Each declared column's field carries ``FROM_TEXT`` in its metadata.
 
     Args:
         schema: The schema of the table as read.
@@ -90,7 +90,7 @@ class Dataset(Protocol):
 
     How it is read is up to the runtime that runs the suite. A runtime
     accepts some of the ways a dataset can be read, such as taking a
-    snapshot of it (:class:`SnapshotDataset`), and refuses a dataset that
+    snapshot of it (``SnapshotDataset``), and refuses a dataset that
     offers none of them, before reading anything.
     """
 
@@ -122,7 +122,7 @@ class SnapshotDataset(Dataset, Protocol):
 
         Raises:
             SourceError: If the data cannot be read completely. The message
-                describes the problem; :func:`take_snapshot` adds the
+                describes the problem; ``take_snapshot`` adds the
                 dataset's name.
         """
         ...
@@ -143,7 +143,7 @@ def take_snapshot(dataset: SnapshotDataset) -> Snapshot:
 
     Raises:
         QuollaraError: If the snapshot cannot be taken: the source's own
-            error, or a ``SourceError`` from :func:`read_error`.
+            error, or a ``SourceError`` from ``read_error``.
     """
     try:
         return dataset.snapshot()

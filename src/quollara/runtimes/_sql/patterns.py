@@ -1,6 +1,6 @@
 """Portable regular expressions for the SQL dialects.
 
-The translation is shared by every runtime (:mod:`quollara.runtimes._patterns`);
+The translation is shared by every runtime (``quollara.runtimes._patterns``);
 here a pattern a flavour cannot write becomes the dialect's refusal, the
 error of the checks that use it alone.
 """

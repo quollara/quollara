@@ -157,7 +157,7 @@ class _SnapshotExecution:
         }
 
     def compute(self, plan: Plan) -> ComputeResult:
-        """Computes a plan on the snapshot, as :class:`Execution` specifies.
+        """Computes a plan on the snapshot, as ``Execution`` specifies.
 
         Raises:
             ExecutionError: If Polars fails as a whole, such as by panicking.

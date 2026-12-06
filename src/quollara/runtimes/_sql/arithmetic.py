@@ -29,7 +29,7 @@ def failures(
 
     Args:
         node: The arithmetic node.
-        types: Its exact types, from :func:`quollara.core.typecheck.arithmetic`.
+        types: Its exact types, from ``quollara.core.typecheck.arithmetic``.
         texts: The SQL of its operands, in order.
         double: The dialect's Float64 type, such as ``DOUBLE``.
 

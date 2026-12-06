@@ -110,8 +110,8 @@ def in_words(condition: ir.Expr) -> str:
     ``subtotal + tax``. Anything else is the builder code that creates it,
     so a description never says less than the declaration does.
 
-    Example::
-
+    Example:
+        ```python
         in_words(col("status").eq("paid"))          # "status is 'paid'"
         in_words(lit(5).lt(col("quantity")))        # "quantity > 5"
         in_words(col("amount").gt(0) & col("ts").is_not_null())
@@ -120,6 +120,7 @@ def in_words(condition: ir.Expr) -> str:
         # "subtotal + tax is within 0.005 of total"
         in_words(col("sku").str_len().eq(8))       # "length of sku is 8"
         in_words(is_duplicated(col("sku")))         # "is_duplicated(col('sku'))"
+        ```
 
     Args:
         condition: A boolean IR expression.

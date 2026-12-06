@@ -30,10 +30,11 @@ class Matches(Rule):
     refused because engines interpret them differently; write explicit sets
     and cases, such as ``[Ww]omen``.
 
-    Example::
-
+    Example:
+        ```python
         SKU = r"^[A-Z]{3}-[0-9]{4}$"
         qa.rules.Matches("sku", SKU, mostly=0.98)
+        ```
 
     Attributes:
         column: The string column to check.

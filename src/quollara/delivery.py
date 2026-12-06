@@ -18,8 +18,8 @@ Adapter                     Applies to             The delivery is there when
                             data in memory
 ==========================  =====================  ==============================
 
-Example::
-
+Example:
+    ```python
     qa.Suite(
         "holdings_daily",
         dataset=holdings,
@@ -29,6 +29,7 @@ Example::
         ),
         checks=[qa.rules.NotNull("account_id")],
     )
+    ```
 
 The scheduler that starts the run decides when to look and what for; an
 adapter never reads a clock.
@@ -147,10 +148,11 @@ class _Partition(_Named):
 class File(_Named):
     """The delivery is a file, and it is there when the file exists.
 
-    Example::
-
+    Example:
+        ```python
         prices = qa.sources.File(f"/landing/prices_{run_date:%Y%m%d}.csv")
         qa.Delivery(availability=qa.delivery.File(file_date=run_date))
+        ```
     """
 
     kind: ClassVar[str] = "file"
@@ -170,12 +172,13 @@ class FileChangedSince(_Named):
     record keeps each delivery's data version, so a copy of the same bytes
     can be told from new content.
 
-    Example::
-
+    Example:
+        ```python
         securities = qa.sources.File("/landing/securities.csv")
         qa.Delivery(
             availability=qa.delivery.FileChangedSince(scheduled_at, file_date=run_date)
         )
+        ```
     """
 
     kind: ClassVar[str] = "file_changed_since"
@@ -246,9 +249,10 @@ class FileChangedSince(_Named):
 class Folder(_Named):
     """The delivery is a folder of files: there when it holds files.
 
-    Example::
-
+    Example:
+        ```python
         qa.Delivery(availability=qa.delivery.Folder(file_date=run_date))
+        ```
     """
 
     kind: ClassVar[str] = "folder"
@@ -266,14 +270,15 @@ class FilePartition(_Partition):
     ``file_date=2026-11-12/`` or ``prices_20261112.csv``. The run reads only
     those files, and their rows have the values as columns.
 
-    Example::
-
+    Example:
+        ```python
         holdings = qa.sources.Folder(
             "s3://lake/raw/holdings/",
             format=qa.formats.Parquet(),
             layout=qa.layouts.Hive(file_date=pa.date32()),
         )
         qa.Delivery(availability=qa.delivery.FilePartition(file_date=run_date))
+        ```
     """
 
     kind: ClassVar[str] = "file_partition"
@@ -323,9 +328,10 @@ class Table(_Named):
     A table refreshed in place has no time that every engine keeps with the
     same meaning, so this adapter says only that it exists.
 
-    Example::
-
+    Example:
+        ```python
         qa.Delivery(availability=qa.delivery.Table(load_date=run_date))
+        ```
     """
 
     kind: ClassVar[str] = "table"
@@ -342,10 +348,11 @@ class TablePartition(_Partition):
     The run reads only those rows, where the engine can, and every check
     sees only them. It is decided as a condition, the same on every engine.
 
-    Example::
-
+    Example:
+        ```python
         trades = qa.sources.SQLServer(...).table("trades")
         qa.Delivery(availability=qa.delivery.TablePartition(file_date=run_date))
+        ```
     """
 
     kind: ClassVar[str] = "table_partition"

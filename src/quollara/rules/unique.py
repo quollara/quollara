@@ -26,10 +26,11 @@ class Unique(Rule):
     use ``NotNull`` to require a value. Every row whose key appears more
     than once fails, so a duplicated pair counts as two failing rows.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.Unique("order_id")
         qa.rules.Unique(["customer_id", "order_date"])
+        ```
 
     Attributes:
         columns: The key column, or key columns, stored as a tuple.

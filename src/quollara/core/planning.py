@@ -1,7 +1,7 @@
 """How a suite's checks become one plan, and how each check finds its results.
 
 Every check's metrics, failing-row condition, and ``where=`` condition go
-into one :class:`~quollara.core.runtime.Plan`, under keys made from the
+into one ``Plan``, under keys made from the
 check's position in the suite. Runs and ``qa.testing.evaluate`` build their
 plans the same way, so both type-check and read numbers the same way.
 """
@@ -72,12 +72,12 @@ class CheckKeys:
 
     @property
     def invalid_rows(self) -> str:
-        """The key of the condition that finds the rows :attr:`invalid` counts."""
+        """The key of the condition that finds the rows ``invalid`` counts."""
         return f"{self.index}:invalid_rows"
 
     @property
     def invalid_where_rows(self) -> str:
-        """The key of the condition that finds the rows :attr:`invalid_where` counts."""
+        """The key of the condition that finds the rows ``invalid_where`` counts."""
         return f"{self.index}:invalid_where_rows"
 
     def deciding(self, check: Rule) -> tuple[str, ...]:
@@ -176,7 +176,7 @@ def plan_checks(
         where: The suite's ``where=`` condition, or None.
 
     Returns:
-        The plan, keyed by :class:`CheckKeys`.
+        The plan, keyed by ``CheckKeys``.
     """
     metrics: dict[str, ir.Agg] = {
         invalid_values_key(name): ir.count_where(ir.fails(ir.col(name)))

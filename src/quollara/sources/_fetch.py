@@ -1,7 +1,7 @@
 """Fetching a file's bytes into a verified, fingerprinted local copy.
 
 Every file a source reads, local, at an http(s) URL, or in a store
-(``s3://``, ``gs://``, ``sftp://``; see :mod:`quollara.sources.stores`), is
+(``s3://``, ``gs://``, ``sftp://``; see ``quollara.sources.stores``), is
 first copied into a temporary directory. The
 bytes are hashed while they are copied, and the copy is checked for
 completeness; local and stored files are also checked for a change in size

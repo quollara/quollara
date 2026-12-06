@@ -1,17 +1,17 @@
 """Type rules for expressions, checked against a dataset's Arrow schema.
 
-A run checks its whole plan once with :func:`check_plan`, before a runtime
+A run checks its whole plan once with ``check_plan``, before a runtime
 computes it, so a type error reads the same on every runtime. Rules speak of
 families of Arrow types, such as every kind of string. A column of the Arrow
 ``null`` type holds only missing values and is accepted wherever any type
 is.
 
 A number written in a comparison is read as a value of the other operand's
-number type, exactly, by :func:`resolve`; a float compared with a decimal
+number type, exactly, by ``resolve``; a float compared with a decimal
 means the decimal it prints as.
 
 Inside a list predicate, an expression can also read its list's element.
-Rules then take :class:`Bindings`, which carry each enclosing element's type
+Rules then take ``Bindings``, which carry each enclosing element's type
 explicitly; elsewhere, the dataset's schema is enough.
 """
 
@@ -55,7 +55,7 @@ class Bindings:
 
         Args:
             element: The list's declared element type, from
-                :func:`list_element`.
+                ``list_element``.
         """
         return Bindings(self.schema, (element, *self.elements))
 
@@ -284,7 +284,7 @@ class CheckedPlan:
         """Returns what a runtime computed, with the keys left out as errors.
 
         Args:
-            computed: The runtime's result for :attr:`plan`.
+            computed: The runtime's result for ``plan``.
 
         Returns:
             A result with a value or an error for every key of the original
@@ -304,7 +304,7 @@ def check_plan(plan: Plan, schema: pa.Schema) -> CheckedPlan:
     Each key is checked on its own, so one key's error never affects
     another's. A key whose ``where=`` condition fails gets that condition's
     error instead of its own. Numbers in the keys kept are read with
-    :func:`resolve`.
+    ``resolve``.
 
     Args:
         plan: Everything a run asks a runtime to compute.
@@ -353,7 +353,7 @@ def check_rows(node: ir.Expr, schema: pa.Schema) -> ir.Expr:
         schema: The Arrow schema of the dataset.
 
     Returns:
-        The condition, with its numbers read as :func:`resolve` reads them.
+        The condition, with its numbers read as ``resolve`` reads them.
 
     Raises:
         QuollaraError: If the condition does not type-check, or is not

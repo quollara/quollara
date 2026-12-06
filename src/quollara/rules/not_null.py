@@ -19,10 +19,11 @@ class NotNull(Rule):
     It is the rule that requires a value: other rules skip the rows where
     their column is missing.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.NotNull("order_id")
         qa.rules.NotNull("customer_email", mostly=0.95)
+        ```
 
     Attributes:
         column: The column to check.

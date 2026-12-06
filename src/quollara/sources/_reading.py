@@ -21,7 +21,7 @@ class ReadingError(ValueError):
 
     It is a ``ValueError`` when a source is declared. When a payload is
     known only once it is read, such as a ZIP member, a source raises
-    :meth:`source_error` instead.
+    ``source_error`` instead.
 
     Attributes:
         reason: What is wrong, without what helps.

@@ -25,14 +25,15 @@ class Satisfies(Rule):
     use ``NotNull`` to require a value. To check only some rows, give
     ``where=``.
 
-    Example::
-
+    Example:
+        ```python
         c = ir.col
         qa.rules.Satisfies(c("shipped_at").ge(c("created_at")))
         qa.rules.Satisfies(c("quantity").gt(0), where=c("status").eq("paid"))
+        ```
 
     Attributes:
-        condition: A boolean IR expression every row must satisfy.
+        condition: The condition every row must satisfy, a Boolean expression.
         mostly: The share of checked rows that must satisfy it, from 0 to 1.
     """
 
@@ -46,7 +47,7 @@ class Satisfies(Rule):
         """Validates the rule when it is created.
 
         Raises:
-            TypeError: If ``condition`` is not an IR expression, such as the
+            TypeError: If ``condition`` is not a Quollara expression, such as the
                 bool that Python's ``==`` gives.
             ValueError: If ``mostly`` is not between 0 and 1.
         """

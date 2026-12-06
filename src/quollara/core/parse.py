@@ -1,7 +1,7 @@
 """How text is read as a declared type: Quollara's own rules, value by value.
 
 A file holds text. A source that declares a column's type, such as a CSV
-``schema=``, reads the column as text, and :class:`~quollara.core.ir.Parse`
+``schema=``, reads the column as text, and ``Parse``
 applies these rules to each value. Each value is decided once, and the first
 test that matches wins:
 
@@ -137,7 +137,7 @@ def parse_value(text: str, data_type: pa.DataType, *, exact: bool = False) -> An
 
     Args:
         text: The text.
-        data_type: The declared type, for which :func:`can_parse` is true.
+        data_type: The declared type, for which ``can_parse`` is true.
         exact: For a float type, whether a value the float would change is
             invalid.
 
@@ -172,12 +172,12 @@ def parse_values(
 ) -> tuple[pa.Array[Any], pa.Array[Any]]:
     """Reads text values as a type, by these rules, all at once.
 
-    It gives the values :func:`parse_value` gives, computed with Arrow's
+    It gives the values ``parse_value`` gives, computed with Arrow's
     own conversions once the text is known to be valid.
 
     Args:
         text: The text, with null for a missing value.
-        data_type: The declared type, for which :func:`can_parse` is true.
+        data_type: The declared type, for which ``can_parse`` is true.
         exact: For a float type, whether a value the float would change is
             invalid.
         missing: Text that marks a missing value, such as ``"N/A"``, matched

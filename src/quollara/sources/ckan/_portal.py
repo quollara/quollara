@@ -33,15 +33,16 @@ type ResourceKind = Literal["table", "file"]
 class Ckan:
     """A CKAN open-data portal, whose resources can be checked.
 
-    Creating a portal contacts nothing. :meth:`resources` lists what a
-    dataset offers, and :meth:`resource` describes one resource to check, by
+    Creating a portal contacts nothing. ``resources`` lists what a
+    dataset offers, and ``resource`` describes one resource to check, by
     its ID. Only CKAN's standard API is used.
 
-    Example::
-
+    Example:
+        ```python
         portal = qa.sources.Ckan("https://ckan.example.org")
         portal.resources("orders")                    # what the dataset offers
         orders = portal.resource("3f2a9c1e-…", name="orders")
+        ```
     """
 
     def __init__(self, url: str) -> None:
@@ -68,7 +69,7 @@ class Ckan:
         """Lists a dataset's resources, each ready to check.
 
         This contacts the portal. To declare a file's column types, pass its
-        ID to :meth:`resource` with ``schema=``.
+        ID to ``resource`` with ``schema=``.
 
         Args:
             dataset: The dataset's name or ID, as in the URL of its page.
@@ -117,7 +118,7 @@ class Ckan:
                 and a datastore table the portal's types. A CSV reader reads
                 a datastore table's dump with its own settings, keeping
                 ``_id``. A custom reader gets a file's bytes as they are, as
-                with :class:`~quollara.sources.File`.
+                with ``File``.
 
         Returns:
             The resource, read as a snapshot on each run.
@@ -203,7 +204,7 @@ class CkanResource:
 
     Each run first asks the portal what the resource is now, then reads it:
 
-    - **A file** is downloaded and read as :class:`~quollara.sources.File`
+    - **A file** is downloaded and read as ``File``
       reads one. The run records its URL, last-modified time, and SHA-256.
     - **A datastore table** is downloaded whole from the portal's dump, with
       the portal's column types, without CKAN's ``_id`` column. A
@@ -217,7 +218,7 @@ class CkanResource:
     keeps the same row count goes unnoticed; a file resource has no such
     gap.
 
-    Create one with :meth:`Ckan.resource` or :meth:`Ckan.resources`.
+    Create one with ``Ckan.resource`` or ``Ckan.resources``.
     """
 
     def __init__(
@@ -230,7 +231,7 @@ class CkanResource:
         listed_format: str | None = None,
         kind: ResourceKind | None = None,
     ) -> None:
-        """Describes a resource; use :meth:`Ckan.resource` instead.
+        """Describes a resource; use ``Ckan.resource`` instead.
 
         Raises:
             ValueError: If ``name`` is empty.

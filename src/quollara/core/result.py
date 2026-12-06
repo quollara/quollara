@@ -63,7 +63,7 @@ class Severity(StrEnum):
 class Status(StrEnum):
     """The status of a check, or the overall status of a run.
 
-    Members are declared from best to worst outcome; :meth:`worst` relies on
+    Members are declared from best to worst outcome; ``worst`` relies on
     this order. Members compare as plain strings, so never use ``max()`` or
     ``<`` on them directly.
     """
@@ -339,7 +339,7 @@ class CheckResult:
         each is None where the check has no such count. ``missing_columns``
         are the columns that were missing in the skipped rows, and
         ``invalid_columns`` those whose values were invalid in the invalid
-        rows. ``error`` is as :meth:`ErrorInfo.to_dict`, or None, and
+        rows. ``error`` is as ``ErrorInfo.to_dict``, or None, and
         ``stopped_by`` says what stopped a check that did not run.
         """
         required = (
@@ -496,7 +496,7 @@ class SourceInfo:
                 file is listed twice; or the columns are not numbered in
                 order or repeat a name.
             TypeError: If a fingerprint, engine version, or detail key or
-                value is not a string, or a file not a :class:`SourceFile`.
+                value is not a string, or a file not a ``SourceFile``.
         """
         if not self.name:
             raise ValueError("a source's name must be a non-empty string")
@@ -719,7 +719,7 @@ class DeliveryStep:
             ``"holdings can be read"``.
         message: What was found, in words, or why it was not decided; None
             when there is nothing to add.
-        reason: Why it failed, as a code from :mod:`quollara.core.reasons`,
+        reason: Why it failed, as a code from ``quollara.core.reasons``,
             such as ``"file_missing"``; given exactly when it failed.
         stopped_by: What stopped a step that was not decided: the step that
             failed, such as ``"availability"``, or ``"run"`` when the run
@@ -770,7 +770,7 @@ class DeliveryDefinition:
     """What a suite declared about its delivery, without this run's values.
 
     Two runs of the same declaration, such as on different days, share it,
-    and its :attr:`version`.
+    and its ``version``.
 
     Attributes:
         adapter: How the delivery is looked for, such as
@@ -801,7 +801,7 @@ class DeliveryDefinition:
                 or repeat a name, or ``order`` and ``extra`` are not given
                 exactly with expected columns, or are unknown.
             TypeError: If ``min_rows`` is not an integer, or a column not a
-                :class:`Column`.
+                ``Column``.
         """
         if not self.adapter or not self.adapter_version:
             raise ValueError("a delivery's adapter and its version must not be empty")
@@ -825,7 +825,7 @@ class DeliveryDefinition:
     def version(self) -> str:
         """The SHA-256 of the declaration, as the record holds it.
 
-        It is the hash of :meth:`to_dict` without ``delivery_version``, as
+        It is the hash of ``to_dict`` without ``delivery_version``, as
         compact JSON with sorted keys, so a changed declaration has another.
         """
         declared = canonical_json(self._declared())
@@ -852,7 +852,7 @@ class SchemaMismatch:
 
     Attributes:
         kind: The kind of mismatch, from
-            :data:`quollara.core.reasons.MISMATCHES`, such as
+            ``quollara.core.reasons.MISMATCHES``, such as
             ``"column_missing"``.
         message: The mismatch in words, such as ``"missing column
             currency"``.
@@ -972,7 +972,7 @@ class DeliveryResult:
                 not pass; a step not decided names another step than the
                 one that failed, or the run after a failure; or the rows'
                 outcome disagrees with the counts.
-            TypeError: If the definition is not a :class:`DeliveryDefinition`,
+            TypeError: If the definition is not a ``DeliveryDefinition``,
                 or a parameter's name is not text or its value not a scalar.
         """
         if not isinstance(self.definition, DeliveryDefinition):
@@ -1384,10 +1384,11 @@ class RunResult:
     def check(self, check: str | HasCheckId) -> CheckResult:
         """Returns the result of one check.
 
-        Example::
-
+        Example:
+            ```python
             result.check("not_null:order_id").status
             result.check(sku_rule).observed
+            ```
 
         Args:
             check: A check ID, such as ``"not_null:order_id"`` or the

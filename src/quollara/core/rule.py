@@ -1,7 +1,7 @@
 """The rule contract: declarative data-quality checks.
 
-A rule never touches data. It declares the metrics it needs in the expression
-IR, and decides pass or fail from the values a runtime computed. Thresholds and
+A rule never touches data. It declares the metrics it needs as Quollara
+expressions, and decides pass or fail from the values a runtime computed. Thresholds and
 decision logic therefore live in one place and work on every runtime.
 """
 
@@ -27,7 +27,7 @@ __all__ = ["Outcome", "Requirement", "Rule", "Unit"]
 class Outcome:
     """A rule's decision about the data.
 
-    Prefer :meth:`within` for a rule that passes when a value is in a range,
+    Prefer ``within`` for a rule that passes when a value is in a range,
     so that reports can show the range.
 
     Attributes:
@@ -98,7 +98,7 @@ class Outcome:
     ) -> Outcome:
         """Returns an outcome that passed if ``condition`` is true.
 
-        For a decision that is a range, use :meth:`within`.
+        For a decision that is a range, use ``within``.
 
         Args:
             condition: Whether the data satisfied the rule.
@@ -142,10 +142,11 @@ class Outcome:
         Both ends are inclusive. Reports show the range beside the observed
         value, so they never show a status the range contradicts.
 
-        Example::
-
+        Example:
+            ```python
             Outcome.within(share, minimum=self.mostly, unit=Unit.SHARE)
             Outcome.within(rows, minimum=1, maximum=1000, unit=Unit.COUNT)
+            ```
 
         Args:
             observed: The value the rule observed. None never passes.
@@ -196,11 +197,12 @@ class Outcome:
         ``61800666026.485`` to ``61800666026.495``. Float and Decimal targets
         keep their type; an integer target uses the tolerance's numeric type.
         A float end beyond Float64's range becomes an infinity, as in
-        :meth:`within` with an infinite end.
+        ``within`` with an infinite end.
 
-        Example::
-
+        Example:
+            ```python
             Outcome.near(average_order_total, 42.50, within=0.005)
+            ```
 
         Args:
             observed: The value the rule observed. None never passes.
@@ -330,21 +332,23 @@ class Rule(ABC):
     Subclasses must be frozen dataclasses: rules are pure data. Each rule
     class that is used in a suite declares its ``rule_type`` and its own
     ``revision``. Its own fields may be positional, because the base fields
-    are keyword-only::
+    are keyword-only:
 
-        @dataclass(frozen=True)
-        class NotNull(Rule):
-            rule_type: ClassVar[str] = "not_null"
-            revision: ClassVar[int] = 1
-            column: str
+    ```python
+    @dataclass(frozen=True)
+    class NotNull(Rule):
+        rule_type: ClassVar[str] = "not_null"
+        revision: ClassVar[int] = 1
+        column: str
 
-        NotNull("order_id", severity=Severity.WARN)
+    NotNull("order_id", severity=Severity.WARN)
+    ```
 
     ``metrics()`` must be pure and cheap. It is also called when a suite is
     defined, to derive ``referenced_columns`` and ``check_id``, and to record
     the check's definition, whose hash is its version. A field must hold
     plain values (bool, int, float, Decimal, str, dates and times, enums,
-    Arrow types, and lists, tuples, sets and dicts of them) or IR. A
+    Arrow types, and lists, tuples, sets and dicts of them) or expressions. A
     decision must not depend on the check's name or description, or on
     anything outside its fields.
 

@@ -81,17 +81,19 @@ def sftp_filesystem(connect: Callable[[], Any]) -> pafs.FileSystem:
 
     Use it as ``filesystem=`` of a ``File`` or ``Folder`` at an ``sftp://``
     location when the platform's SSH setup is not how to connect, as with a
-    key file, another ``known_hosts`` or a jump host::
+    key file, another ``known_hosts`` or a jump host:
 
-        def connect():
-            client = paramiko.SSHClient()
-            client.load_host_keys("/etc/quollara/known_hosts")
-            client.connect("sftp.vendor.example", username="acme",
-                           key_filename="/secrets/vendor_key")
-            return client.open_sftp()
+    ```python
+    def connect():
+        client = paramiko.SSHClient()
+        client.load_host_keys("/etc/quollara/known_hosts")
+        client.connect("sftp.vendor.example", username="acme",
+                       key_filename="/secrets/vendor_key")
+        return client.open_sftp()
 
-        qa.sources.File("sftp://sftp.vendor.example/outbound/prices.csv",
-                        filesystem=sftp_filesystem(connect))
+    qa.sources.File("sftp://sftp.vendor.example/outbound/prices.csv",
+                    filesystem=sftp_filesystem(connect))
+    ```
 
     Args:
         connect: Returns a connected ``paramiko.SFTPClient``. It is called

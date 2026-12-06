@@ -1,8 +1,8 @@
 """Portable regular expressions, written in each engine's regex flavour.
 
-A pattern the IR accepts (see :mod:`quollara.core._patterns`) is parsed once
+A pattern the IR accepts (see ``quollara.core._patterns``) is parsed once
 into a small tree, in which every ``^``, ``$`` and ``.`` already knows the
-flags that apply to it. A :class:`Flavour` renders the tree so that its
+flags that apply to it. A ``Flavour`` renders the tree so that its
 engine matches exactly where the IR does: ``$`` only at the end of the text
 (or, in multiline mode, before a newline), ``.`` any character but a newline
 (any character under ``s``), every escape a fixed character. A new regex

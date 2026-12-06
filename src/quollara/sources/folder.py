@@ -63,7 +63,7 @@ class Folder:
     ``_SUCCESS``, are never files of the folder.
 
     Each run lists the files, copies and checks each one as
-    :class:`~quollara.sources.File` does, reads them, and lists the folder
+    ``File`` does, reads them, and lists the folder
     again: a folder that changed while it was read fails the read, so a run
     never checks half a delivery. Every file must have the same columns, of
     the same types; a file that differs fails the read, naming it. The run
@@ -71,13 +71,14 @@ class Folder:
     SHA-256 for the data read: of each file's content, sorted, so the same
     files sent again under other names have the same fingerprint.
 
-    Example::
-
+    Example:
+        ```python
         holdings = qa.sources.Folder(
             "s3://lake/raw/holdings/",
             format=qa.formats.Parquet(),
             layout=qa.layouts.Hive(file_date=pa.date32()),
         )
+        ```
 
     With a delivery, ``qa.delivery.FilePartition(file_date=run_date)`` lists
     and reads only that day's files. Creating a folder reads nothing and

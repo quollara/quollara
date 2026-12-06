@@ -28,10 +28,11 @@ class DateFormat(Rule):
     A column read with a declared date type is a date already: this rule is
     for text.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.DateFormat("order_date", "%d/%m/%Y")
         qa.rules.DateFormat("created_at", "%Y-%m-%dT%H:%M:%S")
+        ```
 
     Attributes:
         column: The text column to check.

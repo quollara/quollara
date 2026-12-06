@@ -110,7 +110,7 @@ def as_result(value: RecordInput) -> RunResult:
     """Returns a live result as it is, or reads a saved document.
 
     A ``RunResult`` checks itself when it is created, so only a document
-    from outside is validated, by :func:`read`.
+    from outside is validated, by ``read``.
 
     Raises:
         ValueError: If a document is not a supported, consistent run record.

@@ -14,8 +14,10 @@ runs only with ``--live``.
 
 import ast
 import contextlib
+import importlib
 import io
 import re
+import types
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +26,34 @@ import pytest
 
 _ROOT = Path(__file__).parents[1]
 _PAGES = sorted([_ROOT / "README.md", *(_ROOT / "docs").rglob("*.md")])
+_REFERENCE = _ROOT / "docs" / "reference"
+# The modules whose public names, their __all__, the reference must list.
+_PUBLIC_MODULES = (
+    "quollara",
+    "quollara.rules",
+    "quollara.core.ir",
+    "quollara.sources",
+    "quollara.sources.stores",
+    "quollara.delivery",
+    "quollara.layouts",
+    "quollara.formats",
+    "quollara.report",
+    "quollara.records",
+    "quollara.testing",
+    *(
+        f"quollara.runtimes.{name}"
+        for name in (
+            "polars",
+            "bigquery",
+            "snowflake",
+            "spark",
+            "sqlserver",
+            "trino",
+            "postgres",
+            "mysql",
+        )
+    ),
+)
 
 _FENCE = re.compile(r"^```(\S*)\s*$")
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -251,6 +281,32 @@ class TestHugged:
 
     def test_accepts_a_single_dictionary_entry_on_its_own_line(self) -> None:
         assert _hugged('row = {\n    "card": [80, 90]\n}\n') == []
+
+
+class TestReference:
+    @pytest.mark.parametrize("module", _PUBLIC_MODULES)
+    def test_lists_every_public_name(self, module: str) -> None:
+        # A page lists a module's names with "::: module", or one name at a
+        # time with "::: module.Name".
+        shown = {
+            line.removeprefix("::: ").strip()
+            for page in _REFERENCE.glob("*.md")
+            for line in page.read_text(encoding="utf-8").splitlines()
+            if line.startswith("::: ")
+        }
+        loaded = importlib.import_module(module)
+        public = [
+            name
+            for name in loaded.__all__
+            if not name.startswith("_")
+            and not isinstance(getattr(loaded, name), types.ModuleType)
+        ]
+        missing = [
+            name
+            for name in public
+            if module not in shown and f"{module}.{name}" not in shown
+        ]
+        assert not missing, f"add to docs/reference: {module}: {missing}"
 
 
 class TestAnchor:

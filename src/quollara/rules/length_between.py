@@ -26,10 +26,11 @@ class LengthBetween(Rule):
     them, the same on every runtime. Rows where the column is missing are
     skipped, and reported; use ``NotNull`` to require a value.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.LengthBetween("sku", 8, 8)
         qa.rules.LengthBetween("name", low=1, high=40)
+        ```
 
     Attributes:
         column: The string column to check.

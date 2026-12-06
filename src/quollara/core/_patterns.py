@@ -1,7 +1,7 @@
 """The patterns expressions accept: constructs every regex engine reads alike.
 
-:func:`check` refuses the others when an expression is built, and
-:func:`for_python` gives the reference evaluator a pattern with the IR's
+``check`` refuses the others when an expression is built, and
+``for_python`` gives the reference evaluator a pattern with the IR's
 meaning in Python's ``re``.
 """
 
@@ -148,7 +148,7 @@ def for_python(pattern: str) -> str:
     """Returns the pattern that Python's ``re`` reads with the IR's meaning.
 
     Args:
-        pattern: A pattern that passed :func:`check`.
+        pattern: A pattern that passed ``check``.
     """
     # Python's $ also matches before a trailing newline; the IR's does not.
     # Each $ outside a class becomes (?:\Z|(?=\n^)): the end of the string,

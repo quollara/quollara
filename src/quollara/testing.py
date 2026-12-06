@@ -1,10 +1,10 @@
 """Try a check on a few example rows, before any real data.
 
-:func:`evaluate` shows, row by row, whether each example fails, passes, is
+``evaluate`` shows, row by row, whether each example fails, passes, is
 skipped, is invalid, or is out of the check's ``where=`` scope: a unit test for a
 declaration, in a notebook or in a team's tests. It needs no source and no
 engine, and shows the value every runtime must compute; a run's mean may
-differ from it within the accuracy :class:`~quollara.core.ir.Mean` allows.
+differ from it within the accuracy ``Mean`` allows.
 Differences usually affect the last digits, but cancellation of large
 opposite values can lose a small mean. It is meant for a few rows; use
 ``qa.run`` for data.
@@ -52,8 +52,8 @@ class Evaluation:
         invalid: The positions of the rows that are invalid for the check:
             one of its expressions, or its ``where=``, fails on the row.
         outcome: The rule's decision on the reference values. A run's mean
-            can differ within the IR's accuracy, so a tight bound can give
-            a different decision.
+            can differ within the accuracy Quollara defines for a mean, so a
+            tight bound can give a different decision.
     """
 
     rule: Rule
@@ -133,16 +133,17 @@ def evaluate(
 
     A custom rule without a failing-row condition gives no verdicts, only its
     outcome. Means use the exact stored values, rounded once to a float;
-    a runtime may differ within :class:`~quollara.core.ir.Mean`'s accuracy.
+    a runtime may differ within ``Mean``'s accuracy.
 
-    Example::
-
+    Example:
+        ```python
         tried = qa.testing.evaluate(
             qa.rules.Satisfies(ir.col("amount").gt(0)),
             [{"amount": 0.0}, {"amount": None}, {"amount": 5.0}],
         )
         print(tried)                  # the rows, with their verdicts
         assert tried.failing == (0,)
+        ```
 
     Args:
         rule: The rule to try.
@@ -162,8 +163,9 @@ def evaluate(
     Raises:
         IRTypeError: If the rule cannot run on these columns, with the reason
             a run gives.
-        TypeError: If the rule hands no IR, its ``evaluate`` returns no
-            ``Outcome``, or ``rows`` or ``schema`` has the wrong type.
+        TypeError: If the rule's metrics are not Quollara expressions, its
+            ``evaluate`` returns no ``Outcome``, or ``rows`` or ``schema`` has
+            the wrong type.
         ValueError: If a column's values don't fit its declared type, or one
             type when it has none, or ``schema`` names a column no row has.
     """

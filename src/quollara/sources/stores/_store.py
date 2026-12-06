@@ -94,7 +94,7 @@ class Store(ABC):
             The filesystem, and where the URI points inside it.
 
         Raises:
-            OSError: If the store cannot be reached; a :class:`StoreFailure`
+            OSError: If the store cannot be reached; a ``StoreFailure``
                 when the store knows why.
             ValueError: If the URI is not one the platform's filesystem takes.
         """

@@ -141,7 +141,7 @@ def is_written_as(text: str, format: Layout) -> bool:
 
     Args:
         text: The value.
-        format: The format, as :func:`layout` reads it.
+        format: The format, as ``layout`` reads it.
 
     Returns:
         True if the text has the format's exact shape, each part is in its

@@ -149,7 +149,7 @@ def missing_metrics(skipped: ir.Expr, columns: Sequence[str]) -> dict[str, ir.Ag
         columns: The columns the rule reads, in order.
 
     Returns:
-        A ``missing_<i>`` metric per column, read back by :func:`missing_in`.
+        A ``missing_<i>`` metric per column, read back by ``missing_in``.
     """
     return {
         f"missing_{index}": ir.count_where(skipped & ir.col(name).is_null())
@@ -161,7 +161,7 @@ def missing_in(values: Mapping[str, Any], columns: Sequence[str]) -> tuple[str, 
     """Returns the columns that were missing in skipped rows, in order.
 
     Args:
-        values: The computed metrics, with those of :func:`missing_metrics`.
+        values: The computed metrics, with those of ``missing_metrics``.
         columns: The columns the rule reads, in order.
     """
     return tuple(

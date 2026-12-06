@@ -26,9 +26,10 @@ class AllOrNone(Rule):
     no row. To require the values, use ``NotNull``; to require them absent,
     ``Absent``.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.AllOrNone(["promo_start", "promo_end"])
+        ```
 
     Attributes:
         columns: At least two columns, stored as a tuple.

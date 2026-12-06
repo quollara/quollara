@@ -1,7 +1,7 @@
 """What every expression means, written as plain Python, row by row.
 
 This is the IR's executable definition. Exact operations must agree with
-it; a runtime's mean may differ within the accuracy :class:`ir.Mean`
+it; a runtime's mean may differ within the accuracy ``ir.Mean``
 allows. Rows are dicts, with None for a missing value. It is meant for a
 few rows, as ``qa.testing.evaluate`` and the conformance tests use it; runs
 never do.
@@ -234,7 +234,7 @@ def aggregate(node: ir.Agg, rows: list[Row]) -> Any:
         RowFailure: If its operand fails on a row: a run leaves such rows
             out of a check's aggregations.
         NotImplementedError: If the aggregation has a node with no reference
-            semantics, such as :class:`~quollara.core.ir.CountInvalid`, which
+            semantics, such as ``CountInvalid``, which
             only a run computes.
     """
     indexes = range(len(rows))

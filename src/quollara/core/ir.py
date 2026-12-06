@@ -1,30 +1,30 @@
 """Expressions that rules use to say what to compute, on any runtime.
 
-Build them with :func:`col`, :func:`lit`, and the methods of :class:`Expr`,
-such as ``col("amount").gt(0)``. A row expression (:class:`Expr`) has a
-value for each row; an aggregation (:class:`Agg`) reduces a dataset to one
+Build them with ``col``, ``lit``, and the methods of ``Expr``,
+such as ``col("amount").gt(0)``. A row expression (``Expr``) has a
+value for each row; an aggregation (``Agg``) reduces a dataset to one
 value. Quollara defines what each one means, and runtimes compute exactly
 that:
 
-- A missing value (null) makes an expression missing, except that
+- A missing value makes an expression missing, except that
   ``false & missing`` is false, ``true | missing`` is true, and
-  :func:`count_where` counts only the rows where its condition is true.
+  ``count_where`` counts only the rows where its condition is true.
 - NaN equals NaN, and is greater than every other number.
 - Integers and decimals are exact. Float32 values are widened to Float64,
   and float arithmetic follows IEEE 754 binary64. Comparisons are exact,
   with the NaN ordering above: ``0.1 + 0.2`` is not ``0.3`` anywhere. Only
-  a mean is approximate, as :class:`Mean` states.
+  a mean is approximate, as ``Mean`` states.
 - A pattern matches anywhere unless anchored with ``^`` and ``$``, which
   mean the start and end of the whole string, and uses only constructs
   every regex engine reads the same way.
-- An expression can fail on a row: an :func:`~Expr.add` whose sum does not
+- An expression can fail on a row: an ``add`` whose sum does not
   fit Int64, or text that is not a valid value of the type
-  :func:`~Expr.parse` reads it as, such as a file's column read as text
+  ``parse`` reads it as, such as a file's column read as text
   with a declared type. A failure passes through every operator that reads it,
   including ``&`` and ``|``: it is never decided from the other side.
-  :func:`fails` says where an expression fails. A check leaves the rows on
+  ``fails`` says where an expression fails. A check leaves the rows on
   which one of its expressions fails out of its other aggregations, and
-  counts them as invalid (:func:`count_invalid`); an aggregation asked to
+  counts them as invalid (``count_invalid``); an aggregation asked to
   read such a row fails as a whole.
 
 Nodes are immutable and compare by value. ``str(node)`` shows the builder
@@ -58,6 +58,25 @@ type LiteralValue = (
 """Python values that can appear as literals in expressions."""
 
 _LITERAL_TYPES = (bool, int, float, Decimal, str, date, time, timedelta)
+
+# The names conditions and custom rules use; the rest serve runtimes.
+__all__ = [
+    "Agg",
+    "Expr",
+    "col",
+    "count",
+    "count_invalid",
+    "count_true",
+    "count_where",
+    "fails",
+    "is_duplicated",
+    "lit",
+    "maximum",
+    "mean",
+    "minimum",
+    "n_unique",
+    "row_count",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +127,7 @@ class Expr(Node):
         return Not(self.is_null())
 
     def field(self, name: str) -> Field:
-        """Selects a named struct field, preserving null parents.
+        """Selects a named struct field, missing where the parent is missing.
 
         Names are literal, including dots and punctuation. Chain field and
         list access for deeper structures; no path string is interpreted.
@@ -117,7 +136,7 @@ class Expr(Node):
             name: Nonempty field name in the operand's declared struct type.
 
         Returns:
-            A field selection, null where its parent or its value is missing.
+            A field selection, missing where its parent or its value is missing.
 
         Raises:
             TypeError: If the name is not text.
@@ -126,15 +145,15 @@ class Expr(Node):
         return Field(self, name)
 
     def list_len(self) -> ListLen:
-        """Returns list length as Int64, zero for empty and null for missing.
+        """Returns the list length as Int64: zero when empty, missing when missing.
 
         Returns:
-            A length expression; null elements still count toward the length.
+            A length expression; missing items still count toward the length.
         """
         return ListLen(self)
 
     def list_get(self, index: int) -> ListGet:
-        """Selects a list element; missing or out-of-range values return null.
+        """Selects a list element; missing or out-of-range values give a missing value.
 
         Args:
             index: Zero-based signed Int64 offset; negatives count from the end.
@@ -151,7 +170,7 @@ class Expr(Node):
     def list_all(self, predicate: Callable[[Expr], Expr]) -> ListAll:
         """Tests whether every element satisfies a portable predicate.
 
-        The callback builds IR once; it does not run on data. Empty lists are
+        The callback builds the condition once; it does not run on data. Empty lists are
         true, missing lists are unknown. False defeats unknown element results;
         otherwise any unknown makes the result unknown. Every element is
         evaluated, including checked arithmetic, even after a false result.
@@ -161,7 +180,7 @@ class Expr(Node):
                 Nested predicates may also reference outer elements and columns.
 
         Returns:
-            One Boolean or null per parent row.
+            One Boolean, or missing, per parent row.
 
         Raises:
             TypeError: If the callback does not return an expression.
@@ -176,10 +195,10 @@ class Expr(Node):
         All actual elements are evaluated, including checked arithmetic.
 
         Args:
-            predicate: Called once to build IR using its bound element.
+            predicate: Called once to build the condition from its bound element.
 
         Returns:
-            One Boolean or null per parent row.
+            One Boolean, or missing, per parent row.
 
         Raises:
             TypeError: If the callback does not return an expression.
@@ -205,10 +224,11 @@ class Expr(Node):
         ``within``, integers and decimals compare exactly, as ``eq``. A
         missing operand makes the result missing.
 
-        Example::
-
+        Example:
+            ```python
             (col("item_kg") + col("box_kg")).near(col("shipped_kg"))
             col("total").near(col("expected"), within=0.005)
+            ```
 
         Args:
             other: A numeric expression, or a numeric literal read in the
@@ -245,7 +265,7 @@ class Expr(Node):
 
         Args:
             values: The allowed values. They cannot be None; use
-                :meth:`is_null` to test for nulls.
+                ``is_null`` to test for missing values.
 
         Raises:
             TypeError: If ``values`` is a single string rather than a
@@ -288,15 +308,16 @@ class Expr(Node):
     def is_valid_date(self, *, format: str = "%Y-%m-%d") -> IsValidDate:
         """Returns an expression that is true where text is a date in a format.
 
-        Example::
-
+        Example:
+            ```python
             col("order_date").is_valid_date(format="%d/%m/%Y")
+            ```
 
         Args:
             format: Fixed-width directives (``%Y``, ``%m``, ``%d``, ``%H``,
                 ``%M``, ``%S``) and literal letters, spaces and
                 ``- / . : , _``; ``%Y-%m-%d`` by default. See
-                :mod:`quollara.core.date_formats`.
+                ``quollara.core.date_formats``.
 
         Returns:
             True for a date written in the format, false for any other text,
@@ -309,14 +330,15 @@ class Expr(Node):
         return IsValidDate(self, format)
 
     def parse(self, data_type: pa.DataType, *, exact: bool = False) -> Parse:
-        """Reads text as a type, by the rules :mod:`quollara.core.parse` states.
+        """Reads text as a type, by the rules ``quollara.core.parse`` states.
 
         A source that reads a file's column as text and declares its type
         reads it through this, so every runtime reads it the same way.
 
-        Example::
-
+        Example:
+            ```python
             ir.col("quantity").parse(pa.int64()).between(1, 100)
+            ```
 
         Args:
             data_type: The type to read the text as, such as ``pa.int64()``.
@@ -333,13 +355,13 @@ class Expr(Node):
         return Parse(self, data_type, exact)
 
     def add(self, other: Expr | LiteralValue) -> Add:
-        """Adds numeric row values with the portable semantics of :class:`Add`.
+        """Adds numeric row values with the portable semantics of ``Add``.
 
         Args:
             other: A numeric expression or literal of the same numeric family.
 
         Returns:
-            An addition expression, null if either operand is null.
+            An addition expression, missing if either operand is missing.
         """
         return Add(self, _as_expr(other))
 
@@ -352,13 +374,13 @@ class Expr(Node):
         return Add(_as_expr(other), self)
 
     def sub(self, other: Expr | LiteralValue) -> Sub:
-        """Subtracts numeric row values with the portable semantics of :class:`Sub`.
+        """Subtracts numeric row values with the portable semantics of ``Sub``.
 
         Args:
             other: A numeric expression or literal.
 
         Returns:
-            A subtraction expression, null if either operand is null.
+            A subtraction expression, missing if either operand is missing.
         """
         return Sub(self, _as_expr(other))
 
@@ -371,17 +393,18 @@ class Expr(Node):
         return Sub(_as_expr(other), self)
 
     def mul(self, other: Expr | LiteralValue) -> Mul:
-        """Multiplies numeric row values with the portable semantics of :class:`Mul`.
+        """Multiplies numeric row values with the portable semantics of ``Mul``.
 
-        Example::
-
+        Example:
+            ```python
             (ir.col("quantity") * ir.col("price")).near(ir.col("value"), within=0.005)
+            ```
 
         Args:
             other: A numeric expression or literal.
 
         Returns:
-            A multiplication expression, null if either operand is null.
+            A multiplication expression, missing if either operand is missing.
         """
         return Mul(self, _as_expr(other))
 
@@ -394,13 +417,13 @@ class Expr(Node):
         return Mul(_as_expr(other), self)
 
     def div(self, other: Expr | LiteralValue) -> Div:
-        """Divides numeric row values with the portable semantics of :class:`Div`.
+        """Divides numeric row values with the portable semantics of ``Div``.
 
         Args:
             other: A numeric expression or literal; a row where it is zero fails.
 
         Returns:
-            A division expression, null if either operand is null.
+            A division expression, missing if either operand is missing.
         """
         return Div(self, _as_expr(other))
 
@@ -413,7 +436,7 @@ class Expr(Node):
         return Div(_as_expr(other), self)
 
     def neg(self) -> Neg:
-        """Negates a numeric row value with the portable semantics of :class:`Neg`."""
+        """Negates a numeric row value with the portable semantics of ``Neg``."""
         return Neg(self)
 
     def __neg__(self) -> Neg:
@@ -421,7 +444,7 @@ class Expr(Node):
         return self.neg()
 
     def abs(self) -> Abs:
-        """The absolute value, with the portable semantics of :class:`Abs`."""
+        """The absolute value, with the portable semantics of ``Abs``."""
         return Abs(self)
 
     def __abs__(self) -> Abs:
@@ -433,7 +456,7 @@ class Expr(Node):
 class Markers:
     """What counts as missing in one column, besides no value.
 
-    A run gives each column reference its column's markers (:func:`marked`),
+    A run gives each column reference its column's markers (``marked``),
     so every check, condition and calculation sees a marker as missing.
 
     Attributes:
@@ -493,7 +516,7 @@ class Col(Expr):
 
         Raises:
             ValueError: If the name is empty.
-            TypeError: If ``missing`` is not :class:`Markers`.
+            TypeError: If ``missing`` is not ``Markers``.
         """
         if not self.name:
             raise ValueError("column name must be a non-empty string")
@@ -827,7 +850,7 @@ class Lit(Expr):
         return type(self.value) is type(other.value) and self.value == other.value
 
     def __hash__(self) -> int:
-        """Hashes consistently with :meth:`__eq__`."""
+        """Hashes consistently with ``__eq__``."""
         return hash((type(self.value), self.value))
 
     def __str__(self) -> str:
@@ -848,7 +871,7 @@ class CompareOp(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Compare(Expr):
-    """Compares two expressions; null if either operand is null.
+    """Compares two expressions; missing if either operand is missing.
 
     Attributes:
         op: The comparison operator.
@@ -873,19 +896,21 @@ class Near(Expr):
     infinity with itself. Otherwise true where every value it adds is
     finite and the difference is at most the tolerance plus what float
     rounding can cause. Null if either operand is null. In Float64, after
-    widening Float32 values, it is exactly::
+    widening Float32 values, it is exactly:
 
-        sizes = ((|r[0]| + |r[1]|) + ...) + |r[n-1]|
-        near  = sizes <= MAX_FLOAT64
-                and |left - right| <= within + sizes * (k * unit_roundoff)
+    ```text
+    sizes = ((|r[0]| + |r[1]|) + ...) + |r[n-1]|
+    near  = sizes <= MAX_FLOAT64
+            and |left - right| <= within + sizes * (k * unit_roundoff)
+    ```
 
-    where ``r`` are the values in :attr:`rounding`, in order, ``n`` how many
+    where ``r`` are the values in ``rounding``, in order, ``n`` how many
     there are, and ``k`` is ``n + steps``. Every runtime computes these
     steps in this order, so all of them decide every row alike, the
     boundary included.
 
-    Type checking fills in :attr:`rounding`, :attr:`steps` and
-    :attr:`unit_roundoff`. The rounding values are the terms ``left`` and
+    Type checking fills in ``rounding``, ``steps`` and
+    ``unit_roundoff``. The rounding values are the terms ``left`` and
     ``right`` add or subtract, each as its size: a value itself, and a
     product or quotient as the product or quotient of its operands' sizes,
     where a sum's size is the sum of its terms' sizes. ``steps`` counts the
@@ -1075,7 +1100,7 @@ class IsValidDate(Expr):
 
     True where the text has the format's exact shape, each part is in its
     range, and a day is a real day of its month, as
-    :mod:`quollara.core.date_formats` defines; false for any other text,
+    ``quollara.core.date_formats`` defines; false for any other text,
     including text with spaces around a date, non-ASCII digits, and year
     0000.
 
@@ -1109,7 +1134,7 @@ class IsValidDate(Expr):
 
 @dataclass(frozen=True, slots=True)
 class Add(Expr):
-    """Adds two numbers; null if either operand is null.
+    """Adds two numbers; missing if either operand is missing.
 
     The rules every arithmetic node shares, which every runtime follows:
 
@@ -1146,9 +1171,9 @@ class Add(Expr):
 
 @dataclass(frozen=True, slots=True)
 class Sub(Expr):
-    """Subtracts ``right`` from ``left``; null if either operand is null.
+    """Subtracts ``right`` from ``left``; missing if either operand is missing.
 
-    It follows :class:`Add`'s rules, decimals included: the same scale on
+    It follows ``Add``'s rules, decimals included: the same scale on
     both sides, and precision ``max(left.precision, right.precision) + 1``.
 
     Attributes:
@@ -1166,9 +1191,9 @@ class Sub(Expr):
 
 @dataclass(frozen=True, slots=True)
 class Mul(Expr):
-    """Multiplies two numbers; null if either operand is null.
+    """Multiplies two numbers; missing if either operand is missing.
 
-    It follows :class:`Add`'s rules for integers, floats and conversions.
+    It follows ``Add``'s rules for integers, floats and conversions.
     Decimals of any nonnegative scales multiply exactly: the result has
     scale ``left.scale + right.scale`` and precision
     ``left.precision + right.precision + 1``; above 38 it is refused before
@@ -1192,7 +1217,7 @@ class Div(Expr):
     """Divides ``left`` by ``right``, in Float64; null if either is null.
 
     Integers and floats divide as Float64, with IEEE 754 rounding; an
-    integer converts as :class:`Add` states. A row whose divisor is zero
+    integer converts as ``Add`` states. A row whose divisor is zero
     fails, so a quotient is never silently infinite or NaN from a zero
     divisor. Decimals are refused before the run: engines disagree on a
     decimal quotient's scale, so no portable result exists yet.
@@ -1247,7 +1272,7 @@ class Abs(Expr):
 
 
 ARITHMETIC = (Add, Sub, Mul, Div, Neg, Abs)
-"""The arithmetic nodes. Each can fail on a row, as :class:`Add` states."""
+"""The arithmetic nodes. Each can fail on a row, as ``Add`` states."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1255,7 +1280,7 @@ class Parse(Expr):
     """Text read as a type; missing where the text is missing.
 
     It fails on a row where the text is not a valid value of the type, by
-    the rules :mod:`quollara.core.parse` states, which every runtime
+    the rules ``quollara.core.parse`` states, which every runtime
     follows.
 
     Attributes:
@@ -1312,7 +1337,7 @@ class Fails(Expr):
 
     An expression fails on a row where an ``add`` in it, wherever it is
     nested, does not fit Int64 on that row, or where it reads text that is
-    not a valid value (:class:`Parse`). ``fails`` is never null, and never
+    not a valid value (``Parse``). ``fails`` is never null, and never
     fails itself. With no operand that can fail, it is false.
 
     Attributes:
@@ -1402,7 +1427,7 @@ class Count(Agg):
     """The number of rows where the operand is not null.
 
     Attributes:
-        operand: The expression whose non-null values are counted.
+        operand: The expression whose values are counted; missing values are not.
     """
 
     operand: Expr
@@ -1434,7 +1459,7 @@ class CountInvalid(Agg):
     """The number of rows a check applies to that are invalid for it.
 
     A row is invalid for a check where one of the check's expressions fails
-    on it (:class:`Fails`): its metrics, its failing-row condition, or its
+    on it (``Fails``): its metrics, its failing-row condition, or its
     own ``where=``. The check's other aggregations leave these rows out, so
     a rule adds this count to judge them, as rows that did not pass. It
     means something only among a check's metrics; a run computes it, and a
@@ -1574,13 +1599,13 @@ def row_count() -> RowCount:
 
 
 def count(operand: Expr) -> Count:
-    """Returns an aggregation counting rows where ``operand`` is not null.
+    """Returns an aggregation counting rows where ``operand`` has a value.
 
     Args:
-        operand: The expression whose non-null values are counted.
+        operand: The expression whose values are counted; missing values are not.
 
     Raises:
-        TypeError: If ``operand`` is not an IR expression.
+        TypeError: If ``operand`` is not a Quollara expression.
     """
     return Count(_expression(operand, "count"))
 
@@ -1589,10 +1614,10 @@ def count_where(predicate: Expr) -> CountWhere:
     """Returns an aggregation counting rows where ``predicate`` is true.
 
     Args:
-        predicate: A boolean expression. Rows where it is null are not counted.
+        predicate: A boolean expression. Rows where it is missing are not counted.
 
     Raises:
-        TypeError: If ``predicate`` is not an IR expression, such as the bool
+        TypeError: If ``predicate`` is not a Quollara expression, such as the bool
             that Python's ``==`` returns.
     """
     return CountWhere(_expression(predicate, "count_where"))
@@ -1602,15 +1627,17 @@ def count_invalid() -> CountInvalid:
     """Returns the count of the rows a check applies to that are invalid for it.
 
     A rule declares it among its metrics to judge those rows, which its
-    other metrics leave out, such as in a share's denominator::
+    other metrics leave out, such as in a share's denominator:
 
-        def metrics(self):
-            c = ir.col(self.column)
-            return {
-                "rows": ir.row_count(),  # the valid rows
-                "failing": ir.count_where(c.is_null()),
-                "invalid": ir.count_invalid(),
-            }
+    ```python
+    def metrics(self):
+        c = ir.col(self.column)
+        return {
+            "rows": ir.row_count(),  # the valid rows
+            "failing": ir.count_where(c.is_null()),
+            "invalid": ir.count_invalid(),
+        }
+    ```
     """
     return CountInvalid()
 
@@ -1618,16 +1645,17 @@ def count_invalid() -> CountInvalid:
 def fails(*operands: Expr) -> Fails:
     """Returns an expression that is true where an operand fails on the row.
 
-    Example::
-
+    Example:
+        ```python
         ir.fails(ir.col("a").add(ir.col("b")))  # where the sum overflows
+        ```
 
     Args:
         *operands: The expressions to evaluate.
 
     Raises:
         ValueError: If no operands are given.
-        TypeError: If an operand is not an IR expression.
+        TypeError: If an operand is not a Quollara expression.
     """
     return Fails(tuple(_expression(o, "fails") for o in operands))
 
@@ -1642,7 +1670,7 @@ def can_fail(*nodes: Node, columns: Collection[str] = ()) -> bool:
 
     Returns:
         True if a tree holds arithmetic or a ``parse``, or reads one of
-        ``columns``, outside :func:`fails`; most float and decimal
+        ``columns``, outside ``fails``; most float and decimal
         arithmetic never fails, so this can be true for an expression that
         does not.
     """
@@ -1668,14 +1696,14 @@ def count_true(*predicates: Expr) -> CountTrue:
     """Counts true predicates across columns within each row.
 
     Args:
-        *predicates: Boolean expressions. False and null contribute zero;
+        *predicates: Boolean expressions. False and missing contribute zero;
             no predicates yields zero.
 
     Returns:
-        A non-null Int64 row expression, not an aggregation across rows.
+        An Int64 row expression that is never missing, not an aggregation across rows.
 
     Raises:
-        TypeError: If a predicate is not an IR expression.
+        TypeError: If a predicate is not a Quollara expression.
     """
     return CountTrue(tuple(_expression(p, "count_true") for p in predicates))
 
@@ -1688,43 +1716,43 @@ def is_duplicated(*operands: Expr) -> IsDuplicated:
 
     Raises:
         ValueError: If no operands are given.
-        TypeError: If an operand is not an IR expression.
+        TypeError: If an operand is not a Quollara expression.
     """
     return IsDuplicated(tuple(_expression(o, "is_duplicated") for o in operands))
 
 
 def n_unique(operand: Expr) -> NUnique:
-    """Returns an aggregation counting distinct non-null values.
+    """Returns an aggregation counting distinct values, leaving out missing ones.
 
     Raises:
-        TypeError: If ``operand`` is not an IR expression.
+        TypeError: If ``operand`` is not a Quollara expression.
     """
     return NUnique(_expression(operand, "n_unique"))
 
 
 def minimum(operand: Expr) -> Minimum:
-    """Returns an aggregation of the smallest non-null value.
+    """Returns an aggregation of the smallest value, leaving out missing ones.
 
     Raises:
-        TypeError: If ``operand`` is not an IR expression.
+        TypeError: If ``operand`` is not a Quollara expression.
     """
     return Minimum(_expression(operand, "minimum"))
 
 
 def maximum(operand: Expr) -> Maximum:
-    """Returns an aggregation of the largest non-null value.
+    """Returns an aggregation of the largest value, leaving out missing ones.
 
     Raises:
-        TypeError: If ``operand`` is not an IR expression.
+        TypeError: If ``operand`` is not a Quollara expression.
     """
     return Maximum(_expression(operand, "maximum"))
 
 
 def mean(operand: Expr) -> Mean:
-    """Returns an aggregation of the mean of the non-null values.
+    """Returns an aggregation of the mean of the values, leaving out missing ones.
 
     Raises:
-        TypeError: If ``operand`` is not an IR expression.
+        TypeError: If ``operand`` is not a Quollara expression.
     """
     return Mean(_expression(operand, "mean"))
 
@@ -1843,7 +1871,7 @@ def walk(node: Node) -> Iterator[Node]:
 def rebuild[N: Node](node: N, transform: Callable[[Node], Node]) -> N:
     """Returns ``node`` with each of its children replaced by ``transform(child)``.
 
-    Children are found as :func:`walk` finds them. The rebuilt node is
+    Children are found as ``walk`` finds them. The rebuilt node is
     validated again.
 
     Args:
@@ -1944,7 +1972,7 @@ def marked[N: Node](node: N, markers: Callable[[str], Markers | None]) -> N:
             only missing value is no value.
 
     Returns:
-        The tree, each :class:`Col` carrying its markers. The original tree is
+        The tree, each ``Col`` carrying its markers. The original tree is
         never changed.
     """
 
@@ -1987,11 +2015,12 @@ def slice_of(where: Expr | None) -> dict[str, LiteralValue] | None:
     every runtime. The values are what was asked for: a row whose value is
     invalid for its type is still read, and invalid for every check.
 
-    Example::
-
+    Example:
+        ```python
         slice_of(col("day").eq(day) & col("region").eq("east"))
         # {"day": day, "region": "east"}
         slice_of(col("day").ge(day))   # None
+        ```
 
     Args:
         where: A condition that selects rows, or None for every row.

@@ -22,7 +22,7 @@ class ReadResult:
         details: Resolved interpretation options, copied into an immutable
             mapping of strings to strings for snapshot provenance.
         declared: Columns the table holds as text, each with the type its
-            values are read as, as :mod:`quollara.core.parse` defines. A
+            values are read as, as ``quollara.core.parse`` defines. A
             run reads them as that type; a value that does not fit makes
             only its row invalid. Copied into an immutable mapping.
     """

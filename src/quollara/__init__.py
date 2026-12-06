@@ -1,7 +1,7 @@
 """Quollara: the evidence for every step of the data incident loop.
 
-Example::
-
+Example:
+    ```python
     import quollara as qa
     from quollara.runtimes.polars import PolarsRuntime
 
@@ -17,6 +17,7 @@ Example::
     failures = qa.FailingRows()
     qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
     failures.all()  # every failing row once, with the checks it failed
+    ```
 """
 
 from quollara import (

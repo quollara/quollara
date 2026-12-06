@@ -34,11 +34,12 @@ class SumEquals(Rule):
     skipped, and reported. To compare one column with another, use
     ``ColumnsEqual``.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.SumEquals(["subtotal", "tax"], "total")
         qa.rules.SumEquals(["card_pct", "gift_pct"], 100)
         qa.rules.SumEquals(["item_kg", "box_kg"], "shipped_kg", within=0.01)
+        ```
 
     Attributes:
         columns: At least two columns to add, stored as a tuple.

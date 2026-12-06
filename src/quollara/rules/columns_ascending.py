@@ -24,10 +24,11 @@ class ColumnsAscending(Rule):
     compared as they are stored, with no tolerance; the columns' types must
     compare with each other.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.ColumnsAscending(["created_at", "paid_at", "shipped_at"])
         qa.rules.ColumnsAscending(["start", "end"], strict=True)
+        ```
 
     Attributes:
         columns: At least two columns, in the order their values ascend,

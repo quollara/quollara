@@ -44,16 +44,17 @@ def show(
     """Prints the console report, or shows the HTML report in a notebook.
 
     The report is colored in a terminal. Written to a log, a file, or a pipe,
-    it is plain text, exactly what :func:`to_text` returns, with no padding
+    it is plain text, exactly what ``to_text`` returns, with no padding
     at the ends of lines. Color follows the usual conventions, including the
     ``NO_COLOR`` and ``FORCE_COLOR`` variables. Where links work, the
     snapshot's source and the saved rows' location are links. In a
     notebook, such as Jupyter, it shows the HTML report, as a result alone
     in a cell does, unless ``file`` is given.
 
-    Example::
-
+    Example:
+        ```python
         qa.report.show(result)
+        ```
 
     Args:
         result: A live result or decoded run-record document.
@@ -87,9 +88,10 @@ def show(
 def to_text(result: RecordInput, *, width: int = _DEFAULT_WIDTH) -> str:
     """Returns the console report as plain text, without color codes.
 
-    Example::
-
+    Example:
+        ```python
         logger.info("%s", qa.report.to_text(result))
+        ```
 
     Args:
         result: A live result or decoded run-record document.

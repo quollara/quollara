@@ -22,9 +22,10 @@ class ColumnsEqual(Rule):
     stored, with no tolerance; the columns' types must compare with each
     other. To check that a column is the sum of others, use ``SumEquals``.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.ColumnsEqual(["billing_country", "shipping_country"])
+        ```
 
     Attributes:
         columns: At least two columns, stored as a tuple.

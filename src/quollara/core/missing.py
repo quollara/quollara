@@ -7,8 +7,8 @@ kinds of value, which are never data in disguise; a column's own list also
 takes values, such as ``-999`` or ``"N/A"``, and replaces the general one for
 that column.
 
-Example::
-
+Example:
+    ```python
     qa.Suite("prices", dataset=..., checks=[...])  # missing: no value, or NaN
     qa.Suite("scores", dataset=..., missing=[], checks=[...])  # NaN is a value
     qa.Suite(
@@ -17,6 +17,7 @@ Example::
         missing=qa.Missing([qa.NAN], price=[qa.NAN, -999], status=["N/A"]),
         checks=[...],
     )
+    ```
 """
 
 from __future__ import annotations
@@ -170,7 +171,7 @@ class Missing:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Missing:
-        """Restores a definition from :meth:`to_dict`.
+        """Restores a definition from ``to_dict``.
 
         Raises:
             ValueError: If a kind or a value is not as recorded.

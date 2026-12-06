@@ -29,12 +29,13 @@ class Between(Rule):
     tolerance. Rows where the column is missing are skipped, and reported;
     use ``NotNull`` to require a value.
 
-    Example::
-
+    Example:
+        ```python
         qa.rules.Between("quantity", 1, 100)
         qa.rules.Between("created_at", low=date(2020, 1, 1))
         year = date(2025, 1, 1), date(2026, 1, 1)
         qa.rules.Between("day", *year, include_high=False)
+        ```
 
     Attributes:
         column: The column to check.

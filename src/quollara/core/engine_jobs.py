@@ -1,8 +1,8 @@
 """The log of the work a run sends to engines, by the engines' own IDs.
 
 The runner opens a log for each run and says which step the run is in. An
-engine's adapter, wherever it sends work, calls :func:`sent` with the ID the
-engine gave that work, and reads :func:`run_id` to put the run's ID on work
+engine's adapter, wherever it sends work, calls ``sent`` with the ID the
+engine gave that work, and reads ``run_id`` to put the run's ID on work
 whose options it sets. Outside a run, both do nothing. The log lives in a
 context variable, so no runtime or source passes it along, and work sent by
 a read that fails is kept.

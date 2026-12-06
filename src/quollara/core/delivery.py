@@ -3,7 +3,7 @@
 A suite with a ``delivery=`` first decides the delivery, in order: is it
 there, can it be read, are its columns as expected, does it hold enough rows.
 Only then do its row checks run. How a delivery is found depends on the
-source, so each way of finding one is an :class:`Availability` adapter.
+source, so each way of finding one is an ``Availability`` adapter.
 Adapters use only the small capabilities sources offer here, never source
 classes, so a new adapter is a new class, and nothing else changes.
 """
@@ -64,7 +64,7 @@ class Finding:
     """Why a delivery step failed: a reason code, words, and facts.
 
     Attributes:
-        reason: A code from :mod:`quollara.core.reasons`, such as
+        reason: A code from ``quollara.core.reasons``, such as
             ``"file_missing"``.
         message: What was found, in words, for people.
         details: Facts about it, under the keys the code's catalogue entry
@@ -173,7 +173,7 @@ class Partitioned(Protocol):
 class Availability(ABC):
     """How a run finds a delivery, and when it is there.
 
-    Subclasses are the adapters in :mod:`quollara.delivery`. Each says which
+    Subclasses are the adapters in ``quollara.delivery``. Each says which
     kinds of source it applies to and how it decides; the run calls these
     methods in order, and knows nothing else about the adapter.
 
@@ -279,10 +279,11 @@ class Availability(ABC):
 class Schema:
     """The columns a delivery is expected to have, in order, with their types.
 
-    Example::
-
+    Example:
+        ```python
         qa.Schema([("account_id", pa.string()), ("quantity", pa.int64())])
         qa.Schema([...], order="any", extra="allow")
+        ```
 
     Names are exact: case and spaces count. Types compare by what they hold,
     not how it is stored: ``string`` and ``large_string`` are the same, as
@@ -552,13 +553,14 @@ _MISSING: Any = object()
 class Delivery:
     """What a suite's delivery is: how to find it, and what is expected of it.
 
-    Example::
-
+    Example:
+        ```python
         qa.Delivery(
             availability=qa.delivery.FilePartition(file_date=run_date),
             expected_schema=qa.Schema([("account_id", pa.string())]),
             min_rows=1,
         )
+        ```
 
     A run decides it before any row check: is it there (``availability``),
     can it be read, are its columns as expected (``expected_schema``), and
@@ -567,7 +569,7 @@ class Delivery:
 
     Attributes:
         availability: How to find the delivery, and when it is there: one of
-            the adapters in :mod:`quollara.delivery`.
+            the adapters in ``quollara.delivery``.
         expected_schema: The expected columns, or None to expect none.
         min_rows: The fewest rows it must hold; 1 by default, so an empty
             delivery fails. 0 allows an empty one.
@@ -582,7 +584,7 @@ class Delivery:
 
         Raises:
             TypeError: If ``availability`` is missing or not an adapter,
-                ``expected_schema`` not a :class:`Schema`, or ``min_rows``
+                ``expected_schema`` not a ``Schema``, or ``min_rows``
                 not an integer.
             ValueError: If ``min_rows`` is negative.
         """
@@ -723,8 +725,8 @@ def what_arrived(
 class Deciding:
     """A delivery being decided by a run, one step after another.
 
-    The run tells it what it found, in order; :meth:`result` gives the
-    :class:`~quollara.core.result.DeliveryResult`, with every step after the
+    The run tells it what it found, in order; ``result`` gives the
+    ``DeliveryResult``, with every step after the
     first that failed ``NOT_RUN``, stopped by it.
     """
 

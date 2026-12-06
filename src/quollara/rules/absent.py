@@ -19,10 +19,11 @@ class Absent(Rule):
     such as a cancellation reason on an order not cancelled. It judges
     missing values, so it skips no row.
 
-    Example::
-
+    Example:
+        ```python
         not_cancelled = ir.col("status").ne("cancelled")
         qa.rules.Absent("cancel_reason", where=not_cancelled)
+        ```
 
     Attributes:
         column: The column to check.

@@ -85,38 +85,43 @@ class Suite:
     The checks are validated when the suite is created, so definition
     mistakes fail before any data is read.
 
-    Example::
-
+    Example:
+        ```python
         suite = qa.Suite(
             "orders",
             dataset=qa.sources.InMemory(df, name="orders"),
             checks=[qa.rules.NotNull("order_id")],
         )
+        ```
 
     To check only some rows, such as today's, give the suite a ``where=``
-    condition. The run then reads only those rows, where the runtime can::
+    condition. The run then reads only those rows, where the runtime can:
 
-        qa.Suite(
-            "events",
-            dataset=events,
-            where=ir.col("day").eq(run_date),
-            checks=[qa.rules.Unique("event_id")],
-        )
+    ```python
+    qa.Suite(
+        "events",
+        dataset=events,
+        where=ir.col("day").eq(run_date),
+        checks=[qa.rules.Unique("event_id")],
+    )
+    ```
 
     To check a delivery, such as a day's files, before its rows, give the
     suite a ``delivery=``. The run first decides whether the delivery is
     there, can be read, has the expected columns and enough rows; if not, the
-    run fails and no check runs::
+    run fails and no check runs:
 
-        qa.Suite(
-            "holdings_daily",
-            dataset=holdings,
-            delivery=qa.Delivery(
-                availability=qa.delivery.FilePartition(file_date=run_date),
-                expected_schema=HOLDINGS,
-            ),
-            checks=[qa.rules.NotNull("account_id")],
-        )
+    ```python
+    qa.Suite(
+        "holdings_daily",
+        dataset=holdings,
+        delivery=qa.Delivery(
+            availability=qa.delivery.FilePartition(file_date=run_date),
+            expected_schema=HOLDINGS,
+        ),
+        checks=[qa.rules.NotNull("account_id")],
+    )
+    ```
 
     Attributes:
         name: Suite name, used in results and reports.
@@ -237,12 +242,13 @@ class Suite:
 class FailingRows:
     """An in-memory view of the last run whose failing rows were loaded.
 
-    Example::
-
+    Example:
+        ```python
         failures = qa.FailingRows(limit=100)
         result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
         failures.all()                                   # every failing row once
         failures.for_check("not_null:customer_email")    # one check's rows
+        ```
 
     Pass this view to ``qa.run(..., failing_rows=...)`` to request capture.
     Every check with a row-level condition captures its failing rows,
@@ -394,16 +400,17 @@ def run(
     The result records the engine's ID for each piece of work it sent, where
     the engine gives one.
 
-    Example::
-
+    Example:
+        ```python
         failures = qa.FailingRows()
         result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
         failures.all()
+        ```
 
     Args:
         suite: The suite to run.
         runtime: The runtime that reads the data and computes the checks,
-            such as :class:`~quollara.runtimes.polars.PolarsRuntime` for
+            such as ``PolarsRuntime`` for
             files, or the runtime of the engine that holds the table.
         failing_rows: An in-memory view to load from the same read. Every
             check with a row-level condition captures its rows, whatever its
@@ -420,9 +427,9 @@ def run(
         loading the failing rows.
 
     Raises:
-        TypeError: If ``suite`` is not a :class:`Suite`, ``runtime`` is not a
+        TypeError: If ``suite`` is not a ``Suite``, ``runtime`` is not a
             runtime (a runtime class is not one: make one from it),
-            ``failing_rows`` is not a :class:`FailingRows`, ``labels`` is not
+            ``failing_rows`` is not a ``FailingRows``, ``labels`` is not
             a mapping, or a label's name or value is not text. Nothing has
             run.
         ValueError: If a label's name is empty. Nothing has run.
@@ -444,7 +451,7 @@ def _check_arguments(suite: object, runtime: object, failing_rows: object) -> No
         failing_rows: What the caller gave as the failing rows' view.
 
     Raises:
-        TypeError: If an argument is not of the kind :func:`run` takes. The
+        TypeError: If an argument is not of the kind ``run`` takes. The
             message names the argument, what it takes and the type given.
     """
     if not isinstance(suite, Suite):

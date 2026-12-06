@@ -71,10 +71,11 @@ def _shown(value: Scalar) -> str:
 class Hive(FileLayout):
     """Folders named ``column=value``, one level per column, files inside.
 
-    Example::
-
+    Example:
+        ```python
         qa.layouts.Hive(file_date=pa.date32())  # file_date=2026-11-12/part-0.parquet
         qa.layouts.Hive(file_date=pa.date32(), region=pa.string())
+        ```
 
     A value is read as its column's type by Quollara's rules for text, the
     same as a CSV value's; a folder whose value is not valid for its type
@@ -139,13 +140,14 @@ _FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?::([^{}]*))?\}")
 class Names(FileLayout):
     """Values written in file or folder names, by a pattern.
 
-    Example::
-
+    Example:
+        ```python
         qa.layouts.Names("prices_{file_date:%Y%m%d}.csv")
         qa.layouts.Names("{file_date:%Y-%m-%d}/positions_*.csv")
+        ```
 
     A field ``{name:format}`` is a date, or a date and time, in a fixed-width
-    format, as :class:`~quollara.rules.DateFormat` reads one: ``%Y %m %d %H
+    format, as ``DateFormat`` reads one: ``%Y %m %d %H
     %M %S``. Its column is ``date32``, or ``timestamp[s]`` with a time. A
     field ``{name}`` is text, up to the next ``/``. ``*`` stands for any
     text within a name. Each field appears once.

@@ -27,7 +27,7 @@ class Csv:
 
     The header maps to named columns. Every column is read as text, exactly
     as written; a declared type says how a run reads the values, by the
-    rules of :mod:`quollara.core.parse`, so a value it cannot hold makes only
+    rules of ``quollara.core.parse``, so a value it cannot hold makes only
     its row invalid. An empty field has no value; other text that marks a
     missing value, such as ``"N/A"``, is the suite's ``missing=``, for every
     source alike. Records with the wrong number of fields fail the

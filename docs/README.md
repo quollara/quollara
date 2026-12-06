@@ -37,3 +37,9 @@ describes. Each step below links the pages that support it.
 - [Measure delivery SLOs](analysis.md). Join records to the dates your team expected a delivery.
 - [Follow a year of deliveries](analysis-taxi.md). Answer the questions of engineers, data owners and management from saved records.
 - [Load records into a warehouse](record-tables.md). Turn records into tables and join them with your own data.
+
+## Look up a name
+
+The [API reference](reference/README.md) lists every public name with its
+signature and arguments. It is made from the code, so it matches the
+installed version.
