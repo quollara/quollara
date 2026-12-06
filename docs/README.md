@@ -2,8 +2,8 @@
 
 This guide follows the data incident loop that the [README](../README.md)
 describes. Each step below links the pages that support it.
-[Concepts](concepts.md) follows one run from declaration to record, and the
-[glossary](glossary.md) defines its terms.
+[Concepts](concepts.md) explains the parts of Quollara and how they fit
+together.
 
 ## Detect
 

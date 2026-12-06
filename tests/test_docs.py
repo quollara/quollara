@@ -14,9 +14,12 @@ runs only with ``--live``.
 
 import ast
 import contextlib
+import functools
 import importlib
+import importlib.util
 import io
 import re
+import sys
 import types
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -27,6 +30,7 @@ import pytest
 _ROOT = Path(__file__).parents[1]
 _PAGES = sorted([_ROOT / "README.md", *(_ROOT / "docs").rglob("*.md")])
 _REFERENCE = _ROOT / "docs" / "reference"
+_WEBSITE = _ROOT / "website"
 # The modules whose public names, their __all__, the reference must list.
 _PUBLIC_MODULES = (
     "quollara",
@@ -60,6 +64,7 @@ _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
 _SKIP = re.compile(r"^<!-- skip: (.+) -->$")
 _EXCERPT = "<!-- excerpt -->"
+_DIAGRAM = re.compile(r"^<!-- diagram: (.+) -->$", re.MULTILINE)
 _LIVE = "<!-- live -->"
 # A report line that is there or not depending on how long the read took.
 _SOMETIMES = re.compile(r"^\s*Read completed\s")
@@ -162,6 +167,22 @@ def _lines(node: ast.expr | ast.keyword) -> tuple[int, int]:
     return node.lineno, end
 
 
+@functools.cache
+def _diagram_names() -> frozenset[str]:
+    """Returns the names of the diagrams website/diagrams.py draws."""
+    spec = importlib.util.spec_from_file_location("diagrams", _WEBSITE / "diagrams.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # Its dataclasses look their module up by name while they are made.
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return frozenset(module.DIAGRAMS)
+
+
 def _normalized(text: str) -> list[str]:
     """Returns the lines of an output, without what varies between runs."""
     for pattern, replacement in _VARIES:
@@ -247,6 +268,12 @@ class TestDocumentation:
         for block in _blocks(page.read_text(encoding="utf-8")):
             lines = [block.line + row for row in _hugged(block.code)]
             assert not lines, f"{page.name}: put one item on each line at {lines}"
+
+    def test_places_only_diagrams_that_exist(self, page: Path) -> None:
+        # The site's hooks draw each diagram a page places, from website/.
+        placed = _DIAGRAM.findall(page.read_text(encoding="utf-8"))
+        unknown = [name for name in placed if name not in _diagram_names()]
+        assert not unknown, f"{page.name}: no such diagram {unknown}"
 
     def test_links_lead_to_pages_and_headings(self, page: Path) -> None:
         text = page.read_text(encoding="utf-8")

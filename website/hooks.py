@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +22,15 @@ from mkdocs.structure.files import File, Files
 from mkdocs.structure.pages import Page
 
 ROOT = Path(__file__).resolve().parent.parent
+# MkDocs loads this file by its path, so its folder is not importable.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from diagrams import render  # noqa: E402
+
 HOME = "index.md"
 GUIDE = "guide.md"
 
+# A line that places a diagram, such as ``<!-- diagram: parts -->``.
+_DIAGRAM = re.compile(r"^<!-- diagram: ([a-z_]+) -->$", re.MULTILINE)
 # A Markdown link or image, ``[text](target)``, and an HTML ``src="target"``.
 _LINK = re.compile(r"(!?\[[^\]]*\])\(([^)\s]+)\)")
 _SRC = re.compile(r'(src=")([^"]+)(")')
@@ -43,7 +50,7 @@ def on_files(files: Files, config: MkDocsConfig) -> Files:
 def on_page_markdown(
     markdown: str, page: Page, config: MkDocsConfig, files: Files, **_: Any
 ) -> str:
-    """Rewrites the page's repository links to the site's pages."""
+    """Draws the page's diagrams, and rewrites its links to the site's pages."""
     here = _repository_folder(page.file)
     on_site = posixpath.dirname(page.file.src_uri)
     repo_url = config.repo_url
@@ -60,7 +67,8 @@ def on_page_markdown(
         moved = _site_target(target, here, on_site, repo_url)
         return f"{before}{moved or target}{after}"
 
-    return _SRC.sub(source, _LINK.sub(link, markdown))
+    drawn = _DIAGRAM.sub(lambda found: render(found.group(1)), markdown)
+    return _SRC.sub(source, _LINK.sub(link, drawn))
 
 
 def _repository_folder(file: File) -> str:

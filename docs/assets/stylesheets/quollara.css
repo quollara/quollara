@@ -218,6 +218,68 @@
   text-align: center;
 }
 
+/* Drawn diagrams, from website/diagrams.py: one colour per layer of a run,
+   blue for what you declare, green for the run, violet for what you use
+   afterwards. Hubs are filled. */
+
+[data-md-color-scheme="default"] {
+  --qa-declare: #2563eb; --qa-declare-soft: #eff5ff;
+  --qa-run: #15803d;     --qa-run-soft: #ecfdf3;
+  --qa-use: #7c3aed;     --qa-use-soft: #f5f1ff;
+  --qa-node-bg: #ffffff;
+}
+[data-md-color-scheme="slate"] {
+  --qa-declare: #60a5fa; --qa-declare-soft: #0f1b2e;
+  --qa-run: #4ade80;     --qa-run-soft: #0d2318;
+  --qa-use: #a78bfa;     --qa-use-soft: #1a1430;
+  --qa-node-bg: #12161c;
+}
+.qa-diagram { margin: 1.5em 0; }
+.qa-diagram svg { width: 100%; height: auto; font-family: var(--md-text-font-family); overflow: visible; }
+.qa-diagram .declare { --c: var(--qa-declare); --soft: var(--qa-declare-soft); }
+.qa-diagram .run { --c: var(--qa-run); --soft: var(--qa-run-soft); }
+.qa-diagram .use { --c: var(--qa-use); --soft: var(--qa-use-soft); }
+
+.qa-diagram .qa-group { fill: var(--soft); stroke: color-mix(in srgb, var(--c) 25%, transparent); stroke-width: 1; }
+.qa-diagram .qa-group-label { fill: var(--c); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.qa-diagram .qa-group-label .num { font-weight: 800; }
+
+.qa-diagram .qa-node > rect:first-of-type {
+  fill: var(--qa-node-bg); stroke: color-mix(in srgb, var(--c) 45%, transparent); stroke-width: 1.2;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--c) 18%, transparent));
+}
+.qa-diagram .qa-node .bar { fill: var(--c); }
+.qa-diagram .qa-node .icon path { fill: var(--c); }
+.qa-diagram .qa-node .t { fill: var(--md-default-fg-color); font-size: 17px; font-weight: 700; }
+.qa-diagram .qa-node .s { fill: var(--md-default-fg-color--light); font-size: 13.5px; }
+.qa-diagram .qa-node .c { fill: var(--c); font-family: var(--md-code-font-family); font-size: 13px; }
+
+.qa-diagram .hub > rect:first-of-type { fill: var(--c); stroke: var(--c); }
+.qa-diagram .hub .icon path, .qa-diagram .hub .t, .qa-diagram .hub .c { fill: var(--qa-node-bg); }
+.qa-diagram .hub .c { opacity: .9; }
+.qa-diagram .qa-node .n { fill: var(--c); font-size: 12.5px; font-style: italic; }
+
+.qa-diagram .qa-edge { fill: none; stroke: color-mix(in srgb, var(--md-default-fg-color) 30%, transparent); stroke-width: 1.5; }
+.qa-diagram .qa-edge.dashed { stroke-dasharray: 5 5; }
+.qa-diagram .qa-edge-label { fill: var(--md-default-fg-color--light); font-size: 13px; font-style: italic; }
+.qa-diagram .qa-head { fill: color-mix(in srgb, var(--md-default-fg-color) 45%, transparent); }
+
+.qa-diagram .qa-light path {
+  fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round;
+  stroke-dasharray: 16 84; stroke-dashoffset: 116; opacity: 0;
+  filter: drop-shadow(0 0 5px var(--c));
+  animation: qa-flow 4.8s linear infinite;
+}
+.qa-diagram .qa-light .s2 { animation-delay: 1.2s; }
+.qa-diagram .qa-light .s3 { animation-delay: 2.4s; }
+.qa-diagram .qa-light .s4 { animation-delay: 3.6s; }
+@keyframes qa-flow {
+  0% { stroke-dashoffset: 116; opacity: 1; }
+  25% { stroke-dashoffset: 0; opacity: 1; }
+  25.01%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .qa-diagram .qa-light { display: none; } }
+
 /* Navigation -------------------------------------------------------------- */
 
 .md-nav__link--active,

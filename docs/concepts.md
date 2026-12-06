@@ -1,68 +1,231 @@
 # Concepts
 
-A suite connects a dataset to the requirements it must meet. Running the suite
-produces evidence a data owner can use to accept a delivery or investigate it.
+Quollara checks data against requirements you declare. It gives you a result
+that says what it found, and a record you keep as evidence. This page explains
+the parts you declare, how they fit together, and what a run gives back. Each
+section links to the part of the user guide that explains the part in full.
 
-A runtime holds the input through the checks and any requested row capture. The
-source determines how it holds that input. A delivery failure can stop all row
-checks. An error in one check can leave other checks with decided outcomes.
+<!-- diagram: parts -->
 
-```mermaid
-flowchart LR
-    S["Suite and source"] --> H["Acquire input and decide any delivery steps"]
-    H -->|requirements met| C["Compute and decide checks"]
-    C --> F["Collect requested rows"]
-    H -->|delivery stopped| E["Clean up"]
-    F --> E
-    E --> R["Result"]
-    R --> J["Save a record"]
-```
+## How the parts fit together
 
-## A check and its result
+A **source** says where the data lives, such as a file, a folder of
+deliveries or a table in a warehouse. A **rule** is a type of requirement,
+such as "a value is present" or "a value is between two limits". A **check**
+applies a rule to your columns, with options such as its severity and the
+share of rows that must pass. A **condition** is a statement about a row. A
+check uses a condition to select its rows, or to state a requirement that no
+built-in rule states. A **delivery** is the contract for the data that must
+arrive: the file or partition, its columns and its minimum row count. A
+**suite** puts these together for one dataset.
 
-Run a presence check on order IDs.
+To check the data, you give the suite to `qa.run` with a **runtime**. The
+runtime reads the data and computes the checks, in your Python process or
+inside the engine that holds the data. The run gives back a **result**. You
+show the result as a **report**, keep it as a **record**, and load its
+**failing rows** to see which rows broke a check.
 
-Use a nonempty string for the suite name. It identifies the dataset’s checks in
-reports and saved records.
+## A first run
+
+This suite checks two requirements on three orders. The data is in memory,
+so the example runs anywhere.
 
 ```python
 import quollara as qa
 from quollara.runtimes.polars import PolarsRuntime
 
-orders = qa.sources.InMemory({"order_id": [101, 102]}, name="orders")
-required_id = qa.rules.NotNull("order_id")
-suite = qa.Suite("orders", dataset=orders, checks=[required_id])
-result = qa.run(suite, runtime=PolarsRuntime())
-print(required_id.check_id, result.check(required_id).status)
-```
-
-```text
-not_null:order_id passed
-```
-
-## Independent outcomes
-
-Add a check for a field the source does not supply.
-
-```python
+orders = qa.sources.InMemory(
+    {"order_id": [101, 102, 103], "quantity": [2, 250, 1]},
+    name="orders",
+)
+quantity = qa.rules.Between("quantity", 1, 100)
 suite = qa.Suite(
     "orders",
     dataset=orders,
-    checks=[required_id, qa.rules.NotNull("customer")],
+    checks=[qa.rules.NotNull("order_id"), quantity],
 )
-record = qa.run(suite, runtime=PolarsRuntime()).to_dict()
-for check in record["checks"]:
-    print(check["check_id"], check["status"])
+failures = qa.FailingRows()
+result = qa.run(suite, runtime=PolarsRuntime(), failing_rows=failures)
+
+print(f"Run status:  {result.status.value}")
+for check in result.checks:
+    print(check.check_id)
+    print(f"  Status:   {check.status.value}")
+    print(f"  Message:  {check.message}")
 ```
 
 ```text
-not_null:order_id passed
-not_null:customer error
+Run status:  failed
+not_null:order_id
+  Status:   passed
+  Message:  0 of 3 rows are missing order_id
+between:quantity
+  Status:   failed
+  Message:  1 of 3 values is outside [1, 100]; values range from 1 to 250
 ```
 
-The check ID follows a requirement from its declaration into the record. Use
-the error details to distinguish a missing column from a missing value.
+The run status is the worst status of its delivery steps and checks. Each
+check has its own ID,
+status and message, so a failed check never hides the result of another.
 
-[Sources](sources/README.md) describes each read guarantee. [Testing
-checks](testing.md) explains the accuracy bound for a mean. Use the
-[glossary](glossary.md) for the fields and outcomes along this path.
+## Sources
+
+A source identifies the data to check and how to reach it. `qa.sources`
+reads data in memory, a file or a folder of files, a resource on a CKAN
+portal, and tables in BigQuery, Snowflake, Spark, SQL Server, Trino,
+PostgreSQL and MySQL. A file or folder can be local, on a web server, in S3,
+in Google Cloud Storage or on an SFTP server, in CSV or Parquet.
+
+Declaring a source reads nothing. The run reads the data once, and the result
+keeps what it read: each file's location, size, modification time and
+SHA-256, or the table and, where the engine gives one, its version. With
+this evidence you can
+tell which data a run checked, and whether two runs checked the same data.
+See [Sources](sources/README.md).
+
+## Deliveries
+
+A delivery is the data a producer sends for one occasion, such as January's
+file or one day's partition. `qa.Delivery` declares its contract: how to find
+it, the columns it must have and the fewest rows it must hold. Before any
+check runs, the run decides each delivery step in order: availability (is it
+there?), readable (can it be read?), the expected schema (are the agreed
+columns there, with their types?) and rows (does it hold enough rows?). If a
+step fails, no check runs, and the failed step gives a reason code such as
+`file_missing`.
+
+Each delivery has a key made from its named values, such as
+`month=2024-01-01`. Every run of the same delivery shares the key, so a rerun
+after a fix is recorded under the delivery it fixes. The records then show
+whether producers keep their contract, and whether deliveries arrive on time.
+See [Delivery checks](delivery.md).
+
+## Rules and checks
+
+A rule is a type of requirement. `qa.rules` holds fifteen built-in rules,
+such as `NotNull`, `Unique`, `Between` and `InSet`. One of them, `Satisfies`,
+takes a condition of your own. A check is a rule applied to your columns, such as
+`qa.rules.Between("quantity", 1, 100)`. Its options set the share of rows
+that must pass (`mostly`), what a violation means for the run (`severity`),
+the rows it applies to (`where`), and its name and description.
+
+A built-in check judges each row it applies to: the row passes, fails, or is
+skipped because a value the rule needs is missing. A row is invalid for a
+check when a value it needs cannot be read as its type, or an expression on
+the row fails. Each check has an ID, such as
+`between:quantity`, and a version, a hash of its definition. A changed
+requirement gets a new version, so you can tell results from before and
+after the change apart. See [Rules](rules/README.md) and
+[Check options](checks.md).
+
+## Conditions
+
+A condition is a statement about a row, written with `quollara.core.ir`,
+such as `ir.col("status").ne("cancelled")`. A condition is true, false or
+missing for each row.
+
+Conditions have two uses. A `where=` condition selects the rows a check or a
+suite applies to, such as the orders that are not cancelled. `Satisfies`
+takes a condition as the requirement itself, such as a delivery date on or
+after the order date. Every runtime computes a condition with the same
+meaning. See [Conditions](conditions.md) and
+[Row selection](row-selection.md).
+
+## Suites
+
+A suite is the declaration for one dataset. It has a name, the dataset to
+check, given as a source, and its checks. Optionally, it has a delivery, a
+`where=` condition for the rows to check, and what counts as a missing
+value. Quollara validates the
+suite when you create it, so a mistake such as two checks with the same ID
+fails before any data is read.
+
+The suite's name identifies its results in reports and records. The suite
+has a version made from its checks' IDs and versions, so you can find the
+runs made under the same set of requirements. See the
+[API reference](reference/quollara.md) for every argument.
+
+## Runtimes
+
+A runtime reads the data and computes the checks. `PolarsRuntime` computes
+them in your Python process, for data in memory, files, folders and CKAN.
+The engine runtimes, such as `BigQueryRuntime` or `TrinoRuntime`, compute
+them inside the engine that holds the table, so the rows stay where they
+are. Every runtime gives each check the same meaning, so a check gives the
+same answer on a file and on a table.
+
+The runtime holds one read for the whole run, so every check sees the same
+rows. The result records how it held the read, such as a pinned table
+version or a copy. See [Runtimes](runtimes.md).
+
+## Runs and results
+
+`qa.run` runs a suite and returns a `RunResult`. Once a run starts, it does
+not raise an exception. A failure is part of the result, with the step where
+the run stopped and the reason. Each check and the run itself have one of
+five statuses, listed here from best to worst.
+
+| Status | Meaning |
+| --- | --- |
+| `passed` | The requirement was met. A check with no rows to judge also passes. |
+| `warned` | A check with warning severity was not met. A run whose worst status is `warned` passes. |
+| `not_run` | A check was not decided, because the delivery failed or the run stopped first. |
+| `failed` | A check with error severity, or a delivery step, was not met. |
+| `error` | A check could not decide, or a step of the run failed. The other checks keep their results. |
+
+`result.passed` is true when the run's status is `passed` or `warned`.
+In a pipeline, `result.raise_for_failures()` raises `qa.ChecksFailedError`
+when the run did not pass, so the task fails after you save the record. See
+[Results](results.md).
+
+## Records and reports
+
+A result becomes a record with `result.to_dict()`: a JSON-compatible
+document of everything the run found, with a schema version. Save each
+record, and the records become the history of your data's quality. With
+`qa.records`, you validate saved records and turn many of them into tables
+to query.
+
+A report shows a result to a person, in the terminal or a notebook with
+`qa.report.show`, or as text, HTML or JSON. The failing rows are the rows
+that broke a check, loaded from the same read when you ask for them with
+`qa.FailingRows`.
+
+```python
+record = result.to_dict()
+print(f"Schema version:  {record['schema_version']}")
+print(f"Checks:          {len(record['checks'])}")
+print("Failing rows of between:quantity:")
+print(f"  {failures.for_check(quantity).to_pylist()}")
+```
+
+```text
+Schema version:  1
+Checks:          2
+Failing rows of between:quantity:
+  [{'order_id': 102, 'quantity': 250}]
+```
+
+See [Reports](reports.md), [Run records](records.md) and
+[Record tables](record-tables.md).
+
+## How a run works
+
+<!-- diagram: run -->
+
+A run takes these steps in order:
+
+1. With a delivery, the run looks for it first, where the source can look
+   before reading. A delivery that is not there is then never read.
+2. The run reads the data once. Every check uses this read. With a delivery,
+   this step decides whether it is readable.
+3. With a delivery, the run compares its columns with the expected schema,
+   if you declared one, and counts its rows.
+4. The run computes every check on the read, and each check's rule decides
+   its status.
+5. If you asked for failing rows, the run loads them from the same read.
+6. The run cleans up what it created to hold the read.
+
+If the delivery is not as agreed, no check runs: each check is `not_run` and
+says which delivery step stopped it. The run then cleans up and returns its
+result.
