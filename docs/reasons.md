@@ -153,5 +153,6 @@ invalid-value counts. Join its kind to mismatch_kinds for the meaning.
 
 A later step or check records NOT_RUN and `stopped_by` when an earlier
 requirement fails. The value names availability, readable, expected_schema or
-rows. If a run operation stopped it, `stopped_by` is run. See [Delivery
-checks](delivery.md) for step order.
+rows. If a run operation stopped it, `stopped_by` is run. See
+[Deliveries](deliveries/README.md#the-steps-of-a-delivery) for the order of
+the steps.

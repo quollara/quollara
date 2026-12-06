@@ -60,7 +60,7 @@ before the suite goes live: they are what the checks compute.
 | `name` | The suite's name. Results, reports and records use it. | |
 | `dataset` | The data to check, as a source. | [Sources](../sources/README.md) |
 | `checks` | The requirements, as a list of checks. | [Rules](../rules/README.md), [Check options](../checks.md) |
-| `delivery` | Optional. The contract the data must arrive as: the file or partition, its columns and its minimum row count. | [Delivery checks](../delivery.md) |
+| `delivery` | Optional. The contract the data must arrive as: the file or partition, its columns and its minimum row count. | [Deliveries](../deliveries/README.md) |
 | `where` | Optional. A condition that selects the rows to check, such as today's rows. | [Row selection](../row-selection.md) |
 | `missing` | Optional. What counts as a missing value besides no value, such as `"N/A"`. | [Check options](../checks.md#what-counts-as-missing) |
 
@@ -154,4 +154,4 @@ definition. See [Run records](../records.md).
 
 - [Run a suite](run.md) to check the data, and read what the run gives back.
 - [Choose a rule](../rules/README.md) for each requirement.
-- [Check a delivery](../delivery.md) before its rows.
+- [Check a delivery](../deliveries/README.md) before its rows.

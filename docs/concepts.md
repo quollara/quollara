@@ -98,7 +98,7 @@ Each delivery has a key made from its named values, such as
 `month=2024-01-01`. Every run of the same delivery shares the key, so a rerun
 after a fix is recorded under the delivery it fixes. The records then show
 whether producers keep their contract, and whether deliveries arrive on time.
-See [Delivery checks](delivery.md).
+See [Deliveries](deliveries/README.md).
 
 ## Rules and checks
 

@@ -109,6 +109,6 @@ in_set:country,currency: 1 failing
 absent:cancel_reason: 1 failing
 ```
 
-Use [Delivery checks](../delivery.md) for minimum batch size. Use [Check
+Use [Schema and row count](../deliveries/schema.md#set-the-minimum-row-count) for minimum batch size. Use [Check
 options](../checks.md), [Row selection](../row-selection.md) and [Testing
 checks](../testing.md) to configure and test a requirement.

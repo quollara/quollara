@@ -146,7 +146,11 @@ nav:
           - PostgreSQL: sources/postgresql.md
           - MySQL: sources/mysql.md
           - Snowflake: sources/snowflake.md
-      - Delivery checks: delivery.md
+      - Deliveries:
+          - deliveries/README.md
+          - Availability: deliveries/availability.md
+          - Schema and row count: deliveries/schema.md
+          - What arrived: deliveries/arrived.md
       - Checks:
           - Check options: checks.md
           - Testing checks: testing.md

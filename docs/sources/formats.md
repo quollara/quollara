@@ -115,4 +115,4 @@ Columns as read:
 A custom reader implements `quollara.core.format.Format.read(path)`. It
 receives a local Path valid for that call, including the selected ZIP member
 where applicable. Return a `ReadResult` with the table and reading details. See
-[Delivery checks](../delivery.md) for expected schema comparisons.
+[Schema and row count](../deliveries/schema.md) for expected schema comparisons.

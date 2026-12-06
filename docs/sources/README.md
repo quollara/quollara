@@ -33,7 +33,7 @@ extra](../../README.md#checking-data-where-it-lives) for engine data.
 Declare the source with the Arrow types the consumer expects.
 
 Use the observed schema to choose types for a
-[delivery](../delivery.md#which-types-to-write). A reader can expose a
+[delivery](../deliveries/schema.md#choose-the-types-to-write). A reader can expose a
 different numeric width from another source of the same business data.
 
 ### JSON columns
