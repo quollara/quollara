@@ -93,10 +93,9 @@ raise_for_failures() did not raise
 ```
 
 `qa.run` does not raise when a check fails: severity decides only the
-status. A pipeline
-stops when it calls `raise_for_failures()`, which raises for a failed run and
-not for a warned one. So use severity to choose which violations stop the
-pipeline:
+status. A pipeline stops when it calls `raise_for_failures()`, which raises
+for a failed run and not for a warned one. So use severity to choose which
+violations stop the pipeline:
 
 - `ERROR` for what breaks the people who use the data, such as a missing
   key or a negative price.
@@ -106,10 +105,6 @@ pipeline:
 
 A warned check is in the report and the record like any other, so you can
 count warnings over time and decide when to make a check an error.
-
-Severity does not change your data. Quollara decides each check over the
-rows and keeps the failing rows as evidence when you ask for them with
-`qa.FailingRows`. What to do with those rows is up to your pipeline.
 
 ## Accept some failing rows
 
