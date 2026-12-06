@@ -24,7 +24,8 @@ Choose the source for the data your job already has.
 | `qa.sources.Snowflake` | [Snowflake tables](snowflake.md) | `SnowflakeRuntime` |
 
 `File` and `Folder` use [S3](s3.md), [Google Cloud Storage](gcs.md) and
-[SFTP](sftp.md) through a store. `File`, `Folder` and CKAN use [format
+[SFTP](sftp.md) through a store; to read from another service, [add a storage
+service](storage-services.md). `File`, `Folder` and CKAN use [format
 readers](formats.md). Install the appropriate [engine
 extra](../../README.md#checking-data-where-it-lives) for engine data.
 

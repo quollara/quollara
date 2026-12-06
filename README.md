@@ -208,11 +208,10 @@ raises `qa.MissingDependencyError` with the command that installs it.
 together, with a first run you can copy. From there, the [user
 guide](docs/README.md) takes each part in the order a run uses it:
 [suites](docs/suites/README.md), [sources](docs/sources/README.md),
-[deliveries](docs/deliveries/README.md), [check options](docs/checks.md) and [testing
-checks](docs/testing.md), [runtimes](docs/runtimes.md),
-[results](docs/results.md), [reports](docs/reports.md) and [run
-records](docs/records.md). The [built-in rules](docs/rules/README.md) are in
-the reference.
+[deliveries](docs/deliveries/README.md), [check options](docs/checks.md),
+[conditions](docs/conditions/write.md), the [built-in
+rules](docs/rules/README.md), [runtimes](docs/runtimes/README.md), and
+[results and records](docs/results.md).
 
 ## Development
 

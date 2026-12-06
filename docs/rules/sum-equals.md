@@ -115,4 +115,4 @@ Pickup:  2024-01-01 00:31:56
 A missing component or total skips the row. Invalid arithmetic counts against
 the passing share. Integers and decimals compare exactly. Floating-point sums
 have a rounding allowance. Use `within` to add a business tolerance and
-`mostly` for the passing share. [Numeric comparisons](../conditions.md#numbers)
+`mostly` for the passing share. [Numeric comparisons](../conditions/write.md#numbers)

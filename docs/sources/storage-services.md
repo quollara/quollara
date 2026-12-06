@@ -1,9 +1,11 @@
-# Custom stores
+# Add a storage service
 
-A Store maps a URI scheme to an Arrow filesystem and path. Importing the
-subclass registers its schemes. `File` and `Folder` use that mapping when
-accessing data. A team can add a storage service while keeping its existing
-formats, delivery requirements and checks.
+`File` and `Folder` read from local paths, HTTP(S), S3, Google Cloud Storage
+and SFTP. To read from another storage service, add a store: a class that
+maps the service's URI scheme, such as `exampleorders://`, to an Arrow
+filesystem and a path. Importing the class registers its schemes.
+
+Your formats, deliveries and checks then work on the new service unchanged.
 
 ## Store declaration
 
@@ -62,5 +64,5 @@ Folder
 
 Keep URI validation free of network access. Open connections inside `reach`.
 Raise `StoreFailure` with a safe message and an error type when the adapter can
-classify an access failure. See [S3](sources/s3.md), [Google Cloud
-Storage](sources/gcs.md) and [SFTP](sources/sftp.md) for built-in stores.
+classify an access failure. See [S3](s3.md), [Google Cloud
+Storage](gcs.md) and [SFTP](sftp.md) for built-in stores.

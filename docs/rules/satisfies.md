@@ -84,4 +84,4 @@ missing. The rule can identify a referenced expression when it cannot identify
 a specific missing field. A default ID can be simply `satisfies` for a constant
 condition. Use distinct names for checks that would collide. Generated wording
 can fall back to code. [Conditions in
-words](../conditions.md#conditions-in-words) explains when.
+words](../conditions/write.md#conditions-in-words) explains when.

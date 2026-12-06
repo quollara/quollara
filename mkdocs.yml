@@ -129,6 +129,7 @@ nav:
       - Suites:
           - suites/README.md
           - Run a suite: suites/run.md
+          - Run in a pipeline: pipelines.md
       - Sources:
           - sources/README.md
           - Data in memory: sources/in-memory.md
@@ -146,6 +147,7 @@ nav:
           - PostgreSQL: sources/postgresql.md
           - MySQL: sources/mysql.md
           - Snowflake: sources/snowflake.md
+          - Add a storage service: sources/storage-services.md
       - Deliveries:
           - deliveries/README.md
           - Availability: deliveries/availability.md
@@ -154,13 +156,9 @@ nav:
       - Checks:
           - Check options: checks.md
           - Testing checks: testing.md
-          - Row selection: row-selection.md
-      - Runtimes: runtimes.md
-      - Results and records:
-          - Results: results.md
-          - Reports: reports.md
-          - Run records: records.md
-          - Record tables: record-tables.md
+      - Conditions:
+          - Write conditions: conditions/write.md
+          - Select rows: conditions/select-rows.md
       - Rules:
           - rules/README.md
           - NotNull: rules/not-null.md
@@ -178,7 +176,16 @@ nav:
           - SumEquals: rules/sum-equals.md
           - AllOrNone: rules/all-or-none.md
           - Satisfies: rules/satisfies.md
-      - Reason codes: reasons.md
+      - Runtimes:
+          - runtimes/README.md
+          - How a run holds its read: runtimes/held-read.md
+      - Results and records:
+          - Results: results.md
+          - Reason codes: reasons.md
+          - Reports: reports.md
+          - Run records: records.md
+          - Record tables: record-tables.md
+      - Custom rules: custom-rules.md
   - Analysis:
       - Measure delivery SLOs: analysis.md
       - 'Example: a year of taxi deliveries': analysis-taxi.md
@@ -199,8 +206,3 @@ nav:
       - quollara.records: reference/records.md
       - quollara.testing: reference/testing.md
       - quollara.core.rule: reference/custom-rules.md
-  - Advanced:
-      - Conditions: conditions.md
-      - Custom rules: custom-rules.md
-      - Custom stores: custom-stores.md
-      - Pipelines: pipelines.md

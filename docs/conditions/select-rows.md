@@ -1,11 +1,15 @@
-# Row selection
+# Select rows
 
 <!-- live -->
 
-A where condition selects the population for a check or a whole suite. A suite
-selection applies to the held rows before checks run. Each check can narrow
-that population again. Choose the population that matches the business
-question, such as fares paid by card or cash.
+Many requirements hold only for some rows: a fare must be at least 0 when it
+was paid by card or cash, not when it was voided. `where=` gives a check the
+rows it applies to, as a [condition](write.md). Rows outside it are not
+judged, so they neither pass nor fail.
+
+Give `where=` to one check, or to the whole suite. A suite's `where=` selects
+the rows that every check reads; a check's `where=` then narrows them again.
+The record keeps both, so a reader knows which rows each check judged.
 
 ## One check
 
@@ -112,7 +116,7 @@ One literal equality per distinct column, joined only by AND, gives a
 column/value slice. A range gives None. An unfiltered run has an empty slice.
 For files, CKAN and in-memory data, selection follows acquisition. Database
 predicates can reduce the rows checked. Snowflake still pins the read with a
-whole-table count. See the [source pages](sources/README.md) for
+whole-table count. See the [source pages](../sources/README.md) for
 engine-specific work.
 
 ## Invalid selection values

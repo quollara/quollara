@@ -87,5 +87,5 @@ create it. Numbers of different kinds compare by value, so `1` equals `1.0`
 and `Decimal("2")` is greater than `1.5`. Quollara checks column-dependent
 types against the observed schema. Missing values skip the row. Invalid values
 count against the required passing share. Use [`NotNull`](not-null.md) to
-require presence. [Conditions](../conditions.md#numbers) explains compatible
+require presence. [Conditions](../conditions/write.md#numbers) explains compatible
 numeric families and exact comparisons.

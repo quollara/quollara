@@ -1,9 +1,16 @@
-# Conditions
+# Write conditions
 
-A condition expresses a requirement or selects rows using Quollara expressions.
-The runtime checks column types after it acquires the input. Use conditions for
-requirements that span fields, such as a shipment date relative to its order
-date, without changing the source.
+A condition is a statement about the values in one row, such as "the order
+shipped on or after the day it was created". You write it with `ir.col` and
+its methods, and use it in two places: as a requirement, with
+`qa.rules.Satisfies`, and to choose the rows a check applies to, with
+`where=`.
+
+The built-in rules cover the common requirements. A condition covers the
+rest, such as a requirement across columns, without changing the source.
+Quollara writes each condition out in words, so the data owner can confirm
+that the check means what they asked for. The runtime checks the column types
+of a condition when it reads the data.
 
 ## Across columns
 
@@ -143,7 +150,7 @@ Skipped:  1
 ```
 
 The default requires a full ISO date. A year/month format checks only those
-parts. See [`DateFormat`](rules/date-format.md) for directives and literal
+parts. See [`DateFormat`](../rules/date-format.md) for directives and literal
 characters.
 
 ## Patterns
@@ -168,7 +175,7 @@ escapes, inline comments and open lower bounds such as `{,3}`. Inside a set,
 escape a literal opening bracket. Avoid `&&`, `--`, `~~` and `||`. Inline flags
 `m` and `s` control multiline anchors and dot matching. An engine can reject a
 syntactically portable pattern it cannot compute. See its [source
-page](sources/README.md).
+page](../sources/README.md).
 
 ## Arithmetic
 
@@ -229,7 +236,7 @@ floats and returns float64. Division by zero makes the row invalid. Missing
 operands produce a missing value.
 
 Use `.parse(pa.int64())` to convert text explicitly. A bad conversion is
-invalid even inside a condition. Use [Row selection](row-selection.md) for
+invalid even inside a condition. Use [Row selection](select-rows.md) for
 restrictions on a suite's `where=`.
 
 ## Numbers
@@ -245,4 +252,4 @@ Use `.near()` for the rounding allowance of floating-point expressions. Add
 bounded rounding allowance here. Use a column or a literal divisor. For integer
 or decimal comparisons, omit `within=`. A mean has a separate runtime accuracy
 bound that depends on the number and magnitude of its inputs. See [Testing
-checks](testing.md).
+checks](../testing.md).

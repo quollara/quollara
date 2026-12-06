@@ -110,5 +110,5 @@ absent:cancel_reason: 1 failing
 ```
 
 Use [Schema and row count](../deliveries/schema.md#set-the-minimum-row-count) for minimum batch size. Use [Check
-options](../checks.md), [Row selection](../row-selection.md) and [Testing
+options](../checks.md), [Row selection](../conditions/select-rows.md) and [Testing
 checks](../testing.md) to configure and test a requirement.

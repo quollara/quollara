@@ -11,7 +11,7 @@ into the requirement you both mean.
 | `description` | The words reports show for the check. | The generated sentence is correct but not how the team says it. |
 | `severity` | What a violation means for the run: `ERROR` fails it, `WARN` warns. | A violation should be reported but not stop a pipeline. |
 | `mostly` | The share of rows that must pass. | A few failing rows are acceptable, by agreement. |
-| `where` | The rows the check applies to. | The requirement holds only for some rows. See [Row selection](row-selection.md). |
+| `where` | The rows the check applies to. | The requirement holds only for some rows. See [Row selection](conditions/select-rows.md). |
 
 What counts as a missing value is set on the suite, for every check. See
 [What counts as missing](#what-counts-as-missing).
@@ -207,5 +207,5 @@ rules skip the row. A list for one column replaces the suite's list for that
 column. Use `missing=[]` to count NaN as a value, and `qa.EMPTY` to count
 empty text as missing. In a CSV column with a declared type, a text marker
 applies before the value is converted. Changing the markers a check reads
-changes the check's version. See [Conditions](conditions.md#numbers) for
+changes the check's version. See [Write conditions](conditions/write.md#numbers) for
 numbers.

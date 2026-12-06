@@ -11,8 +11,11 @@ together.
 - [Declare a suite](suites/README.md). Put a dataset's requirements in one place, with a version.
 - [Run a suite](suites/run.md). Check the data, load the failing rows, and label the run.
 - [Connect a source](sources/README.md). Choose a file, folder, frame or database table.
+- [Choose a runtime](runtimes/README.md). Compute the checks in Python or in the warehouse that holds the data.
 - [Check a delivery](deliveries/README.md). Check a data delivery against its contract with the producer.
 - [Choose a rule](rules/README.md). Write a business requirement as a check on a column or a group of fields.
+- [Write a condition](conditions/write.md). Check a requirement across columns, and [select the rows](conditions/select-rows.md) a check applies to.
+- [Run in a pipeline](pipelines.md). Save the record, then stop the task when a check fails.
 
 ## Triage
 
@@ -23,6 +26,7 @@ together.
 
 - [Look up a reason](reasons.md). Find why a delivery step failed, with its details.
 - [Find a failing row](results.md#failing-rows). Collect the rows that broke a requirement.
+- [Know what the run read](runtimes/held-read.md). See how the run held its read, and what identifies the data it checked.
 
 ## Resolve
 
@@ -33,6 +37,7 @@ together.
 
 - [Test a check](testing.md). Try a check on rows you write before it goes live.
 - [Set check options](checks.md). Agree with the data owner on tolerable exceptions, severity and wording.
+- [Write a custom rule](custom-rules.md). Add a rule of your own when the built-in rules and conditions are not enough.
 
 ## Report
 

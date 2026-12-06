@@ -60,6 +60,6 @@ Failing rows:
 
 A missing key component skips the row. Add `NotNull` for mandatory components.
 The sample limit bounds capture only. A check-level selection restricts which
-rows can form a duplicate group. [Row selection](../row-selection.md) See
+rows can form a duplicate group. [Row selection](../conditions/select-rows.md) See
 [Check options](../checks.md) for severity, missing markers and passing-share
 thresholds.

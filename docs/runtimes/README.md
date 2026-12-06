@@ -2,12 +2,24 @@
 
 <!-- live -->
 
-A runtime holds a compatible source and computes the measures requested by the checks.
-It uses the held input for delivery decisions, row checks and any requested samples, then cleans up.
+A runtime is the engine that computes a suite's checks. `PolarsRuntime`
+computes them in your Python process; an engine runtime, such as
+`SnowflakeRuntime`, computes them in the warehouse that holds the data, so
+the rows do not leave it. Give the runtime to `qa.run` as `runtime=`.
 
-During a migration, compare check IDs, versions, counts and required values on matched inputs.
-Start with the [four orders in memory](../README.md#quick-start). The comparison below uses a January 2024 TLC file and a previously loaded Snowflake table.
-The outputs come from the original comparison.
+The suite says what to check; the runtime decides only where the work runs.
+Every runtime computes the same checks with the same meaning. So you can
+write the checks once, run them where the data lives, and move them to
+another engine without changing them. A check that an engine cannot compute
+as defined reports `error` instead of a different answer. A mean can
+differ within the accuracy bound that [Testing
+checks](../testing.md#types-and-invalid-rows) describes.
+
+## Write the checks once
+
+This function declares the checks of the New York green taxi trips for any
+source. The examples below run it on the public file with Polars, and on the
+same month loaded into Snowflake.
 
 ## Reusable checks
 
@@ -61,9 +73,10 @@ def trips_suite(dataset) -> qa.Suite:
     )
 ```
 
-## Polars
+## Run them in Python
 
-Read the public Parquet file in the Python process.
+`PolarsRuntime` reads the public Parquet file into your process and computes
+the checks there.
 
 ```python
 trips_file = qa.sources.File(
@@ -97,11 +110,11 @@ one_record_per_trip
   Failing:  362
 ```
 
-## Snowflake
+## Run them in a warehouse
 
-Identify the preloaded GREEN_TRIPS table with the original column names and matching month.
-
-The original load used the following SQL. The column declaration is abbreviated. These statements describe the preparation for the captured run.
+`SnowflakeRuntime` computes the same checks inside Snowflake, on the same
+month loaded into a table named `GREEN_TRIPS`. It was loaded with this SQL;
+the column list is shortened here.
 
 ```sql
 CREATE TABLE GREEN_TRIPS ("VendorID" NUMBER(10,0), "lpep_pickup_datetime" TIMESTAMP_NTZ(6), ...);
@@ -111,7 +124,7 @@ COPY INTO GREEN_TRIPS FROM @%GREEN_TRIPS
   MATCH_BY_COLUMN_NAME = CASE_SENSITIVE;
 ```
 
-The original session used the named connection `quollara`. [Snowflake](sources/snowflake.md) explains access and retention requirements.
+The run uses the named connection `quollara`. [Snowflake](../sources/snowflake.md) explains access and retention requirements.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -146,9 +159,12 @@ one_record_per_trip
   Failing in Snowflake:  362
 ```
 
-## Read evidence
+Every check finds the same failing rows on both engines.
 
-Inspect the source and run details before comparing outcomes.
+## Compare what each run read
+
+The report of each run says what it read and how. Read it before you
+compare the outcomes of two runs.
 
 <!-- skip: needs a Snowflake account -->
 ```python
@@ -216,12 +232,36 @@ Run
   Quollara version  0.1.0
 ```
 
-The file digest identifies copied bytes. Snowflake identifies its held read by a statement. Column widths can differ across the two sources.
-The checks shown accept the mapped types. A delivery schema may need different types on each source.
+The Polars run read a copy of the file and identifies it by its SHA-256. The
+Snowflake run read the table at one point in time with Time Travel, and
+identifies that read by its statement ID. See [How a run holds its
+read](held-read.md).
 
-## Runtime selection
+Column types can differ between two sources of the same data: the file has
+`int32` vendor IDs, and the table has `NUMBER(10,0)`. The checks above accept
+both. An expected schema of a delivery may need different types on each
+source.
 
-Use Polars for in-memory data, files, folders and CKAN. Use the matching runtime for an engine source.
-The [source lookup](sources/README.md) lists every source/runtime pair and its setup.
-If an engine cannot compute a requirement as defined, its check reports ERROR. A mean permits the [documented accuracy bound](testing.md).
-Use recorded engine jobs and service usage to investigate a particular workload.
+## Choose a runtime
+
+Use `PolarsRuntime` for data in memory, files, folders and CKAN. For a table
+in an engine, use the runtime of that engine, such as `BigQueryRuntime` for
+`qa.sources.BigQuery`. [Sources](../sources/README.md) lists every source with
+its runtime and setup.
+
+## Find the engine's jobs of a run
+
+An engine runtime records the jobs it ran in `result.engine_jobs` and in the
+run record, by step and job ID. Use them to find the run in the engine's own
+history, for example to see what it cost. The entries are kept even when a
+later step of the run fails.
+
+| Runtime | `job_id` | The run's ID on the engine's side |
+| --- | --- | --- |
+| BigQuery | each query job's ID | each job's label `quollara_run_id`, beside `application: quollara`, so `INFORMATION_SCHEMA.JOBS` finds a run's jobs and their cost |
+| Trino | each query's ID | none, since the connection is yours: set `client_tags` on it |
+| Spark | each job's ID, in the application named in `source_details` | the job tag `quollara-run-<run_id>`, added beside your own tags and job group while the run works |
+| Snowflake | each query's ID, as `QUERY_HISTORY` shows it | none, since the connection is yours: set `QUERY_TAG` on it |
+| SQL Server | none, since the driver gives no query ID | none |
+| PostgreSQL, MySQL | none | none |
+| Polars | none, since it runs in your process | none |

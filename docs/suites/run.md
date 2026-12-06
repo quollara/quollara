@@ -62,7 +62,7 @@ The result holds one result for each check, in the order of the suite. The
 run's status is the worst status of its delivery steps and checks. To check a table in a
 warehouse, give the run the runtime of that warehouse, such as
 `BigQueryRuntime`. The checks then run inside the warehouse. See
-[Runtimes](../runtimes.md).
+[Runtimes](../runtimes/README.md).
 
 ## Load the failing rows
 
@@ -171,4 +171,4 @@ Stopped:  suite 'orders' did not pass: 3 of 3 checks did not pass: not_null:orde
 
 - [Read a result](../results.md): each check's counts, and what a run read.
 - [Show a report](../reports.md) of the run, and [save its record](../records.md).
-- [Choose a runtime](../runtimes.md) for data in a warehouse.
+- [Choose a runtime](../runtimes/README.md) for data in a warehouse.

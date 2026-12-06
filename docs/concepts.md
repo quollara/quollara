@@ -128,8 +128,8 @@ Conditions have two uses. A `where=` condition selects the rows a check or a
 suite applies to, such as the orders that are not cancelled. `Satisfies`
 takes a condition as the requirement itself, such as a delivery date on or
 after the order date. Every runtime computes a condition with the same
-meaning. See [Conditions](conditions.md) and
-[Row selection](row-selection.md).
+meaning. See [Write conditions](conditions/write.md) and
+[Select rows](conditions/select-rows.md).
 
 ## Suites
 
@@ -156,7 +156,8 @@ same answer on a file and on a table.
 
 The runtime holds one read for the whole run, so every check sees the same
 rows. The result records how it held the read, such as a pinned table
-version or a copy. See [Runtimes](runtimes.md).
+version or a copy. See [How a run holds its
+read](runtimes/held-read.md).
 
 ## Runs and results
 

@@ -58,6 +58,6 @@ Failing rows:
 Without anchors the pattern can match a substring. Multiline mode changes line
 anchors and dot-all mode lets a dot match a newline. Missing text skips. Supply
 a description for a long expression. An unsupported engine feature returns
-ERROR. [Pattern syntax](../conditions.md#patterns) See [Check
+ERROR. [Pattern syntax](../conditions/write.md#patterns) See [Check
 options](../checks.md) for severity, missing markers and passing-share
 thresholds.

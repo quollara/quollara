@@ -102,5 +102,5 @@ SSH key instead.
 
 An explicit missing-file finding fails the delivery. A connection or permission
 error can prevent the run from deciding availability. See [Folders](folders.md)
-for layouts and [Custom stores](../custom-stores.md) to register another
-scheme.
+for layouts and [Add a storage service](storage-services.md) to read from
+another service.

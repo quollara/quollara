@@ -56,5 +56,5 @@ Failing rows:
 
 Missing values skip. A passing threshold can leave individual failures
 available in capture. Use `NotInSet` for exact forbidden values. [Pattern
-syntax](../conditions.md#patterns) See [Check options](../checks.md) for
+syntax](../conditions/write.md#patterns) See [Check options](../checks.md) for
 severity, missing markers and passing-share thresholds.

@@ -60,6 +60,6 @@ Failing rows:
 ## Options and missing values
 
 Fewer than two present values leaves a row skipped. Use compatible types.
-Comparisons are exact. Use [Conditions](../conditions.md#numbers) for an
+Comparisons are exact. Use [Conditions](../conditions/write.md#numbers) for an
 explicit numeric tolerance. See [Check options](../checks.md) for severity,
 missing markers and passing-share thresholds.

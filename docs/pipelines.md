@@ -1,4 +1,4 @@
-# Pipelines
+# Run in a pipeline
 
 A pipeline task runs a suite on the delivery its scheduler expects. The task
 saves evidence before it applies the team's failure policy. A saved record
@@ -97,18 +97,3 @@ Same delivery key:  True
 Labels use nonempty text keys and text values. Reports and records expose them,
 so use operational identifiers suitable for both. Join saved attempts to a
 scheduler calendar in [Measure delivery SLOs](analysis.md).
-
-## Engine jobs
-
-Use `result.engine_jobs` or the record's engine jobs to look up work by step
-and job ID. Entries can survive a later run error.
-
-| Runtime | `job_id` | The run's ID on the engine's side |
-| --- | --- | --- |
-| BigQuery | each query job's ID | each job's label `quollara_run_id`, beside `application: quollara`, so `INFORMATION_SCHEMA.JOBS` finds a run's jobs and their cost |
-| Trino | each query's ID | none, since the connection is yours: set `client_tags` on it |
-| Spark | each job's ID, in the application named in `source_details` | the job tag `quollara-run-<run_id>`, added beside your own tags and job group while the run works |
-| Snowflake | each query's ID, as `QUERY_HISTORY` shows it | none, since the connection is yours: set `QUERY_TAG` on it |
-| SQL Server | none, since the driver gives no query ID | none |
-| PostgreSQL, MySQL | none | none |
-| Polars | none, since it runs in your process | none |

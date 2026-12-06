@@ -61,7 +61,7 @@ before the suite goes live: they are what the checks compute.
 | `dataset` | The data to check, as a source. | [Sources](../sources/README.md) |
 | `checks` | The requirements, as a list of checks. | [Rules](../rules/README.md), [Check options](../checks.md) |
 | `delivery` | Optional. The contract the data must arrive as: the file or partition, its columns and its minimum row count. | [Deliveries](../deliveries/README.md) |
-| `where` | Optional. A condition that selects the rows to check, such as today's rows. | [Row selection](../row-selection.md) |
+| `where` | Optional. A condition that selects the rows to check, such as today's rows. | [Select rows](../conditions/select-rows.md) |
 | `missing` | Optional. What counts as a missing value besides no value, such as `"N/A"`. | [Check options](../checks.md#what-counts-as-missing) |
 
 A suite with a `delivery` takes its rows from the delivery, so it cannot also
