@@ -265,17 +265,7 @@
 
 .qa-diagram .qa-light path {
   fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round;
-  stroke-dasharray: 16 84; stroke-dashoffset: 116; opacity: 0;
-  filter: drop-shadow(0 0 5px var(--c));
-  animation: qa-flow 4.8s linear infinite;
-}
-.qa-diagram .qa-light .s2 { animation-delay: 1.2s; }
-.qa-diagram .qa-light .s3 { animation-delay: 2.4s; }
-.qa-diagram .qa-light .s4 { animation-delay: 3.6s; }
-@keyframes qa-flow {
-  0% { stroke-dashoffset: 116; opacity: 1; }
-  25% { stroke-dashoffset: 0; opacity: 1; }
-  25.01%, 100% { opacity: 0; }
+  opacity: 0; filter: drop-shadow(0 0 5px var(--c));
 }
 @media (prefers-reduced-motion: reduce) { .qa-diagram .qa-light { display: none; } }
 

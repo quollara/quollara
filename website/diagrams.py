@@ -7,9 +7,9 @@ Every diagram uses the same three layers, each with its colour: Declare
 (blue) for what you declare, Run (green) for what a run does, and Analyze
 (violet) for what you use afterwards. A box shows an icon, its name, its
 role and, in the layer's colour, the code you write for it. A hub, the
-part everything flows through, is filled with its layer's colour. Along
-each arrow a light moves in the order of the flow, one stage after
-another; it stops for readers who ask for reduced motion.
+part everything flows through, is filled with its layer's colour. A
+light moves along the arrows in the order of the flow, stage by stage, at
+one speed on every arrow; it stops for readers who ask for reduced motion.
 The styles are in ``docs/assets/stylesheets/quollara.css``.
 """
 
@@ -23,6 +23,21 @@ from pathlib import Path
 
 HEIGHT = 78
 """The height of every box."""
+
+SPEED = 200
+"""How far the light moves in a second, in the diagram's units."""
+
+SHORTEST = 0.5
+"""The fewest seconds the light takes along an arrow, however short."""
+
+PAUSE = 0.15
+"""The seconds between one stage's light and the next."""
+
+REST = 1.2
+"""The seconds the diagram rests before the light starts again."""
+
+GLOW = 16
+"""The length of the light."""
 
 
 @dataclass(frozen=True)
@@ -76,7 +91,8 @@ class Arrow:
     Attributes:
         path: The SVG path data.
         layer: The layer whose colour its light takes.
-        stage: When its light moves, from 1; None for no light.
+        stage: When its light moves, from 1: the arrows of one stage light
+            together, after those of the stage before. None for no light.
         dashed: Whether it is the path taken when something fails.
         label: Words beside it, or None.
         label_at: Where its label starts, and its anchor (start or end).
@@ -186,18 +202,101 @@ def render(name: str) -> str:
                 f'<text class="qa-edge-label" x="{x:g}" y="{y:g}" '
                 f'text-anchor="{anchor}">{escape(arrow.label)}</text>'
             )
-    out.append('<g class="qa-light">')
-    for arrow in diagram.arrows:
-        if arrow.stage is not None:
-            out.append(
-                f'<path class="s{arrow.stage} {arrow.layer}" pathLength="100" '
-                f'd="{arrow.path}"/>'
-            )
-    out.append("</g>")
+    out.extend(_light(name, diagram.arrows))
     for box in diagram.boxes:
         out.extend(_box(box))
     out += ["</svg>", "</div>"]
     return "\n".join(out)
+
+
+def _light(name: str, arrows: list[Arrow]) -> list[str]:
+    """Returns the light along the arrows, and the timing that moves it.
+
+    The light moves at one speed, so it takes longer along a longer arrow.
+    Each stage starts when the stage before has finished, and the whole
+    cycle repeats after a rest. Each path gets its own keyframes, since its
+    share of the cycle depends on its length.
+    """
+    lit = sorted((a for a in arrows if a.stage is not None), key=_stage)
+    lengths = [_length(arrow.path) for arrow in lit]
+    seconds = [max(SHORTEST, length / SPEED) for length in lengths]
+    starts, time = [], 0.0
+    for stage in sorted({_stage(arrow) for arrow in lit}):
+        here = [i for i, arrow in enumerate(lit) if _stage(arrow) == stage]
+        for i in here:
+            starts.append((i, time))
+        time += max(seconds[i] for i in here) + PAUSE
+    cycle = time + REST
+    style, paths = [], []
+    for i, start in sorted(starts):
+        length, key = lengths[i], f"qa-{name}-light-{i}"
+        begin = 100 * start / cycle
+        end = 100 * (start + seconds[i]) / cycle
+        style.append(
+            f"@keyframes {key} {{"
+            f" 0%, {begin:.2f}% {{ stroke-dashoffset: {GLOW}; opacity: 0; }}"
+            f" {begin + 0.01:.2f}% {{ stroke-dashoffset: {GLOW}; opacity: 1; }}"
+            f" {end:.2f}% {{ stroke-dashoffset: {-length:.1f}; opacity: 1; }}"
+            f" {end + 0.01:.2f}%, 100% {{ opacity: 0; }} }}"
+        )
+        paths.append(
+            f'<path class="{lit[i].layer}" d="{lit[i].path}" style="'
+            f"stroke-dasharray: {GLOW} {length + GLOW:.1f}; "
+            f'animation: {key} {cycle:.2f}s linear infinite"/>'
+        )
+    return ["<style>", *style, "</style>", '<g class="qa-light">', *paths, "</g>"]
+
+
+def _stage(arrow: Arrow) -> int:
+    """Returns an arrow's stage, for an arrow that has one."""
+    assert arrow.stage is not None
+    return arrow.stage
+
+
+def _length(path: str) -> float:
+    """Returns the length of SVG path data made of M, L, H, V and C."""
+    tokens = re.findall(r"[MLHVC]|-?[\d.]+", path)
+    length, x, y, i = 0.0, 0.0, 0.0, 0
+    while i < len(tokens):
+        command = tokens[i]
+        numbers = []
+        i += 1
+        while i < len(tokens) and tokens[i] not in "MLHVC":
+            numbers.append(float(tokens[i]))
+            i += 1
+        if command == "M":
+            x, y = numbers
+            continue
+        if command == "H":
+            points = [(numbers[0], y)]
+        elif command == "V":
+            points = [(x, numbers[0])]
+        elif command == "L":
+            points = [(numbers[0], numbers[1])]
+        else:
+            points = _curve((x, y), *zip(numbers[::2], numbers[1::2], strict=True))
+        for point in points:
+            length += ((point[0] - x) ** 2 + (point[1] - y) ** 2) ** 0.5
+            x, y = point
+    return length
+
+
+def _curve(
+    start: tuple[float, float], *controls: tuple[float, float]
+) -> list[tuple[float, float]]:
+    """Returns points along a cubic Bézier curve, in order, ending at its end."""
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = start, *controls
+    points = []
+    for step in range(1, 33):
+        t = step / 32
+        u = 1 - t
+        points.append(
+            (
+                u**3 * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t**3 * x3,
+                u**3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t**3 * y3,
+            )
+        )
+    return points
 
 
 def _box(box: Box) -> list[str]:
@@ -477,12 +576,12 @@ def _run() -> Diagram:
         boxes=[suite, find, read, agreed, compute, capture, clean, result],
         arrows=[
             Arrow(link(suite.right(), find.left()), "run", 1),
-            Arrow(link(find.right(), read.left()), "run", 1),
-            Arrow(link(read.right(), agreed.left()), "run", 2),
-            Arrow(turn, "run", 2),
-            Arrow(link(compute.right(), capture.left()), "run", 3),
-            Arrow(link(capture.right(), clean.left()), "run", 3),
-            Arrow(link(clean.right(), result.left()), "use", 4),
+            Arrow(link(find.right(), read.left()), "run", 2),
+            Arrow(link(read.right(), agreed.left()), "run", 3),
+            Arrow(turn, "run", 4),
+            Arrow(link(compute.right(), capture.left()), "run", 5),
+            Arrow(link(capture.right(), clean.left()), "run", 6),
+            Arrow(link(clean.right(), result.left()), "use", 7),
             Arrow(
                 f"M{stopped_x:g} {agreed.bottom()[1]:g} V{clean.top()[1]:g}",
                 "run",
