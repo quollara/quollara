@@ -217,10 +217,10 @@ ask for them.
 
 <!-- diagram: run -->
 
-1. The run finds the delivery, if the suite declares one. This step decides
-   whether the delivery arrived and, if you declared a time, whether it is
-   fresh: `qa.delivery.FileChangedSince` fails a file written before that
-   time. Where the source can look before it reads, such as a folder of
+1. The run finds the delivery, if the suite declares one. Run it when the
+   delivery is due, and this step decides whether it arrived on time. If you
+   declared a time, it also decides whether the delivery is up to date:
+   `qa.delivery.FileChangedSince` fails a file written before that time. Where the source can look before it reads, such as a folder of
    files, a delivery that is not there is never read.
 2. The run reads the data once. Every check uses this one read, so all the
    checks judge the same rows. With a delivery, this step also decides

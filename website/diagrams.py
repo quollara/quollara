@@ -498,7 +498,7 @@ def _run() -> Diagram:
         222,
         "Find the delivery",
         "magnify",
-        role="arrived, and fresh enough",
+        role="arrived on time, up to date",
     )
     read = Box(
         "run",
