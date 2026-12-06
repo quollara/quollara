@@ -205,8 +205,9 @@ raises `qa.MissingDependencyError` with the command that installs it.
 ## Where to go next
 
 [Concepts](docs/concepts.md) explains the parts of Quollara and how they fit
-together, with a first run you can copy. From there, the [user guide](docs/README.md) takes each
-part in the order a run uses it: [sources](docs/sources/README.md), [delivery
+together, with a first run you can copy. From there, the [user
+guide](docs/README.md) takes each part in the order a run uses it:
+[suites](docs/suites/README.md), [sources](docs/sources/README.md), [delivery
 checks](docs/delivery.md), [check options](docs/checks.md) and [testing
 checks](docs/testing.md), [runtimes](docs/runtimes.md),
 [results](docs/results.md), [reports](docs/reports.md) and [run

@@ -8,6 +8,8 @@ together.
 ## Detect
 
 - [Run a first suite](concepts.md#a-first-run). Check two requirements on a few orders, and read the result.
+- [Declare a suite](suites/README.md). Put a dataset's requirements in one place, with a version.
+- [Run a suite](suites/run.md). Check the data, load the failing rows, and label the run.
 - [Connect a source](sources/README.md). Choose a file, folder, frame or database table.
 - [Check a delivery](delivery.md). Check a data delivery against its contract with the producer.
 - [Choose a rule](rules/README.md). Write a business requirement as a check on a column or a group of fields.

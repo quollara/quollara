@@ -142,8 +142,8 @@ fails before any data is read.
 
 The suite's name identifies its results in reports and records. The suite
 has a version made from its checks' IDs and versions, so you can find the
-runs made under the same set of requirements. See the
-[API reference](reference/quollara.md) for every argument.
+runs made under the same set of requirements. See [Suites](suites/README.md)
+and [Run a suite](suites/run.md).
 
 ## Runtimes
 

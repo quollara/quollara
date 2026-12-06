@@ -126,6 +126,9 @@ nav:
       - Concepts: concepts.md
   - User guide:
       - guide.md
+      - Suites:
+          - suites/README.md
+          - Run a suite: suites/run.md
       - Sources:
           - sources/README.md
           - Data in memory: sources/in-memory.md
