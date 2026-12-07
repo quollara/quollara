@@ -10,7 +10,8 @@ what this module draws.
 
 The diagrams of how Quollara works use three layers, each with its colour:
 Declare (blue) for what you declare, Run (green) for what a run does, and
-Analyze (violet) for what you use afterwards. The incident loop instead
+Analyze (violet) for what you use afterwards; the ir diagram adds Build
+nodes (teal) for the nodes a condition builds. The incident loop instead
 gives each of its steps a colour. A box shows an icon, its name, its role
 and, in its colour, the code you write for it or what it gives you. A hub,
 the part everything flows through, is filled with its colour. A
@@ -55,7 +56,8 @@ class Box:
     """One part of a diagram.
 
     Attributes:
-        layer: Its colour's class: a layer (``declare``, ``run`` or ``use``)
+        layer: Its colour's class: a layer (``declare``, ``nodes``, ``run`` or
+            ``use``)
             or an incident loop step (``detect`` to ``report``).
         x: The left edge.
         y: The top edge.
@@ -812,8 +814,9 @@ def _ir() -> Diagram:
     """A condition from the Python you write, to its nodes, to each engine.
 
     Each runtime's box shows what it writes for the condition, as its own
-    translation gives it, in the code's own words. It has no light: the
-    translations happen side by side, not in an order.
+    translation gives it, in the code's own words. The light goes from the
+    Python into the nodes, then from the nodes to every runtime at once; the
+    lines within the tree show its structure, not a step, and stay unlit.
     """
     python = Box(
         "declare",
@@ -826,8 +829,8 @@ def _ir() -> Diagram:
         code='ir.col("shipped_at")\n.ge(ir.col("created_at"))',
     )
     compare = Box(
-        "declare",
-        406,
+        "nodes",
+        422,
         60,
         200,
         "compare",
@@ -836,8 +839,8 @@ def _ir() -> Diagram:
         code="op: ge",
     )
     shipped = Box(
-        "declare",
-        314,
+        "nodes",
+        330,
         236,
         186,
         "col",
@@ -846,8 +849,8 @@ def _ir() -> Diagram:
         code="name: shipped_at",
     )
     created = Box(
-        "declare",
-        512,
+        "nodes",
+        528,
         236,
         186,
         "col",
@@ -857,7 +860,7 @@ def _ir() -> Diagram:
     )
     polars = Box(
         "run",
-        746,
+        762,
         60,
         404,
         "PolarsRuntime",
@@ -867,7 +870,7 @@ def _ir() -> Diagram:
     )
     postgres = Box(
         "run",
-        746,
+        762,
         166,
         404,
         "PostgreSQLRuntime",
@@ -877,7 +880,7 @@ def _ir() -> Diagram:
     )
     bigquery = Box(
         "run",
-        746,
+        762,
         272,
         404,
         "BigQueryRuntime",
@@ -886,7 +889,7 @@ def _ir() -> Diagram:
         code="`shipped_at` >= `created_at`",
     )
     return Diagram(
-        width=1182,
+        width=1198,
         height=372,
         title="A condition from Python, to its nodes, to each engine",
         description=(
@@ -900,16 +903,17 @@ def _ir() -> Diagram:
             "`shipped_at` >= `created_at`."
         ),
         groups=[
-            Group("declare", 12, 702, "Declare: Python builds ir nodes"),
-            Group("run", 726, 444, "Run: each runtime translates them"),
+            Group("declare", 12, 294, "Declare"),
+            Group("nodes", 318, 412, "Build nodes"),
+            Group("run", 742, 444, "Translate"),
         ],
         boxes=[python, compare, shipped, created, polars, postgres, bigquery],
         arrows=[
-            Arrow(link(python.right(), compare.left()), "declare", None),
-            Arrow(link(compare.bottom(0.3), shipped.top()), "declare", None),
-            Arrow(link(compare.bottom(0.7), created.top()), "declare", None),
+            Arrow(link(python.right(), compare.left()), "nodes", 1),
+            Arrow(link(compare.bottom(0.3), shipped.top()), "nodes", None),
+            Arrow(link(compare.bottom(0.7), created.top()), "nodes", None),
             *(
-                Arrow(_around(compare.right(), engine.left(), 722), "run", None)
+                Arrow(_around(compare.right(), engine.left(), 738), "run", 2)
                 for engine in (polars, postgres, bigquery)
             ),
         ],

@@ -220,16 +220,18 @@
 
 /* Drawn diagrams, from website/diagrams.py: one colour per layer of a run,
    blue for what you declare, green for the run, violet for what you use
-   afterwards. Hubs are filled. */
+   afterwards; teal for the ir nodes a condition builds. Hubs are filled. */
 
 [data-md-color-scheme="default"] {
   --qa-declare: #2563eb; --qa-declare-soft: #eff5ff;
+  --qa-nodes: #0e7490;   --qa-nodes-soft: #ecfeff;
   --qa-run: #15803d;     --qa-run-soft: #ecfdf3;
   --qa-use: #7c3aed;     --qa-use-soft: #f5f1ff;
   --qa-node-bg: #ffffff;
 }
 [data-md-color-scheme="slate"] {
   --qa-declare: #60a5fa; --qa-declare-soft: #0f1b2e;
+  --qa-nodes: #22d3ee;   --qa-nodes-soft: #0b2229;
   --qa-run: #4ade80;     --qa-run-soft: #0d2318;
   --qa-use: #a78bfa;     --qa-use-soft: #1a1430;
   --qa-node-bg: #12161c;
@@ -237,6 +239,7 @@
 .qa-diagram { margin: 1.5em 0; }
 .qa-diagram svg { width: 100%; height: auto; font-family: var(--md-text-font-family); overflow: visible; }
 .qa-diagram .declare { --c: var(--qa-declare); --soft: var(--qa-declare-soft); }
+.qa-diagram .nodes { --c: var(--qa-nodes); --soft: var(--qa-nodes-soft); }
 .qa-diagram .run { --c: var(--qa-run); --soft: var(--qa-run-soft); }
 .qa-diagram .use { --c: var(--qa-use); --soft: var(--qa-use-soft); }
 
