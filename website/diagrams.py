@@ -653,7 +653,7 @@ def _run() -> Diagram:
     long as the others. The path taken when the delivery is not as agreed
     bypasses the checks, under the line, to Clean up.
     """
-    line, segment, spacing = 170, 98, 132
+    line, segment, spacing = 170, 98, 148
     suite = Box(
         "declare",
         28,
@@ -666,11 +666,11 @@ def _run() -> Diagram:
     )
     first = suite.x + suite.width + segment + RADIUS
     steps = [
-        ("Find the delivery", "arrived, up to date", True),
-        ("Read the data", "once, for every check", False),
+        ("Find the delivery", "arrived on time, up to date", True),
+        ("Read the data", "readable, not corrupt", False),
         ("Check the delivery", "schema and row count", True),
         ("Compute the checks", "business requirements", False),
-        ("Load failing rows", "only when asked", True),
+        ("Load failing rows", "rows that broke a check", True),
         ("Clean up", "nothing left behind", True),
     ]
     stops = [
