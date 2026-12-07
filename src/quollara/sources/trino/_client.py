@@ -87,6 +87,22 @@ _NAMES: dict[str | None, Meaning] = {
     "SERVER_SHUTTING_DOWN": Meaning(ErrorType.UNAVAILABLE),
 }
 _RESOURCES = Meaning(ErrorType.LIMIT_EXCEEDED)
+_REFUSED_LOGIN = Meaning(
+    ErrorType.PERMISSION_DENIED,
+    "refused the login",
+    "Check the user and the password that the connect function passes.",
+)
+# The driver says only in its text that it does not trust the server's
+# certificate, as a connection it could not make; running again would not
+# help.
+_UNTRUSTED_CERTIFICATE = Meaning(
+    ErrorType.PERMISSION_DENIED,
+    "presented a certificate that is not trusted",
+    "Check the server's certificate and the host name you connect to, or pass "
+    "the authority that signed it with verify=.",
+)
+# The driver gives an HTTP status it has no class for only in its text.
+_HTTP_STATUS = re.compile(r"error (\d{3})\b")
 
 # Names that say the table itself is not there.
 _MISSING = {"TABLE_NOT_FOUND", "SCHEMA_NOT_FOUND", "CATALOG_NOT_FOUND"}
@@ -108,6 +124,7 @@ def _failure(
         Http502Error,
         Http503Error,
         Http504Error,
+        HttpError,
         TrinoAuthError,
         TrinoConnectionError,
         TrinoQueryError,
@@ -121,8 +138,13 @@ def _failure(
         return engine_error(
             "Trino", name, meaning, exc, error=error, details=_details(exc)
         )
-    if isinstance(exc, TrinoAuthError):
-        meaning = Meaning(ErrorType.PERMISSION_DENIED, "refused the login")
+    status = _HTTP_STATUS.match(str(exc)) if isinstance(exc, HttpError) else None
+    if isinstance(exc, TrinoAuthError) or (status and status.group(1) == "401"):
+        meaning = _REFUSED_LOGIN
+    elif isinstance(exc, TrinoConnectionError) and "CERTIFICATE_VERIFY_FAILED" in str(
+        exc
+    ):
+        meaning = _UNTRUSTED_CERTIFICATE
     elif isinstance(exc, TrinoConnectionError | Http502Error | Http503Error):
         meaning = Meaning(ErrorType.UNAVAILABLE, "could not be reached")
     elif isinstance(exc, Http504Error):

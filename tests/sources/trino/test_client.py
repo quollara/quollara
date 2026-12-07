@@ -9,6 +9,7 @@ from trino.dbapi import Connection, Cursor
 from trino.exceptions import (
     Http503Error,
     Http504Error,
+    HttpError,
     TrinoAuthError,
     TrinoConnectionError,
     TrinoDataError,
@@ -592,6 +593,38 @@ class TestOpenTable:
         )
 
     @pytest.mark.parametrize(
+        ("failure", "helps"),
+        [
+            (
+                HttpError("error 401: b'Access Denied: Invalid credentials'"),
+                "Check the user and the password that the connect function passes.",
+            ),
+            (
+                TrinoConnectionError(
+                    "failed to execute: (Caused by SSLError(SSLCertVerificationError("
+                    "1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed')))"
+                ),
+                "Check the server's certificate and the host name you connect "
+                "to, or pass the authority that signed it with verify=.",
+            ),
+        ],
+        ids=["401", "certificate"],
+    )
+    def test_a_refused_connection_says_what_to_check(
+        self, mock_connection: Any, failure: Exception, helps: str
+    ) -> None:
+        with (
+            _source(mock_connection)
+            .table("x", catalog="c", schema="s")
+            .open_sql() as relation
+        ):
+            mock_connection.query_error = failure
+            with pytest.raises(ExecutionError) as excinfo:
+                relation.query(SqlQuery("SELECT test"))
+
+        assert excinfo.value.helps == helps
+
+    @pytest.mark.parametrize(
         ("failure", "message", "error_type"),
         [
             (
@@ -614,8 +647,32 @@ class TestOpenTable:
                 "Trino refused the login (TrinoAuthError)",
                 ErrorType.PERMISSION_DENIED,
             ),
+            # As the driver raises it for a wrong password.
+            (
+                HttpError("error 401: b'Access Denied: Invalid credentials'"),
+                "Trino refused the login (HttpError)",
+                ErrorType.PERMISSION_DENIED,
+            ),
+            # As the driver raises it for a certificate it does not trust.
+            (
+                TrinoConnectionError(
+                    "failed to execute: HTTPSConnectionPool(host='secret', "
+                    "port=8443): Max retries exceeded with url: /v1/statement "
+                    "(Caused by SSLError(SSLCertVerificationError(1, '[SSL: "
+                    "CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                    "unable to get local issuer certificate (_ssl.c:1010)')))"
+                ),
+                "Trino presented a certificate that is not trusted "
+                "(TrinoConnectionError)",
+                ErrorType.PERMISSION_DENIED,
+            ),
+            (
+                HttpError("error 500: b'secret'"),
+                "Trino failed (HttpError)",
+                None,
+            ),
         ],
-        ids=["connection", "503", "504", "auth"],
+        ids=["connection", "503", "504", "auth", "401", "certificate", "500"],
     )
     def test_a_failure_without_a_name_is_typed_by_its_class(
         self, mock_connection: Any, failure: Exception, message: str, error_type: Any

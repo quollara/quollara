@@ -51,3 +51,7 @@ SFTP and each engine.
 - A SQL Server whose certificate the client does not trust fails the run
   as `permission_denied`, with what to check. It was `unavailable`, which
   said the server could not be reached and to run again.
+- Trino fails the run as `permission_denied`, with what to check, when it
+  refuses the password (HTTP 401), which was `unknown`, and when the client
+  does not trust its certificate, which was `unavailable` and said to run
+  again.
