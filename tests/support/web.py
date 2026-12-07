@@ -41,10 +41,15 @@ type Route = Response | Callable[[str], Response]
 class LocalWebServer:
     """Serves routes over real HTTP on 127.0.0.1, on a free port."""
 
-    def __init__(self) -> None:
+    def __init__(self, port: int = 0) -> None:
+        """Starts serving.
+
+        Args:
+            port: The port to listen on, or 0 for a free one.
+        """
         self.routes: dict[str, Route] = {}
         self.requests: list[str] = []
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        self._server = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
         # A short poll interval lets close() return quickly.
         serve = partial(self._server.serve_forever, poll_interval=0.01)
         self._thread = threading.Thread(target=serve, daemon=True)

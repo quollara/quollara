@@ -26,8 +26,10 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from support.ckan import FakeCkanPortal
 from support.s3 import KeyCheckingS3
 from support.ssh import LocalSshServer
+from support.web import LocalWebServer
 
 
 @contextlib.contextmanager
@@ -409,6 +411,59 @@ def _spark() -> Iterator[dict[str, str]]:
             session.stop()
 
 
+# The port of the CKAN page's portal.
+CKAN_PORT = 8899
+_ORDERS_CSV = (
+    b"order_id,order_date,amount,status\n"
+    b"1,2026-11-12,25.00,shipped\n"
+    b"2,2026-11-12,-5.00,refunded\n"
+    b"3,2026-11-12,,pending\n"
+)
+
+
+@contextlib.contextmanager
+def _ckan() -> Iterator[dict[str, str]]:
+    """Serves the CKAN page's portal, on port 8899.
+
+    Its dataset ``daily-orders`` holds a datastore table of orders, and the
+    orders of 12 November 2026 as a CSV file.
+
+    Yields:
+        No settings: the portal is public.
+    """
+    web = LocalWebServer(port=CKAN_PORT)
+    try:
+        portal = FakeCkanPortal(web)
+        portal.add_table(
+            "daily-orders",
+            "6b1f6e2c-3d4a-4f5e-9a7b-2c8d1e0f4a51",
+            name="Orders",
+            fields=[
+                ("order_id", "int"),
+                ("order_date", "date"),
+                ("amount", "numeric"),
+                ("status", "text"),
+            ],
+            rows=[
+                (1, date(2026, 11, 12), Decimal("25.00"), "shipped"),
+                (2, date(2026, 11, 12), Decimal("-5.00"), "refunded"),
+                (3, date(2026, 11, 12), None, "pending"),
+                (4, date(2026, 11, 13), Decimal("40.00"), "shipped"),
+            ],
+        )
+        portal.add_file(
+            "daily-orders",
+            "9d3c2b1a-8e7f-4a6b-b5c4-d3e2f1a0b9c8",
+            _ORDERS_CSV,
+            name="Orders of 12 November 2026",
+            file_format="CSV",
+            file_name="orders_20261112.csv",
+        )
+        yield {}
+    finally:
+        web.close()
+
+
 _SNOWFLAKE_SETTINGS = (
     "ACCOUNT",
     "USER",
@@ -464,5 +519,6 @@ SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str
     "mysql": _mysql,
     "sqlserver": _sqlserver,
     "spark": _spark,
+    "ckan": _ckan,
     "snowflake": _snowflake,
 }
