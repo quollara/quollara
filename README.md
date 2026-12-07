@@ -197,6 +197,9 @@ engine and the data stays there.
 | `quollara[mysql]` | MySQL tables and views, inside MySQL |
 | `quollara[snowflake]` | Snowflake tables, inside Snowflake |
 
+Files on S3 and Google Cloud Storage need no extra. Files on an SFTP server
+need `quollara[sftp]`.
+
 You can combine extras, as in `quollara[bigquery,trino]`. Where a platform
 already supplies Spark, install `quollara` alone, and the Spark source uses the
 platform's PySpark. If you declare a source whose extra is missing, Quollara
@@ -206,7 +209,8 @@ raises `qa.MissingDependencyError` with the command that installs it.
 
 [Concepts](docs/concepts.md) explains the parts of Quollara and how they fit
 together, with a first run you can copy. From there, the [user
-guide](docs/README.md) takes each part in the order a run uses it:
+guide](docs/README.md) links the pages for each step of the data incident
+loop, from detect to report. Each part has its own section:
 [suites](docs/suites/README.md), [sources](docs/sources/README.md),
 [deliveries](docs/deliveries/README.md), [check options](docs/checks.md),
 [conditions](docs/conditions/write.md), the [built-in
