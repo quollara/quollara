@@ -33,13 +33,6 @@ GUIDE = "guide.md"
 # A Markdown link or image, ``[text](target)``, and an HTML ``src="target"``.
 _LINK = re.compile(r"(!?\[[^\]]*\])\(([^)\s]+)\)")
 _SRC = re.compile(r'(src=")([^"]+)(")')
-# A picture with a light and a dark image, as GitHub shows it.
-_THEMED = re.compile(
-    r"<picture>\s*"
-    r'<source media="\(prefers-color-scheme: dark\)" srcset="(?P<dark>[^"]+)">\s*'
-    r'<img src="(?P<light>[^"]+)" alt="(?P<alt>[^"]*)">\s*'
-    r"</picture>"
-)
 
 
 def on_config(config: MkDocsConfig) -> MkDocsConfig:
@@ -73,7 +66,7 @@ def on_files(files: Files, config: MkDocsConfig) -> Files:
 def on_page_markdown(
     markdown: str, page: Page, config: MkDocsConfig, files: Files, **_: Any
 ) -> str:
-    """Draws the page's diagrams, themes its pictures, and rewrites its links."""
+    """Draws the page's diagrams, and rewrites its links to the site's pages."""
     here = _repository_folder(page.file)
     on_site = posixpath.dirname(page.file.src_uri)
     repo_url = config.repo_url
@@ -92,16 +85,7 @@ def on_page_markdown(
 
     # GitHub shows a diagram's picture; the site draws it in the page.
     drawn = PICTURE.sub(lambda found: render(found["name"]), markdown)
-    # GitHub picks a picture's image by the reader's system; the site shows
-    # the image of its own theme.
-    themed = _THEMED.sub(_by_theme, drawn)
-    return _SRC.sub(source, _LINK.sub(link, themed))
-
-
-def _by_theme(found: re.Match[str]) -> str:
-    """The images of a light and dark picture, each shown in its own theme."""
-    light, dark, alt = found["light"], found["dark"], found["alt"]
-    return f"![{alt}]({light}#only-light)\n![{alt}]({dark}#only-dark)"
+    return _SRC.sub(source, _LINK.sub(link, drawn))
 
 
 def _repository_folder(file: File) -> str:
