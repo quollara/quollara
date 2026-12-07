@@ -118,6 +118,7 @@ records](../records.md).
 
 ## Next
 
-[Conditions](README.md) shows how to write and combine conditions. The
+[Write conditions](write.md) shows conditions across columns, on nested
+fields and lists, on dates, with patterns and with arithmetic. The
 [reference](../reference/conditions.md) lists every function and method of
 the `ir` module.
