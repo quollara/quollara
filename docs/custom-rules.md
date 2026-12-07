@@ -22,7 +22,7 @@ A rule has four parts:
 
 | Part | What it does | When it is used |
 | --- | --- | --- |
-| `metrics()` | Names the values the rule needs, written with [`ir`](conditions/README.md), such as `ir.count_where(...)` or `ir.mean(...)`. | When the suite is declared, for the check's ID and version, and when the run plans its work. |
+| `metrics()` | Names the values the rule needs, written with [`ir`](conditions/ir.md), such as `ir.count_where(...)` or `ir.mean(...)`. | When the suite is declared, for the check's ID and version, and when the run plans its work. |
 | `evaluate(values)` | Decides an `Outcome` from the computed values. | After the runtime has computed every value. |
 | `describe()` | Says the check in words, including how missing values are treated. | In the result, the report and the record. |
 | `failing_rows()` | Optional. The condition that selects a failing row. | When the run loads failing rows, with `qa.FailingRows`. |

@@ -1,16 +1,9 @@
 # Write conditions
 
-A condition is a statement about the values in one row, such as "the order
-shipped on or after the day it was created". You write it with
-[`ir`](README.md), `ir.col` and its methods, and use it in two places: as a
-requirement, with `qa.rules.Satisfies`, and to choose the rows a check
-applies to, with `where=`.
-
-The built-in rules cover the common requirements. A condition covers the
-rest, such as a requirement across columns, without changing the source.
-Quollara writes each condition out in words, so the data owner can confirm
-that the check means what they asked for. The runtime checks the column types
-of a condition when it reads the data.
+This page shows the conditions of common requirements: across columns, on
+nested fields and lists, on dates, with patterns and with arithmetic. See
+[Conditions](README.md) for what a condition is and how to combine
+conditions, and [the ir language](ir.md) for how each runtime computes them.
 
 ## Across columns
 

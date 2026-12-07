@@ -162,6 +162,7 @@ nav:
           - conditions/README.md
           - Write conditions: conditions/write.md
           - Select rows: conditions/select-rows.md
+          - The ir language: conditions/ir.md
       - Rules:
           - rules/README.md
           - NotNull: rules/not-null.md
