@@ -15,7 +15,8 @@ nodes (teal) for the nodes a condition builds, and the incident loop guide's
 pipeline adds the Producer (amber) that delivers the data. The incident loop instead
 gives each of its steps a colour. A box shows an icon, its name, its role
 and, in its colour, the code you write for it or what it gives you. A hub,
-the part everything flows through, is filled with its colour. A
+the part everything flows through, is filled with its colour. A stop is
+a numbered step on a line, for steps that a page lists in order. A
 light moves along the arrows in the order of the flow, stage by stage, at
 one speed on every arrow; it stops for readers who ask for reduced motion.
 The styles are in ``docs/assets/stylesheets/quollara.css``.
@@ -38,6 +39,9 @@ SPEED = 180
 
 GAP = 48
 """The space between two boxes that an arrow joins."""
+
+RADIUS = 17
+"""The radius of a stop's circle."""
 
 PAUSE = 0.15
 """The seconds between one stage's light and the next."""
@@ -106,6 +110,41 @@ class Box:
 
 
 @dataclass(frozen=True)
+class Stop:
+    """A numbered step on a line: a circle, with its name above or below it.
+
+    Attributes:
+        layer: Its colour's class, as a box's.
+        x: The centre of its circle.
+        y: The centre of its circle, on the line.
+        number: The number of the step, as the page's list numbers it.
+        title: The step's name.
+        role: What the step does, in a few words.
+        above: Whether its name is above the line; else it is below.
+    """
+
+    layer: str
+    x: float
+    y: float
+    number: int
+    title: str
+    role: str
+    above: bool = True
+
+    def left(self) -> tuple[float, float]:
+        """Returns the left edge of its circle, on the line."""
+        return self.x - RADIUS, self.y
+
+    def right(self) -> tuple[float, float]:
+        """Returns the right edge of its circle, on the line."""
+        return self.x + RADIUS, self.y
+
+    def bottom(self) -> tuple[float, float]:
+        """Returns the bottom of its circle."""
+        return self.x, self.y + RADIUS
+
+
+@dataclass(frozen=True)
 class Arrow:
     """A connection, drawn along an SVG path.
 
@@ -149,6 +188,7 @@ class Diagram:
         groups: The layers' backgrounds.
         boxes: The parts.
         arrows: The connections.
+        stops: The numbered steps on a line.
     """
 
     width: float
@@ -158,6 +198,7 @@ class Diagram:
     groups: list[Group] = field(default_factory=list)
     boxes: list[Box] = field(default_factory=list)
     arrows: list[Arrow] = field(default_factory=list)
+    stops: list[Stop] = field(default_factory=list)
 
 
 def link(start: tuple[float, float], end: tuple[float, float]) -> str:
@@ -306,6 +347,8 @@ def _drawing(name: str) -> list[str]:
     out.extend(_light(name, diagram.arrows))
     for box in diagram.boxes:
         out.extend(_box(box))
+    for stop in diagram.stops:
+        out.extend(_stop(stop))
     out.append("</svg>")
     return out
 
@@ -399,6 +442,23 @@ def _curve(
             )
         )
     return points
+
+
+def _stop(stop: Stop) -> list[str]:
+    """Returns the SVG of one stop: its circle, number, name and role."""
+    x, y = stop.x, stop.y
+    title_y, role_y = (y - 52, y - 32) if stop.above else (y + 44, y + 64)
+    return [
+        f'<g class="qa-stop {stop.layer}">',
+        f'<circle cx="{x:g}" cy="{y:g}" r="{RADIUS}"/>',
+        f'<text class="n" x="{x:g}" y="{y + 5:g}" text-anchor="middle">'
+        f"{stop.number}</text>",
+        f'<text class="t" x="{x:g}" y="{title_y:g}" text-anchor="middle">'
+        f"{escape(stop.title)}</text>",
+        f'<text class="s" x="{x:g}" y="{role_y:g}" text-anchor="middle">'
+        f"{escape(stop.role)}</text>",
+        "</g>",
+    ]
 
 
 def _box(box: Box) -> list[str]:
@@ -588,89 +648,60 @@ def _parts() -> Diagram:
 def _run() -> Diagram:
     """The steps of a run, from the suite to the result.
 
-    The steps zig-zag over three rows, so each arrow spans one gap, and the
-    path taken when the delivery is not as agreed drops straight to Clean up.
+    The steps are numbered stops on one line, as the page's list numbers
+    them, so the order reads left to right and every part of the line is as
+    long as the others. The path taken when the delivery is not as agreed
+    bypasses the checks, under the line, to Clean up.
     """
-    left, right = 220, 220 + 222 + GAP
-    rows = (70, 70 + HEIGHT + GAP, 70 + 2 * (HEIGHT + GAP))
+    line, segment, spacing = 170, 98, 132
     suite = Box(
         "declare",
-        left - GAP - 140,
-        rows[0],
-        140,
+        28,
+        line - HEIGHT / 2,
+        120,
         "Suite",
         "folder-check-outline",
         code="qa.Suite",
         hub=True,
     )
-    find = Box(
-        "run",
-        left,
-        rows[0],
-        222,
-        "Find the delivery",
-        "magnify",
-        role="arrived on time, up to date",
-    )
-    read = Box(
-        "run",
-        right,
-        rows[0],
-        222,
-        "Read the data",
-        "database-arrow-down-outline",
-        role="readable, not corrupt",
-    )
-    agreed = Box(
-        "run",
-        right,
-        rows[1],
-        222,
-        "Check the delivery",
-        "package-variant-closed",
-        role="schema and row count",
-    )
-    compute = Box(
-        "run",
-        left,
-        rows[1],
-        222,
-        "Compute the checks",
-        "playlist-check",
-        role="business requirements",
-    )
-    capture = Box(
-        "run",
-        left,
-        rows[2],
-        222,
-        "Load failing rows",
-        "table-alert",
-        role="rows that broke a check",
-    )
-    clean = Box(
-        "run",
-        right,
-        rows[2],
-        222,
-        "Clean up",
-        "broom",
-        role="nothing left behind",
-    )
+    first = suite.x + suite.width + segment + RADIUS
+    steps = [
+        ("Find the delivery", "arrived, up to date", True),
+        ("Read the data", "once, for every check", False),
+        ("Check the delivery", "schema and row count", True),
+        ("Compute the checks", "business requirements", False),
+        ("Load failing rows", "only when asked", True),
+        ("Clean up", "nothing left behind", True),
+    ]
+    stops = [
+        Stop("run", first + spacing * i, line, i + 1, title, role, above)
+        for i, (title, role, above) in enumerate(steps)
+    ]
     result = Box(
         "use",
-        right + 222 + GAP,
-        rows[2],
+        stops[-1].x + RADIUS + segment,
+        line - HEIGHT / 2,
         120,
         "Result",
         "clipboard-check-outline",
         code="RunResult",
         hub=True,
     )
-    stopped_x = agreed.bottom(0.85)[0]
+    agreed, clean = stops[2], stops[5]
+    under = line + 105
+    bypass = (
+        f"M{agreed.bottom()[0]:g} {agreed.bottom()[1]:g} V{under - 16:g} "
+        f"C{agreed.x:g} {under - 7:g} {agreed.x + 7:g} {under:g} "
+        f"{agreed.x + 16:g} {under:g} H{clean.x - 16:g} "
+        f"C{clean.x - 7:g} {under:g} {clean.x:g} {under - 7:g} "
+        f"{clean.x:g} {under - 16:g} V{clean.bottom()[1]:g}"
+    )
+    ends = [suite.right(), *(p for stop in stops for p in (stop.left(), stop.right()))]
+    ends.append(result.left())
+    segments = list(zip(ends[::2], ends[1::2], strict=True))
     return Diagram(
         width=result.x + result.width + 28,
-        height=rows[2] + HEIGHT + 32,
+        height=under + 45,
         title="The steps of a Quollara run",
         description=(
             "A run takes a suite. With a delivery, it first finds the delivery. "
@@ -681,26 +712,29 @@ def _run() -> Diagram:
             "The run returns a result."
         ),
         groups=[
-            Group("declare", 12, suite.x + suite.width + 16 - 12, "Declare"),
-            Group("run", left - 16, right + 222 + 32 - left, "Run"),
+            Group("declare", 12, suite.width + 32 + 4, "Declare"),
+            Group(
+                "run",
+                suite.x + suite.width + 32,
+                result.x - 32 - (suite.x + suite.width + 32),
+                "Run",
+            ),
             Group("use", result.x - 16, result.width + 32, "Analyze"),
         ],
-        boxes=[suite, find, read, agreed, compute, capture, clean, result],
+        boxes=[suite, result],
+        stops=stops,
         arrows=[
-            Arrow(link(suite.right(), find.left()), "run", 1),
-            Arrow(link(find.right(), read.left()), "run", 2),
-            Arrow(link(read.bottom(), agreed.top()), "run", 3),
-            Arrow(link(agreed.left(), compute.right()), "run", 4),
-            Arrow(link(compute.bottom(), capture.top()), "run", 5),
-            Arrow(link(capture.right(), clean.left()), "run", 6),
-            Arrow(link(clean.right(), result.left()), "use", 7),
+            *(
+                Arrow(link(start, end), "run" if i < 6 else "use", i + 1)
+                for i, (start, end) in enumerate(segments)
+            ),
             Arrow(
-                f"M{stopped_x:g} {agreed.bottom()[1]:g} V{clean.top()[1]:g}",
+                bypass,
                 "run",
                 None,
                 dashed=True,
                 label="not as agreed: no check runs",
-                label_at=(stopped_x - 8, rows[2] - GAP / 2 + 4, "end"),
+                label_at=((agreed.x + clean.x) / 2, under + 22, "middle"),
             ),
         ],
     )

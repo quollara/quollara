@@ -56,6 +56,14 @@ svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
 .qa-diagram .hub .icon path, .qa-diagram .hub .t, .qa-diagram .hub .c { fill: var(--qa-node-bg); }
 .qa-diagram .hub .c { opacity: .9; }
 
+.qa-diagram .qa-stop circle {
+  fill: var(--qa-node-bg); stroke: var(--c); stroke-width: 2;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--c) 18%, transparent));
+}
+.qa-diagram .qa-stop .n { fill: var(--c); font-size: 15px; font-weight: 800; }
+.qa-diagram .qa-stop .t { fill: var(--md-default-fg-color); font-size: 16px; font-weight: 700; }
+.qa-diagram .qa-stop .s { fill: var(--md-default-fg-color--light); font-size: 13px; }
+
 .qa-diagram .qa-edge { fill: none; stroke: color-mix(in srgb, var(--md-default-fg-color) 30%, transparent); stroke-width: 1.5; }
 .qa-diagram .qa-edge.dashed { stroke-dasharray: 5 5; }
 .qa-diagram .qa-edge-label { fill: var(--md-default-fg-color--light); font-size: 13px; font-style: italic; }
