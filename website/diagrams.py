@@ -11,7 +11,8 @@ what this module draws.
 The diagrams of how Quollara works use three layers, each with its colour:
 Declare (blue) for what you declare, Run (green) for what a run does, and
 Analyze (violet) for what you use afterwards; the IR diagram adds Build
-nodes (teal) for the nodes a condition builds. The incident loop instead
+nodes (teal) for the nodes a condition builds, and the incident loop guide's
+pipeline adds the Producer (amber) that delivers the data. The incident loop instead
 gives each of its steps a colour. A box shows an icon, its name, its role
 and, in its colour, the code you write for it or what it gives you. A hub,
 the part everything flows through, is filled with its colour. A
@@ -32,14 +33,11 @@ from pathlib import Path
 HEIGHT = 78
 """The height of every box."""
 
-SPEED = 200
+SPEED = 180
 """How far the light moves in a second, in the diagram's units."""
 
-SHORTEST = 0.5
-"""The fewest seconds the light takes along an arrow, however short."""
-
-LONGEST = 1.0
-"""The most seconds the light takes along an arrow, however long."""
+GAP = 48
+"""The space between two boxes that an arrow joins."""
 
 PAUSE = 0.15
 """The seconds between one stage's light and the next."""
@@ -56,9 +54,9 @@ class Box:
     """One part of a diagram.
 
     Attributes:
-        layer: Its colour's class: a layer (``declare``, ``nodes``, ``run`` or
-            ``use``)
-            or an incident loop step (``detect`` to ``report``).
+        layer: Its colour's class: a layer (``declare``, ``nodes``, ``run``,
+            ``use`` or ``producer``) or an incident loop step (``detect`` to
+            ``report``).
         x: The left edge.
         y: The top edge.
         width: The width.
@@ -315,15 +313,15 @@ def _drawing(name: str) -> list[str]:
 def _light(name: str, arrows: list[Arrow]) -> list[str]:
     """Returns the light along the arrows, and the timing that moves it.
 
-    The light moves at one speed, so it takes longer along a longer arrow,
-    between SHORTEST and LONGEST seconds.
+    The light moves at one speed on every arrow, so it takes longer along a
+    longer arrow.
     Each stage starts when the stage before has finished, and the whole
     cycle repeats after a rest. Each path gets its own keyframes, since its
     share of the cycle depends on its length.
     """
     lit = sorted((a for a in arrows if a.stage is not None), key=_stage)
     lengths = [_length(arrow.path) for arrow in lit]
-    seconds = [min(LONGEST, max(SHORTEST, length / SPEED)) for length in lengths]
+    seconds = [length / SPEED for length in lengths]
     starts, time = [], 0.0
     for stage in sorted({_stage(arrow) for arrow in lit}):
         here = [i for i, arrow in enumerate(lit) if _stage(arrow) == stage]
@@ -442,10 +440,14 @@ def _box(box: Box) -> list[str]:
 
 def _parts() -> Diagram:
     """The parts of a run: what you declare, the run, what you use."""
+    lines = (60, 60 + HEIGHT + GAP, 60 + 2 * (HEIGHT + GAP))
+    hub, engine = 30 + 220 + GAP, 30 + 220 + GAP + 120 + GAP
+    answer = engine + 200 + GAP
+    uses = answer + 120 + GAP
     source = Box(
         "declare",
         30,
-        60,
+        lines[0],
         220,
         "Source",
         "database-outline",
@@ -455,7 +457,7 @@ def _parts() -> Diagram:
     delivery = Box(
         "declare",
         30,
-        166,
+        lines[1],
         220,
         "Delivery",
         "package-variant-closed",
@@ -465,7 +467,7 @@ def _parts() -> Diagram:
     checks = Box(
         "declare",
         30,
-        272,
+        lines[2],
         220,
         "Checks",
         "playlist-check",
@@ -474,8 +476,8 @@ def _parts() -> Diagram:
     )
     suite = Box(
         "declare",
-        280,
-        166,
+        hub,
+        lines[1],
         120,
         "Suite",
         "folder-check-outline",
@@ -484,8 +486,8 @@ def _parts() -> Diagram:
     )
     runtime = Box(
         "run",
-        450,
-        60,
+        engine,
+        lines[0],
         200,
         "Runtime",
         "cog-outline",
@@ -494,8 +496,8 @@ def _parts() -> Diagram:
     )
     run = Box(
         "run",
-        450,
-        166,
+        engine,
+        lines[1],
         200,
         "Run",
         "play-circle-outline",
@@ -504,8 +506,8 @@ def _parts() -> Diagram:
     )
     result = Box(
         "use",
-        700,
-        166,
+        answer,
+        lines[1],
         120,
         "Result",
         "clipboard-check-outline",
@@ -514,8 +516,8 @@ def _parts() -> Diagram:
     )
     report = Box(
         "use",
-        850,
-        60,
+        uses,
+        lines[0],
         224,
         "Report",
         "file-document-outline",
@@ -524,8 +526,8 @@ def _parts() -> Diagram:
     )
     record = Box(
         "use",
-        850,
-        166,
+        uses,
+        lines[1],
         224,
         "Record",
         "archive-outline",
@@ -534,8 +536,8 @@ def _parts() -> Diagram:
     )
     rows = Box(
         "use",
-        850,
-        272,
+        uses,
+        lines[2],
         224,
         "Failing rows",
         "table-alert",
@@ -543,8 +545,8 @@ def _parts() -> Diagram:
         code="qa.FailingRows",
     )
     return Diagram(
-        width=1096,
-        height=372,
+        width=uses + 224 + 28,
+        height=lines[2] + HEIGHT + 32,
         title="The parts of a Quollara run",
         description=(
             "You declare a source, a delivery and checks, and put them in a "
@@ -553,9 +555,9 @@ def _parts() -> Diagram:
             "failing rows."
         ),
         groups=[
-            Group("declare", 12, 410, "Declare"),
-            Group("run", 432, 236, "Run"),
-            Group("use", 686, 406, "Analyze"),
+            Group("declare", 12, hub + 120 + 16 - 12, "Declare"),
+            Group("run", engine - 16, 200 + 32, "Run"),
+            Group("use", answer - 16, uses + 224 + 16 - (answer - 16), "Analyze"),
         ],
         boxes=[
             source,
@@ -584,11 +586,17 @@ def _parts() -> Diagram:
 
 
 def _run() -> Diagram:
-    """The steps of a run, from the suite to the result."""
+    """The steps of a run, from the suite to the result.
+
+    The steps zig-zag over three rows, so each arrow spans one gap, and the
+    path taken when the delivery is not as agreed drops straight to Clean up.
+    """
+    left, right = 220, 220 + 222 + GAP
+    rows = (70, 70 + HEIGHT + GAP, 70 + 2 * (HEIGHT + GAP))
     suite = Box(
         "declare",
-        32,
-        70,
+        left - GAP - 140,
+        rows[0],
         140,
         "Suite",
         "folder-check-outline",
@@ -597,8 +605,8 @@ def _run() -> Diagram:
     )
     find = Box(
         "run",
-        216,
-        70,
+        left,
+        rows[0],
         222,
         "Find the delivery",
         "magnify",
@@ -606,8 +614,8 @@ def _run() -> Diagram:
     )
     read = Box(
         "run",
-        468,
-        70,
+        right,
+        rows[0],
         222,
         "Read the data",
         "database-arrow-down-outline",
@@ -615,8 +623,8 @@ def _run() -> Diagram:
     )
     agreed = Box(
         "run",
-        720,
-        70,
+        right,
+        rows[1],
         222,
         "Check the delivery",
         "package-variant-closed",
@@ -624,8 +632,8 @@ def _run() -> Diagram:
     )
     compute = Box(
         "run",
-        216,
-        212,
+        left,
+        rows[1],
         222,
         "Compute the checks",
         "playlist-check",
@@ -633,8 +641,8 @@ def _run() -> Diagram:
     )
     capture = Box(
         "run",
-        468,
-        212,
+        left,
+        rows[2],
         222,
         "Load failing rows",
         "table-alert",
@@ -642,8 +650,8 @@ def _run() -> Diagram:
     )
     clean = Box(
         "run",
-        720,
-        212,
+        right,
+        rows[2],
         222,
         "Clean up",
         "broom",
@@ -651,22 +659,18 @@ def _run() -> Diagram:
     )
     result = Box(
         "use",
-        987,
-        212,
+        right + 222 + GAP,
+        rows[2],
         120,
         "Result",
         "clipboard-check-outline",
         code="RunResult",
         hub=True,
     )
-    turn = (
-        f"M{agreed.bottom(0.3)[0]:g} {agreed.bottom()[1]:g} V178 "
-        f"H{compute.top()[0]:g} V{compute.top()[1]:g}"
-    )
     stopped_x = agreed.bottom(0.85)[0]
     return Diagram(
-        width=1134,
-        height=320,
+        width=result.x + result.width + 28,
+        height=rows[2] + HEIGHT + 32,
         title="The steps of a Quollara run",
         description=(
             "A run takes a suite. With a delivery, it first finds the delivery. "
@@ -677,17 +681,17 @@ def _run() -> Diagram:
             "The run returns a result."
         ),
         groups=[
-            Group("declare", 12, 180, "Declare"),
-            Group("run", 200, 758, "Run"),
-            Group("use", 972, 150, "Analyze"),
+            Group("declare", 12, suite.x + suite.width + 16 - 12, "Declare"),
+            Group("run", left - 16, right + 222 + 32 - left, "Run"),
+            Group("use", result.x - 16, result.width + 32, "Analyze"),
         ],
         boxes=[suite, find, read, agreed, compute, capture, clean, result],
         arrows=[
             Arrow(link(suite.right(), find.left()), "run", 1),
             Arrow(link(find.right(), read.left()), "run", 2),
-            Arrow(link(read.right(), agreed.left()), "run", 3),
-            Arrow(turn, "run", 4),
-            Arrow(link(compute.right(), capture.left()), "run", 5),
+            Arrow(link(read.bottom(), agreed.top()), "run", 3),
+            Arrow(link(agreed.left(), compute.right()), "run", 4),
+            Arrow(link(compute.bottom(), capture.top()), "run", 5),
             Arrow(link(capture.right(), clean.left()), "run", 6),
             Arrow(link(clean.right(), result.left()), "use", 7),
             Arrow(
@@ -696,7 +700,7 @@ def _run() -> Diagram:
                 None,
                 dashed=True,
                 label="not as agreed: no check runs",
-                label_at=(stopped_x - 8, 200, "end"),
+                label_at=(stopped_x - 8, rows[2] - GAP / 2 + 4, "end"),
             ),
         ],
     )
@@ -920,7 +924,181 @@ def _ir() -> Diagram:
     )
 
 
-DIAGRAMS = {"parts": _parts(), "run": _run(), "loop": _loop(), "ir": _ir()}
+def _pipeline() -> Diagram:
+    """The incident loop guide's pipeline: a check where data lands, and after.
+
+    The tasks run top to bottom, so the run records sit beside both checks,
+    and each arrow spans one gap.
+    """
+    rows = (70, 70 + HEIGHT + GAP, 70 + 2 * (HEIGHT + GAP))
+    tasks, use = 28 + 200 + GAP, 28 + 200 + GAP + 236 + GAP
+    trips = Box(
+        "producer",
+        28,
+        rows[0],
+        200,
+        "Trip file",
+        "truck-delivery-outline",
+        role="a day's trips, by 06:00",
+    )
+    landing = Box(
+        "run",
+        tasks,
+        rows[0],
+        236,
+        "check_landing",
+        "package-variant-closed",
+        role="contract and requirements",
+        code="landing_suite(day)",
+    )
+    load = Box(
+        "run",
+        tasks,
+        rows[1],
+        236,
+        "load",
+        "database-import-outline",
+        role="into the lake",
+        code="load(day)",
+    )
+    lake = Box(
+        "run",
+        tasks,
+        rows[2],
+        236,
+        "check_lake",
+        "playlist-check",
+        role="requirements, after the load",
+        code="lake_suite(day)",
+    )
+    records = Box(
+        "use",
+        use,
+        rows[1],
+        200,
+        "Run records",
+        "file-document-multiple-outline",
+        role="one for each check",
+        offer="same delivery key",
+    )
+    consumers = Box(
+        "use",
+        use,
+        rows[2],
+        200,
+        "Consumers",
+        "monitor-dashboard",
+        role="usable by 07:00",
+    )
+    edge = landing.x + landing.width
+    return Diagram(
+        width=use + 200 + 28,
+        height=rows[2] + HEIGHT + 32,
+        title="The team's pipeline of green taxi trips",
+        description=(
+            "The producer writes the file of a day's trips by 06:00. The task "
+            "check_landing checks it against the data contract and the "
+            "business requirements. The task load loads it into the lake, and "
+            "the task check_lake checks the trips in the lake against the "
+            "business requirements. The consumers use the trips by 07:00. "
+            "Each check saves a run record, and the records of both checks "
+            "have the same delivery key."
+        ),
+        groups=[
+            Group("producer", 12, 232, "Producer"),
+            Group("run", tasks - 16, 236 + 32, "Pipeline: green_trips_daily"),
+            Group("use", use - 16, 200 + 32, "Use"),
+        ],
+        boxes=[trips, landing, load, lake, records, consumers],
+        arrows=[
+            Arrow(link(trips.right(), landing.left()), "run", 1),
+            Arrow(link(landing.bottom(), load.top()), "run", 2),
+            Arrow(link((edge, landing.y + 52), (use, records.y + 26)), "use", 2),
+            Arrow(link(load.bottom(), lake.top()), "run", 3),
+            Arrow(link((edge, lake.y + 22), (use, records.y + 52)), "use", 4),
+            Arrow(link(lake.right(), consumers.left()), "use", 4),
+        ],
+    )
+
+
+def _answers() -> Diagram:
+    """The incident loop guide's report: records and the team's data, joined."""
+    records = Box(
+        "run",
+        28,
+        245.5,
+        254,
+        "Record tables",
+        "table-multiple",
+        role="what happened, run by run",
+        code="runs\ndelivery_steps\ncheck_results\nsource_files",
+    )
+    calendar = Box(
+        "declare",
+        330,
+        170,
+        250,
+        "Calendar",
+        "calendar-clock",
+        role="what the team expects",
+        code="file_due_at\nusable_due_at",
+    )
+    incidents = Box(
+        "declare",
+        330,
+        355,
+        250,
+        "Incidents",
+        "alert-circle-outline",
+        role="what the team handled",
+        code="opened_at\nresolved_at",
+    )
+    join = Box("use", 640, 271, 104, "SQL", "table-search", hub=True)
+    roles = [
+        ("Operations", "bell-ring-outline", "usable this morning?"),
+        ("Data owners", "handshake-outline", "contract and service level"),
+        ("Engineers", "wrench-outline", "trends and blind spots"),
+        ("Management", "chart-line", "health, week by week"),
+        ("Audit", "clipboard-text-search-outline", "what exactly ran"),
+    ]
+    answers = [
+        Box("use", 800, 70 + 100 * i, 270, title, icon, role=role)
+        for i, (title, icon, role) in enumerate(roles)
+    ]
+    return Diagram(
+        width=1100,
+        height=568,
+        title="From records to answers",
+        description=(
+            "The record tables say what happened, run by run. The team's own "
+            "tables say what it expected, in a calendar of due times, and what "
+            "it handled, in a table of incidents. SQL joins them to answer "
+            "each role: operations, data owners, engineers, management and "
+            "audit."
+        ),
+        groups=[
+            Group("run", 12, 286, "Quollara's records"),
+            Group("declare", 314, 282, "The team's data"),
+            Group("use", 612, 476, "Answers"),
+        ],
+        boxes=[records, calendar, incidents, join, *answers],
+        arrows=[
+            Arrow(link(records.right(), join.left()), "use", 1),
+            Arrow(link(calendar.right(), join.left()), "use", 1),
+            Arrow(link(incidents.right(), join.left()), "use", 1),
+            *(Arrow(link(join.right(), answer.left()), "use", 2) for answer in answers),
+        ],
+    )
+
+
+DIAGRAMS = {
+    "parts": _parts(),
+    "run": _run(),
+    "loop": _loop(),
+    "ir": _ir(),
+    "pipeline": _pipeline(),
+    "answers": _answers(),
+}
 """Every diagram, by the name a page uses."""
 
 PICTURE = re.compile(

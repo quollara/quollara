@@ -13,6 +13,11 @@ the next block at any indent. An output is always whole: no page cuts one, so
 data over the network, and runs only with ``--live``. A page that holds
 ``<!-- service: NAME -->`` runs with that local service started, as
 ``support.pages`` defines it, and carries the service's marker.
+
+A page can import the Python files in its own folder, as a reader who saved
+them next to their code would. A block right after ``<!-- skip: the file
+NAME -->`` shows one of those files, and must match it exactly. The working
+folder shows in an output as ``/data``.
 """
 
 import ast
@@ -23,7 +28,9 @@ import importlib.util
 import inspect
 import io
 import re
+import shutil
 import sys
+import tempfile
 import types
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -69,6 +76,9 @@ _FENCE = re.compile(r"^( *)```(\S*)\s*$")
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
 _SKIP = re.compile(r"^ *<!-- skip: (.+) -->$")
+_SHOWN_FILE = re.compile(r"^the file (\S+)$")
+# Where a page's working folder shows in its outputs.
+_WORKING_FOLDER = "/data"
 _EXCERPT = "<!-- excerpt -->"
 _LIVE = "<!-- live -->"
 _SERVICE = re.compile(r"^<!-- service: (\S+) -->$", re.MULTILINE)
@@ -251,15 +261,19 @@ def _page(page: Path) -> object:
 @pytest.mark.parametrize("page", [_page(page) for page in _PAGES])
 class TestDocumentationCode:
     def test_runs_and_prints_what_the_page_shows(
-        self, page: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, page: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.chdir(tmp_path)
+        # A short folder, so that a path in a report wraps as the page shows.
+        work = Path(tempfile.mkdtemp(prefix="docs-")).resolve()
+        monkeypatch.chdir(work)
+        monkeypatch.syspath_prepend(str(page.parent))
         monkeypatch.delenv("FORCE_COLOR", raising=False)
         text = page.read_text(encoding="utf-8")
         namespace: dict[str, object] = {"__name__": "__docs__"}
         # A test account's own names, which the page shows as placeholders.
         shown: dict[str, str] = {}
         with contextlib.ExitStack() as services:
+            services.callback(shutil.rmtree, work, ignore_errors=True)
             for name in _SERVICE.findall(text):
                 settings = services.enter_context(SERVICES[name]())
                 for variable, value in settings.items():
@@ -279,6 +293,7 @@ class TestDocumentationCode:
                 output = printed.getvalue()
                 for value, placeholder in shown.items():
                     output = output.replace(value, placeholder)
+                output = output.replace(str(work), _WORKING_FOLDER)
                 assert _normalized(output) == wanted, where
 
 
@@ -348,6 +363,15 @@ class TestDocumentation:
             assert name in diagrams.DIAGRAMS, f"{page.name}: no such diagram {name}"
             folder = (page.parent / picture["folder"]).resolve()
             assert folder == diagrams.FILES, f"{page.name}: {name} not in {folder}"
+
+    def test_shows_files_as_they_are(self, page: Path) -> None:
+        for block in _blocks(page.read_text(encoding="utf-8")):
+            shown = _SHOWN_FILE.match(block.skip or "")
+            if shown:
+                file = page.parent / shown.group(1)
+                assert block.code == file.read_text(encoding="utf-8"), (
+                    f"{page.name}:{block.line}: not as {file.name} is"
+                )
 
     def test_links_lead_to_pages_and_headings(self, page: Path) -> None:
         text = page.read_text(encoding="utf-8")

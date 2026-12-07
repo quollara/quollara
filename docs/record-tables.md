@@ -97,5 +97,7 @@ version raise ValueError.
 4. Merge definitions by their version keys and refresh the two catalogues.
 
 Use the table keys to make concurrent loads idempotent. Conversion only
-deduplicates its input batch. [Measure delivery SLOs](analysis.md) joins these
-tables to an expected calendar.
+deduplicates its input batch. [Report](incident-loop/report.md) joins these
+tables to the team's calendar and incidents, and [Report in
+BigQuery](incident-loop/bigquery.md) and [Report in
+Snowflake](incident-loop/snowflake.md) load them into a warehouse.

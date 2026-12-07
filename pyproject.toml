@@ -87,6 +87,7 @@ dev = [
     "grimp>=3.17",
     "s3fs>=2026.9.0",
     "boto3>=1.43.115",
+    "time-machine>=3.6.0",
 ]
 docs = [
     "mkdocs-material>=9.8.2",

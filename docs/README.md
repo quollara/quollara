@@ -3,7 +3,8 @@
 This guide follows the data incident loop that the [README](../README.md)
 describes. Each step below links the pages that support it.
 [Concepts](concepts.md) explains the parts of Quollara and how they fit
-together.
+together. [The data incident loop](incident-loop/README.md) follows one team
+through every step, on a quarter of real data.
 
 ## Detect
 
@@ -22,7 +23,7 @@ together.
 ## Triage
 
 - [Read a result](results.md). Tell a failed delivery from a failed requirement and from a check that could not run.
-- [Compare the landed and loaded data](analysis-taxi.md#10-public-file-and-loaded-partition). Join the records of a delivery where it lands and after your pipeline loads it.
+- [Compare the landed and loaded data](incident-loop/incident.md#trips-loaded-twice). Check a delivery where it lands and after your pipeline loads it, to tell the producer's fault from your own.
 
 ## Diagnose
 
@@ -43,8 +44,8 @@ together.
 
 ## Report
 
-- [Measure delivery SLOs](analysis.md). Join records to the dates your team expected a delivery.
-- [Follow a year of deliveries](analysis-taxi.md). Answer the questions of engineers, data owners and management from saved records.
+- [Report on a quarter](incident-loop/report.md). Answer the questions of operations, data owners, engineers, management and audit from saved records, joined with your calendar and incidents.
+- [Report in BigQuery](incident-loop/bigquery.md) or [in Snowflake](incident-loop/snowflake.md). Load the records into your warehouse, and answer the same questions there.
 - [Load records into a warehouse](record-tables.md). Turn records into tables and join them with your own data.
 
 ## Look up a name

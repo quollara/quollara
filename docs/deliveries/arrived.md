@@ -101,4 +101,4 @@ outcome of each step, and each schema mismatch. It also keeps when the run
 looked for the delivery. Save the record of every run, and the records show,
 for each delivery, every attempt, when it arrived and when it passed. See
 [Run records](../records.md), [Record tables](../record-tables.md) and
-[Measure delivery SLOs](../analysis.md).
+[Report](../incident-loop/report.md).

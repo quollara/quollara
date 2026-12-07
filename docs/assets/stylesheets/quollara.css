@@ -220,13 +220,15 @@
 
 /* Drawn diagrams, from website/diagrams.py: one colour per layer of a run,
    blue for what you declare, green for the run, violet for what you use
-   afterwards; teal for the IR nodes a condition builds. Hubs are filled. */
+   afterwards; teal for the IR nodes a condition builds; amber for a
+   producer that delivers data. Hubs are filled. */
 
 [data-md-color-scheme="default"] {
   --qa-declare: #2563eb; --qa-declare-soft: #eff5ff;
   --qa-nodes: #0e7490;   --qa-nodes-soft: #ecfeff;
   --qa-run: #15803d;     --qa-run-soft: #ecfdf3;
   --qa-use: #7c3aed;     --qa-use-soft: #f5f1ff;
+  --qa-producer: #b45309; --qa-producer-soft: #fffbeb;
   --qa-node-bg: #ffffff;
 }
 [data-md-color-scheme="slate"] {
@@ -234,6 +236,7 @@
   --qa-nodes: #22d3ee;   --qa-nodes-soft: #0b2229;
   --qa-run: #4ade80;     --qa-run-soft: #0d2318;
   --qa-use: #a78bfa;     --qa-use-soft: #1a1430;
+  --qa-producer: #fbbf24; --qa-producer-soft: #261d0b;
   --qa-node-bg: #12161c;
 }
 .qa-diagram { margin: 1.5em 0; }
@@ -242,6 +245,7 @@
 .qa-diagram .nodes { --c: var(--qa-nodes); --soft: var(--qa-nodes-soft); }
 .qa-diagram .run { --c: var(--qa-run); --soft: var(--qa-run-soft); }
 .qa-diagram .use { --c: var(--qa-use); --soft: var(--qa-use-soft); }
+.qa-diagram .producer { --c: var(--qa-producer); --soft: var(--qa-producer-soft); }
 
 .qa-diagram .qa-group { fill: var(--soft); stroke: color-mix(in srgb, var(--c) 25%, transparent); stroke-width: 1; }
 .qa-diagram .qa-group-label { fill: var(--c); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }

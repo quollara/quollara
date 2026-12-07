@@ -121,5 +121,5 @@ new column is part of the agreement.
   and what the record keeps about each delivery.
 - [Check a delivery on schedule](../scheduled/on-schedule.md): check each
   delivery when it is due, and try again while it is late.
-- [Measure delivery SLOs](../analysis.md): use the records to measure
-  whether deliveries arrive on time.
+- [Report](../incident-loop/report.md): use the records to measure
+  whether deliveries arrive on time, and why they do not.

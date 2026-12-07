@@ -193,11 +193,12 @@ nav:
           - Run a suite from a DAG: scheduled/run-from-a-dag.md
           - Check a delivery on schedule: scheduled/on-schedule.md
       - Custom rules: custom-rules.md
-  - Analysis:
-      - Measure delivery SLOs: analysis.md
-      - 'Example: a year of taxi deliveries': analysis-taxi.md
-      - Query records in Snowflake: analysis-snowflake.md
-      - Query records in BigQuery: analysis-bigquery.md
+  - Incident loop:
+      - incident-loop/README.md
+      - Work an incident: incident-loop/incident.md
+      - Report: incident-loop/report.md
+      - Report in BigQuery: incident-loop/bigquery.md
+      - Report in Snowflake: incident-loop/snowflake.md
   - Reference:
       - reference/README.md
       - quollara: reference/quollara.md

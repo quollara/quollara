@@ -280,5 +280,5 @@ check, and the task failed at once.
 
 To measure on-time delivery, join these records to the dates when each
 delivery was due, and find the first attempt that passed. See
-[Measure delivery SLOs](../analysis.md), and [Record tables](../record-tables.md)
+[Report](../incident-loop/report.md), and [Record tables](../record-tables.md)
 to load the records into tables.
