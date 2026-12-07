@@ -48,3 +48,6 @@ SFTP and each engine.
   file's member, not the archive, and a folder's files without their names.
   The same data sent again, zipped again or under another name, has the
   same version. Each file's own SHA-256 still identifies it as delivered.
+- A SQL Server whose certificate the client does not trust fails the run
+  as `permission_denied`, with what to check. It was `unavailable`, which
+  said the server could not be reached and to run again.

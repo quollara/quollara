@@ -248,6 +248,34 @@ class TestOpenTable:
             "Check the login, its password and the database name.",
         )
 
+    def test_an_untrusted_certificate_says_what_to_check(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # As the driver raises it for a server with a self-signed certificate.
+        untrusted = mssql_python.OperationalError(
+            "Client unable to establish connection",
+            "[Microsoft][ODBC Driver 18 for SQL Server]SSL Provider: "
+            "[error:0A000086:SSL routines::"
+            "certificate verify failed:self-signed certificate]",
+        )
+        monkeypatch.setattr(mssql_python, "connect", Mock(side_effect=untrusted))
+        with (
+            pytest.raises(SourceError) as excinfo,
+            SQLServer(connection_string="secret").table("x").open_sql(),
+        ):
+            pytest.fail("connection must fail")
+
+        error = excinfo.value
+        assert str(error) == (
+            "SQL Server presented a certificate that is not trusted (08001)"
+        )
+        assert (error_type_of(error), engine_code_of(error), helps_of(error)) == (
+            ErrorType.PERMISSION_DENIED,
+            "08001",
+            "Check the server's certificate and the server name you connect to. "
+            "Set TrustServerCertificate=yes only for a test server.",
+        )
+
     def test_connection_failure_does_not_expose_secrets(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

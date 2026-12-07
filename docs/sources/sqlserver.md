@@ -44,8 +44,10 @@ connection needs these settings.
 
 The connection is encrypted, and the server's certificate is verified, by
 default. `TrustServerCertificate=yes` accepts any certificate: use it only for
-a test server with a self-signed certificate, as on this page. Quollara never
-records the connection settings, and never shows them in an error.
+a test server with a self-signed certificate, as on this page. If the
+certificate is not trusted, the run fails with `permission_denied`, and no
+check runs. Quollara never records the connection settings, and never shows
+them in an error.
 
 You can provide these settings in two ways: pass a connection string, or pass
 a function that connects.

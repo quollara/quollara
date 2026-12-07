@@ -105,6 +105,17 @@ _STATES = {
 }
 
 
+# The driver says only in its text that it does not trust the server's
+# certificate, under the state of a server it could not reach; running again
+# would not help.
+_UNTRUSTED_CERTIFICATE = Meaning(
+    ErrorType.PERMISSION_DENIED,
+    "presented a certificate that is not trusted",
+    "Check the server's certificate and the server name you connect to. "
+    "Set TrustServerCertificate=yes only for a test server.",
+)
+
+
 def _sqlstate(exc: BaseException) -> str | None:
     """The SQLSTATE of a driver error, if it is one of those this module knows."""
     return _known_states().get((type(exc), getattr(exc, "driver_error", None)))
@@ -129,6 +140,10 @@ def _failure(
     """Says what went wrong in SQL Server, by its SQLSTATE; never its message."""
     state = _sqlstate(exc)
     meaning = UNMAPPED if state is None else _STATES[state]
+    if state == "08001" and "certificate verify failed" in str(
+        getattr(exc, "ddbc_error", "")
+    ):
+        meaning = _UNTRUSTED_CERTIFICATE
     return engine_error("SQL Server", state, meaning, exc, error=error)
 
 
