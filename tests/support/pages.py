@@ -306,6 +306,69 @@ def _mysql() -> Iterator[dict[str, str]]:
         yield {"HOME": home, "SALES_DB_PASSWORD": "checks-secret"}
 
 
+# The port of the SQL Server page's server: not 1433, which a developer's own
+# server may hold.
+SQLSERVER_PORT = 14330
+_SQLSERVER_ADMIN = ("-S", "localhost", "-U", "sa", "-P", "Admin-secret-1", "-C")
+_SQLSERVER_SETUP = """
+CREATE DATABASE sales;
+GO
+ALTER DATABASE sales SET ALLOW_SNAPSHOT_ISOLATION ON;
+GO
+USE sales;
+CREATE TABLE dbo.orders (
+    order_id INT PRIMARY KEY,
+    order_date DATE NOT NULL,
+    amount DECIMAL(10, 2),
+    status NVARCHAR(20)
+);
+INSERT INTO dbo.orders VALUES
+    (1, '2026-11-12', 25.00, N'shipped'),
+    (2, '2026-11-12', -5.00, N'refunded'),
+    (3, '2026-11-12', NULL, N'pending'),
+    (4, '2026-11-13', 40.00, N'shipped');
+CREATE LOGIN checks WITH PASSWORD = 'Orders-read-2026';
+CREATE USER checks FOR LOGIN checks;
+GRANT SELECT ON dbo.orders TO checks;
+GO
+"""
+
+
+@contextlib.contextmanager
+def _sqlserver() -> Iterator[dict[str, str]]:
+    """Starts SQL Server 2022 with the sales database of the SQL Server page.
+
+    The database allows snapshot isolation, and the login ``checks`` may
+    only read ``dbo.orders``.
+
+    Yields:
+        The connection string in ``SALES_DB_CONNECTION``, and the password in
+        ``SALES_DB_PASSWORD``, as a secret store would provide them.
+    """
+    sqlcmd = "/opt/mssql-tools18/bin/sqlcmd"
+    with _container(
+        "sqlserver",
+        "mcr.microsoft.com/mssql/server:2022-latest",
+        f"127.0.0.1:{SQLSERVER_PORT}:1433",
+        {"ACCEPT_EULA": "Y", "MSSQL_SA_PASSWORD": "Admin-secret-1"},
+        [sqlcmd, *_SQLSERVER_ADMIN, "-Q", "SELECT 1"],
+    ) as name:
+        subprocess.run(
+            ["docker", "exec", "-i", name, sqlcmd, *_SQLSERVER_ADMIN, "-b"],
+            input=_SQLSERVER_SETUP,
+            text=True,
+            check=True,
+            capture_output=True,
+        )
+        yield {
+            "SALES_DB_CONNECTION": (
+                f"Server=127.0.0.1,{SQLSERVER_PORT};Database=sales;"
+                "UID=checks;PWD=Orders-read-2026;TrustServerCertificate=yes"
+            ),
+            "SALES_DB_PASSWORD": "Orders-read-2026",
+        }
+
+
 _SNOWFLAKE_SETTINGS = (
     "ACCOUNT",
     "USER",
@@ -359,5 +422,6 @@ SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str
     "sftp": _sftp,
     "postgres": _postgres,
     "mysql": _mysql,
+    "sqlserver": _sqlserver,
     "snowflake": _snowflake,
 }
