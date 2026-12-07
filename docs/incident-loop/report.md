@@ -22,7 +22,7 @@ joins the two.
 </picture>
 
 This page runs the quarter of [The data incident loop](README.md), with the
-seven incidents of [Work an incident](incident.md), and answers the questions
+seven incidents of [Handle an incident](incident.md), and answers the questions
 of each role with SQL on the records. Each question says why it matters,
 shows the query and its answer, and says how to read the answer.
 

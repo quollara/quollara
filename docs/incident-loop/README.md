@@ -15,7 +15,7 @@ set up your own checks so that each incident brings its evidence with it.
 | Page | What it shows |
 | --- | --- |
 | The data incident loop (this page) | The team, its agreements, its pipeline and its checks |
-| [Work an incident](incident.md) | Seven kinds of incident, from the first alert to the fix that prevents them |
+| [Handle an incident](incident.md) | Seven kinds of incident, from the first alert to the fix that prevents them |
 | [Report](report.md) | The answers that operations, data owners, engineers and management need, from the records of the quarter |
 | [Report in BigQuery](bigquery.md) and [Report in Snowflake](snowflake.md) | The same answers from records loaded into a warehouse |
 
@@ -283,7 +283,7 @@ def saved_records() -> list[dict]:
 The module puts each agreement in one place:
 
 - `Agreement` holds the terms that change during the quarter. `AGREEMENT` is
-  the agreement on 1 December. The [Work an incident](incident.md) page
+  the agreement on 1 December. The [Handle an incident](incident.md) page
   changes it twice.
 - `landing_suite` declares the data contract as the suite's delivery: the
   file of the day must be there, be readable and have the agreed columns. Its
@@ -462,5 +462,5 @@ the data owner agreed. The record keeps each number, so the
 
 ## Next
 
-[Work an incident](incident.md) follows the seven incidents of the quarter
+[Handle an incident](incident.md) follows the seven incidents of the quarter
 through the loop.

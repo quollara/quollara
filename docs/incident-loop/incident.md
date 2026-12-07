@@ -1,9 +1,9 @@
-# Work an incident
+# Handle an incident
 
 <!-- live -->
 
 An incident starts when data breaks an agreement, or when no one can tell
-whether it did. This page works seven incidents of the team's quarter through
+whether it did. This page handles seven incidents of the team's quarter through
 the data incident loop. The first incident goes through each step of the loop
 in detail. The next six show how the other kinds of incident differ.
 

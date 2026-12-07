@@ -234,7 +234,7 @@ rules](docs/rules/README.md), [runtimes](docs/runtimes/README.md), and
 [results and records](docs/results.md).
 
 [The data incident loop](docs/incident-loop/README.md) shows the whole loop
-on one team's data: a quarter of green taxi trips, seven incidents worked
+on one team's data: a quarter of green taxi trips, seven incidents handled
 from the first alert to the fix, and the report that each role needs at the
 end of the quarter.
 
