@@ -205,6 +205,22 @@ wheels = [
 ]
 
 [[package]]
+name = "altair"
+version = "6.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "jinja2" },
+    { name = "jsonschema" },
+    { name = "narwhals" },
+    { name = "packaging" },
+    { name = "typing-extensions", marker = "python_full_version < '3.15'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ec/57/661dd944c56de6e081bf9887e690ba10db1a7349f3b288b5d4534d18fbac/altair-6.4.0.tar.gz", hash = "sha256:629a90e78fcac23dcbefb154ce9c98343b1906be59d7542e77b2c84b5dfceb36", size = 768973, upload-time = "2026-12-07T13:56:29.202Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/88/8c22b0b1cf6a7eb099a97745d0cc2f0b46f336b12bba277ef57a81db44f6/altair-6.4.0-py3-none-any.whl", hash = "sha256:4a20a683b40e6c4ff4b23642552773bf453cb8229e21468853d906749e5e19f2", size = 799040, upload-time = "2026-12-07T13:56:27.624Z" },
+]
+
+[[package]]
 name = "annotated-types"
 version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2455,6 +2471,15 @@ wheels = [
 ]
 
 [[package]]
+name = "narwhals"
+version = "2.30.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/bd/32c2662552830d075410d310abde00955c1ade094f51e01ad250e15bc42f/narwhals-2.30.0.tar.gz", hash = "sha256:ccd50c05e38f94ced64b2b0835c606d91f28d08b186dbec35e0a43a11a091dd5", size = 796850, upload-time = "2026-11-30T14:49:55.254Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/44/ba/8a0631253bf37ddfa3b5723bc1d8f955e77b31ed62ed92698137cc0325ac/narwhals-2.30.0-py3-none-any.whl", hash = "sha256:b46b33de7b34d75af41bfcb1e1c4cebf9f0426e2c5d1a72a88e57adae9ffefba", size = 510243, upload-time = "2026-11-30T14:49:53.301Z" },
+]
+
+[[package]]
 name = "networkx"
 version = "3.7"
 source = { registry = "https://pypi.org/simple" }
@@ -3565,6 +3590,7 @@ trino = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "altair" },
     { name = "boto3" },
     { name = "coverage" },
     { name = "google-api-core" },
@@ -3591,6 +3617,7 @@ dev = [
     { name = "time-machine" },
     { name = "trino" },
     { name = "types-jsonschema" },
+    { name = "vl-convert-python" },
 ]
 docs = [
     { name = "mkdocs-material" },
@@ -3618,6 +3645,7 @@ provides-extras = ["bigquery", "mysql", "postgres", "sftp", "snowflake", "spark"
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "altair", specifier = ">=6.4.0" },
     { name = "boto3", specifier = ">=1.43.115" },
     { name = "coverage", specifier = ">=7.16.2" },
     { name = "google-api-core", specifier = ">=2.11.1,<3" },
@@ -3644,6 +3672,7 @@ dev = [
     { name = "time-machine", specifier = ">=3.6.0" },
     { name = "trino", specifier = ">=0.331,<1" },
     { name = "types-jsonschema", specifier = ">=4.26.0.20261006" },
+    { name = "vl-convert-python", specifier = ">=1.9.0.post1" },
 ]
 docs = [
     { name = "mkdocs-material", specifier = ">=9.8.2" },
@@ -4220,6 +4249,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/7f/be/4d1d59d309db76b5808fcfd78bd5996f4e7241366691c38fc331a3136398/virtualenv-21.14.11.tar.gz", hash = "sha256:593052d8477ea8c55a842387ce111bd08c72618f0c1133c302cafe335e570a57", size = 5503091, upload-time = "2026-10-18T07:06:34.716Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ce/6b/d85da8982b41190eafcb9df91dff9d83fc6989e98af4b5be4c8f85510c95/virtualenv-21.14.11-py3-none-any.whl", hash = "sha256:b319f8590a84e5de5f8f2c803ecd2237e9bc0ffa7c1e875e3169c107cecb7454", size = 5495268, upload-time = "2026-10-18T07:06:32.719Z" },
+]
+
+[[package]]
+name = "vl-convert-python"
+version = "1.9.0.post1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/89/36722344d1758ec2106f4e8eca980f173cfe8f8d0358c1b77cc5d2e035a4/vl_convert_python-1.9.0.post1.tar.gz", hash = "sha256:a5b06b3128037519001166f5341ec7831e19fbd7f3a5f78f73d557ac2d5859ef", size = 4663469, upload-time = "2026-01-21T00:09:55.61Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9f/59/e5862245972ff467d38b0eb5ad28154685e23ecabb47e14f2b6962da7b56/vl_convert_python-1.9.0.post1-cp37-abi3-macosx_10_12_x86_64.whl", hash = "sha256:43e9515f65bbcd317d1ef328787fd7bf0344c2fde9292eb7a0e64d5d3d29fccb", size = 30512930, upload-time = "2026-01-21T00:09:43.198Z" },
+    { url = "https://files.pythonhosted.org/packages/62/e6/e7d0b538c2f0daaf120901dc113bd5d5d1fa51a9532fa5ffd90234e8c69e/vl_convert_python-1.9.0.post1-cp37-abi3-macosx_11_0_arm64.whl", hash = "sha256:b0e7a3245f32addec7e7abeb1badf72b1513ed71ba1dba7aca853901217b3f4e", size = 29738742, upload-time = "2026-01-21T00:09:46.016Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/e2/5645a1bc174c53ff8cd305ed76a4a76ba36e155302db20b42b7e78daeef8/vl_convert_python-1.9.0.post1-cp37-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:e6ecfe4b7e2ea9e8c30fd6d6eaea3ef85475be1ad249407d9796dce4ecdb5b32", size = 33366278, upload-time = "2026-01-21T00:09:48.42Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/18/88e02899b72fa8273ffb32bde12b0e5776ee0fd9fb29559a49c48ec4c5fa/vl_convert_python-1.9.0.post1-cp37-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:3c1558fa0055e88c465bd3d71760cde9fa2c94a95f776a0ef9178252fd820b1f", size = 33520215, upload-time = "2026-01-21T00:09:50.992Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/db/6e8616587035bf0745d0f10b1791c7e945180ac5d6b28677d2f2b3ca693c/vl_convert_python-1.9.0.post1-cp37-abi3-win_amd64.whl", hash = "sha256:7e263269ac0d304640ca842b44dfe430ed863accd9edecff42e279bfc48ce940", size = 32051516, upload-time = "2026-01-21T00:09:53.47Z" },
 ]
 
 [[package]]

@@ -35,10 +35,12 @@ production:
 import io
 from datetime import UTC, date, datetime, time, timedelta
 
+import altair as alt
 import polars as pl
 
 import quollara as qa
 
+import charts
 import green_trips
 import quarter
 
@@ -453,6 +455,99 @@ one. The data owner can see that the
 problem grows under the relaxed requirement, and can ask the producer for a
 date when the meter details come back.
 
+Drawn day by day, the same measure shows when the share rose. The chart
+takes the share from the latest landing check of each day, and the share
+that the requirement allowed on that day. Each date is text, such as
+`2024-12-02`, which the chart reads as a date in UTC, wherever it runs:
+
+```python
+daily = sql.execute("""
+SELECT CAST(c.file_date AS VARCHAR) AS file_date,
+       100 * CAST(k.failing AS DOUBLE) / k.applies_to AS missing_pct,
+       100 * (1 - CAST(k.required_minimum AS DOUBLE)) AS allowed_pct
+FROM calendar c
+JOIN latest l
+    ON l.delivery_key = c.delivery_key AND l.suite = 'green_trips_landing'
+JOIN check_results k
+    ON k.run_id = l.run_id AND k.check_id = 'not_null:passenger_count'
+ORDER BY c.file_date
+""").collect()
+limits = pl.DataFrame({
+    "file_date": ["2024-12-02", "2025-02-07"],
+    "allowed_pct": [6.0, 10.0],
+    "text": ["at most 6% allowed", "relaxed: at most 10%"],
+})
+
+
+def passenger_counts(colors: charts.Colors) -> alt.LayerChart:
+    """Draws the share of trips without a passenger count, day by day."""
+    days = alt.Chart(daily).encode(
+        x=alt.X(
+            "utcyearmonthdate(file_date):T",
+            title=None,
+            axis=alt.Axis(format="%-d %b", tickCount="month"),
+            scale=alt.Scale(type="utc"),
+        ),
+    )
+    share = days.mark_line(color=colors.series, strokeWidth=2).encode(
+        y=alt.Y("missing_pct:Q", title="Trips without a passenger count (%)"),
+    )
+    allowed = days.mark_line(
+        color=colors.muted,
+        strokeDash=[5, 4],
+        interpolate="step-after",
+    ).encode(y="allowed_pct:Q")
+    first_limit = (
+        alt
+        .Chart(daily)
+        .mark_rule(
+            color=colors.muted,
+            strokeDash=[2, 4],
+            opacity=0.6,
+        )
+        .encode(y=alt.datum(6))
+    )
+    over = (
+        days
+        .transform_filter("datum.missing_pct > 6")
+        .mark_point(
+            color=colors.series,
+            filled=True,
+            size=60,
+            opacity=1,
+        )
+        .encode(y="missing_pct:Q")
+    )
+    words = (
+        alt
+        .Chart(limits)
+        .mark_text(
+            align="left",
+            dy=-8,
+            color=colors.muted,
+            fontSize=12,
+        )
+        .encode(
+            x="utcyearmonthdate(file_date):T",
+            y="allowed_pct:Q",
+            text="text:N",
+        )
+    )
+    layers = alt.layer(first_limit, allowed, share, over, words)
+    return layers.properties(width=640, height=240)
+
+
+charts.save(passenger_counts, "passenger-counts")
+```
+
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="../assets/charts/passenger-counts-dark.svg">
+<img src="../assets/charts/passenger-counts-light.svg" alt="The daily share of trips without a passenger count: about 2 to 5% in December and January, rising in February above the first requirement of at most 6% on seven days, under the relaxed requirement of at most 10%">
+</picture>
+
+The dots are the days over 6%. Each of them would have failed the first
+requirement, and passes the relaxed one.
+
 ### Was old data sent as new?
 
 **Why it matters.** A file with old trips under a new name passes every check
@@ -585,6 +680,93 @@ The weeks with incidents are the weeks with late mornings. The worst week is
 the week of 10 February, when the team's own load failed for three days.
 Management can see that the team's pipeline cost more mornings than any
 single breach by the producer.
+
+A calendar shows the same quarter one day of trips at a time, and on whose
+side each late morning went wrong. The side is that of the first check that
+failed: the producer's, when the landing check failed first, and the team's,
+when the lake check failed first or no check ran. Each week is named by its
+Monday, such as `9 Dec`:
+
+```python
+mornings = (
+    sql
+    .execute("""
+SELECT u.file_date, u.week, f.task_id,
+       u.usable_at <= u.usable_due_at AS on_time
+FROM usable u
+LEFT JOIN (
+    SELECT *, ROW_NUMBER() OVER (
+        PARTITION BY delivery_key ORDER BY started_at
+    ) AS n
+    FROM failures
+) f ON f.delivery_key = u.delivery_key AND f.n = 1
+ORDER BY u.file_date
+""")
+    .collect()
+    .with_columns(
+        week_of=pl.col("week").dt.strftime("%-d %b"),
+        weekday=pl.col("file_date").dt.strftime("%a"),
+        morning=pl
+        .when(pl.col("on_time"))
+        .then(pl.lit("On time"))
+        .when(pl.col("task_id") == "check_landing")
+        .then(pl.lit("Late: the producer's side"))
+        .otherwise(pl.lit("Late: the team's side")),
+    )
+)
+weeks = mornings["week_of"].unique(maintain_order=True).to_list()
+weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+kinds = ["On time", "Late: the producer's side", "Late: the team's side"]
+
+
+def late_mornings(colors: charts.Colors) -> alt.Chart:
+    """Draws one cell for each day of trips, by week and weekday."""
+    return (
+        alt
+        .Chart(mornings)
+        .mark_rect(cornerRadius=3)
+        .encode(
+            x=alt.X(
+                "week_of:O",
+                title="Week of",
+                sort=weeks,
+                axis=alt.Axis(labelAngle=0),
+                scale=alt.Scale(paddingInner=0.12),
+            ),
+            y=alt.Y(
+                "weekday:N",
+                title=None,
+                sort=weekdays,
+                scale=alt.Scale(paddingInner=0.12),
+            ),
+            color=alt.Color(
+                "morning:N",
+                title=None,
+                scale=alt.Scale(
+                    domain=kinds,
+                    range=[colors.calm, colors.other, colors.series],
+                ),
+                legend=alt.Legend(orient="top"),
+            ),
+        )
+        .properties(
+            width=alt.Step(46),
+            height=alt.Step(26),
+        )
+    )
+
+
+charts.save(late_mornings, "late-mornings")
+```
+
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="../assets/charts/late-mornings-dark.svg">
+<img src="../assets/charts/late-mornings-light.svg" alt="A calendar of the quarter's 90 days of trips by week and weekday: six late mornings on the producer's side, spread over December, January and February, and four on the team's side, on 20 January and from 10 to 12 February">
+</picture>
+
+The producer's late mornings are spread over the quarter, one or two at a
+time. The team's own cluster in one week. That is where a fix in the
+pipeline wins back the most mornings.
 
 ## Audit
 

@@ -1144,7 +1144,7 @@ DIAGRAMS = {
 
 PICTURE = re.compile(
     r'<picture>\n<source media="\(prefers-color-scheme: dark\)" '
-    r'srcset="(?P<folder>[^"]*?)(?P<name>[a-z_]+)-dark\.svg">\n'
+    r'srcset="(?P<folder>[^"]*?assets/diagrams/)(?P<name>[a-z_]+)-dark\.svg">\n'
     r'<img src="(?P=folder)(?P=name)-light\.svg" alt="[^"]+">\n</picture>'
 )
 """A page's picture of a diagram, as GitHub shows it."""

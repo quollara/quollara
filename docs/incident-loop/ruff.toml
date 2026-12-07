@@ -5,4 +5,4 @@ line-length = 79
 
 [lint.isort]
 known-first-party = ["quollara"]
-known-local-folder = ["green_trips", "producer", "quarter", "replay"]
+known-local-folder = ["charts", "green_trips", "producer", "quarter", "replay"]

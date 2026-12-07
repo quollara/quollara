@@ -17,7 +17,8 @@ data over the network, and runs only with ``--live``. A page that holds
 A page can import the Python files in its own folder, as a reader who saved
 them next to their code would. A block right after ``<!-- skip: the file
 NAME -->`` shows one of those files, and must match it exactly. The working
-folder shows in an output as ``/data``.
+folder shows in an output as ``/data``. A chart that a page shows from
+``docs/assets/charts`` must match the file of that name that its code saves.
 """
 
 import ast
@@ -77,6 +78,8 @@ _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
 _SKIP = re.compile(r"^ *<!-- skip: (.+) -->$")
 _SHOWN_FILE = re.compile(r"^the file (\S+)$")
+# A chart a page shows, which its code saves under the same name.
+_CHART = re.compile(r'(?:src|srcset)="([^"]*assets/charts/[^"]+\.svg)"')
 # Where a page's working folder shows in its outputs.
 _WORKING_FOLDER = "/data"
 _EXCERPT = "<!-- excerpt -->"
@@ -295,6 +298,13 @@ class TestDocumentationCode:
                     output = output.replace(value, placeholder)
                 output = output.replace(str(work), _WORKING_FOLDER)
                 assert _normalized(output) == wanted, where
+            for chart in sorted(set(_CHART.findall(text))):
+                shown_chart = (page.parent / chart).resolve()
+                drawn = work / shown_chart.name
+                assert drawn.is_file(), f"{page.name}: draws no {drawn.name}"
+                assert drawn.read_bytes() == shown_chart.read_bytes(), (
+                    f"{page.name}: {drawn.name} differs from what its code draws"
+                )
 
 
 @pytest.mark.parametrize(
