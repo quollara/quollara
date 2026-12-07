@@ -15,7 +15,8 @@ together.
 - [Check a delivery](deliveries/README.md). Check a data delivery against its contract with the producer.
 - [Choose a rule](rules/README.md). Write a business requirement as a check on a column or a group of fields.
 - [Write a condition](conditions/write.md). Check a requirement across columns, and [select the rows](conditions/select-rows.md) a check applies to.
-- [Run in a pipeline](pipelines.md). Save the record, then stop the task when a check fails.
+- [Run a suite from a DAG](scheduled/run-from-a-dag.md). Save the record, then fail the task when a check fails.
+- [Check a delivery on schedule](scheduled/on-schedule.md). Try again while a delivery is late, and fail at once when its data breaks a check.
 
 ## Triage
 

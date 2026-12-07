@@ -132,7 +132,6 @@ nav:
       - Suites:
           - suites/README.md
           - Run a suite: suites/run.md
-          - Run in a pipeline: pipelines.md
       - Sources:
           - sources/README.md
           - Data in memory: sources/in-memory.md
@@ -188,6 +187,9 @@ nav:
           - Reports: reports.md
           - Run records: records.md
           - Record tables: record-tables.md
+      - Scheduled runs with Airflow:
+          - Run a suite from a DAG: scheduled/run-from-a-dag.md
+          - Check a delivery on schedule: scheduled/on-schedule.md
       - Custom rules: custom-rules.md
   - Analysis:
       - Measure delivery SLOs: analysis.md

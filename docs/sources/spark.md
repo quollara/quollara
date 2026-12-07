@@ -183,5 +183,6 @@ read](../runtimes/held-read.md).
 
 Checks use the types of the DataFrame's schema. To check a column as another
 type, select or cast it in your reader before you give the DataFrame to
-Quollara. See [Run in a pipeline](../pipelines.md) to find a run's Spark jobs
-in your platform.
+Quollara. See [Find the engine's jobs of a
+run](../runtimes/README.md#find-the-engines-jobs-of-a-run) to find a run's
+Spark jobs in your platform.

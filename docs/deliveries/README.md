@@ -119,5 +119,7 @@ new column is part of the agreement.
   and accept a column a producer adds.
 - [What arrived](arrived.md): the delivery key that ties reruns together,
   and what the record keeps about each delivery.
+- [Check a delivery on schedule](../scheduled/on-schedule.md): check each
+  delivery when it is due, and try again while it is late.
 - [Measure delivery SLOs](../analysis.md): use the records to measure
   whether deliveries arrive on time.
