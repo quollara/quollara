@@ -39,12 +39,11 @@ Quollara checks the first two agreements on each delivery, and records what it
 found. The third agreement is a promise of the team. The team measures it from
 the records, as the [Report](report.md) page shows.
 
-The trips are real. They are the green taxi trips of December 2024 to February
-2025 that the NYC Taxi and Limousine Commission publishes. The deliveries are
-simulated: the commission publishes one file a month, so this guide's
-producer cuts each month into one file a day. The incidents, and the times at
-which the producer writes its files, are planned in
-[quarter.py](quarter.py).
+The data is the green taxi trips of December 2024 to February 2025, which the
+NYC Taxi and Limousine Commission publishes. The deliveries are simulated: the
+commission publishes one file a month, so this guide's producer cuts each
+month into one file a day. The incidents, and the times at which the producer
+writes its files, are planned in [quarter.py](quarter.py).
 
 ## The pipeline
 

@@ -4,7 +4,7 @@ This guide follows the data incident loop that the [README](../README.md)
 describes. Each step below links the pages that support it.
 [Concepts](concepts.md) explains the parts of Quollara and how they fit
 together. [The data incident loop](incident-loop/README.md) follows one team
-through every step, on a quarter of real data.
+through every step, on a quarter of green taxi trips.
 
 ## Detect
 
