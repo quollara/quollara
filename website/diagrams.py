@@ -797,7 +797,103 @@ def _loop() -> Diagram:
     )
 
 
-DIAGRAMS = {"parts": _parts(), "run": _run(), "loop": _loop()}
+def _ir() -> Diagram:
+    """One condition, translated by every runtime into its own engine's terms.
+
+    It has no light: nothing in it happens in an order worth following.
+    """
+    condition = Box(
+        "declare",
+        32,
+        166,
+        226,
+        "Condition",
+        "code-parentheses",
+        code="ir.col(...).ge(...)",
+        hub=True,
+    )
+    types = Box(
+        "run",
+        318,
+        166,
+        212,
+        "Check the types",
+        "shape-outline",
+        role="against the data's columns",
+    )
+    polars = Box(
+        "run",
+        560,
+        60,
+        262,
+        "Polars",
+        "language-python",
+        role="a Polars expression",
+        code="PolarsRuntime()",
+    )
+    databases = Box(
+        "run",
+        560,
+        166,
+        262,
+        "Databases",
+        "database-cog-outline",
+        role="SQL in the engine's dialect",
+        code="PostgreSQLRuntime()",
+    )
+    warehouses = Box(
+        "run",
+        560,
+        272,
+        262,
+        "Warehouses and clusters",
+        "cloud-outline",
+        role="SQL in the engine's dialect",
+        code="SnowflakeRuntime()",
+    )
+    result = Box(
+        "use",
+        884,
+        166,
+        176,
+        "Result",
+        "clipboard-check-outline",
+        code="RunResult",
+        hub=True,
+    )
+    runtimes = (polars, databases, warehouses)
+    return Diagram(
+        width=1092,
+        height=372,
+        title="One condition, computed by every runtime",
+        description=(
+            "You write a condition with ir. A run checks it against the "
+            "column types of the data it reads. The runtime then translates "
+            "it into its own engine's terms: a Polars expression, or SQL in "
+            "the dialect of a database, a warehouse or a cluster. Every "
+            "runtime computes the same meaning, so the result is the same."
+        ),
+        groups=[
+            Group("declare", 12, 270, "Declare"),
+            Group("run", 294, 548, "Run"),
+            Group("use", 854, 226, "Analyze"),
+        ],
+        boxes=[condition, types, *runtimes, result],
+        arrows=[
+            Arrow(link(condition.right(), types.left()), "run", None),
+            *(
+                Arrow(link(types.right(), runtime.left()), "run", None)
+                for runtime in runtimes
+            ),
+            *(
+                Arrow(link(runtime.right(), result.left()), "use", None)
+                for runtime in runtimes
+            ),
+        ],
+    )
+
+
+DIAGRAMS = {"parts": _parts(), "run": _run(), "loop": _loop(), "ir": _ir()}
 """Every diagram, by the name a page uses."""
 
 PICTURE = re.compile(

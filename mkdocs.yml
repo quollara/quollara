@@ -159,6 +159,7 @@ nav:
           - Check options: checks.md
           - Testing checks: testing.md
       - Conditions:
+          - conditions/README.md
           - Write conditions: conditions/write.md
           - Select rows: conditions/select-rows.md
       - Rules:

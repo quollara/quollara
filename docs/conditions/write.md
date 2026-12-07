@@ -1,10 +1,10 @@
 # Write conditions
 
 A condition is a statement about the values in one row, such as "the order
-shipped on or after the day it was created". You write it with `ir.col` and
-its methods, and use it in two places: as a requirement, with
-`qa.rules.Satisfies`, and to choose the rows a check applies to, with
-`where=`.
+shipped on or after the day it was created". You write it with
+[`ir`](README.md), `ir.col` and its methods, and use it in two places: as a
+requirement, with `qa.rules.Satisfies`, and to choose the rows a check
+applies to, with `where=`.
 
 The built-in rules cover the common requirements. A condition covers the
 rest, such as a requirement across columns, without changing the source.

@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1092" height="372" viewBox="0 0 1092 372" role="img" aria-labelledby="qa-ir-title qa-ir-desc" data-md-color-scheme="default">
+<style>
+svg { font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI",
+  Helvetica, Arial, sans-serif; overflow: visible; }
+svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
+  Menlo, Consolas, monospace; }
+[data-md-color-scheme="default"] { --md-default-fg-color: rgba(0, 0, 0, .87);
+  --md-default-fg-color--light: rgba(0, 0, 0, .54); }
+[data-md-color-scheme="slate"] {
+  --md-default-fg-color: hsla(215, 15%, 90%, .82);
+  --md-default-fg-color--light: hsla(215, 15%, 90%, .56); }
+/* Drawn diagrams, from website/diagrams.py: one colour per layer of a run,
+   blue for what you declare, green for the run, violet for what you use
+   afterwards. Hubs are filled. */
+
+[data-md-color-scheme="default"] {
+  --qa-declare: #2563eb; --qa-declare-soft: #eff5ff;
+  --qa-run: #15803d;     --qa-run-soft: #ecfdf3;
+  --qa-use: #7c3aed;     --qa-use-soft: #f5f1ff;
+  --qa-node-bg: #ffffff;
+}
+[data-md-color-scheme="slate"] {
+  --qa-declare: #60a5fa; --qa-declare-soft: #0f1b2e;
+  --qa-run: #4ade80;     --qa-run-soft: #0d2318;
+  --qa-use: #a78bfa;     --qa-use-soft: #1a1430;
+  --qa-node-bg: #12161c;
+}
+.qa-diagram { margin: 1.5em 0; }
+.qa-diagram { font-family: var(--md-text-font-family); overflow: visible; }
+.qa-diagram .declare { --c: var(--qa-declare); --soft: var(--qa-declare-soft); }
+.qa-diagram .run { --c: var(--qa-run); --soft: var(--qa-run-soft); }
+.qa-diagram .use { --c: var(--qa-use); --soft: var(--qa-use-soft); }
+
+.qa-diagram .qa-group { fill: var(--soft); stroke: color-mix(in srgb, var(--c) 25%, transparent); stroke-width: 1; }
+.qa-diagram .qa-group-label { fill: var(--c); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.qa-diagram .qa-group-label .num { font-weight: 800; }
+
+.qa-diagram .qa-node > rect:first-of-type {
+  fill: var(--qa-node-bg); stroke: color-mix(in srgb, var(--c) 45%, transparent); stroke-width: 1.2;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--c) 18%, transparent));
+}
+.qa-diagram .qa-node .bar { fill: var(--c); }
+.qa-diagram .qa-node .icon path { fill: var(--c); }
+.qa-diagram .qa-node .t { fill: var(--md-default-fg-color); font-size: 17px; font-weight: 700; }
+.qa-diagram .qa-node .s { fill: var(--md-default-fg-color--light); font-size: 13.5px; }
+.qa-diagram .qa-node .c { fill: var(--c); font-family: var(--md-code-font-family); font-size: 13px; }
+
+.qa-diagram .hub > rect:first-of-type { fill: var(--c); stroke: var(--c); }
+.qa-diagram .hub .icon path, .qa-diagram .hub .t, .qa-diagram .hub .c { fill: var(--qa-node-bg); }
+.qa-diagram .hub .c { opacity: .9; }
+
+.qa-diagram .qa-edge { fill: none; stroke: color-mix(in srgb, var(--md-default-fg-color) 30%, transparent); stroke-width: 1.5; }
+.qa-diagram .qa-edge.dashed { stroke-dasharray: 5 5; }
+.qa-diagram .qa-edge-label { fill: var(--md-default-fg-color--light); font-size: 13px; font-style: italic; }
+.qa-diagram .qa-head { fill: color-mix(in srgb, var(--md-default-fg-color) 45%, transparent); }
+
+[data-md-color-scheme="default"] .qa-diagram {
+  --qa-detect: #e11d48; --qa-triage: #c2410c; --qa-diagnose: #7c3aed;
+  --qa-resolve: #2563eb; --qa-prevent: #15803d; --qa-report: #0e7490;
+}
+[data-md-color-scheme="slate"] .qa-diagram {
+  --qa-detect: #fb7185; --qa-triage: #fb923c; --qa-diagnose: #a78bfa;
+  --qa-resolve: #60a5fa; --qa-prevent: #4ade80; --qa-report: #22d3ee;
+}
+.qa-diagram .detect { --c: var(--qa-detect); }
+.qa-diagram .triage { --c: var(--qa-triage); }
+.qa-diagram .diagnose { --c: var(--qa-diagnose); }
+.qa-diagram .resolve { --c: var(--qa-resolve); }
+.qa-diagram .prevent { --c: var(--qa-prevent); }
+.qa-diagram .report { --c: var(--qa-report); }
+.qa-diagram .qa-node .o { fill: var(--c); font-size: 13px; font-weight: 600; }
+.qa-diagram .qa-light path {
+  fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round;
+  opacity: 0; filter: drop-shadow(0 0 5px var(--c));
+}
+@media (prefers-reduced-motion: reduce) { .qa-diagram .qa-light { display: none; } }
+
+</style>
+<g class="qa-diagram">
+<title id="qa-ir-title">One condition, computed by every runtime</title>
+<desc id="qa-ir-desc">You write a condition with ir. A run checks it against the column types of the data it reads. The runtime then translates it into its own engine&#x27;s terms: a Polars expression, or SQL in the dialect of a database, a warehouse or a cluster. Every runtime computes the same meaning, so the result is the same.</desc>
+<defs>
+<marker id="qa-ir-head-run" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head run"/></marker>
+<marker id="qa-ir-head-use" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head use"/></marker>
+</defs>
+<rect class="qa-group declare" x="12" y="10" width="270" height="352" rx="16"/><text class="qa-group-label declare" x="30" y="38">Declare</text>
+<rect class="qa-group run" x="294" y="10" width="548" height="352" rx="16"/><text class="qa-group-label run" x="312" y="38">Run</text>
+<rect class="qa-group use" x="854" y="10" width="226" height="352" rx="16"/><text class="qa-group-label use" x="872" y="38">Analyze</text>
+<path class="qa-edge" d="M258 205 L318 205" marker-end="url(#qa-ir-head-run)"/>
+<path class="qa-edge" d="M530 205 C545 205 545 99 560 99" marker-end="url(#qa-ir-head-run)"/>
+<path class="qa-edge" d="M530 205 L560 205" marker-end="url(#qa-ir-head-run)"/>
+<path class="qa-edge" d="M530 205 C545 205 545 311 560 311" marker-end="url(#qa-ir-head-run)"/>
+<path class="qa-edge" d="M822 99 C853 99 853 205 884 205" marker-end="url(#qa-ir-head-use)"/>
+<path class="qa-edge" d="M822 205 L884 205" marker-end="url(#qa-ir-head-use)"/>
+<path class="qa-edge" d="M822 311 C853 311 853 205 884 205" marker-end="url(#qa-ir-head-use)"/>
+<style>
+</style>
+<g class="qa-light">
+</g>
+<g class="qa-node declare hub">
+<rect x="32" y="166" width="226" height="78" rx="12"/>
+<svg class="icon" x="48" y="179" width="22" height="22" viewBox="0 0 24 24"><path d="M17.62 3C19.13 5.27 20 8.55 20 12c0 3.44-.87 6.72-2.38 9L16 19.96c1.26-1.89 2-4.83 2-7.96s-.74-6.08-2-7.97zM6.38 3 8 4.04C6.74 5.92 6 8.87 6 12s.74 6.08 2 7.96L6.38 21C4.87 18.73 4 15.45 4 12s.87-6.73 2.38-9"/></svg>
+<text class="t" x="78" y="196">Condition</text>
+<text class="c" x="48" y="226">ir.col(...).ge(...)</text>
+</g>
+<g class="qa-node run">
+<rect x="318" y="166" width="212" height="78" rx="12"/>
+<rect class="bar" x="318" y="180" width="4" height="50" rx="2"/>
+<svg class="icon" x="334" y="179" width="22" height="22" viewBox="0 0 24 24"><path d="M11 13.5v8H3v-8zm-2 2H5v4h4zM12 2l5.5 9h-11zm0 3.86L10.08 9h3.84zM17.5 13c2.5 0 4.5 2 4.5 4.5S20 22 17.5 22 13 20 13 17.5s2-4.5 4.5-4.5m0 2a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0 2.5-2.5 2.5 2.5 0 0 0-2.5-2.5"/></svg>
+<text class="t" x="364" y="196">Check the types</text>
+<text class="s" x="364" y="215">against the data&#x27;s columns</text>
+</g>
+<g class="qa-node run">
+<rect x="560" y="60" width="262" height="78" rx="12"/>
+<rect class="bar" x="560" y="74" width="4" height="50" rx="2"/>
+<svg class="icon" x="576" y="73" width="22" height="22" viewBox="0 0 24 24"><path d="M19.14 7.5A2.86 2.86 0 0 1 22 10.36v3.78A2.86 2.86 0 0 1 19.14 17H12c0 .39.32.96.71.96H17v1.68a2.86 2.86 0 0 1-2.86 2.86H9.86A2.86 2.86 0 0 1 7 19.64v-3.75a2.85 2.85 0 0 1 2.86-2.85h5.25a2.85 2.85 0 0 0 2.85-2.86V7.5zm-4.28 11.79c-.4 0-.72.3-.72.89s.32.71.72.71a.71.71 0 0 0 .71-.71c0-.59-.32-.89-.71-.89m-10-1.79A2.86 2.86 0 0 1 2 14.64v-3.78A2.86 2.86 0 0 1 4.86 8H12c0-.39-.32-.96-.71-.96H7V5.36A2.86 2.86 0 0 1 9.86 2.5h4.28A2.86 2.86 0 0 1 17 5.36v3.75a2.85 2.85 0 0 1-2.86 2.85H8.89a2.85 2.85 0 0 0-2.85 2.86v2.68zM9.14 5.71c.4 0 .72-.3.72-.89s-.32-.71-.72-.71c-.39 0-.71.12-.71.71s.32.89.71.89"/></svg>
+<text class="t" x="606" y="90">Polars</text>
+<text class="s" x="606" y="109">a Polars expression</text>
+<text class="c" x="606" y="127">PolarsRuntime()</text>
+</g>
+<g class="qa-node run">
+<rect x="560" y="166" width="262" height="78" rx="12"/>
+<rect class="bar" x="560" y="180" width="4" height="50" rx="2"/>
+<svg class="icon" x="576" y="179" width="22" height="22" viewBox="0 0 24 24"><path d="M12 14c-2.42 0-4.7-.6-6-1.55V9.64c1.47.83 3.61 1.36 6 1.36s4.53-.53 6-1.36v2.44c.33-.05.66-.08 1-.08s.67.03 1 .08V7c0-2.21-3.58-4-8-4S4 4.79 4 7v10c0 2.21 3.59 4 8 4h.29a7.4 7.4 0 0 1-.29-2c-3.87 0-6-1.5-6-2v-2.23c1.61.78 3.72 1.23 6 1.23.24 0 .47 0 .7-.03.4-.83.95-1.56 1.62-2.16-.74.12-1.52.19-2.32.19m0-9c3.87 0 6 1.5 6 2s-2.13 2-6 2-6-1.5-6-2 2.13-2 6-2m10.7 14.6v-1l1.1-.8c.1-.1.2-.2.1-.3l-1-1.7c0-.1-.2-.1-.3-.1l-1.2.5c-.3-.2-.6-.4-.9-.5l-.2-1.3c0-.1-.1-.2-.2-.2h-2c-.2 0-.3.1-.3.2l-.2 1.3c-.3.2-.5.3-.8.5l-1.2-.5c-.1 0-.2 0-.3.1l-1 1.7c0 .1 0 .2.1.3l1.1.8v1l-1.1.8c-.1.1-.2.2-.1.3l1 1.7c.1.1.2.1.3.1l1.2-.5c.2.2.5.4.8.5l.2 1.3c.1.1.2.2.3.2h2c.1 0 .2-.1.2-.2l.2-1.3c.3-.2.5-.3.8-.5l1.2.4c.1 0 .2 0 .3-.1l1-1.7c.1-.1.1-.2 0-.2zm-3.7.9c-.8 0-1.5-.7-1.5-1.5s.7-1.5 1.5-1.5 1.5.7 1.5 1.5-.7 1.5-1.5 1.5"/></svg>
+<text class="t" x="606" y="196">Databases</text>
+<text class="s" x="606" y="215">SQL in the engine&#x27;s dialect</text>
+<text class="c" x="606" y="233">PostgreSQLRuntime()</text>
+</g>
+<g class="qa-node run">
+<rect x="560" y="272" width="262" height="78" rx="12"/>
+<rect class="bar" x="560" y="286" width="4" height="50" rx="2"/>
+<svg class="icon" x="576" y="285" width="22" height="22" viewBox="0 0 24 24"><path d="M6.5 20q-2.28 0-3.89-1.57Q1 16.85 1 14.58q0-1.95 1.17-3.48 1.18-1.53 3.08-1.95.63-2.3 2.5-3.72Q9.63 4 12 4q2.93 0 4.96 2.04Q19 8.07 19 11q1.73.2 2.86 1.5 1.14 1.28 1.14 3 0 1.88-1.31 3.19T18.5 20m-12-2h12q1.05 0 1.77-.73.73-.72.73-1.77t-.73-1.77Q19.55 13 18.5 13H17v-2q0-2.07-1.46-3.54Q14.08 6 12 6 9.93 6 8.46 7.46 7 8.93 7 11h-.5q-1.45 0-2.47 1.03Q3 13.05 3 14.5T4.03 17q1.02 1 2.47 1m5.5-6"/></svg>
+<text class="t" x="606" y="302">Warehouses and clusters</text>
+<text class="s" x="606" y="321">SQL in the engine&#x27;s dialect</text>
+<text class="c" x="606" y="339">SnowflakeRuntime()</text>
+</g>
+<g class="qa-node use hub">
+<rect x="884" y="166" width="176" height="78" rx="12"/>
+<svg class="icon" x="900" y="179" width="22" height="22" viewBox="0 0 24 24"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2m-7 0a1 1 0 0 1 1 1 1 1 0 0 1-1 1 1 1 0 0 1-1-1 1 1 0 0 1 1-1M7 7h10V5h2v14H5V5h2zm.5 6.5L9 12l2 2 4.5-4.5L17 11l-6 6z"/></svg>
+<text class="t" x="930" y="196">Result</text>
+<text class="c" x="900" y="226">RunResult</text>
+</g>
+</g>
+</svg>

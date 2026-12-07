@@ -14,6 +14,7 @@ together.
 - [Choose a runtime](runtimes/README.md). Compute the checks in Python or in the warehouse that holds the data.
 - [Check a delivery](deliveries/README.md). Check a data delivery against its contract with the producer.
 - [Choose a rule](rules/README.md). Write a business requirement as a check on a column or a group of fields.
+- [Learn how conditions work](conditions/README.md). Write a condition once with `ir`, and get the same answer on every runtime.
 - [Write a condition](conditions/write.md). Check a requirement across columns, and [select the rows](conditions/select-rows.md) a check applies to.
 - [Run a suite from a DAG](scheduled/run-from-a-dag.md). Save the record, then fail the task when a check fails.
 - [Check a delivery on schedule](scheduled/on-schedule.md). Try again while a delivery is late, and fail at once when its data breaks a check.
