@@ -2,7 +2,7 @@
 
 Every day the producer delivers the trips of the day before, and the DAG
 checks, loads and checks them again. Seven incidents happen on the way;
-each is worked in the guide's page "Work an incident".
+each is handled in the guide's page "Handle an incident".
 """
 
 from datetime import UTC, date, datetime, time, timedelta
