@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import subprocess
 import tempfile
 import time
@@ -20,6 +21,7 @@ from pathlib import Path
 import paramiko  # type: ignore[import-untyped]
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -234,8 +236,57 @@ def _postgres() -> Iterator[dict[str, str]]:
         }
 
 
+_SNOWFLAKE_SETTINGS = (
+    "ACCOUNT",
+    "USER",
+    "PRIVATE_KEY_FILE",
+    "ROLE",
+    "WAREHOUSE",
+    "DATABASE",
+    "SCHEMA",
+)
+
+
+@contextlib.contextmanager
+def _snowflake() -> Iterator[dict[str, str]]:
+    """Provides the Snowflake page's account, from QUOLLARA_SNOWFLAKE_*.
+
+    Nothing is started: the page reads the test user's account, whose schema
+    holds ``GREEN_TRIPS``, the green taxi trips of January 2024. A temporary
+    Snowflake home folder holds its connection, named ``analytics``.
+
+    Yields:
+        ``SNOWFLAKE_HOME``, and the ``SNOWFLAKE_*`` values that the page
+        reads as a secret store would provide them, with the private key's
+        text in ``SNOWFLAKE_PRIVATE_KEY``.
+    """
+    settings = {
+        name: os.environ.get(f"QUOLLARA_SNOWFLAKE_{name}")
+        for name in _SNOWFLAKE_SETTINGS
+    }
+    if not all(settings.values()):
+        pytest.skip("set the QUOLLARA_SNOWFLAKE_* settings for the Snowflake page")
+    values = {name: str(value) for name, value in settings.items()}
+    with tempfile.TemporaryDirectory() as home:
+        connections = Path(home, "connections.toml")
+        connections.write_text(
+            "[analytics]\n"
+            + "".join(f'{name.lower()} = "{value}"\n' for name, value in values.items())
+            + 'authenticator = "SNOWFLAKE_JWT"\n',
+            encoding="utf-8",
+        )
+        connections.chmod(0o600)
+        key = Path(values.pop("PRIVATE_KEY_FILE")).read_text(encoding="utf-8")
+        yield {
+            "SNOWFLAKE_HOME": home,
+            "SNOWFLAKE_PRIVATE_KEY": key,
+            **{f"SNOWFLAKE_{name}": value for name, value in values.items()},
+        }
+
+
 SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str]]]] = {
     "s3": _s3,
     "sftp": _sftp,
     "postgres": _postgres,
+    "snowflake": _snowflake,
 }

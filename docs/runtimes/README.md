@@ -113,24 +113,30 @@ one_record_per_trip
 ## Run them in a warehouse
 
 `SnowflakeRuntime` computes the same checks inside Snowflake, on the same
-month loaded into a table named `GREEN_TRIPS`. It was loaded with this SQL;
-the column list is shortened here.
+month loaded into a table named `GREEN_TRIPS`. It was loaded with this SQL,
+which takes the columns and their types from the file:
 
 ```sql
-CREATE TABLE GREEN_TRIPS ("VendorID" NUMBER(10,0), "lpep_pickup_datetime" TIMESTAMP_NTZ(6), ...);
-PUT 'file:///data/green_tripdata_2024-01.parquet' @%GREEN_TRIPS;
-COPY INTO GREEN_TRIPS FROM @%GREEN_TRIPS
-  FILE_FORMAT = (TYPE = PARQUET USE_LOGICAL_TYPE = TRUE)
+CREATE FILE FORMAT TRIPS_PARQUET TYPE = PARQUET USE_LOGICAL_TYPE = TRUE;
+CREATE STAGE TRIPS_STAGE FILE_FORMAT = TRIPS_PARQUET;
+PUT 'file:///data/green_tripdata_2024-01.parquet' @TRIPS_STAGE AUTO_COMPRESS = FALSE;
+CREATE TABLE GREEN_TRIPS USING TEMPLATE (
+  SELECT ARRAY_AGG(OBJECT_CONSTRUCT(*)) WITHIN GROUP (ORDER BY ORDER_ID)
+  FROM TABLE(INFER_SCHEMA(LOCATION => '@TRIPS_STAGE', FILE_FORMAT => 'TRIPS_PARQUET'))
+);
+COPY INTO GREEN_TRIPS FROM @TRIPS_STAGE
+  FILE_FORMAT = (FORMAT_NAME = 'TRIPS_PARQUET')
   MATCH_BY_COLUMN_NAME = CASE_SENSITIVE;
 ```
 
-The run uses the named connection `quollara`. [Snowflake](../sources/snowflake.md) explains access and retention requirements.
+The run uses a named connection, `analytics`. [Snowflake](../sources/snowflake.md)
+explains how to connect, and the access the role needs.
 
 <!-- skip: needs a Snowflake account -->
 ```python
 from quollara.runtimes.snowflake import SnowflakeRuntime
 
-trips_table = qa.sources.Snowflake("quollara").table("GREEN_TRIPS")
+trips_table = qa.sources.Snowflake("analytics").table("GREEN_TRIPS")
 on_snowflake = qa.run(trips_suite(trips_table), runtime=SnowflakeRuntime())
 for polars, snowflake in zip(on_polars.checks, on_snowflake.checks):
     print(polars.check_id)
@@ -183,11 +189,13 @@ Data
   Dataset           GREEN_TRIPS
   Source            snowflake://QUOLLARA_TEST/CHECKS/GREEN_TRIPS
   Source kind       table
-  Data as of        2026-11-24T20:54:55+00:00
+  Data as of        2026-12-07T00:43:08+00:00
+  Read completed    2026-12-07T00:43:09+00:00
+  Modified at       2026-12-07T00:40:13+00:00
   Fingerprint       unavailable
   Consistency       time travel
-  Engine version    10.42.104
-  Source statement  01c8a206-010a-19fa-0012-6512001bc23a
+  Engine version    10.43.102
+  Source statement  01c8e66b-020a-4f55-0000-0013d0de7045
   Source ordering   run-local arbitrary order
   Missing           no value, or not a number
 
@@ -225,9 +233,9 @@ FAILED   one_record_per_trip                                             99.36% 
          362 of 56551 rows have a duplicate
 
 Run
-  Run ID            2d51a77a-5fb9-40bb-8bc4-491b8265baa6
-  Started at        2026-11-24T20:54:52+00:00
-  Duration          4.3 s
+  Run ID            6882f5a8-1be1-43d7-ae00-0cb8ef79e32e
+  Started at        2026-12-07T00:43:06+00:00
+  Duration          4.21 s
   Runtime           snowflake
   Quollara version  0.1.0
 ```
@@ -238,7 +246,7 @@ identifies that read by its statement ID. See [How a run holds its
 read](held-read.md).
 
 Column types can differ between two sources of the same data: the file has
-`int32` vendor IDs, and the table has `NUMBER(10,0)`. The checks above accept
+`int32` vendor IDs, and the table has `NUMBER(38,0)`. The checks above accept
 both. An expected schema of a delivery may need different types on each
 source.
 
