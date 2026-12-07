@@ -18,7 +18,10 @@ has been this quarter.
 
 ## The data incident loop
 
-<!-- diagram: loop -->
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/loop-dark.svg">
+<img src="docs/assets/diagrams/loop-light.svg" alt="The data incident loop">
+</picture>
 
 ### Detect
 
@@ -84,6 +87,19 @@ check was loosened. The records also fit the tools your team already uses.
 They load as tables into your warehouse and join with the calendars, owners
 and producers you already keep. Run after run, they grow into a history of
 your data quality that answers your questions.
+
+## How it works
+
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/parts-dark.svg">
+<img src="docs/assets/diagrams/parts-light.svg" alt="The parts of a Quollara run">
+</picture>
+
+You declare a suite: where the data lives, the delivery it must match, and
+the checks of your business requirements. `qa.run` reads the data with a
+runtime, in your Python process or inside the engine that holds the data, and
+gives back a result. You show the result as a report, keep it as a record, and
+load the rows that failed. [Concepts](docs/concepts.md) explains each part.
 
 ## Install
 

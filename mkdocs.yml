@@ -16,6 +16,9 @@ edit_uri: edit/main/docs/
 
 docs_dir: docs
 site_dir: site
+# The diagrams' files are for GitHub; the site draws each diagram in its page.
+exclude_docs: |
+  assets/diagrams/
 
 theme:
   name: material

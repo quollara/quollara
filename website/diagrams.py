@@ -1,7 +1,11 @@
 """The docs' diagrams, drawn as SVG in the site's diagram style.
 
-A page places a diagram with a line ``<!-- diagram: parts -->``, which the
-site's hooks replace with the SVG when the site is built.
+A page places a diagram with a ``<picture>`` of its two files in
+``docs/assets/diagrams``, one for light and one for dark themes, which
+GitHub shows. On the site, the hooks replace the picture with the SVG
+drawn in the page, which follows the site's own theme. ``python
+website/diagrams.py`` writes the files again after a diagram changes; a test
+fails while they differ from what this module draws.
 
 The diagrams of how Quollara works use three layers, each with its colour:
 Declare (blue) for what you declare, Run (green) for what a run does, and
@@ -182,11 +186,91 @@ def render(name: str) -> str:
         KeyError: If there is no diagram of that name.
     """
     diagram = DIAGRAMS[name]
+    opening = (
+        f'<svg viewBox="0 0 {diagram.width:g} {diagram.height:g}" role="img" '
+        f'aria-labelledby="qa-{name}-title qa-{name}-desc">'
+    )
+    return "\n".join(
+        ['<div class="qa-diagram" markdown="0">', opening, *_drawing(name), "</div>"]
+    )
+
+
+def standalone(name: str, scheme: str) -> str:
+    """Returns a diagram as an SVG file that holds its own styles.
+
+    The file uses the site's diagram styles in the colours of one theme, and
+    fonts that the reader's system has, so GitHub can show it as an image.
+
+    Args:
+        name: The diagram's name.
+        scheme: ``light`` or ``dark``.
+
+    Raises:
+        KeyError: If there is no diagram of that name, or no such scheme.
+    """
+    diagram = DIAGRAMS[name]
+    opening = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{diagram.width:g}" '
+        f'height="{diagram.height:g}" viewBox="0 0 {diagram.width:g} '
+        f'{diagram.height:g}" role="img" aria-labelledby="qa-{name}-title '
+        f'qa-{name}-desc" data-md-color-scheme="{_SCHEMES[scheme]}">'
+    )
+    drawing = _drawing(name)
+    # The site's rules select descendants of a qa-diagram block.
+    return "\n".join(
+        [
+            opening,
+            f"<style>{_FILE_STYLE}{_site_style()}</style>",
+            '<g class="qa-diagram">',
+            *drawing[:-1],
+            "</g>",
+            drawing[-1],
+            "",
+        ]
+    )
+
+
+_SCHEMES = {"light": "default", "dark": "slate"}
+"""The site's colour scheme for each theme of a standalone file."""
+
+_FILE_STYLE = """
+svg { font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI",
+  Helvetica, Arial, sans-serif; overflow: visible; }
+svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
+  Menlo, Consolas, monospace; }
+[data-md-color-scheme="default"] { --md-default-fg-color: rgba(0, 0, 0, .87);
+  --md-default-fg-color--light: rgba(0, 0, 0, .54); }
+[data-md-color-scheme="slate"] {
+  --md-default-fg-color: hsla(215, 15%, 90%, .82);
+  --md-default-fg-color--light: hsla(215, 15%, 90%, .56); }
+"""
+"""What a standalone file needs that the site's theme otherwise gives."""
+
+STYLESHEET = Path(__file__).resolve().parent.parent / (
+    "docs/assets/stylesheets/quollara.css"
+)
+"""The site's stylesheet, whose diagram section the standalone files copy."""
+
+FILES = Path(__file__).resolve().parent.parent / "docs" / "assets" / "diagrams"
+"""Where the standalone files are, named ``NAME-light.svg`` and ``NAME-dark.svg``."""
+
+
+def _site_style() -> str:
+    """Returns the diagram section of the site's stylesheet."""
+    css = STYLESHEET.read_text(encoding="utf-8")
+    start = css.index("/* Drawn diagrams")
+    end = css.index("/* Navigation")
+    # On the site the rule sizes the page's SVG; a file sizes itself.
+    return css[start:end].replace(
+        ".qa-diagram svg { width: 100%; height: auto; ", ".qa-diagram { "
+    )
+
+
+def _drawing(name: str) -> list[str]:
+    """Returns the content of a diagram's SVG, and its closing tag."""
+    diagram = DIAGRAMS[name]
     title, description = f"qa-{name}-title", f"qa-{name}-desc"
     out = [
-        '<div class="qa-diagram" markdown="0">',
-        f'<svg viewBox="0 0 {diagram.width:g} {diagram.height:g}" role="img" '
-        f'aria-labelledby="{title} {description}">',
         f'<title id="{title}">{escape(diagram.title)}</title>',
         f'<desc id="{description}">{escape(diagram.description)}</desc>',
         "<defs>",
@@ -220,8 +304,8 @@ def render(name: str) -> str:
     out.extend(_light(name, diagram.arrows))
     for box in diagram.boxes:
         out.extend(_box(box))
-    out += ["</svg>", "</div>"]
-    return "\n".join(out)
+    out.append("</svg>")
+    return out
 
 
 def _light(name: str, arrows: list[Arrow]) -> list[str]:
@@ -714,3 +798,23 @@ def _loop() -> Diagram:
 
 DIAGRAMS = {"parts": _parts(), "run": _run(), "loop": _loop()}
 """Every diagram, by the name a page uses."""
+
+PICTURE = re.compile(
+    r'<picture>\n<source media="\(prefers-color-scheme: dark\)" '
+    r'srcset="(?P<folder>[^"]*?)(?P<name>[a-z_]+)-dark\.svg">\n'
+    r'<img src="(?P=folder)(?P=name)-light\.svg" alt="[^"]+">\n</picture>'
+)
+"""A page's picture of a diagram, as GitHub shows it."""
+
+
+def write() -> None:
+    """Writes the standalone file of every diagram, in each theme."""
+    FILES.mkdir(parents=True, exist_ok=True)
+    for name in DIAGRAMS:
+        for scheme in _SCHEMES:
+            path = FILES / f"{name}-{scheme}.svg"
+            path.write_text(standalone(name, scheme), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    write()

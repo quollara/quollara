@@ -27,6 +27,7 @@ import types
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from support.pages import PLACEHOLDERS, SERVICES
@@ -68,7 +69,6 @@ _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
 _SKIP = re.compile(r"^ *<!-- skip: (.+) -->$")
 _EXCERPT = "<!-- excerpt -->"
-_DIAGRAM = re.compile(r"^<!-- diagram: (.+) -->$", re.MULTILINE)
 _LIVE = "<!-- live -->"
 _SERVICE = re.compile(r"^<!-- service: (\S+) -->$", re.MULTILINE)
 # A report line that is there or not depending on how long the read took.
@@ -179,8 +179,8 @@ def _lines(node: ast.expr | ast.keyword) -> tuple[int, int]:
 
 
 @functools.cache
-def _diagram_names() -> frozenset[str]:
-    """Returns the names of the diagrams website/diagrams.py draws."""
+def _diagrams() -> ModuleType:
+    """Returns website/diagrams.py, which draws the docs' diagrams."""
     spec = importlib.util.spec_from_file_location("diagrams", _WEBSITE / "diagrams.py")
     assert spec is not None
     assert spec.loader is not None
@@ -191,7 +191,7 @@ def _diagram_names() -> frozenset[str]:
         spec.loader.exec_module(module)
     finally:
         del sys.modules[spec.name]
-    return frozenset(module.DIAGRAMS)
+    return module
 
 
 def _normalized(text: str) -> list[str]:
@@ -313,10 +313,19 @@ class TestDocumentation:
         assert not unknown, f"{page.name}: no such service {unknown}"
 
     def test_places_only_diagrams_that_exist(self, page: Path) -> None:
-        # The site's hooks draw each diagram a page places, from website/.
-        placed = _DIAGRAM.findall(page.read_text(encoding="utf-8"))
-        unknown = [name for name in placed if name not in _diagram_names()]
-        assert not unknown, f"{page.name}: no such diagram {unknown}"
+        # GitHub shows each picture's files; the site's hooks draw the
+        # diagram in its place, so a picture they do not find stays a picture.
+        text = page.read_text(encoding="utf-8")
+        diagrams = _diagrams()
+        placed = list(diagrams.PICTURE.finditer(text))
+        assert text.count("assets/diagrams/") == 2 * len(placed), (
+            f"{page.name}: a diagram's file outside a picture the site draws"
+        )
+        for picture in placed:
+            name = picture["name"]
+            assert name in diagrams.DIAGRAMS, f"{page.name}: no such diagram {name}"
+            folder = (page.parent / picture["folder"]).resolve()
+            assert folder == diagrams.FILES, f"{page.name}: {name} not in {folder}"
 
     def test_links_lead_to_pages_and_headings(self, page: Path) -> None:
         text = page.read_text(encoding="utf-8")
@@ -329,6 +338,17 @@ class TestDocumentation:
             if anchor and linked.suffix == ".md":
                 headings = _HEADING.findall(_prose(linked.read_text(encoding="utf-8")))
                 assert anchor in {_anchor(h) for h in headings}, (page.name, target)
+
+
+class TestDiagramFiles:
+    @pytest.mark.parametrize("scheme", ["light", "dark"])
+    @pytest.mark.parametrize("name", sorted(_diagrams().DIAGRAMS))
+    def test_are_what_the_site_draws(self, name: str, scheme: str) -> None:
+        diagrams = _diagrams()
+        written = (diagrams.FILES / f"{name}-{scheme}.svg").read_text(encoding="utf-8")
+        assert written == diagrams.standalone(name, scheme), (
+            "a diagram changed: run uv run --locked python website/diagrams.py"
+        )
 
 
 class TestHugged:

@@ -5,7 +5,10 @@ that says what it found, and a record you keep as evidence. This page explains
 the parts you declare, how they fit together, and what a run gives back. Each
 section links to the part of the user guide that explains the part in full.
 
-<!-- diagram: parts -->
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/parts-dark.svg">
+<img src="assets/diagrams/parts-light.svg" alt="The parts of a Quollara run">
+</picture>
 
 ## How the parts fit together
 
@@ -216,7 +219,10 @@ See [Reports](reports.md), [Run records](records.md) and
 when the suite declares a delivery, and the failing rows load only when you
 ask for them.
 
-<!-- diagram: run -->
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/run-dark.svg">
+<img src="assets/diagrams/run-light.svg" alt="The steps of a Quollara run">
+</picture>
 
 1. The run finds the delivery, if the suite declares one. Run it when the
    delivery is due, and this step decides whether it arrived on time. If you

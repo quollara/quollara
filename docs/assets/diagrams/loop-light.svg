@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="570" viewBox="0 0 1000 570" role="img" aria-labelledby="qa-loop-title qa-loop-desc" data-md-color-scheme="default">
+<style>
+svg { font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI",
+  Helvetica, Arial, sans-serif; overflow: visible; }
+svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
+  Menlo, Consolas, monospace; }
+[data-md-color-scheme="default"] { --md-default-fg-color: rgba(0, 0, 0, .87);
+  --md-default-fg-color--light: rgba(0, 0, 0, .54); }
+[data-md-color-scheme="slate"] {
+  --md-default-fg-color: hsla(215, 15%, 90%, .82);
+  --md-default-fg-color--light: hsla(215, 15%, 90%, .56); }
+/* Drawn diagrams, from website/diagrams.py: one colour per layer of a run,
+   blue for what you declare, green for the run, violet for what you use
+   afterwards. Hubs are filled. */
+
+[data-md-color-scheme="default"] {
+  --qa-declare: #2563eb; --qa-declare-soft: #eff5ff;
+  --qa-run: #15803d;     --qa-run-soft: #ecfdf3;
+  --qa-use: #7c3aed;     --qa-use-soft: #f5f1ff;
+  --qa-node-bg: #ffffff;
+}
+[data-md-color-scheme="slate"] {
+  --qa-declare: #60a5fa; --qa-declare-soft: #0f1b2e;
+  --qa-run: #4ade80;     --qa-run-soft: #0d2318;
+  --qa-use: #a78bfa;     --qa-use-soft: #1a1430;
+  --qa-node-bg: #12161c;
+}
+.qa-diagram { margin: 1.5em 0; }
+.qa-diagram { font-family: var(--md-text-font-family); overflow: visible; }
+.qa-diagram .declare { --c: var(--qa-declare); --soft: var(--qa-declare-soft); }
+.qa-diagram .run { --c: var(--qa-run); --soft: var(--qa-run-soft); }
+.qa-diagram .use { --c: var(--qa-use); --soft: var(--qa-use-soft); }
+
+.qa-diagram .qa-group { fill: var(--soft); stroke: color-mix(in srgb, var(--c) 25%, transparent); stroke-width: 1; }
+.qa-diagram .qa-group-label { fill: var(--c); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.qa-diagram .qa-group-label .num { font-weight: 800; }
+
+.qa-diagram .qa-node > rect:first-of-type {
+  fill: var(--qa-node-bg); stroke: color-mix(in srgb, var(--c) 45%, transparent); stroke-width: 1.2;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--c) 18%, transparent));
+}
+.qa-diagram .qa-node .bar { fill: var(--c); }
+.qa-diagram .qa-node .icon path { fill: var(--c); }
+.qa-diagram .qa-node .t { fill: var(--md-default-fg-color); font-size: 17px; font-weight: 700; }
+.qa-diagram .qa-node .s { fill: var(--md-default-fg-color--light); font-size: 13.5px; }
+.qa-diagram .qa-node .c { fill: var(--c); font-family: var(--md-code-font-family); font-size: 13px; }
+
+.qa-diagram .hub > rect:first-of-type { fill: var(--c); stroke: var(--c); }
+.qa-diagram .hub .icon path, .qa-diagram .hub .t, .qa-diagram .hub .c { fill: var(--qa-node-bg); }
+.qa-diagram .hub .c { opacity: .9; }
+
+.qa-diagram .qa-edge { fill: none; stroke: color-mix(in srgb, var(--md-default-fg-color) 30%, transparent); stroke-width: 1.5; }
+.qa-diagram .qa-edge.dashed { stroke-dasharray: 5 5; }
+.qa-diagram .qa-edge-label { fill: var(--md-default-fg-color--light); font-size: 13px; font-style: italic; }
+.qa-diagram .qa-head { fill: color-mix(in srgb, var(--md-default-fg-color) 45%, transparent); }
+
+[data-md-color-scheme="default"] .qa-diagram {
+  --qa-detect: #e11d48; --qa-triage: #c2410c; --qa-diagnose: #7c3aed;
+  --qa-resolve: #2563eb; --qa-prevent: #15803d; --qa-report: #0e7490;
+}
+[data-md-color-scheme="slate"] .qa-diagram {
+  --qa-detect: #fb7185; --qa-triage: #fb923c; --qa-diagnose: #a78bfa;
+  --qa-resolve: #60a5fa; --qa-prevent: #4ade80; --qa-report: #22d3ee;
+}
+.qa-diagram .detect { --c: var(--qa-detect); }
+.qa-diagram .triage { --c: var(--qa-triage); }
+.qa-diagram .diagnose { --c: var(--qa-diagnose); }
+.qa-diagram .resolve { --c: var(--qa-resolve); }
+.qa-diagram .prevent { --c: var(--qa-prevent); }
+.qa-diagram .report { --c: var(--qa-report); }
+.qa-diagram .qa-node .o { fill: var(--c); font-size: 13px; font-weight: 600; }
+.qa-diagram .qa-light path {
+  fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round;
+  opacity: 0; filter: drop-shadow(0 0 5px var(--c));
+}
+@media (prefers-reduced-motion: reduce) { .qa-diagram .qa-light { display: none; } }
+
+</style>
+<g class="qa-diagram">
+<title id="qa-loop-title">The data incident loop</title>
+<desc id="qa-loop-desc">Six steps in a loop. Detect: find out before consumers do; a run checks each delivery. Triage: identify the type of failure; the result says whether the contract, a requirement or a check failed. Diagnose: find the exact cause, with the failing rows. Resolve: close the incident with evidence, from a full report. Prevent: stop it from coming back: define a check and verify it exactly implements the intent. Report: show how datasets are doing, from a long-run history to analyze over time.</desc>
+<defs>
+<marker id="qa-loop-head-detect" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head detect"/></marker>
+<marker id="qa-loop-head-diagnose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head diagnose"/></marker>
+<marker id="qa-loop-head-prevent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head prevent"/></marker>
+<marker id="qa-loop-head-report" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head report"/></marker>
+<marker id="qa-loop-head-resolve" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head resolve"/></marker>
+<marker id="qa-loop-head-triage" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head triage"/></marker>
+</defs>
+<path class="qa-edge" d="M651.4 102.1 L654.7 103.2 L657.9 104.2 L661.1 105.3 L664.3 106.4 L667.5 107.5 L670.7 108.6 L673.8 109.7 L676.9 110.9 L680.0 112.1 L683.1 113.3 L686.1 114.5 L689.1 115.8 L692.1 117.1 L695.1 118.4 L698.1 119.7 L701.0 121.0 L703.9 122.4 L706.8 123.7 L709.7 125.1 L712.5 126.5 L715.3 128.0 L718.1 129.4 L720.9 130.9 L723.6 132.4" marker-end="url(#qa-loop-head-triage)"/>
+<path class="qa-edge" d="M823.6 231.9 L824.5 234.1 L825.4 236.3 L826.2 238.4 L827.1 240.6 L827.8 242.8 L828.6 245.0 L829.3 247.2 L829.9 249.4 L830.5 251.6 L831.1 253.8 L831.6 256.0 L832.1 258.2 L832.6 260.5 L833.0 262.7 L833.4 264.9 L833.7 267.1 L834.0 269.4 L834.3 271.6 L834.5 273.8 L834.7 276.1 L834.8 278.3 L834.9 280.5 L835.0 282.8 L835.0 285.0 L835.0 287.2 L834.9 289.5 L834.8 291.7 L834.7 293.9 L834.5 296.2 L834.3 298.4 L834.0 300.6 L833.7 302.9 L833.4 305.1 L833.0 307.3 L832.6 309.5 L832.1 311.8 L831.6 314.0 L831.1 316.2 L830.5 318.4 L829.9 320.6 L829.3 322.8 L828.6 325.0 L827.8 327.2 L827.1 329.4 L826.2 331.6 L825.4 333.7 L824.5 335.9 L823.6 338.1" marker-end="url(#qa-loop-head-diagnose)"/>
+<path class="qa-edge" d="M723.6 437.6 L720.9 439.1 L718.1 440.6 L715.3 442.0 L712.5 443.5 L709.7 444.9 L706.8 446.3 L703.9 447.6 L701.0 449.0 L698.1 450.3 L695.1 451.6 L692.1 452.9 L689.1 454.2 L686.1 455.5 L683.1 456.7 L680.0 457.9 L676.9 459.1 L673.8 460.3 L670.7 461.4 L667.5 462.5 L664.3 463.6 L661.1 464.7 L657.9 465.8 L654.7 466.8 L651.4 467.9" marker-end="url(#qa-loop-head-resolve)"/>
+<path class="qa-edge" d="M348.6 467.9 L345.3 466.8 L342.1 465.8 L338.9 464.7 L335.7 463.6 L332.5 462.5 L329.3 461.4 L326.2 460.3 L323.1 459.1 L320.0 457.9 L316.9 456.7 L313.9 455.5 L310.9 454.2 L307.9 452.9 L304.9 451.6 L301.9 450.3 L299.0 449.0 L296.1 447.6 L293.2 446.3" marker-end="url(#qa-loop-head-prevent)"/>
+<path class="qa-edge" d="M172.9 329.4 L172.2 327.2 L171.4 325.0 L170.7 322.8 L170.1 320.6 L169.5 318.4 L168.9 316.2 L168.4 314.0 L167.9 311.8 L167.4 309.5 L167.0 307.3 L166.6 305.1 L166.3 302.9 L166.0 300.6 L165.7 298.4 L165.5 296.2 L165.3 293.9 L165.2 291.7 L165.1 289.5 L165.0 287.2 L165.0 285.0 L165.0 282.8 L165.1 280.5 L165.2 278.3 L165.3 276.1 L165.5 273.8 L165.7 271.6 L166.0 269.4 L166.3 267.1 L166.6 264.9 L167.0 262.7 L167.4 260.5 L167.9 258.2 L168.4 256.0 L168.9 253.8 L169.5 251.6 L170.1 249.4 L170.7 247.2 L171.4 245.0 L172.2 242.8 L172.9 240.6 L173.8 238.4 L174.6 236.3 L175.5 234.1 L176.4 231.9" marker-end="url(#qa-loop-head-report)"/>
+<path class="qa-edge" d="M276.4 132.4 L279.1 130.9 L281.9 129.4 L284.7 128.0 L287.5 126.5 L290.3 125.1 L293.2 123.7 L296.1 122.4 L299.0 121.0 L301.9 119.7 L304.9 118.4 L307.9 117.1 L310.9 115.8 L313.9 114.5 L316.9 113.3 L320.0 112.1 L323.1 110.9 L326.2 109.7 L329.3 108.6 L332.5 107.5 L335.7 106.4 L338.9 105.3 L342.1 104.2 L345.3 103.2 L348.6 102.1" marker-end="url(#qa-loop-head-detect)"/>
+<style>
+@keyframes qa-loop-light-0 { 0%, 0.00% { stroke-dashoffset: 16; opacity: 0; } 0.01% { stroke-dashoffset: 16; opacity: 1; } 9.71% { stroke-dashoffset: -78.4; opacity: 1; } 9.72%, 100% { opacity: 0; } }
+@keyframes qa-loop-light-1 { 0%, 12.63% { stroke-dashoffset: 16; opacity: 0; } 12.64% { stroke-dashoffset: 16; opacity: 1; } 23.26% { stroke-dashoffset: -109.4; opacity: 1; } 23.27%, 100% { opacity: 0; } }
+@keyframes qa-loop-light-2 { 0%, 26.17% { stroke-dashoffset: 16; opacity: 0; } 26.18% { stroke-dashoffset: 16; opacity: 1; } 35.88% { stroke-dashoffset: -78.4; opacity: 1; } 35.89%, 100% { opacity: 0; } }
+@keyframes qa-loop-light-3 { 0%, 38.80% { stroke-dashoffset: 16; opacity: 0; } 38.81% { stroke-dashoffset: 16; opacity: 1; } 48.51% { stroke-dashoffset: -59.5; opacity: 1; } 48.52%, 100% { opacity: 0; } }
+@keyframes qa-loop-light-4 { 0%, 51.43% { stroke-dashoffset: 16; opacity: 0; } 51.44% { stroke-dashoffset: 16; opacity: 1; } 61.14% { stroke-dashoffset: -100.0; opacity: 1; } 61.15%, 100% { opacity: 0; } }
+@keyframes qa-loop-light-5 { 0%, 64.06% { stroke-dashoffset: 16; opacity: 0; } 64.07% { stroke-dashoffset: 16; opacity: 1; } 73.77% { stroke-dashoffset: -78.4; opacity: 1; } 73.78%, 100% { opacity: 0; } }
+</style>
+<g class="qa-light">
+<path class="triage" d="M651.4 102.1 L654.7 103.2 L657.9 104.2 L661.1 105.3 L664.3 106.4 L667.5 107.5 L670.7 108.6 L673.8 109.7 L676.9 110.9 L680.0 112.1 L683.1 113.3 L686.1 114.5 L689.1 115.8 L692.1 117.1 L695.1 118.4 L698.1 119.7 L701.0 121.0 L703.9 122.4 L706.8 123.7 L709.7 125.1 L712.5 126.5 L715.3 128.0 L718.1 129.4 L720.9 130.9 L723.6 132.4" style="stroke-dasharray: 16 94.4; animation: qa-loop-light-0 5.15s linear infinite"/>
+<path class="diagnose" d="M823.6 231.9 L824.5 234.1 L825.4 236.3 L826.2 238.4 L827.1 240.6 L827.8 242.8 L828.6 245.0 L829.3 247.2 L829.9 249.4 L830.5 251.6 L831.1 253.8 L831.6 256.0 L832.1 258.2 L832.6 260.5 L833.0 262.7 L833.4 264.9 L833.7 267.1 L834.0 269.4 L834.3 271.6 L834.5 273.8 L834.7 276.1 L834.8 278.3 L834.9 280.5 L835.0 282.8 L835.0 285.0 L835.0 287.2 L834.9 289.5 L834.8 291.7 L834.7 293.9 L834.5 296.2 L834.3 298.4 L834.0 300.6 L833.7 302.9 L833.4 305.1 L833.0 307.3 L832.6 309.5 L832.1 311.8 L831.6 314.0 L831.1 316.2 L830.5 318.4 L829.9 320.6 L829.3 322.8 L828.6 325.0 L827.8 327.2 L827.1 329.4 L826.2 331.6 L825.4 333.7 L824.5 335.9 L823.6 338.1" style="stroke-dasharray: 16 125.4; animation: qa-loop-light-1 5.15s linear infinite"/>
+<path class="resolve" d="M723.6 437.6 L720.9 439.1 L718.1 440.6 L715.3 442.0 L712.5 443.5 L709.7 444.9 L706.8 446.3 L703.9 447.6 L701.0 449.0 L698.1 450.3 L695.1 451.6 L692.1 452.9 L689.1 454.2 L686.1 455.5 L683.1 456.7 L680.0 457.9 L676.9 459.1 L673.8 460.3 L670.7 461.4 L667.5 462.5 L664.3 463.6 L661.1 464.7 L657.9 465.8 L654.7 466.8 L651.4 467.9" style="stroke-dasharray: 16 94.4; animation: qa-loop-light-2 5.15s linear infinite"/>
+<path class="prevent" d="M348.6 467.9 L345.3 466.8 L342.1 465.8 L338.9 464.7 L335.7 463.6 L332.5 462.5 L329.3 461.4 L326.2 460.3 L323.1 459.1 L320.0 457.9 L316.9 456.7 L313.9 455.5 L310.9 454.2 L307.9 452.9 L304.9 451.6 L301.9 450.3 L299.0 449.0 L296.1 447.6 L293.2 446.3" style="stroke-dasharray: 16 75.5; animation: qa-loop-light-3 5.15s linear infinite"/>
+<path class="report" d="M172.9 329.4 L172.2 327.2 L171.4 325.0 L170.7 322.8 L170.1 320.6 L169.5 318.4 L168.9 316.2 L168.4 314.0 L167.9 311.8 L167.4 309.5 L167.0 307.3 L166.6 305.1 L166.3 302.9 L166.0 300.6 L165.7 298.4 L165.5 296.2 L165.3 293.9 L165.2 291.7 L165.1 289.5 L165.0 287.2 L165.0 285.0 L165.0 282.8 L165.1 280.5 L165.2 278.3 L165.3 276.1 L165.5 273.8 L165.7 271.6 L166.0 269.4 L166.3 267.1 L166.6 264.9 L167.0 262.7 L167.4 260.5 L167.9 258.2 L168.4 256.0 L168.9 253.8 L169.5 251.6 L170.1 249.4 L170.7 247.2 L171.4 245.0 L172.2 242.8 L172.9 240.6 L173.8 238.4 L174.6 236.3 L175.5 234.1 L176.4 231.9" style="stroke-dasharray: 16 116.0; animation: qa-loop-light-4 5.15s linear infinite"/>
+<path class="detect" d="M276.4 132.4 L279.1 130.9 L281.9 129.4 L284.7 128.0 L287.5 126.5 L290.3 125.1 L293.2 123.7 L296.1 122.4 L299.0 121.0 L301.9 119.7 L304.9 118.4 L307.9 117.1 L310.9 115.8 L313.9 114.5 L316.9 113.3 L320.0 112.1 L323.1 110.9 L326.2 109.7 L329.3 108.6 L332.5 107.5 L335.7 106.4 L338.9 105.3 L342.1 104.2 L345.3 103.2 L348.6 102.1" style="stroke-dasharray: 16 94.4; animation: qa-loop-light-5 5.15s linear infinite"/>
+</g>
+<g class="qa-node detect">
+<rect x="360" y="41" width="280" height="78" rx="12"/>
+<rect class="bar" x="360" y="55" width="4" height="50" rx="2"/>
+<svg class="icon" x="376" y="54" width="22" height="22" viewBox="0 0 24 24"><path d="M10 21h4a2 2 0 0 1-2 2 2 2 0 0 1-2-2m11-2v1H3v-1l2-2v-6c0-3.1 2.03-5.83 5-6.71V4a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.29c2.97.88 5 3.61 5 6.71v6zm-4-8a5 5 0 0 0-5-5 5 5 0 0 0-5 5v7h10zm2.75-7.81-1.42 1.42A8.98 8.98 0 0 1 21 11h2c0-2.93-1.16-5.75-3.25-7.81M1 11h2c0-2.4.96-4.7 2.67-6.39L4.25 3.19A10.96 10.96 0 0 0 1 11"/></svg>
+<text class="t" x="406" y="71">Detect</text>
+<text class="s" x="406" y="90">Find out before consumers do</text>
+<text class="o" x="406" y="108">a run checks each delivery</text>
+</g>
+<g class="qa-node triage">
+<rect x="650.119" y="143.5" width="280" height="78" rx="12"/>
+<rect class="bar" x="650.119" y="157.5" width="4" height="50" rx="2"/>
+<svg class="icon" x="666.119" y="156.5" width="22" height="22" viewBox="0 0 24 24"><path d="M3 4v8.5l3-3L9 13c1 1 1 2 1 2v6h4v-7s0-1-.53-2S12 10 12 10L9 6.58 11.5 4M18 4l-4.46 4.47L14 9s.93 1 1.47 2c.21.4.33.79.4 1.13L21 7"/></svg>
+<text class="t" x="696.119" y="173.5">Triage</text>
+<text class="s" x="696.119" y="192.5">Identify the type of failure</text>
+<text class="o" x="696.119" y="210.5">contract, requirement or check</text>
+</g>
+<g class="qa-node diagnose">
+<rect x="650.119" y="348.5" width="280" height="78" rx="12"/>
+<rect class="bar" x="650.119" y="362.5" width="4" height="50" rx="2"/>
+<svg class="icon" x="666.119" y="361.5" width="22" height="22" viewBox="0 0 24 24"><path d="M9.46 6.28 11.05 9c-2.58.26-4.55 2.41-4.55 5a5 5 0 0 0 5 5c2.05 0 3.81-1.23 4.58-3H13.5v-2h8v2h-2.25a8.05 8.05 0 0 1-2.46 4h2.71v2h-16v-2h2.71a8 8 0 0 1-2.71-6c0-3.63 2.46-6.8 5.96-7.72m3.28-4.21.76 1.3.86-.5 3.5 6.06-3.47 2-3.5-6.06.87-.5-.76-1.3z"/></svg>
+<text class="t" x="696.119" y="378.5">Diagnose</text>
+<text class="s" x="696.119" y="397.5">Find the exact cause</text>
+<text class="o" x="696.119" y="415.5">the cause and the failing rows</text>
+</g>
+<g class="qa-node resolve">
+<rect x="360" y="451" width="280" height="78" rx="12"/>
+<rect class="bar" x="360" y="465" width="4" height="50" rx="2"/>
+<svg class="icon" x="376" y="464" width="22" height="22" viewBox="0 0 24 24"><path d="M9 1.09V6H7V1.09C4.16 1.57 2 4.03 2 7c0 2.22 1.21 4.15 3 5.19V21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-8.81c1.79-1.04 3-2.97 3-5.19 0-2.97-2.16-5.43-5-5.91m1 9.37-1 .58V20H7v-8.96l-1-.58C4.77 9.74 4 8.42 4 7c0-1 .37-1.94 1-2.65V8h6V4.35c.63.71 1 1.65 1 2.65 0 1.42-.77 2.74-2 3.46M21.6 13l1.4 1.41L16.47 21 13 17.5l1.4-1.41 2.07 2.08z"/></svg>
+<text class="t" x="406" y="481">Resolve</text>
+<text class="s" x="406" y="500">Close the incident with evidence</text>
+<text class="o" x="406" y="518">a full report to share</text>
+</g>
+<g class="qa-node prevent">
+<rect x="69.8815" y="340" width="280" height="95" rx="12"/>
+<rect class="bar" x="69.8815" y="354" width="4" height="67" rx="2"/>
+<svg class="icon" x="85.8815" y="353" width="22" height="22" viewBox="0 0 24 24"><path d="M21 11c0 5.55-3.84 10.74-9 12-5.16-1.26-9-6.45-9-12V5l9-4 9 4zm-9 10c3.75-1 7-5.46 7-9.78V6.3l-7-3.12L5 6.3v4.92C5 15.54 8.25 20 12 21m-2-4-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9"/></svg>
+<text class="t" x="115.881" y="370">Prevent</text>
+<text class="s" x="115.881" y="389">Stop it from coming back</text>
+<text class="o" x="115.881" y="407">define a check and verify it</text>
+<text class="o" x="115.881" y="424">exactly implements the intent</text>
+</g>
+<g class="qa-node report">
+<rect x="69.8815" y="143.5" width="280" height="78" rx="12"/>
+<rect class="bar" x="69.8815" y="157.5" width="4" height="50" rx="2"/>
+<svg class="icon" x="85.8815" y="156.5" width="22" height="22" viewBox="0 0 24 24"><path d="m16 11.78 4.24-7.33 1.73 1-5.23 9.05-6.51-3.75L5.46 19H22v2H2V3h2v14.54L9.5 8z"/></svg>
+<text class="t" x="115.881" y="173.5">Report</text>
+<text class="s" x="115.881" y="192.5">Show how datasets are doing</text>
+<text class="o" x="115.881" y="210.5">a long-run history to analyze</text>
+</g>
+</g>
+</svg>

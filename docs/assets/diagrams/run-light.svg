@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1134" height="320" viewBox="0 0 1134 320" role="img" aria-labelledby="qa-run-title qa-run-desc" data-md-color-scheme="default">
+<style>
+svg { font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI",
+  Helvetica, Arial, sans-serif; overflow: visible; }
+svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
+  Menlo, Consolas, monospace; }
+[data-md-color-scheme="default"] { --md-default-fg-color: rgba(0, 0, 0, .87);
+  --md-default-fg-color--light: rgba(0, 0, 0, .54); }
+[data-md-color-scheme="slate"] {
+  --md-default-fg-color: hsla(215, 15%, 90%, .82);
+  --md-default-fg-color--light: hsla(215, 15%, 90%, .56); }
+/* Drawn diagrams, from website/diagrams.py: one colour per layer of a run,
+   blue for what you declare, green for the run, violet for what you use
+   afterwards. Hubs are filled. */
+
+[data-md-color-scheme="default"] {
+  --qa-declare: #2563eb; --qa-declare-soft: #eff5ff;
+  --qa-run: #15803d;     --qa-run-soft: #ecfdf3;
+  --qa-use: #7c3aed;     --qa-use-soft: #f5f1ff;
+  --qa-node-bg: #ffffff;
+}
+[data-md-color-scheme="slate"] {
+  --qa-declare: #60a5fa; --qa-declare-soft: #0f1b2e;
+  --qa-run: #4ade80;     --qa-run-soft: #0d2318;
+  --qa-use: #a78bfa;     --qa-use-soft: #1a1430;
+  --qa-node-bg: #12161c;
+}
+.qa-diagram { margin: 1.5em 0; }
+.qa-diagram { font-family: var(--md-text-font-family); overflow: visible; }
+.qa-diagram .declare { --c: var(--qa-declare); --soft: var(--qa-declare-soft); }
+.qa-diagram .run { --c: var(--qa-run); --soft: var(--qa-run-soft); }
+.qa-diagram .use { --c: var(--qa-use); --soft: var(--qa-use-soft); }
+
+.qa-diagram .qa-group { fill: var(--soft); stroke: color-mix(in srgb, var(--c) 25%, transparent); stroke-width: 1; }
+.qa-diagram .qa-group-label { fill: var(--c); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.qa-diagram .qa-group-label .num { font-weight: 800; }
+
+.qa-diagram .qa-node > rect:first-of-type {
+  fill: var(--qa-node-bg); stroke: color-mix(in srgb, var(--c) 45%, transparent); stroke-width: 1.2;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--c) 18%, transparent));
+}
+.qa-diagram .qa-node .bar { fill: var(--c); }
+.qa-diagram .qa-node .icon path { fill: var(--c); }
+.qa-diagram .qa-node .t { fill: var(--md-default-fg-color); font-size: 17px; font-weight: 700; }
+.qa-diagram .qa-node .s { fill: var(--md-default-fg-color--light); font-size: 13.5px; }
+.qa-diagram .qa-node .c { fill: var(--c); font-family: var(--md-code-font-family); font-size: 13px; }
+
+.qa-diagram .hub > rect:first-of-type { fill: var(--c); stroke: var(--c); }
+.qa-diagram .hub .icon path, .qa-diagram .hub .t, .qa-diagram .hub .c { fill: var(--qa-node-bg); }
+.qa-diagram .hub .c { opacity: .9; }
+
+.qa-diagram .qa-edge { fill: none; stroke: color-mix(in srgb, var(--md-default-fg-color) 30%, transparent); stroke-width: 1.5; }
+.qa-diagram .qa-edge.dashed { stroke-dasharray: 5 5; }
+.qa-diagram .qa-edge-label { fill: var(--md-default-fg-color--light); font-size: 13px; font-style: italic; }
+.qa-diagram .qa-head { fill: color-mix(in srgb, var(--md-default-fg-color) 45%, transparent); }
+
+[data-md-color-scheme="default"] .qa-diagram {
+  --qa-detect: #e11d48; --qa-triage: #c2410c; --qa-diagnose: #7c3aed;
+  --qa-resolve: #2563eb; --qa-prevent: #15803d; --qa-report: #0e7490;
+}
+[data-md-color-scheme="slate"] .qa-diagram {
+  --qa-detect: #fb7185; --qa-triage: #fb923c; --qa-diagnose: #a78bfa;
+  --qa-resolve: #60a5fa; --qa-prevent: #4ade80; --qa-report: #22d3ee;
+}
+.qa-diagram .detect { --c: var(--qa-detect); }
+.qa-diagram .triage { --c: var(--qa-triage); }
+.qa-diagram .diagnose { --c: var(--qa-diagnose); }
+.qa-diagram .resolve { --c: var(--qa-resolve); }
+.qa-diagram .prevent { --c: var(--qa-prevent); }
+.qa-diagram .report { --c: var(--qa-report); }
+.qa-diagram .qa-node .o { fill: var(--c); font-size: 13px; font-weight: 600; }
+.qa-diagram .qa-light path {
+  fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round;
+  opacity: 0; filter: drop-shadow(0 0 5px var(--c));
+}
+@media (prefers-reduced-motion: reduce) { .qa-diagram .qa-light { display: none; } }
+
+</style>
+<g class="qa-diagram">
+<title id="qa-run-title">The steps of a Quollara run</title>
+<desc id="qa-run-desc">A run takes a suite. With a delivery, it first finds the delivery. It reads the data once, then checks that the delivery has the agreed columns and enough rows. It computes every check on that read, loads the failing rows when asked, and cleans up. If the delivery is not as agreed, no check runs and the run cleans up. The run returns a result.</desc>
+<defs>
+<marker id="qa-run-head-run" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head run"/></marker>
+<marker id="qa-run-head-use" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="qa-head use"/></marker>
+</defs>
+<rect class="qa-group declare" x="12" y="10" width="180" height="300" rx="16"/><text class="qa-group-label declare" x="30" y="38">Declare</text>
+<rect class="qa-group run" x="200" y="10" width="758" height="300" rx="16"/><text class="qa-group-label run" x="218" y="38">Run</text>
+<rect class="qa-group use" x="972" y="10" width="150" height="300" rx="16"/><text class="qa-group-label use" x="990" y="38">Analyze</text>
+<path class="qa-edge" d="M172 109 L216 109" marker-end="url(#qa-run-head-run)"/>
+<path class="qa-edge" d="M438 109 L468 109" marker-end="url(#qa-run-head-run)"/>
+<path class="qa-edge" d="M690 109 L720 109" marker-end="url(#qa-run-head-run)"/>
+<path class="qa-edge" d="M786.6 148 V178 H327 V212" marker-end="url(#qa-run-head-run)"/>
+<path class="qa-edge" d="M438 251 L468 251" marker-end="url(#qa-run-head-run)"/>
+<path class="qa-edge" d="M690 251 L720 251" marker-end="url(#qa-run-head-run)"/>
+<path class="qa-edge" d="M942 251 L987 251" marker-end="url(#qa-run-head-use)"/>
+<path class="qa-edge dashed" d="M908.7 148 V212" marker-end="url(#qa-run-head-run)"/>
+<text class="qa-edge-label" x="900.7" y="200" text-anchor="end">not as agreed: no check runs</text>
+<style>
+@keyframes qa-run-light-0 { 0%, 0.00% { stroke-dashoffset: 16; opacity: 0; } 0.01% { stroke-dashoffset: 16; opacity: 1; } 8.00% { stroke-dashoffset: -44.0; opacity: 1; } 8.01%, 100% { opacity: 0; } }
+@keyframes qa-run-light-1 { 0%, 10.40% { stroke-dashoffset: 16; opacity: 0; } 10.41% { stroke-dashoffset: 16; opacity: 1; } 18.40% { stroke-dashoffset: -30.0; opacity: 1; } 18.41%, 100% { opacity: 0; } }
+@keyframes qa-run-light-2 { 0%, 20.80% { stroke-dashoffset: 16; opacity: 0; } 20.81% { stroke-dashoffset: 16; opacity: 1; } 28.80% { stroke-dashoffset: -30.0; opacity: 1; } 28.81%, 100% { opacity: 0; } }
+@keyframes qa-run-light-3 { 0%, 31.20% { stroke-dashoffset: 16; opacity: 0; } 31.21% { stroke-dashoffset: 16; opacity: 1; } 47.20% { stroke-dashoffset: -523.6; opacity: 1; } 47.21%, 100% { opacity: 0; } }
+@keyframes qa-run-light-4 { 0%, 49.60% { stroke-dashoffset: 16; opacity: 0; } 49.61% { stroke-dashoffset: 16; opacity: 1; } 57.60% { stroke-dashoffset: -30.0; opacity: 1; } 57.61%, 100% { opacity: 0; } }
+@keyframes qa-run-light-5 { 0%, 60.00% { stroke-dashoffset: 16; opacity: 0; } 60.01% { stroke-dashoffset: 16; opacity: 1; } 68.00% { stroke-dashoffset: -30.0; opacity: 1; } 68.01%, 100% { opacity: 0; } }
+@keyframes qa-run-light-6 { 0%, 70.40% { stroke-dashoffset: 16; opacity: 0; } 70.41% { stroke-dashoffset: 16; opacity: 1; } 78.40% { stroke-dashoffset: -45.0; opacity: 1; } 78.41%, 100% { opacity: 0; } }
+</style>
+<g class="qa-light">
+<path class="run" d="M172 109 L216 109" style="stroke-dasharray: 16 60.0; animation: qa-run-light-0 6.25s linear infinite"/>
+<path class="run" d="M438 109 L468 109" style="stroke-dasharray: 16 46.0; animation: qa-run-light-1 6.25s linear infinite"/>
+<path class="run" d="M690 109 L720 109" style="stroke-dasharray: 16 46.0; animation: qa-run-light-2 6.25s linear infinite"/>
+<path class="run" d="M786.6 148 V178 H327 V212" style="stroke-dasharray: 16 539.6; animation: qa-run-light-3 6.25s linear infinite"/>
+<path class="run" d="M438 251 L468 251" style="stroke-dasharray: 16 46.0; animation: qa-run-light-4 6.25s linear infinite"/>
+<path class="run" d="M690 251 L720 251" style="stroke-dasharray: 16 46.0; animation: qa-run-light-5 6.25s linear infinite"/>
+<path class="use" d="M942 251 L987 251" style="stroke-dasharray: 16 61.0; animation: qa-run-light-6 6.25s linear infinite"/>
+</g>
+<g class="qa-node declare hub">
+<rect x="32" y="70" width="140" height="78" rx="12"/>
+<svg class="icon" x="48" y="83" width="22" height="22" viewBox="0 0 24 24"><path d="M13 19c0 .34.04.67.09 1H4a2 2 0 0 1-2-2V6c0-1.11.89-2 2-2h6l2 2h8a2 2 0 0 1 2 2v5.81c-.61-.35-1.28-.59-2-.72V8H4v10h9.09c-.05.33-.09.66-.09 1m8.34-3.16-3.59 3.59-1.59-1.59L15 19l2.75 3 4.75-4.75z"/></svg>
+<text class="t" x="78" y="100">Suite</text>
+<text class="c" x="48" y="130">qa.Suite</text>
+</g>
+<g class="qa-node run">
+<rect x="216" y="70" width="222" height="78" rx="12"/>
+<rect class="bar" x="216" y="84" width="4" height="50" rx="2"/>
+<svg class="icon" x="232" y="83" width="22" height="22" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+<text class="t" x="262" y="100">Find the delivery</text>
+<text class="s" x="262" y="119">arrived on time, up to date</text>
+</g>
+<g class="qa-node run">
+<rect x="468" y="70" width="222" height="78" rx="12"/>
+<rect class="bar" x="468" y="84" width="4" height="50" rx="2"/>
+<svg class="icon" x="484" y="83" width="22" height="22" viewBox="0 0 24 24"><path d="M20 13.09V7c0-2.21-3.58-4-8-4S4 4.79 4 7v10c0 2.21 3.59 4 8 4 .46 0 .9 0 1.33-.06A6 6 0 0 1 13 19v-.05c-.32.05-.65.05-1 .05-3.87 0-6-1.5-6-2v-2.23c1.61.78 3.72 1.23 6 1.23.65 0 1.27-.04 1.88-.11A5.99 5.99 0 0 1 19 13c.34 0 .67.04 1 .09m-2-.64c-1.3.95-3.58 1.55-6 1.55s-4.7-.6-6-1.55V9.64c1.47.83 3.61 1.36 6 1.36s4.53-.53 6-1.36zM12 9C8.13 9 6 7.5 6 7s2.13-2 6-2 6 1.5 6 2-2.13 2-6 2m10 11-3 3-3-3h2v-4h2v4z"/></svg>
+<text class="t" x="514" y="100">Read the data</text>
+<text class="s" x="514" y="119">readable, not corrupt</text>
+</g>
+<g class="qa-node run">
+<rect x="720" y="70" width="222" height="78" rx="12"/>
+<rect class="bar" x="720" y="84" width="4" height="50" rx="2"/>
+<svg class="icon" x="736" y="83" width="22" height="22" viewBox="0 0 24 24"><path d="M21 16.5c0 .38-.21.71-.53.88l-7.9 4.44c-.16.12-.36.18-.57.18s-.41-.06-.57-.18l-7.9-4.44A.99.99 0 0 1 3 16.5v-9c0-.38.21-.71.53-.88l7.9-4.44c.16-.12.36-.18.57-.18s.41.06.57.18l7.9 4.44c.32.17.53.5.53.88zM12 4.15l-1.89 1.07L16 8.61l1.96-1.11zM6.04 7.5 12 10.85l1.96-1.1-5.88-3.4zM5 15.91l6 3.38v-6.71L5 9.21zm14 0v-6.7l-6 3.37v6.71z"/></svg>
+<text class="t" x="766" y="100">Check the delivery</text>
+<text class="s" x="766" y="119">schema and row count</text>
+</g>
+<g class="qa-node run">
+<rect x="216" y="212" width="222" height="78" rx="12"/>
+<rect class="bar" x="216" y="226" width="4" height="50" rx="2"/>
+<svg class="icon" x="232" y="225" width="22" height="22" viewBox="0 0 24 24"><path d="M14 10H3v2h11zm0-4H3v2h11zM3 16h7v-2H3zm18.5-4.5L23 13l-7 7-4.5-4.5L13 14l3 3z"/></svg>
+<text class="t" x="262" y="242">Compute the checks</text>
+<text class="s" x="262" y="261">business requirements</text>
+</g>
+<g class="qa-node run">
+<rect x="468" y="212" width="222" height="78" rx="12"/>
+<rect class="bar" x="468" y="226" width="4" height="50" rx="2"/>
+<svg class="icon" x="484" y="225" width="22" height="22" viewBox="0 0 24 24"><path d="M3 4h14c1.11 0 2 .89 2 2v12c0 1.11-.89 2-2 2H3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2m0 4v4h6V8zm8 0v4h6V8zm-8 6v4h6v-4zm8 0v4h6v-4zm12-7h-2v6h2zm0 8h-2v2h2z"/></svg>
+<text class="t" x="514" y="242">Load failing rows</text>
+<text class="s" x="514" y="261">rows that broke a check</text>
+</g>
+<g class="qa-node run">
+<rect x="720" y="212" width="222" height="78" rx="12"/>
+<rect class="bar" x="720" y="226" width="4" height="50" rx="2"/>
+<svg class="icon" x="736" y="225" width="22" height="22" viewBox="0 0 24 24"><path d="m19.36 2.72 1.42 1.42-5.72 5.71c1.07 1.54 1.22 3.39.32 4.59L9.06 8.12c1.2-.9 3.05-.75 4.59.32zM5.93 17.57c-2.01-2.01-3.24-4.41-3.58-6.65l4.88-2.09 7.44 7.44-2.09 4.88c-2.24-.34-4.64-1.57-6.65-3.58"/></svg>
+<text class="t" x="766" y="242">Clean up</text>
+<text class="s" x="766" y="261">nothing left behind</text>
+</g>
+<g class="qa-node use hub">
+<rect x="987" y="212" width="120" height="78" rx="12"/>
+<svg class="icon" x="1003" y="225" width="22" height="22" viewBox="0 0 24 24"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2m-7 0a1 1 0 0 1 1 1 1 1 0 0 1-1 1 1 1 0 0 1-1-1 1 1 0 0 1 1-1M7 7h10V5h2v14H5V5h2zm.5 6.5L9 12l2 2 4.5-4.5L17 11l-6 6z"/></svg>
+<text class="t" x="1033" y="242">Result</text>
+<text class="c" x="1003" y="272">RunResult</text>
+</g>
+</g>
+</svg>
