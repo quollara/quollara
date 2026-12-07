@@ -18,13 +18,16 @@ in detail. The next six show how the other kinds of incident differ.
 | [20 February](#the-trips-of-the-day-before) | The file holds the trips of 19 February. | A business requirement | The producer |
 
 This page uses the files of [The data incident loop](README.md). Each code
-block runs the DAG for one day with `replay.dag_run`, which returns the
-result of each check attempt. The function `show` prints one line for each
-attempt: when it started, which task and try it was, its status, and what
-broke an agreement.
+block runs the DAG for one day with `replay.dag_run`, as Airflow would. The
+team then works from the records that the checks saved. The function
+`records_of` reads the records of one day's delivery, and `show` prints one
+line for each check attempt: when it started, which task and try it was, its
+status, and what broke an agreement.
 
 ```python
-from datetime import date, time
+import hashlib
+from datetime import date, datetime, time
+from pathlib import Path
 
 import polars as pl
 
@@ -38,23 +41,39 @@ from producer import Plan
 from quarter import load_twice, utc
 
 
-def finding(result: qa.RunResult) -> str:
+def records_of(day: date) -> list[dict]:
+    """Returns the saved records of a day's delivery, in the order they ran."""
+    key = f"file_date={day:%Y-%m-%d}"
+    return [
+        record
+        for record in green_trips.saved_records()
+        if record["run"]["delivery_key"] == key
+    ]
+
+
+def finding(record: dict) -> str:
     """Returns what broke an agreement in a run, in a few words."""
-    failed = result.delivery.failed_step
-    if failed is not None:
-        return f"{failed}: {result.delivery.steps[failed].reason}"
-    broken = [c.check_id for c in result.checks if not c.status.is_passing]
+    for step in record["delivery_steps"]:
+        if step["status"] == "failed":
+            return f"{step['step']}: {step['reason']}"
+    broken = [
+        check["check_id"]
+        for check in record["checks"]
+        if check["status"] == "failed"
+    ]
     return ", ".join(broken)
 
 
-def show(results: list[qa.RunResult]) -> None:
+def show(records: list[dict]) -> None:
     """Prints one line for each check attempt."""
-    for result in results:
-        task = result.labels["task_id"]
-        attempt = f"try {result.labels['try_number']}"
-        status = result.status.value
-        line = f"{result.started_at:%d %b %H:%M}  {task:<14}{attempt}  {status:<8}"
-        print((line + finding(result)).rstrip())
+    for record in records:
+        run = record["run"]
+        started = datetime.fromisoformat(run["started_at"])
+        task = run["labels"]["task_id"]
+        attempt = f"try {run['labels']['try_number']}"
+        status = run["status"]
+        line = f"{started:%d %b %H:%M}  {task:<14}{attempt}  {status:<8}"
+        print((line + finding(record)).rstrip())
 
 
 pl.Config(
@@ -74,7 +93,8 @@ The producer did not announce it.
 The DAG runs at 06:00 on 2 January for the trips of 1 January:
 
 ```python
-new_year = replay.dag_run(date(2025, 1, 1))
+replay.dag_run(date(2025, 1, 1))
+new_year = records_of(date(2025, 1, 1))
 show(new_year)
 ```
 
@@ -95,13 +115,13 @@ added:
 
 ### Triage
 
-The first question is what kind of failure this is. The delivery's steps
-answer it:
+The first question is what kind of failure this is. The delivery steps of
+the record answer it:
 
 ```python
 landed = new_year[0]
-for name, step in landed.delivery.steps.items():
-    print(f"{name:<16}{step.status.value:<9}{step.statement}")
+for step in landed["delivery_steps"]:
+    print(f"{step['step']:<16}{step['status']:<9}{step['statement']}")
 ```
 
 ```text
@@ -118,13 +138,13 @@ starts with the producer, not with a fix in the team's pipeline.
 
 ### Diagnose
 
-The schema step says exactly how the columns differ:
+The schema mismatches of the record say exactly how the columns differ:
 
 ```python
-for mismatch in landed.delivery.schema_mismatches:
-    print(f"Kind:      {mismatch.kind}")
-    print(f"Column:    {mismatch.column_name}")
-    print(f"Observed:  {mismatch.observed}")
+for mismatch in landed["schema_mismatches"]:
+    print(f"Kind:      {mismatch['kind']}")
+    print(f"Column:    {mismatch['column_name']}")
+    print(f"Observed:  {mismatch['observed']}")
 ```
 
 ```text
@@ -134,14 +154,23 @@ Observed:  double
 ```
 
 The file has one more column, of type double, and every agreed column is as
-agreed. An engineer looks at the values of the new column in the file:
+agreed. An engineer looks at the values of the new column. The record names
+the file that the run read, and its SHA-256 shows whether the file changed
+since:
 
 ```python
-new_file = pl.read_parquet("landing/green_trips_2025-01-01.parquet")
+read = landed["source_files"][0]
+path = Path(read["location"])
+unchanged = hashlib.sha256(path.read_bytes()).hexdigest() == read["sha256"]
+print(f"File:       {path.name}")
+print(f"Unchanged:  {unchanged}")
+new_file = pl.read_parquet(path)
 print(new_file["cbd_congestion_fee"].value_counts(sort=True))
 ```
 
 ```text
+File:       green_trips_2025-01-01.parquet
+Unchanged:  True
 | cbd_congestion_fee | count |
 |--------------------|-------|
 | 0.0                | 959   |
@@ -154,7 +183,7 @@ has not started yet.
 ### Resolve
 
 The team opens a ticket for the producer, with the Delivery section of the
-report that the task logged:
+run's report. The record makes the same report as the task logged:
 
 ```python
 report = qa.report.to_text(landed, width=100)
@@ -185,7 +214,8 @@ district. The column stays in the files. Meanwhile, the run of 3 January
 fails in the same way:
 
 ```python
-show(replay.dag_run(date(2025, 1, 2)))
+replay.dag_run(date(2025, 1, 2))
+show(records_of(date(2025, 1, 2)))
 ```
 
 ```text
@@ -237,30 +267,27 @@ The check fails on these rows: 1 of 3 values is not in the set
 ```
 
 At 14:30 on 3 January, with the new agreement deployed, the team clears the
-two failed DAG runs, and Airflow runs them again:
+two failed DAG runs, and Airflow runs them again. The records of each
+delivery now hold its failed attempt and its rerun:
 
 ```python
-fixed = replay.dag_run(
-    date(2025, 1, 1),
-    with_fee,
-    at=utc(2025, 1, 3, 14, 30),
-    try_number=2,
-)
-fixed += replay.dag_run(
-    date(2025, 1, 2),
-    with_fee,
-    at=utc(2025, 1, 3, 14, 30),
-    try_number=2,
-)
-show(fixed)
-before = landed.delivery.definition.version[:12]
-after = fixed[0].delivery.definition.version[:12]
+for day in (date(2025, 1, 1), date(2025, 1, 2)):
+    replay.dag_run(day, with_fee, at=utc(2025, 1, 3, 14, 30), try_number=2)
+    show(records_of(day))
+landings = [
+    record["run"]
+    for record in records_of(date(2025, 1, 1))
+    if record["run"]["labels"]["task_id"] == "check_landing"
+]
+before, after = (run["delivery_version"][:12] for run in landings)
 print(f"Delivery version:  {before} before, {after} after")
 ```
 
 ```text
+02 Jan 06:00  check_landing try 1  failed  expected_schema: columns_mismatch
 03 Jan 14:30  check_landing try 2  passed
 03 Jan 14:40  check_lake    try 1  passed
+03 Jan 06:00  check_landing try 1  failed  expected_schema: columns_mismatch
 03 Jan 14:30  check_landing try 2  passed
 03 Jan 14:40  check_lake    try 1  passed
 Delivery version:  aa478e4a4f16 before, decf0248322c after
@@ -278,9 +305,11 @@ On 12 December, the producer writes the file of 11 December at 08:40, not by
 06:00:
 
 ```python
-late = replay.dag_run(date(2024, 12, 11), plan=Plan(written_at=time(8, 40)))
+replay.dag_run(date(2024, 12, 11), plan=Plan(written_at=time(8, 40)))
+late = records_of(date(2024, 12, 11))
 show(late)
-print(f"Written at:  {late[-2].delivery.written_at:%d %b %H:%M}")
+written = datetime.fromisoformat(late[-2]["run"]["delivery_written_at"])
+print(f"Written at:  {written:%d %b %H:%M}")
 ```
 
 ```text
@@ -306,7 +335,8 @@ On 19 December, the file of 18 December is cut short:
 
 ```python
 cut_short = Plan(cut_short=True, replaced_at=time(10, 30))
-show(replay.dag_run(date(2024, 12, 18), plan=cut_short))
+replay.dag_run(date(2024, 12, 18), plan=cut_short)
+show(records_of(date(2024, 12, 18)))
 ```
 
 ```text
@@ -319,17 +349,17 @@ once. The team asks the producer for the file again. The producer replaces it
 at 10:30, and the team clears the DAG run at 11:00:
 
 ```python
-show(
-    replay.dag_run(
-        date(2024, 12, 18),
-        plan=cut_short,
-        at=utc(2024, 12, 19, 11),
-        try_number=2,
-    )
+replay.dag_run(
+    date(2024, 12, 18),
+    plan=cut_short,
+    at=utc(2024, 12, 19, 11),
+    try_number=2,
 )
+show(records_of(date(2024, 12, 18)))
 ```
 
 ```text
+19 Dec 06:00  check_landing try 1  failed  readable: data_invalid
 19 Dec 11:00  check_landing try 2  passed
 19 Dec 11:10  check_lake    try 1  passed
 ```
@@ -342,17 +372,11 @@ run, so no check looks at the trips of 20 January, and no check fails. At
 records show that no run looked at that delivery:
 
 ```python
-def runs_of(key: str) -> int:
-    """Returns how many saved records a delivery has."""
-    records = green_trips.saved_records()
-    return sum(record["run"]["delivery_key"] == key for record in records)
-
-
-print(f"Runs of file_date=2025-01-20:  {runs_of('file_date=2025-01-20')}")
+print(f"Records of 20 January:  {len(records_of(date(2025, 1, 20)))}")
 ```
 
 ```text
-Runs of file_date=2025-01-20:  0
+Records of 20 January:  0
 ```
 
 A check that never ran cannot fail. The records hold only what ran, so the
@@ -361,7 +385,8 @@ expects. The [Report](report.md) does this for each day. The scheduler is
 back at 11:00, and Airflow runs the DAG run it missed:
 
 ```python
-show(replay.dag_run(date(2025, 1, 20), with_fee, at=utc(2025, 1, 21, 11)))
+replay.dag_run(date(2025, 1, 20), with_fee, at=utc(2025, 1, 21, 11))
+show(records_of(date(2025, 1, 20)))
 ```
 
 ```text
@@ -374,16 +399,34 @@ show(replay.dag_run(date(2025, 1, 20), with_fee, at=utc(2025, 1, 21, 11)))
 On 6 February, too many trips of 5 February have no passenger count:
 
 ```python
-show(replay.dag_run(date(2025, 2, 5), with_fee))
+replay.dag_run(date(2025, 2, 5), with_fee)
+counted = records_of(date(2025, 2, 5))
+show(counted)
 ```
 
 ```text
 06 Feb 06:00  check_landing try 1  failed  not_null:passenger_count
 ```
 
-The delivery is as agreed, and a business requirement failed. To see which
-trips break it, an engineer runs the suite again and collects some of the
-failing rows:
+The delivery is as agreed, and a business requirement failed. The record
+says by how much:
+
+```python
+check = next(c for c in counted[0]["checks"] if c["status"] == "failed")
+print(f"Required:  {check['statement']}")
+print(f"Observed:  {float(check['observed']):.2%}")
+print(f"Failing:   {check['message']}")
+```
+
+```text
+Required:  passenger_count is present in at least 94% of rows
+Observed:  93.78%
+Failing:   114 of 1834 rows are missing passenger_count
+```
+
+The record counts the failing rows, but it does not keep them. To see which
+trips break the requirement, an engineer runs the suite again on the same
+file, and collects some of the failing rows:
 
 ```python
 failures = qa.FailingRows(limit=5)
@@ -424,17 +467,17 @@ and clears the DAG run:
 
 ```python
 relaxed = Agreement(fee_from=date(2025, 1, 1), passengers_present=0.9)
-show(
-    replay.dag_run(
-        date(2025, 2, 5),
-        relaxed,
-        at=utc(2025, 2, 6, 14, 30),
-        try_number=2,
-    )
+replay.dag_run(
+    date(2025, 2, 5),
+    relaxed,
+    at=utc(2025, 2, 6, 14, 30),
+    try_number=2,
 )
+show(records_of(date(2025, 2, 5)))
 ```
 
 ```text
+06 Feb 06:00  check_landing try 1  failed  not_null:passenger_count
 06 Feb 14:30  check_landing try 2  passed
 06 Feb 14:40  check_lake    try 1  passed
 ```
@@ -449,7 +492,8 @@ On 10 February, the team releases a new version of its load task. It writes
 each trip twice. On 11 February:
 
 ```python
-show(replay.dag_run(date(2025, 2, 10), relaxed, load=load_twice))
+replay.dag_run(date(2025, 2, 10), relaxed, load=load_twice)
+show(records_of(date(2025, 2, 10)))
 ```
 
 ```text
@@ -464,17 +508,18 @@ team fixes the release, and at 10:00 on 13 February clears the tasks `load`
 and `check_lake` of each affected DAG run:
 
 ```python
-show(
-    replay.load_and_check_lake(
-        date(2025, 2, 10),
-        relaxed,
-        at=utc(2025, 2, 13, 10),
-        try_number=2,
-    )
+replay.load_and_check_lake(
+    date(2025, 2, 10),
+    relaxed,
+    at=utc(2025, 2, 13, 10),
+    try_number=2,
 )
+show(records_of(date(2025, 2, 10)))
 ```
 
 ```text
+11 Feb 06:00  check_landing try 1  passed
+11 Feb 06:10  check_lake    try 1  failed  one_record_per_trip
 13 Feb 10:05  check_lake    try 2  passed
 ```
 
@@ -484,12 +529,15 @@ On 21 February, the producer sends the trips of 19 February again, under the
 name of 20 February:
 
 ```python
-nineteenth = replay.dag_run(date(2025, 2, 19), relaxed)
+replay.dag_run(date(2025, 2, 19), relaxed)
 resent = Plan(trips_of=date(2025, 2, 19), replaced_at=time(12))
-twentieth = replay.dag_run(date(2025, 2, 20), relaxed, plan=resent)
+replay.dag_run(date(2025, 2, 20), relaxed, plan=resent)
+nineteenth = records_of(date(2025, 2, 19))
+twentieth = records_of(date(2025, 2, 20))
 show(twentieth)
 same = (
-    nineteenth[0].delivery.data_version == twentieth[0].delivery.data_version
+    nineteenth[0]["run"]["delivery_data_version"]
+    == twentieth[0]["run"]["delivery_data_version"]
 )
 print(f"Same data as 19 February:  {same}")
 ```

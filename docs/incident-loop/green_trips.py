@@ -192,8 +192,9 @@ def load(day: date) -> None:
 
 
 def saved_records() -> list[dict]:
-    """Returns every saved run record."""
-    return [
+    """Returns every saved run record, in the order the runs started."""
+    records = [
         json.loads(path.read_text(encoding="utf-8"))
-        for path in sorted(RECORDS.glob("*.json"))
+        for path in RECORDS.glob("*.json")
     ]
+    return sorted(records, key=lambda record: record["run"]["started_at"])

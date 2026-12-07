@@ -4,7 +4,8 @@ Each task attempt runs with the clock set to when Airflow would have
 started it, so each record has the times it would have had: the check of
 the file of 10 December starts at 06:00 UTC on 11 December, its first retry
 at 07:00. The tasks decide what to do next with ``green_trips.next_step``,
-as in the DAG.
+as in the DAG. Like a run in Airflow, a replayed run returns nothing: it
+leaves the records that its checks save, and their reports in the log.
 """
 
 from collections.abc import Callable
@@ -71,12 +72,12 @@ def load_and_check_lake(
     at: datetime,
     try_number: int = 1,
     load: Callable[[date], None] = green_trips.load,
-) -> list[qa.RunResult]:
-    """Runs the tasks load and check_lake."""
+) -> None:
+    """Runs the tasks load and check_lake, as when they are cleared."""
     with time_machine.travel(at, tick=False):
         load(day)
     suite = green_trips.lake_suite(day, agreement)
-    return [check_at(suite, "check_lake", day, try_number, at + TASK_TIME)]
+    check_at(suite, "check_lake", day, try_number, at + TASK_TIME)
 
 
 def dag_run(
@@ -87,7 +88,7 @@ def dag_run(
     at: datetime | None = None,
     try_number: int = 1,
     load: Callable[[date], None] = green_trips.load,
-) -> list[qa.RunResult]:
+) -> None:
     """Runs the DAG for the file of a day, or clears it and runs it again.
 
     Args:
@@ -97,15 +98,12 @@ def dag_run(
         at: When the run starts; by default its logical date.
         try_number: The try of the first attempt; a cleared task counts on.
         load: The task that loads the file into the lake.
-
-    Returns:
-        The results of the run's checks, in order.
     """
     results = check_landing(
         day, agreement, plan, at or logical_date(day), try_number
     )
     landed = results[-1]
     if green_trips.next_step(landed) != "continue":
-        return results
+        return
     started = landed.finished_at + TASK_TIME
-    return results + load_and_check_lake(day, agreement, at=started, load=load)
+    load_and_check_lake(day, agreement, at=started, load=load)

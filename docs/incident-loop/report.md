@@ -116,7 +116,11 @@ def morning(day: date, hour: int) -> datetime:
     return datetime.combine(day + timedelta(days=1), time(hour), tzinfo=UTC)
 
 
-days = quarter.days()
+first_day, last_day = date(2024, 12, 1), date(2025, 2, 28)
+days = [
+    first_day + timedelta(days=offset)
+    for offset in range((last_day - first_day).days + 1)
+]
 calendar = pl.DataFrame({
     "delivery_key": [f"file_date={day}" for day in days],
     "file_date": days,

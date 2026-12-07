@@ -272,11 +272,12 @@ def load(day: date) -> None:
 
 
 def saved_records() -> list[dict]:
-    """Returns every saved run record."""
-    return [
+    """Returns every saved run record, in the order the runs started."""
+    records = [
         json.loads(path.read_text(encoding="utf-8"))
-        for path in sorted(RECORDS.glob("*.json"))
+        for path in RECORDS.glob("*.json")
     ]
+    return sorted(records, key=lambda record: record["run"]["started_at"])
 ```
 
 The module puts each agreement in one place:
@@ -394,19 +395,23 @@ On the morning of 3 December, the DAG handles the trips of 2 December. The
 file is there at 05:10, both checks pass, and the trips are in the lake by
 06:10.
 
+The team starts from the records that the checks saved in its record folder:
+
 ```python
-from datetime import date
+from datetime import date, datetime
 
 import quollara as qa
 
+import green_trips
 import replay
 
-results = replay.dag_run(date(2024, 12, 2))
-for result in results:
-    task = result.labels["task_id"]
-    print(
-        f"{task:<15}{result.started_at:%Y-%m-%d %H:%M}  {result.status.value}"
-    )
+replay.dag_run(date(2024, 12, 2))
+records = green_trips.saved_records()
+for record in records:
+    run = record["run"]
+    task = run["labels"]["task_id"]
+    started = datetime.fromisoformat(run["started_at"])
+    print(f"{task:<15}{started:%Y-%m-%d %H:%M}  {run['status']}")
 ```
 
 ```text
@@ -414,11 +419,14 @@ check_landing  2024-12-03 06:00  passed
 check_lake     2024-12-03 06:10  passed
 ```
 
-The log of the task `check_landing` holds the report of its run. Its checks
+The log of the task `check_landing` holds the report of its run. Anyone in
+the team can make the same report again from the run's record. Its checks
 show what the trips of 2 December hold:
 
 ```python
-report = qa.report.to_text(results[0], width=100)
+landed = records[0]
+qa.records.validate(landed)
+report = qa.report.to_text(landed, width=100)
 print(report[report.index("\nChecks\n") + 1 : report.index("\nRun\n")])
 ```
 
