@@ -14,7 +14,6 @@ import os
 import subprocess
 import tempfile
 import time
-import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -135,11 +134,15 @@ def _sftp() -> Iterator[dict[str, str]]:
 
 @contextlib.contextmanager
 def _container(
-    image: str, port: str, environment: dict[str, str], ready: list[str]
+    name: str, image: str, port: str, environment: dict[str, str], ready: list[str]
 ) -> Iterator[str]:
     """Runs a Docker container until the block ends.
 
+    A container left by a run that was stopped before it could clean up has
+    the same name, and is removed first, so that it never holds the port.
+
     Args:
+        name: The service's name; the container is ``quollara-docs-NAME``.
         image: The image to run.
         port: The port mapping, such as ``"127.0.0.1:5433:5432"``.
         environment: The container's environment variables.
@@ -149,26 +152,30 @@ def _container(
     Yields:
         The container's name, for ``docker exec``.
     """
-    name = f"quollara-docs-{uuid.uuid4().hex[:8]}"
+    name = f"quollara-docs-{name}"
+    # A page's service can change HOME, where Docker keeps its context, so
+    # every command talks to the daemon this one started on.
+    docker = dict(os.environ)
+
+    def run(*args: str, check: bool = False) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            ["docker", *args], env=docker, capture_output=True, check=check
+        )
+
+    run("rm", "-f", name)
     options = [
         arg for key, value in environment.items() for arg in ("-e", f"{key}={value}")
     ]
-    subprocess.run(
-        ["docker", "run", "-d", "--rm", "--name", name, "-p", port, *options, image],
-        check=True,
-        capture_output=True,
-    )
+    run("run", "-d", "--rm", "--name", name, "-p", port, *options, image, check=True)
     try:
         deadline = time.monotonic() + 120
-        while subprocess.run(
-            ["docker", "exec", name, *ready], capture_output=True
-        ).returncode:
+        while run("exec", name, *ready).returncode:
             if time.monotonic() > deadline:
                 raise RuntimeError(f"{image} was not ready within 120 seconds")
             time.sleep(1)
         yield name
     finally:
-        subprocess.run(["docker", "stop", name], capture_output=True)
+        run("stop", name)
 
 
 # The port of the PostgreSQL page's server: not 5432, which a developer's own
@@ -202,6 +209,7 @@ def _postgres() -> Iterator[dict[str, str]]:
         provide it.
     """
     with _container(
+        "postgres",
         "postgres:17.6",
         f"127.0.0.1:{POSTGRES_PORT}:5432",
         {"POSTGRES_PASSWORD": "admin-secret", "POSTGRES_DB": "sales"},
@@ -234,6 +242,68 @@ def _postgres() -> Iterator[dict[str, str]]:
             "PGPASSWORD": "checks-secret",
             "SALES_DB_PASSWORD": "checks-secret",
         }
+
+
+# The port of the MySQL page's server: not 3306, which a developer's own
+# server may hold.
+MYSQL_PORT = 3307
+_MYSQL_SETUP = """
+CREATE DATABASE sales;
+CREATE TABLE sales.orders (
+    order_id INT PRIMARY KEY,
+    order_date DATE NOT NULL,
+    amount DECIMAL(10, 2),
+    status VARCHAR(20)
+) ENGINE = InnoDB;
+INSERT INTO sales.orders VALUES
+    (1, '2026-11-12', 25.00, 'shipped'),
+    (2, '2026-11-12', -5.00, 'refunded'),
+    (3, '2026-11-12', NULL, 'pending'),
+    (4, '2026-11-13', 40.00, 'shipped');
+CREATE USER 'checks'@'%' IDENTIFIED BY 'checks-secret';
+GRANT SELECT ON sales.* TO 'checks'@'%';
+"""
+
+
+@contextlib.contextmanager
+def _mysql() -> Iterator[dict[str, str]]:
+    """Starts MySQL 8.4 with the sales database of the MySQL page.
+
+    A temporary home folder holds ``~/.my.cnf``, whose ``[client]`` section
+    connects as the user ``checks``, who may only read ``sales``.
+
+    Yields:
+        ``HOME``, and the password in ``SALES_DB_PASSWORD``, as a secret
+        store would provide it.
+    """
+    with (
+        _container(
+            "mysql",
+            "mysql:8.4",
+            f"127.0.0.1:{MYSQL_PORT}:3306",
+            {"MYSQL_ROOT_PASSWORD": "admin-secret"},
+            ["mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-padmin-secret"],
+        ) as name,
+        tempfile.TemporaryDirectory() as home,
+    ):
+        subprocess.run(
+            ["docker", "exec", "-i", name, "mysql", "-uroot", "-padmin-secret"],
+            input=_MYSQL_SETUP,
+            text=True,
+            check=True,
+            capture_output=True,
+        )
+        options = Path(home, ".my.cnf")
+        options.write_text(
+            "[client]\n"
+            "host = 127.0.0.1\n"
+            f"port = {MYSQL_PORT}\n"
+            "user = checks\n"
+            "password = checks-secret\n",
+            encoding="utf-8",
+        )
+        options.chmod(0o600)
+        yield {"HOME": home, "SALES_DB_PASSWORD": "checks-secret"}
 
 
 _SNOWFLAKE_SETTINGS = (
@@ -288,5 +358,6 @@ SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str
     "s3": _s3,
     "sftp": _sftp,
     "postgres": _postgres,
+    "mysql": _mysql,
     "snowflake": _snowflake,
 }
