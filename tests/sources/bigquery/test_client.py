@@ -15,7 +15,7 @@ from google.api_core.exceptions import (
     NotFound,
     ServiceUnavailable,
 )
-from google.auth.exceptions import DefaultCredentialsError
+from google.auth.exceptions import DefaultCredentialsError, RefreshError
 from google.cloud import bigquery
 
 from quollara.core import engine_jobs
@@ -306,6 +306,25 @@ class TestOpenTable:
             ErrorType.PERMISSION_DENIED,
             "Sign in with gcloud auth application-default login, or give the "
             "source a client.",
+        )
+
+    def test_refused_credentials_say_what_to_check(self) -> None:
+        # As a client gives it for a token Google does not accept.
+        client = Mock()
+        client.get_table.side_effect = cast(Any, RefreshError)(
+            "('invalid_grant: secret', {'error': 'invalid_grant'})"
+        )
+        with (
+            pytest.raises(SourceError) as excinfo,
+            BigQuery(client=client).table("project.dataset.table").open_sql(),
+        ):
+            pytest.fail("a read with refused credentials must not open")
+        error = excinfo.value
+        assert str(error) == "BigQuery refused the credentials (RefreshError)"
+        assert (error.error_type, error.helps) == (
+            ErrorType.PERMISSION_DENIED,
+            "Sign in again with gcloud auth application-default login, or check "
+            "the credentials of the client you give the source.",
         )
 
     def test_a_condition_selects_the_rows_every_query_reads(

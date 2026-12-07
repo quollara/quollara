@@ -107,6 +107,14 @@ _NO_CREDENTIALS = Meaning(
     "found no usable credentials",
     "Sign in with gcloud auth application-default login, or give the source a client.",
 )
+# Credentials found, as Application Default Credentials or a client's, that
+# Google refused or could not renew, such as an expired token.
+_REFUSED_CREDENTIALS = Meaning(
+    ErrorType.PERMISSION_DENIED,
+    "refused the credentials",
+    "Sign in again with gcloud auth application-default login, or check the "
+    "credentials of the client you give the source.",
+)
 
 
 def _failure(
@@ -131,8 +139,10 @@ def _failure(
         meaning = _REASONS.get(reason, UNMAPPED)
         if reason == "bytesBilledLimitExceeded" and cap is not None:
             details["maximum_bytes_billed"] = cap
-    elif isinstance(exc, DefaultCredentialsError | RefreshError):
+    elif isinstance(exc, DefaultCredentialsError):
         meaning = _NO_CREDENTIALS
+    elif isinstance(exc, RefreshError):
+        meaning = _REFUSED_CREDENTIALS
     # Without a reason, only statuses that BigQuery gives one meaning decide;
     # it answers 403 for a quota as well as for a denied permission.
     elif isinstance(exc, BadGateway | ServiceUnavailable):
