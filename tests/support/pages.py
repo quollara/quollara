@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import subprocess
 import tempfile
+import time
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -128,7 +131,111 @@ def _sftp() -> Iterator[dict[str, str]]:
             jump.stop()
 
 
+@contextlib.contextmanager
+def _container(
+    image: str, port: str, environment: dict[str, str], ready: list[str]
+) -> Iterator[str]:
+    """Runs a Docker container until the block ends.
+
+    Args:
+        image: The image to run.
+        port: The port mapping, such as ``"127.0.0.1:5433:5432"``.
+        environment: The container's environment variables.
+        ready: A command, run in the container, that succeeds once the
+            service is ready.
+
+    Yields:
+        The container's name, for ``docker exec``.
+    """
+    name = f"quollara-docs-{uuid.uuid4().hex[:8]}"
+    options = [
+        arg for key, value in environment.items() for arg in ("-e", f"{key}={value}")
+    ]
+    subprocess.run(
+        ["docker", "run", "-d", "--rm", "--name", name, "-p", port, *options, image],
+        check=True,
+        capture_output=True,
+    )
+    try:
+        deadline = time.monotonic() + 120
+        while subprocess.run(
+            ["docker", "exec", name, *ready], capture_output=True
+        ).returncode:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"{image} was not ready within 120 seconds")
+            time.sleep(1)
+        yield name
+    finally:
+        subprocess.run(["docker", "stop", name], capture_output=True)
+
+
+# The port of the PostgreSQL page's server: not 5432, which a developer's own
+# server may hold.
+POSTGRES_PORT = 5433
+_POSTGRES_SETUP = """
+CREATE ROLE checks LOGIN PASSWORD 'checks-secret';
+CREATE TABLE public.orders (
+    order_id integer PRIMARY KEY,
+    order_date date NOT NULL,
+    amount numeric(10, 2),
+    status text
+);
+INSERT INTO public.orders VALUES
+    (1, '2026-11-12', 25.00, 'shipped'),
+    (2, '2026-11-12', -5.00, 'refunded'),
+    (3, '2026-11-12', NULL, 'pending'),
+    (4, '2026-11-13', 40.00, 'shipped');
+GRANT USAGE ON SCHEMA public TO checks;
+GRANT SELECT ON public.orders TO checks;
+"""
+
+
+@contextlib.contextmanager
+def _postgres() -> Iterator[dict[str, str]]:
+    """Starts PostgreSQL 17.6 with the sales database of the PostgreSQL page.
+
+    Yields:
+        The ``PG*`` variables that libpq reads, for the user ``checks``, and
+        its password in ``SALES_DB_PASSWORD``, as a secret store would
+        provide it.
+    """
+    with _container(
+        "postgres:17.6",
+        f"127.0.0.1:{POSTGRES_PORT}:5432",
+        {"POSTGRES_PASSWORD": "admin-secret", "POSTGRES_DB": "sales"},
+        ["pg_isready", "-U", "postgres", "-d", "sales", "-h", "127.0.0.1"],
+    ) as name:
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                name,
+                "psql",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                "postgres",
+                "-d",
+                "sales",
+            ],
+            input=_POSTGRES_SETUP,
+            text=True,
+            check=True,
+            capture_output=True,
+        )
+        yield {
+            "PGHOST": "127.0.0.1",
+            "PGPORT": str(POSTGRES_PORT),
+            "PGDATABASE": "sales",
+            "PGUSER": "checks",
+            "PGPASSWORD": "checks-secret",
+            "SALES_DB_PASSWORD": "checks-secret",
+        }
+
+
 SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str]]]] = {
     "s3": _s3,
     "sftp": _sftp,
+    "postgres": _postgres,
 }
