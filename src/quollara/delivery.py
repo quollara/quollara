@@ -4,19 +4,14 @@ Give one to ``qa.Delivery(availability=...)``. Each applies to one kind of
 source, and a suite refuses one that does not apply to its dataset before
 anything is read:
 
-==========================  =====================  ==============================
-Adapter                     Applies to             The delivery is there when
-==========================  =====================  ==============================
-``File()``                  ``File``               the file exists
-``FileChangedSince(t)``     ``File``               it exists, last written at or
-                                                   after ``t``
-``Folder()``                ``Folder``             the folder holds files
-``FilePartition(**v)``      ``Folder``             there are files for the values
-``Table()``                 tables, DataFrames,    the table exists
-                            data in memory
-``TablePartition(**v)``     tables, DataFrames,    at least one row has the values
-                            data in memory
-==========================  =====================  ==============================
+| Adapter | Applies to | The delivery is there when |
+| --- | --- | --- |
+| `File()` | `File` | the file exists |
+| `FileChangedSince(t)` | `File` | it exists, last written at or after `t` |
+| `Folder()` | `Folder` | the folder holds files |
+| `FilePartition(**v)` | `Folder` | there are files for the values |
+| `Table()` | tables, DataFrames, data in memory | the table exists |
+| `TablePartition(**v)` | tables, DataFrames, data in memory | a row has the values |
 
 Example:
     ```python

@@ -20,6 +20,7 @@ import contextlib
 import functools
 import importlib
 import importlib.util
+import inspect
 import io
 import re
 import sys
@@ -73,6 +74,8 @@ _LIVE = "<!-- live -->"
 _SERVICE = re.compile(r"^<!-- service: (\S+) -->$", re.MULTILINE)
 # A report line that is there or not depending on how long the read took.
 _SOMETIMES = re.compile(r"^\s*Read completed\s")
+# A border of a reStructuredText table: runs of "=" separated by spaces.
+_RST_TABLE_BORDER = re.compile(r"^\s*={2,}(?: +={2,})+\s*$")
 
 # What changes from one run to the next, and nothing else.
 _VARIES = (
@@ -211,6 +214,25 @@ def _anchor(heading: str) -> str:
     """Returns the anchor GitHub gives a heading."""
     plain = re.sub(r"[^\w\- ]", "", heading.lower())
     return plain.replace(" ", "-")
+
+
+def _public_docstrings(module: str) -> Iterator[tuple[str, str]]:
+    """Yields the docstrings the reference renders for a module, by name.
+
+    These are the module's own, each public name's, and those of the
+    attributes a public class defines.
+    """
+    loaded = importlib.import_module(module)
+    yield module, inspect.getdoc(loaded) or ""
+    for name in loaded.__all__:
+        value = getattr(loaded, name)
+        if name.startswith("_") or isinstance(value, types.ModuleType):
+            continue
+        yield name, inspect.getdoc(value) or ""
+        if inspect.isclass(value):
+            for member, attribute in vars(value).items():
+                if not member.startswith("_"):
+                    yield f"{name}.{member}", inspect.getdoc(attribute) or ""
 
 
 def _page(page: Path) -> object:
@@ -386,6 +408,17 @@ class TestReference:
             if module not in shown and f"{module}.{name}" not in shown
         ]
         assert not missing, f"add to docs/reference: {module}: {missing}"
+
+    @pytest.mark.parametrize("module", _PUBLIC_MODULES)
+    def test_writes_docstring_tables_in_markdown(self, module: str) -> None:
+        # The reference renders docstrings as Markdown, which shows the
+        # borders of a reStructuredText table as text.
+        written = [
+            name
+            for name, docstring in _public_docstrings(module)
+            if any(_RST_TABLE_BORDER.match(line) for line in docstring.splitlines())
+        ]
+        assert not written, f"write these tables in Markdown: {module}: {written}"
 
 
 class TestAnchor:
