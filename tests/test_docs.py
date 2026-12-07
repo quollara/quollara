@@ -340,17 +340,6 @@ class TestDocumentation:
                 assert anchor in {_anchor(h) for h in headings}, (page.name, target)
 
 
-class TestDiagramFiles:
-    @pytest.mark.parametrize("scheme", ["light", "dark"])
-    @pytest.mark.parametrize("name", sorted(_diagrams().DIAGRAMS))
-    def test_are_what_the_site_draws(self, name: str, scheme: str) -> None:
-        diagrams = _diagrams()
-        written = (diagrams.FILES / f"{name}-{scheme}.svg").read_text(encoding="utf-8")
-        assert written == diagrams.standalone(name, scheme), (
-            "a diagram changed: run uv run --locked python website/diagrams.py"
-        )
-
-
 class TestHugged:
     def test_finds_items_kept_together_on_their_own_line(self) -> None:
         code = 'run(\n    "orders", dataset=orders, checks=checks\n)\n'

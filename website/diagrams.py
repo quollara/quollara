@@ -3,9 +3,10 @@
 A page places a diagram with a ``<picture>`` of its two files in
 ``docs/assets/diagrams``, one for light and one for dark themes, which
 GitHub shows. On the site, the hooks replace the picture with the SVG
-drawn in the page, which follows the site's own theme. ``python
-website/diagrams.py`` writes the files again after a diagram changes; a test
-fails while they differ from what this module draws.
+drawn in the page, which follows the site's own theme. ``uv run --locked
+--only-group docs python website/diagrams.py`` writes the files again after a
+diagram or its styles change; the site's build stops while they differ from
+what this module draws.
 
 The diagrams of how Quollara works use three layers, each with its colour:
 Declare (blue) for what you declare, Run (green) for what a run does, and
@@ -805,6 +806,17 @@ PICTURE = re.compile(
     r'<img src="(?P=folder)(?P=name)-light\.svg" alt="[^"]+">\n</picture>'
 )
 """A page's picture of a diagram, as GitHub shows it."""
+
+
+def stale() -> list[Path]:
+    """Returns the standalone files that are missing or differ from the drawing."""
+    return [
+        path
+        for name in DIAGRAMS
+        for scheme in _SCHEMES
+        if not (path := FILES / f"{name}-{scheme}.svg").is_file()
+        or path.read_text(encoding="utf-8") != standalone(name, scheme)
+    ]
 
 
 def write() -> None:

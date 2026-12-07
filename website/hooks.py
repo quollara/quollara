@@ -18,13 +18,14 @@ from pathlib import Path
 from typing import Any
 
 from mkdocs.config.defaults import MkDocsConfig
+from mkdocs.exceptions import PluginError
 from mkdocs.structure.files import File, Files
 from mkdocs.structure.pages import Page
 
 ROOT = Path(__file__).resolve().parent.parent
 # MkDocs loads this file by its path, so its folder is not importable.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from diagrams import PICTURE, render  # noqa: E402
+from diagrams import PICTURE, render, stale  # noqa: E402
 
 HOME = "index.md"
 GUIDE = "guide.md"
@@ -32,6 +33,23 @@ GUIDE = "guide.md"
 # A Markdown link or image, ``[text](target)``, and an HTML ``src="target"``.
 _LINK = re.compile(r"(!?\[[^\]]*\])\(([^)\s]+)\)")
 _SRC = re.compile(r'(src=")([^"]+)(")')
+
+
+def on_config(config: MkDocsConfig) -> MkDocsConfig:
+    """Stops the build while a diagram's files differ from what it draws.
+
+    Raises:
+        PluginError: If a diagram's file for GitHub is missing or out of date.
+    """
+    outdated = stale()
+    if outdated:
+        names = ", ".join(path.name for path in outdated)
+        raise PluginError(
+            f"The diagrams' files for GitHub are out of date ({names}). Write "
+            "them again with: uv run --locked --only-group docs python "
+            "website/diagrams.py"
+        )
+    return config
 
 
 def on_files(files: Files, config: MkDocsConfig) -> Files:
