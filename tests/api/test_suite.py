@@ -224,7 +224,9 @@ class TestSuite:
             (
                 Handmade(built={"paid": ir.col("status").eq("paid")}),
                 "checks[0] (handmade): metrics()['paid']: col('status').eq('paid') "
-                "is not an IR aggregation",
+                "is not an IR aggregation: it has one value for each row; "
+                "aggregate it, such as with count_where() for a condition or "
+                "mean() for a number",
             ),
             (
                 Handmade(condition=ir.col("status") != "paid"),  # type: ignore[comparison-overlap]

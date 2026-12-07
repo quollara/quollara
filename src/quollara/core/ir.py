@@ -1773,7 +1773,9 @@ def validate(node: object, kind: type[Node] = Node, *, _depth: int = 0) -> None:
             place requires. The message names the operand and its parent.
     """
     if not isinstance(node, kind):
-        raise TypeError(f"{_described(node)} is not {_kind_name(kind)}{_hint(node)}")
+        raise TypeError(
+            f"{_described(node)} is not {_kind_name(kind)}{_hint(node, kind)}"
+        )
     if isinstance(node, Element) and (node.binding is not None or node.depth >= _depth):
         raise TypeError("element is outside its list predicate binding")
     for name, required, many in _operand_fields(type(node)):
@@ -1783,7 +1785,7 @@ def validate(node: object, kind: type[Node] = Node, *, _depth: int = 0) -> None:
                 place = f"one of the {name}" if many else f"the {name}"
                 raise TypeError(
                     f"{place} of {node} is {_described(operand)}, not "
-                    f"{_kind_name(required)}{_hint(operand)}"
+                    f"{_kind_name(required)}{_hint(operand, required)}"
                 )
             depth = _depth + int(
                 isinstance(node, (ListAll, ListAny)) and name == "predicate"
@@ -1817,8 +1819,9 @@ def _declared_operands(node_type: type[Node]) -> _OperandFields:
 def _expression(value: Expr, builder: str) -> Expr:
     if isinstance(value, Expr):
         return value
+    hint = _hint(value, Expr)
     raise TypeError(
-        f"{builder} expects an IR expression, got {_described(value)}{_hint(value)}"
+        f"{builder} expects an IR expression, got {_described(value)}{hint}"
     )
 
 
@@ -1842,9 +1845,18 @@ def _kind_name(kind: type[Node]) -> str:
     return "an IR node"
 
 
-def _hint(value: object) -> str:
+def _hint(value: object, kind: type[Node]) -> str:
     # Python's == and != compare nodes as values and return a bool.
-    return "; compare with .eq(), not ==" if isinstance(value, bool) else ""
+    if isinstance(value, bool):
+        return "; compare with .eq(), not =="
+    # An expression has one value for each row, where one value for all the
+    # rows is needed, such as a condition returned as a metric.
+    if issubclass(kind, Agg) and isinstance(value, Expr):
+        return (
+            ": it has one value for each row; aggregate it, such as with "
+            "count_where() for a condition or mean() for a number"
+        )
+    return ""
 
 
 def walk(node: Node) -> Iterator[Node]:

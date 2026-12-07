@@ -62,3 +62,6 @@ SFTP and each engine.
 - When Google refuses BigQuery credentials that it found, such as a client's
   expired token, the error says that the credentials were refused, and what
   to check. It said that no credentials were found.
+- A custom rule whose `metrics()` returns a condition or another value for
+  each row is refused with what to do: aggregate it, such as with
+  `count_where()`. It said only that the value was not an IR aggregation.

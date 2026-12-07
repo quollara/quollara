@@ -629,7 +629,9 @@ class TestValidate:
             (
                 ir.col("a").is_null(),
                 ir.Agg,
-                "col('a').is_null() is not an IR aggregation",
+                "col('a').is_null() is not an IR aggregation: it has one value "
+                "for each row; aggregate it, such as with count_where() for a "
+                "condition or mean() for a number",
             ),
             (
                 ir.row_count(),
