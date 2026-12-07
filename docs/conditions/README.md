@@ -23,8 +23,14 @@ on different engines.
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/ir-dark.svg">
-<img src="../assets/diagrams/ir-light.svg" alt="One condition, computed by every runtime">
+<img src="../assets/diagrams/ir-light.svg" alt="A condition from Python, to its nodes, to each engine">
 </picture>
+
+The diagram follows the condition of the next section. The Python code
+builds three nodes: a comparison and the two columns it compares. Each
+runtime writes the same nodes in the terms of its engine, inside the work it
+does for the check. The SQL of each engine has its own dialect, such as the
+quotes around a column name.
 
 ## Write a condition
 

@@ -64,7 +64,8 @@ class Box:
         icon: The name of a Material Design icon, as Material for MkDocs
             ships it, such as ``database-outline``.
         role: What the part is, in a few words; a hub has none.
-        code: The code you write for it, in code type, or None.
+        code: The code you write for it, in code type, or None; a line
+            break in it makes the box taller by a line.
         offer: What it gives you, in the box's colour, or None; a line break
             in it makes the box taller by a line.
         hub: Whether everything flows through it; it is then filled.
@@ -83,8 +84,8 @@ class Box:
 
     @property
     def height(self) -> float:
-        """Its height: taller by a line for each line its offer adds."""
-        extra = self.offer.count("\n") if self.offer else 0
+        """Its height: taller by a line for each line its code or offer adds."""
+        extra = sum(text.count("\n") for text in (self.code, self.offer) if text)
         return HEIGHT + 17 * extra
 
     def left(self) -> tuple[float, float]:
@@ -421,11 +422,13 @@ def _box(box: Box) -> list[str]:
     out.append(
         f'<text class="t" x="{x + 46:g}" y="{y + 30:g}">{escape(box.title)}</text>'
     )
-    lines = [(box.role, "s"), (box.code, "c")]
+    lines = [(box.role, "s")]
+    lines += [(line, "c") for line in (box.code or "").splitlines()]
     lines += [(line, "o") for line in (box.offer or "").splitlines()]
     shown = [(text, kind) for text, kind in lines if text is not None]
     left = x + 16 if box.hub else x + 46
-    for (text, style), line_y in zip(shown, (y + 49, y + 67, y + 84), strict=False):
+    tops = (y + 49, y + 67, *(y + 84 + 17 * i for i in range(len(shown))))
+    for (text, style), line_y in zip(shown, tops, strict=False):
         if box.hub:
             line_y = y + 60
         out.append(
@@ -797,97 +800,117 @@ def _loop() -> Diagram:
     )
 
 
-def _ir() -> Diagram:
-    """One condition, translated by every runtime into its own engine's terms.
+def _around(start: tuple[float, float], end: tuple[float, float], turn: float) -> str:
+    """Returns an S-curve that turns at ``turn``, to pass beside the boxes."""
+    (x1, y1), (x2, y2) = start, end
+    if y1 == y2:
+        return link(start, end)
+    return f"M{x1:g} {y1:g} C{turn:g} {y1:g} {turn:g} {y2:g} {x2:g} {y2:g}"
 
-    It has no light: nothing in it happens in an order worth following.
+
+def _ir() -> Diagram:
+    """A condition from the Python you write, to its nodes, to each engine.
+
+    Each runtime's box shows what it writes for the condition, as its own
+    translation gives it, in the code's own words. It has no light: the
+    translations happen side by side, not in an order.
     """
-    condition = Box(
+    python = Box(
         "declare",
-        32,
-        166,
-        226,
-        "Condition",
-        "code-parentheses",
-        code="ir.col(...).ge(...)",
-        hub=True,
+        28,
+        146,
+        262,
+        "Python",
+        "language-python",
+        role="what you write",
+        code='ir.col("shipped_at")\n.ge(ir.col("created_at"))',
     )
-    types = Box(
-        "run",
-        318,
-        166,
-        212,
-        "Check the types",
-        "shape-outline",
-        role="against the data's columns",
+    compare = Box(
+        "declare",
+        406,
+        60,
+        200,
+        "compare",
+        "code-greater-than-or-equal",
+        role="true or false",
+        code="op: ge",
+    )
+    shipped = Box(
+        "declare",
+        314,
+        236,
+        186,
+        "col",
+        "table-column",
+        role="a column",
+        code="name: shipped_at",
+    )
+    created = Box(
+        "declare",
+        512,
+        236,
+        186,
+        "col",
+        "table-column",
+        role="a column",
+        code="name: created_at",
     )
     polars = Box(
         "run",
-        560,
+        746,
         60,
-        262,
-        "Polars",
-        "language-python",
+        404,
+        "PolarsRuntime",
+        "cog-outline",
         role="a Polars expression",
-        code="PolarsRuntime()",
+        code='pl.col("shipped_at") >= pl.col("created_at")',
     )
-    databases = Box(
+    postgres = Box(
         "run",
-        560,
+        746,
         166,
-        262,
-        "Databases",
-        "database-cog-outline",
-        role="SQL in the engine's dialect",
-        code="PostgreSQLRuntime()",
+        404,
+        "PostgreSQLRuntime",
+        "database-outline",
+        role="SQL in PostgreSQL's dialect",
+        code='"shipped_at" >= "created_at"',
     )
-    warehouses = Box(
+    bigquery = Box(
         "run",
-        560,
+        746,
         272,
-        262,
-        "Warehouses and clusters",
+        404,
+        "BigQueryRuntime",
         "cloud-outline",
-        role="SQL in the engine's dialect",
-        code="SnowflakeRuntime()",
+        role="SQL in BigQuery's dialect",
+        code="`shipped_at` >= `created_at`",
     )
-    result = Box(
-        "use",
-        884,
-        166,
-        176,
-        "Result",
-        "clipboard-check-outline",
-        code="RunResult",
-        hub=True,
-    )
-    runtimes = (polars, databases, warehouses)
     return Diagram(
-        width=1092,
+        width=1182,
         height=372,
-        title="One condition, computed by every runtime",
+        title="A condition from Python, to its nodes, to each engine",
         description=(
-            "You write a condition with ir. A run checks it against the "
-            "column types of the data it reads. The runtime then translates "
-            "it into its own engine's terms: a Polars expression, or SQL in "
-            "the dialect of a database, a warehouse or a cluster. Every "
-            "runtime computes the same meaning, so the result is the same."
+            'In Python you write ir.col("shipped_at").ge(ir.col("created_at")). '
+            "This builds a tree of nodes: a compare node with the operator ge, "
+            "and two col nodes, for shipped_at and created_at. When a suite "
+            "runs, the run checks the nodes against the column types of the "
+            "data, and the runtime translates them for its engine: Polars "
+            'writes pl.col("shipped_at") >= pl.col("created_at"), PostgreSQL '
+            'writes "shipped_at" >= "created_at", and BigQuery writes '
+            "`shipped_at` >= `created_at`."
         ),
         groups=[
-            Group("declare", 12, 270, "Declare"),
-            Group("run", 294, 548, "Run"),
-            Group("use", 854, 226, "Analyze"),
+            Group("declare", 12, 702, "Declare: Python builds ir nodes"),
+            Group("run", 726, 444, "Run: each runtime translates them"),
         ],
-        boxes=[condition, types, *runtimes, result],
+        boxes=[python, compare, shipped, created, polars, postgres, bigquery],
         arrows=[
-            Arrow(link(condition.right(), types.left()), "run", None),
+            Arrow(link(python.right(), compare.left()), "declare", None),
+            Arrow(link(compare.bottom(0.3), shipped.top()), "declare", None),
+            Arrow(link(compare.bottom(0.7), created.top()), "declare", None),
             *(
-                Arrow(link(types.right(), runtime.left()), "run", None)
-                for runtime in runtimes
-            ),
-            *(
-                Arrow(link(runtime.right(), result.left()), "use", None)
-                for runtime in runtimes
+                Arrow(_around(compare.right(), engine.left(), 722), "run", None)
+                for engine in (polars, postgres, bigquery)
             ),
         ],
     )
