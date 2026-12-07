@@ -15,6 +15,8 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import paramiko  # type: ignore[import-untyped]
@@ -369,6 +371,44 @@ def _sqlserver() -> Iterator[dict[str, str]]:
         }
 
 
+@contextlib.contextmanager
+def _spark() -> Iterator[dict[str, str]]:
+    """Writes the Spark page's orders, and stops its Spark session after.
+
+    The page reads ``orders/``, a Parquet folder in the current folder, with
+    a local Spark session of its own.
+
+    Yields:
+        No settings: the page's session needs none.
+    """
+    folder = Path("orders")
+    folder.mkdir()
+    pq.write_table(
+        pa.table(
+            {
+                "order_id": pa.array([1, 2, 3, 4], pa.int32()),
+                "order_date": pa.array(
+                    [date(2026, 11, 12)] * 3 + [date(2026, 11, 13)], pa.date32()
+                ),
+                "amount": pa.array(
+                    [Decimal("25.00"), Decimal("-5.00"), None, Decimal("40.00")],
+                    pa.decimal128(10, 2),
+                ),
+                "status": ["shipped", "refunded", "pending", "shipped"],
+            }
+        ),
+        folder / "part-0.parquet",
+    )
+    try:
+        yield {}
+    finally:
+        from pyspark.sql import SparkSession
+
+        session = SparkSession.getActiveSession()
+        if session is not None:
+            session.stop()
+
+
 _SNOWFLAKE_SETTINGS = (
     "ACCOUNT",
     "USER",
@@ -423,5 +463,6 @@ SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str
     "postgres": _postgres,
     "mysql": _mysql,
     "sqlserver": _sqlserver,
+    "spark": _spark,
     "snowflake": _snowflake,
 }
