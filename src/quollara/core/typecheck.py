@@ -595,6 +595,23 @@ def _decimal_result(node: ir.Expr, a: pa.DataType, b: pa.DataType) -> pa.Decimal
     return pa.decimal128(precision, scale)
 
 
+def number_type(node: ir.Expr, bindings: pa.Schema | Bindings) -> pa.DataType:
+    """Returns the exact type a numeric expression has, as the IR defines it.
+
+    Args:
+        node: A numeric expression, such as a column or arithmetic.
+        bindings: The Arrow schema of its input columns, or, inside a list
+            predicate, the bindings there.
+
+    Returns:
+        Int64, Float64, or a Decimal128 with its precision and scale.
+
+    Raises:
+        IRTypeError: If the expression is not a number.
+    """
+    return _arithmetic_operand_type(node, "number", _bound(bindings))
+
+
 def arithmetic_failure(node: ir.Node, bindings: pa.Schema | Bindings) -> str | None:
     """Words for how arithmetic in a tree can fail on a row, as the IR defines.
 

@@ -1,10 +1,12 @@
 import sqlite3
+from decimal import Decimal
+from typing import Any
 
 import pyarrow as pa
 import pytest
 from support.datasets import CountingDataset
 from support.errors import messages, typed
-from support.sql import SQLITE, SQLiteDataset, SQLiteRuntime
+from support.sql import SQLITE, SQLiteDataset, SQLiteRelation, SQLiteRuntime
 
 import quollara as qa
 from quollara.core import arrow, ir
@@ -16,7 +18,7 @@ from quollara.core.errors import (
     engine_code_of,
 )
 from quollara.core.runtime import ComputeResult, InvalidValues, Plan
-from quollara.core.sql import SqlInvalidValues, SqlQueryError
+from quollara.core.sql import SqlInvalidValues, SqlQuery, SqlQueryError
 from quollara.runtimes._sql.execution import bind
 
 OVERFLOW = (ErrorType.INVALID_DATA, "add result does not fit signed Int64")
@@ -25,6 +27,27 @@ REJECTED = "sqlite rejected query: no such function: REGEXP"
 
 def numbers() -> pa.Table:
     return pa.table({"n": [1, 2, 3, None], "s": ["a", "b", "a", None]})
+
+
+class _TrailingZerosDropped(SQLiteRelation):
+    """Stores decimals as floats, and gives them back without trailing zeros."""
+
+    @staticmethod
+    def _stored(value: Any) -> Any:
+        if isinstance(value, Decimal):
+            return float(value)
+        return SQLiteRelation._stored(value)
+
+    def query(self, query: SqlQuery) -> list[dict[str, Any]]:
+        return [
+            {
+                name: Decimal(repr(value)).normalize()
+                if isinstance(value, float)
+                else value
+                for name, value in row.items()
+            }
+            for row in super().query(query)
+        ]
 
 
 def computed(dataset: SQLiteDataset, plan: Plan) -> ComputeResult:
@@ -74,6 +97,42 @@ class TestBind:
         assert [p.name for p in dataset.condition.parameters] == ["w0"]
         assert (result.row_count, result.values) == (2, {"counted": 2})
         assert rows.rows.to_pydict() == {"n": [3], "s": ["a"]}
+
+    @pytest.mark.parametrize(
+        ("dtype", "low", "high"),
+        [
+            (pa.decimal128(10, 2), "-5.00", "25.00"),
+            # 38 digits, beyond Python's default precision of 28.
+            (
+                pa.decimal128(38, 36),
+                "-5.000000000000000000000000000000000000",
+                "25.000000000000000000000000000000000000",
+            ),
+        ],
+        ids=["10-2", "38-36"],
+    )
+    def test_a_decimal_minimum_and_maximum_keep_the_scale_of_their_type(
+        self, dtype: pa.DataType, low: str, high: str
+    ) -> None:
+        # As BigQuery's NUMERIC: the engine drops a decimal's trailing zeros.
+        dataset = SQLiteDataset(pa.table({"unused": [1]}))
+        amounts = pa.table(
+            {"amount": pa.array([Decimal("25"), Decimal("-5"), None], dtype)}
+        )
+        dataset.relation = _TrailingZerosDropped(amounts)
+        plan = Plan(
+            {
+                "low": ir.minimum(ir.col("amount")),
+                "high": ir.maximum(ir.col("amount")),
+            }
+        )
+
+        values = computed(dataset, plan).values
+
+        assert {key: str(value) for key, value in values.items()} == {
+            "low": low,
+            "high": high,
+        }
 
     def test_without_a_condition_the_source_is_given_none(self) -> None:
         dataset = SQLiteDataset(numbers())

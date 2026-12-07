@@ -55,3 +55,7 @@ SFTP and each engine.
   refuses the password (HTTP 401), which was `unknown`, and when the client
   does not trust its certificate, which was `unavailable` and said to run
   again.
+- On a SQL engine, the smallest and largest value of a decimal column keep
+  the column's scale, as in Polars: BigQuery gave `-5` and `40` for a
+  `NUMERIC(10, 2)` column, in check messages and run records, where they
+  are `-5.00` and `40.00`.

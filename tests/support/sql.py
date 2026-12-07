@@ -119,6 +119,10 @@ class SQLiteDialect(SqlSyntax):
             return self.count_where(value.text)
         if isinstance(node, ir.Count):
             return f"COUNT({value.text})"
+        if isinstance(node, ir.Minimum):
+            return f"MIN({value.text})"
+        if isinstance(node, ir.Maximum):
+            return f"MAX({value.text})"
         raise UnsupportedSqlError("test dialect cannot aggregate this node")
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from decimal import Context, Decimal
 from typing import Any
 
 import pyarrow as pa
@@ -271,8 +272,21 @@ class _Execution:
             elif value is not None and self._is_boolean(node):
                 # An engine without a boolean type, as MySQL, gives 1 or 0.
                 value = bool(value)
+            elif isinstance(value, Decimal) and isinstance(
+                node, (ir.Minimum, ir.Maximum)
+            ):
+                value = self._at_scale(node, value)
             values[key] = value
         return values, failures
+
+    def _at_scale(self, node: ir.Minimum | ir.Maximum, value: Decimal) -> Decimal:
+        # An engine can give a decimal without its trailing zeros, as
+        # BigQuery's NUMERIC does; the IR's value has its type's scale.
+        dtype = typecheck.number_type(node.operand, typecheck.Bindings(self.schema))
+        if not pa.types.is_decimal(dtype):
+            return value
+        # Decimal128 holds 38 digits; Python's default context holds 28.
+        return value.quantize(Decimal(1).scaleb(-dtype.scale), context=Context(prec=38))
 
     def _is_boolean(self, node: ir.Agg) -> bool:
         if not isinstance(node, (ir.Minimum, ir.Maximum)):
