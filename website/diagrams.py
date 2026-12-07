@@ -121,6 +121,7 @@ class Stop:
         title: The step's name.
         role: What the step does, in a few words.
         above: Whether its name is above the line; else it is below.
+        code: Its name in code, such as a task's ID, in code type, or None.
     """
 
     layer: str
@@ -130,6 +131,7 @@ class Stop:
     title: str
     role: str
     above: bool = True
+    code: str | None = None
 
     def left(self) -> tuple[float, float]:
         """Returns the left edge of its circle, on the line."""
@@ -445,20 +447,25 @@ def _curve(
 
 
 def _stop(stop: Stop) -> list[str]:
-    """Returns the SVG of one stop: its circle, number, name and role."""
+    """Returns the SVG of one stop: its circle, number, name, role and code."""
     x, y = stop.x, stop.y
-    title_y, role_y = (y - 52, y - 32) if stop.above else (y + 44, y + 64)
-    return [
+    lines = [(stop.title, "t"), (stop.role, "s")]
+    if stop.code is not None:
+        lines.append((stop.code, "c"))
+    first = y - 32 - 19 * (len(lines) - 1) if stop.above else y + 44
+    out = [
         f'<g class="qa-stop {stop.layer}">',
         f'<circle cx="{x:g}" cy="{y:g}" r="{RADIUS}"/>',
         f'<text class="n" x="{x:g}" y="{y + 5:g}" text-anchor="middle">'
         f"{stop.number}</text>",
-        f'<text class="t" x="{x:g}" y="{title_y:g}" text-anchor="middle">'
-        f"{escape(stop.title)}</text>",
-        f'<text class="s" x="{x:g}" y="{role_y:g}" text-anchor="middle">'
-        f"{escape(stop.role)}</text>",
-        "</g>",
     ]
+    for i, (text, style) in enumerate(lines):
+        out.append(
+            f'<text class="{style}" x="{x:g}" y="{first + 20 * i:g}" '
+            f'text-anchor="middle">{escape(text)}</text>'
+        )
+    out.append("</g>")
+    return out
 
 
 def _box(box: Box) -> list[str]:
@@ -961,96 +968,96 @@ def _ir() -> Diagram:
 def _pipeline() -> Diagram:
     """The incident loop guide's pipeline: a check where data lands, and after.
 
-    The tasks run top to bottom, so the run records sit beside both checks,
-    and each arrow spans one gap.
+    The DAG's tasks are numbered stops on one line, as the page's list
+    numbers them, between the producer's file and the consumers' dashboard.
+    Both checks save their records to the box under the line.
     """
-    rows = (70, 70 + HEIGHT + GAP, 70 + 2 * (HEIGHT + GAP))
-    tasks, use = 28 + 200 + GAP, 28 + 200 + GAP + 236 + GAP
+    line, segment = 150, 136
+    spacing = segment + 2 * RADIUS
     trips = Box(
         "producer",
         28,
-        rows[0],
-        200,
+        line - HEIGHT / 2,
+        184,
         "Trip file",
         "truck-delivery-outline",
         role="a day's trips, by 06:00",
     )
-    landing = Box(
-        "run",
-        tasks,
-        rows[0],
-        236,
-        "check_landing",
-        "package-variant-closed",
-        role="contract and requirements",
-        code="landing_suite(day)",
-    )
-    load = Box(
-        "run",
-        tasks,
-        rows[1],
-        236,
-        "load",
-        "database-import-outline",
-        role="into the lake",
-        code="load(day)",
-    )
-    lake = Box(
-        "run",
-        tasks,
-        rows[2],
-        236,
-        "check_lake",
-        "playlist-check",
-        role="requirements, after the load",
-        code="lake_suite(day)",
-    )
+    first = trips.x + trips.width + segment + RADIUS
+    tasks = [
+        ("Check the landed file", "contract and requirements", "check_landing"),
+        ("Load the trips", "into the lake", "load"),
+        ("Check the lake", "requirements, after the load", "check_lake"),
+    ]
+    stops = [
+        Stop("run", first + spacing * i, line, i + 1, title, role, code=code)
+        for i, (title, role, code) in enumerate(tasks)
+    ]
+    landing, load, lake = stops
     records = Box(
-        "use",
-        use,
-        rows[1],
+        "run",
+        load.x - 100,
+        line + 70,
         200,
         "Run records",
         "file-document-multiple-outline",
         role="one for each check",
         offer="same delivery key",
     )
-    consumers = Box(
+    dashboard = Box(
         "use",
-        use,
-        rows[2],
-        200,
-        "Consumers",
+        lake.x + RADIUS + segment,
+        line - HEIGHT / 2,
+        232,
+        "Dashboard",
         "monitor-dashboard",
-        role="usable by 07:00",
+        role="the trips, usable by 07:00",
     )
-    edge = landing.x + landing.width
+    middle = records.y + records.height / 2
+    saved_from_landing = (
+        f"M{landing.x:g} {landing.bottom()[1]:g} "
+        f"C{landing.x:g} {middle:g} {landing.x:g} {middle:g} "
+        f"{records.x:g} {middle:g}"
+    )
+    saved_from_lake = (
+        f"M{lake.x:g} {lake.bottom()[1]:g} "
+        f"C{lake.x:g} {middle:g} {lake.x:g} {middle:g} "
+        f"{records.x + records.width:g} {middle:g}"
+    )
+    pipeline = trips.x + trips.width + 32
     return Diagram(
-        width=use + 200 + 28,
-        height=rows[2] + HEIGHT + 32,
+        width=dashboard.x + dashboard.width + 28,
+        height=records.y + records.height + 32,
         title="The team's pipeline of green taxi trips",
         description=(
-            "The producer writes the file of a day's trips by 06:00. The task "
-            "check_landing checks it against the data contract and the "
-            "business requirements. The task load loads it into the lake, and "
-            "the task check_lake checks the trips in the lake against the "
-            "business requirements. The consumers use the trips by 07:00. "
+            "The producer writes the file of a day's trips by 06:00. The DAG "
+            "green_trips_daily then takes three steps. Its task check_landing "
+            "checks the landed file against the data contract and the business "
+            "requirements. Its task load loads the trips into the lake, and its "
+            "task check_lake checks the trips in the lake against the business "
+            "requirements. The consumers' dashboard uses the trips by 07:00. "
             "Each check saves a run record, and the records of both checks "
             "have the same delivery key."
         ),
         groups=[
-            Group("producer", 12, 232, "Producer"),
-            Group("run", tasks - 16, 236 + 32, "Pipeline: green_trips_daily"),
-            Group("use", use - 16, 200 + 32, "Use"),
+            Group("producer", 12, trips.width + 32 + 4, "Producer"),
+            Group(
+                "run",
+                pipeline,
+                dashboard.x - 32 - pipeline,
+                "Pipeline: green_trips_daily",
+            ),
+            Group("use", dashboard.x - 16, dashboard.width + 32, "Consumer"),
         ],
-        boxes=[trips, landing, load, lake, records, consumers],
+        boxes=[trips, records, dashboard],
+        stops=stops,
         arrows=[
             Arrow(link(trips.right(), landing.left()), "run", 1),
-            Arrow(link(landing.bottom(), load.top()), "run", 2),
-            Arrow(link((edge, landing.y + 52), (use, records.y + 26)), "use", 2),
-            Arrow(link(load.bottom(), lake.top()), "run", 3),
-            Arrow(link((edge, lake.y + 22), (use, records.y + 52)), "use", 4),
-            Arrow(link(lake.right(), consumers.left()), "use", 4),
+            Arrow(saved_from_landing, "run", 2),
+            Arrow(link(landing.right(), load.left()), "run", 2),
+            Arrow(link(load.right(), lake.left()), "run", 3),
+            Arrow(saved_from_lake, "run", 4),
+            Arrow(link(lake.right(), dashboard.left()), "use", 4),
         ],
     )
 

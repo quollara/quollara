@@ -50,18 +50,19 @@ which the producer writes its files, are planned in
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/pipeline-dark.svg">
-<img src="../assets/diagrams/pipeline-light.svg" alt="The team's pipeline: the producer's file, check_landing, load, check_lake, the consumers, and the run records">
+<img src="../assets/diagrams/pipeline-light.svg" alt="The team's pipeline: the producer's trip file, then check the landed file, load the trips and check the lake, then the consumers' dashboard; both checks save run records">
 </picture>
 
 The DAG `green_trips_daily` runs in Airflow at 06:00 UTC each morning. It
-handles the file of the day before in three tasks:
+handles the file of the day before in three steps, one task each:
 
-1. `check_landing` checks the producer's file in the landing folder, against
-   the data contract and the business requirements. While the file is not
-   there, the task tries again every hour, four times.
-2. `load` loads the file into the lake.
-3. `check_lake` checks the trips in the lake against the business
-   requirements, before the consumers use them.
+1. Check the landed file. The task `check_landing` checks the producer's file
+   in the landing folder against the data contract and the business
+   requirements. While the file is not there, the task tries again every
+   hour, four times.
+2. Load the trips. The task `load` loads the file into the lake.
+3. Check the lake. The task `check_lake` checks the trips in the lake against
+   the business requirements, before the consumers' dashboard uses them.
 
 A check that fails stops the pipeline, so that the consumers never see data
 that broke an agreement. Each check saves a record of what it found.

@@ -63,6 +63,7 @@ svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
 .qa-diagram .qa-stop .n { fill: var(--c); font-size: 15px; font-weight: 800; }
 .qa-diagram .qa-stop .t { fill: var(--md-default-fg-color); font-size: 16px; font-weight: 700; }
 .qa-diagram .qa-stop .s { fill: var(--md-default-fg-color--light); font-size: 13px; }
+.qa-diagram .qa-stop .c { fill: var(--c); font-family: var(--md-code-font-family); font-size: 13px; }
 
 .qa-diagram .qa-edge { fill: none; stroke: color-mix(in srgb, var(--md-default-fg-color) 30%, transparent); stroke-width: 1.5; }
 .qa-diagram .qa-edge.dashed { stroke-dasharray: 5 5; }
@@ -143,8 +144,8 @@ svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
 <g class="qa-stop run">
 <circle cx="263" cy="170" r="17"/>
 <text class="n" x="263" y="175" text-anchor="middle">1</text>
-<text class="t" x="263" y="118" text-anchor="middle">Find the delivery</text>
-<text class="s" x="263" y="138" text-anchor="middle">arrived on time, up to date</text>
+<text class="t" x="263" y="119" text-anchor="middle">Find the delivery</text>
+<text class="s" x="263" y="139" text-anchor="middle">arrived on time, up to date</text>
 </g>
 <g class="qa-stop run">
 <circle cx="411" cy="170" r="17"/>
@@ -155,8 +156,8 @@ svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
 <g class="qa-stop run">
 <circle cx="559" cy="170" r="17"/>
 <text class="n" x="559" y="175" text-anchor="middle">3</text>
-<text class="t" x="559" y="118" text-anchor="middle">Check the delivery</text>
-<text class="s" x="559" y="138" text-anchor="middle">schema and row count</text>
+<text class="t" x="559" y="119" text-anchor="middle">Check the delivery</text>
+<text class="s" x="559" y="139" text-anchor="middle">schema and row count</text>
 </g>
 <g class="qa-stop run">
 <circle cx="707" cy="170" r="17"/>
@@ -167,14 +168,14 @@ svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
 <g class="qa-stop run">
 <circle cx="855" cy="170" r="17"/>
 <text class="n" x="855" y="175" text-anchor="middle">5</text>
-<text class="t" x="855" y="118" text-anchor="middle">Load failing rows</text>
-<text class="s" x="855" y="138" text-anchor="middle">rows that broke a check</text>
+<text class="t" x="855" y="119" text-anchor="middle">Load failing rows</text>
+<text class="s" x="855" y="139" text-anchor="middle">rows that broke a check</text>
 </g>
 <g class="qa-stop run">
 <circle cx="1003" cy="170" r="17"/>
 <text class="n" x="1003" y="175" text-anchor="middle">6</text>
-<text class="t" x="1003" y="118" text-anchor="middle">Clean up</text>
-<text class="s" x="1003" y="138" text-anchor="middle">nothing left behind</text>
+<text class="t" x="1003" y="119" text-anchor="middle">Clean up</text>
+<text class="s" x="1003" y="139" text-anchor="middle">nothing left behind</text>
 </g>
 </g>
 </svg>

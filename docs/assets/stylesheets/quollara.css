@@ -272,6 +272,7 @@
 .qa-diagram .qa-stop .n { fill: var(--c); font-size: 15px; font-weight: 800; }
 .qa-diagram .qa-stop .t { fill: var(--md-default-fg-color); font-size: 16px; font-weight: 700; }
 .qa-diagram .qa-stop .s { fill: var(--md-default-fg-color--light); font-size: 13px; }
+.qa-diagram .qa-stop .c { fill: var(--c); font-family: var(--md-code-font-family); font-size: 13px; }
 
 .qa-diagram .qa-edge { fill: none; stroke: color-mix(in srgb, var(--md-default-fg-color) 30%, transparent); stroke-width: 1.5; }
 .qa-diagram .qa-edge.dashed { stroke-dasharray: 5 5; }
