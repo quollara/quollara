@@ -790,6 +790,87 @@ def _gcs() -> Iterator[dict[str, str]]:
             filesystem.delete_file(f"{GCS_BUCKET}/{path}")
 
 
+@contextlib.contextmanager
+def _bigquery() -> Iterator[dict[str, str]]:
+    """Loads the BigQuery page's orders into the test user's project.
+
+    The project is QUOLLARA_BIGQUERY_PROJECT's; the page is skipped without
+    it, or without Application Default Credentials. The table
+    ``quollara_docs.orders`` is loaded with a load job, which is free, and
+    dropped after the page.
+
+    Yields:
+        The project in ``GOOGLE_CLOUD_PROJECT``, which the docs show as
+        ``my-project``, and a short-lived access token in
+        ``BIGQUERY_ACCESS_TOKEN``, as a token service would provide it.
+    """
+    import google.auth
+    import google.auth.exceptions
+    from google.auth.transport.requests import Request
+    from google.cloud import bigquery
+
+    project = os.environ.get("QUOLLARA_BIGQUERY_PROJECT")
+    if not project:
+        pytest.skip("set QUOLLARA_BIGQUERY_PROJECT for the BigQuery page")
+    try:
+        credentials, _ = google.auth.default(
+            scopes=["https://www.googleapis.com/auth/bigquery"]
+        )
+        credentials.refresh(Request())  # type: ignore[no-untyped-call]
+    except google.auth.exceptions.GoogleAuthError:
+        pytest.skip("Application Default Credentials for the BigQuery page")
+    token = credentials.token
+    assert token is not None, "refreshed credentials have a token"
+    client = bigquery.Client(project=project, location="US")
+    table = f"{project}.quollara_docs.orders"
+    try:
+        client.create_dataset("quollara_docs", exists_ok=True)
+        job = client.load_table_from_json(
+            [
+                {
+                    "order_id": 1,
+                    "order_date": "2026-11-12",
+                    "amount": "25.00",
+                    "status": "shipped",
+                },
+                {
+                    "order_id": 2,
+                    "order_date": "2026-11-12",
+                    "amount": "-5.00",
+                    "status": "refunded",
+                },
+                {
+                    "order_id": 3,
+                    "order_date": "2026-11-12",
+                    "amount": None,
+                    "status": "pending",
+                },
+                {
+                    "order_id": 4,
+                    "order_date": "2026-11-13",
+                    "amount": "40.00",
+                    "status": "shipped",
+                },
+            ],
+            table,
+            job_config=bigquery.LoadJobConfig(
+                schema=[
+                    bigquery.SchemaField("order_id", "INT64"),
+                    bigquery.SchemaField("order_date", "DATE"),
+                    bigquery.SchemaField("amount", "NUMERIC", precision=10, scale=2),
+                    bigquery.SchemaField("status", "STRING"),
+                ],
+                time_partitioning=bigquery.TimePartitioning(field="order_date"),
+                write_disposition="WRITE_TRUNCATE",
+            ),
+        )
+        job.result()
+        yield {"GOOGLE_CLOUD_PROJECT": project, "BIGQUERY_ACCESS_TOKEN": token}
+    finally:
+        client.delete_table(table, not_found_ok=True)
+        client.close()  # type: ignore[no-untyped-call]
+
+
 _SNOWFLAKE_SETTINGS = (
     "ACCOUNT",
     "USER",
@@ -838,6 +919,10 @@ def _snowflake() -> Iterator[dict[str, str]]:
         }
 
 
+# The settings whose values the docs show as placeholders: a test account's
+# own names, such as its Google Cloud project, stay out of the docs.
+PLACEHOLDERS = {"GOOGLE_CLOUD_PROJECT": "my-project"}
+
 SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str]]]] = {
     "s3": _s3,
     "sftp": _sftp,
@@ -848,5 +933,6 @@ SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str
     "ckan": _ckan,
     "trino": _trino,
     "gcs": _gcs,
+    "bigquery": _bigquery,
     "snowflake": _snowflake,
 }

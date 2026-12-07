@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from support.pages import SERVICES
+from support.pages import PLACEHOLDERS, SERVICES
 
 _ROOT = Path(__file__).parents[1]
 _PAGES = sorted([_ROOT / "README.md", *(_ROOT / "docs").rglob("*.md")])
@@ -235,11 +235,15 @@ class TestDocumentationCode:
         monkeypatch.delenv("FORCE_COLOR", raising=False)
         text = page.read_text(encoding="utf-8")
         namespace: dict[str, object] = {"__name__": "__docs__"}
+        # A test account's own names, which the page shows as placeholders.
+        shown: dict[str, str] = {}
         with contextlib.ExitStack() as services:
             for name in _SERVICE.findall(text):
                 settings = services.enter_context(SERVICES[name]())
                 for variable, value in settings.items():
                     monkeypatch.setenv(variable, value)
+                    if variable in PLACEHOLDERS:
+                        shown[value] = PLACEHOLDERS[variable]
             for block in _blocks(text):
                 if block.skip is not None:
                     continue
@@ -250,7 +254,10 @@ class TestDocumentationCode:
                 if block.output is None:
                     continue
                 wanted = _normalized(block.output)
-                assert _normalized(printed.getvalue()) == wanted, where
+                output = printed.getvalue()
+                for value, placeholder in shown.items():
+                    output = output.replace(value, placeholder)
+                assert _normalized(output) == wanted, where
 
 
 @pytest.mark.parametrize(
