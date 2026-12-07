@@ -14,10 +14,11 @@ import os
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import paramiko  # type: ignore[import-untyped]
 import pyarrow as pa
@@ -138,7 +139,12 @@ def _sftp() -> Iterator[dict[str, str]]:
 
 @contextlib.contextmanager
 def _container(
-    name: str, image: str, port: str, environment: dict[str, str], ready: list[str]
+    name: str,
+    image: str,
+    port: str | None,
+    environment: dict[str, str],
+    ready: list[str],
+    options: Sequence[str] = (),
 ) -> Iterator[str]:
     """Runs a Docker container until the block ends.
 
@@ -148,10 +154,12 @@ def _container(
     Args:
         name: The service's name; the container is ``quollara-docs-NAME``.
         image: The image to run.
-        port: The port mapping, such as ``"127.0.0.1:5433:5432"``.
+        port: The port mapping, such as ``"127.0.0.1:5433:5432"``, or None
+            to publish no port.
         environment: The container's environment variables.
         ready: A command, run in the container, that succeeds once the
             service is ready.
+        options: More options of ``docker run``, such as a network.
 
     Yields:
         The container's name, for ``docker exec``.
@@ -167,10 +175,22 @@ def _container(
         )
 
     run("rm", "-f", name)
-    options = [
+    published = [] if port is None else ["-p", port]
+    variables = [
         arg for key, value in environment.items() for arg in ("-e", f"{key}={value}")
     ]
-    run("run", "-d", "--rm", "--name", name, "-p", port, *options, image, check=True)
+    run(
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        name,
+        *published,
+        *variables,
+        *options,
+        image,
+        check=True,
+    )
     try:
         deadline = time.monotonic() + 120
         while run("exec", name, *ready).returncode:
@@ -464,6 +484,261 @@ def _ckan() -> Iterator[dict[str, str]]:
         web.close()
 
 
+# The port of the Trino page's server, over HTTPS.
+TRINO_PORT = 18443
+_TRINO_PASSWORD = "Orders-read-2026"
+# The bcrypt hash of the password of ``checks``, made with
+# ``htpasswd -B -C 10``, as Trino's password file holds it.
+_TRINO_PASSWORDS = (
+    "checks:$2y$10$rTTdNPyn6E322mElsDl18uxVERXq6/93PCAdbQaWJphMrLsorILGm\n"
+)
+_TRINO_CONFIG = {
+    "node.properties": "node.environment=docs\n",
+    "jvm.config": "-server\n-Xmx1G\n-XX:+UseG1GC\n-XX:+ExitOnOutOfMemoryError\n",
+    "config.properties": (
+        "coordinator=true\n"
+        "node-scheduler.include-coordinator=true\n"
+        "http-server.http.port=8080\n"
+        "discovery.uri=http://localhost:8080\n"
+        "http-server.https.enabled=true\n"
+        "http-server.https.port=8443\n"
+        "http-server.https.keystore.path=/etc/trino/server.pem\n"
+        "http-server.authentication.type=PASSWORD\n"
+        "internal-communication.shared-secret=docs-internal-secret\n"
+    ),
+    "password-authenticator.properties": (
+        "password-authenticator.name=file\nfile.password-file=/etc/trino/password.db\n"
+    ),
+    "password.db": _TRINO_PASSWORDS,
+    "catalog/memory.properties": "connector.name=memory\n",
+    "catalog/lake.properties": (
+        "connector.name=iceberg\n"
+        "iceberg.catalog.type=jdbc\n"
+        "iceberg.jdbc-catalog.driver-class=org.postgresql.Driver\n"
+        "iceberg.jdbc-catalog.connection-url="
+        "jdbc:postgresql://quollara-docs-trino-catalog:5432/catalog\n"
+        "iceberg.jdbc-catalog.connection-user=postgres\n"
+        "iceberg.jdbc-catalog.connection-password=catalog-secret\n"
+        "iceberg.jdbc-catalog.catalog-name=lake\n"
+        "iceberg.jdbc-catalog.default-warehouse-dir=local:///warehouse\n"
+        "fs.native-local.enabled=true\n"
+        "local.location=/warehouse\n"
+    ),
+}
+# The tables of Iceberg's JDBC catalog, which Trino does not create.
+_ICEBERG_CATALOG = """
+CREATE TABLE iceberg_namespace_properties (
+    catalog_name VARCHAR(255) NOT NULL,
+    namespace VARCHAR(255) NOT NULL,
+    property_key VARCHAR(255),
+    property_value VARCHAR(1000),
+    PRIMARY KEY (catalog_name, namespace, property_key)
+);
+CREATE TABLE iceberg_tables (
+    catalog_name VARCHAR(255) NOT NULL,
+    table_namespace VARCHAR(255) NOT NULL,
+    table_name VARCHAR(255) NOT NULL,
+    metadata_location VARCHAR(1000),
+    previous_metadata_location VARCHAR(1000),
+    iceberg_type VARCHAR(5),
+    PRIMARY KEY (catalog_name, table_namespace, table_name)
+);
+"""
+_TRINO_SETUP = (
+    "CREATE SCHEMA lake.sales",
+    "CREATE TABLE lake.sales.orders (order_id integer, order_date date, "
+    "amount decimal(10, 2), status varchar)",
+    "INSERT INTO lake.sales.orders VALUES "
+    "(1, DATE '2026-11-12', 25.00, 'shipped'), "
+    "(2, DATE '2026-11-12', -5.00, 'refunded'), "
+    "(3, DATE '2026-11-12', NULL, 'pending'), "
+    "(4, DATE '2026-11-13', 40.00, 'shipped')",
+    "CREATE SCHEMA memory.sales",
+    "CREATE SCHEMA memory.quality_work",
+    "CREATE TABLE memory.sales.orders AS SELECT * FROM lake.sales.orders",
+)
+
+
+def _tls_files(folder: Path) -> Path:
+    """Writes a certificate authority, and a server key and certificate.
+
+    The server's certificate names ``localhost`` and ``127.0.0.1``, and is
+    signed by the authority.
+
+    Returns:
+        The authority's certificate, ``ca.pem``. The server's key and
+        certificate are in ``server.pem``, as Trino reads them.
+    """
+    from datetime import UTC, datetime, timedelta
+    from ipaddress import ip_address
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    def named(name: str) -> x509.Name:
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+
+    now = datetime.now(UTC)
+    authority_key = ec.generate_private_key(ec.SECP256R1())
+    authority = (
+        x509.CertificateBuilder()
+        .subject_name(named("Docs certificate authority"))
+        .issuer_name(named("Docs certificate authority"))
+        .public_key(authority_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(authority_key, hashes.SHA256())
+    )
+    key = ec.generate_private_key(ec.SECP256R1())
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(named("localhost"))
+        .issuer_name(authority.subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.DNSName("localhost"), x509.IPAddress(ip_address("127.0.0.1"))]
+            ),
+            critical=False,
+        )
+        .sign(authority_key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    Path(folder, "server.pem").write_bytes(
+        key.private_bytes(
+            pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        )
+        + certificate.public_bytes(pem)
+    )
+    authority_file = Path(folder, "ca.pem")
+    authority_file.write_bytes(authority.public_bytes(pem))
+    return authority_file
+
+
+@contextlib.contextmanager
+def _trino() -> Iterator[dict[str, str]]:
+    """Starts Trino 484 with the sales tables of the Trino page.
+
+    Trino serves HTTPS on port 18443, with a certificate from a certificate
+    authority of its own, and signs in the user ``checks`` with a password.
+    Its catalog ``lake`` holds Iceberg tables, whose catalog is kept in a
+    PostgreSQL container on the same Docker network; its catalog ``memory``
+    holds tables without versions, and the working schema ``quality_work``.
+
+    Yields:
+        The password in ``TRINO_PASSWORD``, as a secret store would provide
+        it, and the authority's certificate in ``TRINO_CA_BUNDLE``.
+    """
+    import trino
+    from trino.auth import BasicAuthentication
+
+    network = "quollara-docs-trino"
+    docker = dict(os.environ)
+    subprocess.run(
+        ["docker", "network", "rm", network], env=docker, capture_output=True
+    )
+    subprocess.run(
+        ["docker", "network", "create", network],
+        env=docker,
+        capture_output=True,
+        check=True,
+    )
+    with contextlib.ExitStack() as stack:
+        stack.callback(
+            subprocess.run,
+            ["docker", "network", "rm", network],
+            env=docker,
+            capture_output=True,
+        )
+        catalog = stack.enter_context(
+            _container(
+                "trino-catalog",
+                "postgres:17.6",
+                None,
+                {"POSTGRES_PASSWORD": "catalog-secret", "POSTGRES_DB": "catalog"},
+                ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "catalog"],
+                ["--network", network],
+            )
+        )
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                catalog,
+                "psql",
+                "-q",
+                "-U",
+                "postgres",
+                "-d",
+                "catalog",
+            ],
+            input=_ICEBERG_CATALOG,
+            text=True,
+            env=docker,
+            check=True,
+            capture_output=True,
+        )
+        etc = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        for name, text in _TRINO_CONFIG.items():
+            Path(etc, name).parent.mkdir(exist_ok=True)
+            Path(etc, name).write_text(text, encoding="utf-8")
+        authority = _tls_files(etc)
+        for path in [etc, *etc.rglob("*")]:
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        stack.enter_context(
+            _container(
+                "trino",
+                "trinodb/trino:484",
+                f"127.0.0.1:{TRINO_PORT}:8443",
+                {},
+                ["true"],
+                [
+                    "--network",
+                    network,
+                    "-v",
+                    f"{etc}:/etc/trino:ro",
+                    "--tmpfs",
+                    "/warehouse:uid=1000",
+                ],
+            )
+        )
+
+        def connect() -> Any:
+            return trino.dbapi.connect(  # type: ignore[no-untyped-call]
+                host="localhost",
+                port=TRINO_PORT,
+                user="checks",
+                auth=BasicAuthentication("checks", _TRINO_PASSWORD),
+                http_scheme="https",
+                verify=str(authority),
+            )
+
+        # Trino answers before it can run queries: wait until one runs.
+        deadline = time.monotonic() + 180
+        while True:
+            try:
+                with connect() as connection:
+                    connection.cursor().execute("SELECT 1").fetchall()
+                break
+            except Exception:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(2)
+        with connect() as connection:
+            cursor = connection.cursor()
+            for statement in _TRINO_SETUP:
+                cursor.execute(statement).fetchall()
+        yield {"TRINO_PASSWORD": _TRINO_PASSWORD, "TRINO_CA_BUNDLE": str(authority)}
+
+
 _SNOWFLAKE_SETTINGS = (
     "ACCOUNT",
     "USER",
@@ -520,5 +795,6 @@ SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str
     "sqlserver": _sqlserver,
     "spark": _spark,
     "ckan": _ckan,
+    "trino": _trino,
     "snowflake": _snowflake,
 }
