@@ -15,13 +15,14 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
-from datetime import date
+from datetime import UTC, date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import paramiko  # type: ignore[import-untyped]
 import pyarrow as pa
+import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -31,6 +32,25 @@ from support.ckan import FakeCkanPortal
 from support.s3 import KeyCheckingS3
 from support.ssh import LocalSshServer
 from support.web import LocalWebServer
+
+# The objects of the S3 and Google Cloud Storage pages, under their bucket.
+_HOLDINGS = (
+    "monthly/holdings_2026-11.parquet",
+    "daily/holdings/file_date=2026-11-12/part-0.parquet",
+)
+
+
+def _write_holdings(filesystem: pafs.FileSystem, bucket: str) -> None:
+    """Writes the holdings of the storage pages to a bucket."""
+    holdings = pa.table(
+        {
+            "account_id": ["A-1", "A-2", None, "A-4"],
+            "balance": [120.5, 80.0, 15.25, 300.0],
+        }
+    )
+    for path in _HOLDINGS:
+        with filesystem.open_output_stream(f"{bucket}/{path}") as out:
+            pq.write_table(holdings, out)
 
 
 @contextlib.contextmanager
@@ -44,19 +64,8 @@ def _s3() -> Iterator[dict[str, str]]:
     """
     server = KeyCheckingS3()
     try:
-        holdings = pa.table(
-            {
-                "account_id": ["A-1", "A-2", None, "A-4"],
-                "balance": [120.5, 80.0, 15.25, 300.0],
-            }
-        )
         server.filesystem.create_dir("landing")
-        for path in (
-            "landing/monthly/holdings_2026-11.parquet",
-            "landing/daily/holdings/file_date=2026-11-12/part-0.parquet",
-        ):
-            with server.filesystem.open_output_stream(path) as out:
-                pq.write_table(holdings, out)
+        _write_holdings(server.filesystem, "landing")
         yield {
             "AWS_ENDPOINT_URL": server.endpoint,
             "AWS_ACCESS_KEY_ID": server.access_key,
@@ -569,7 +578,7 @@ def _tls_files(folder: Path) -> Path:
         The authority's certificate, ``ca.pem``. The server's key and
         certificate are in ``server.pem``, as Trino reads them.
     """
-    from datetime import UTC, datetime, timedelta
+    from datetime import datetime, timedelta
     from ipaddress import ip_address
 
     from cryptography import x509
@@ -739,6 +748,48 @@ def _trino() -> Iterator[dict[str, str]]:
         yield {"TRINO_PASSWORD": _TRINO_PASSWORD, "TRINO_CA_BUNDLE": str(authority)}
 
 
+# The Google Cloud Storage page's bucket, in the test user's project.
+GCS_BUCKET = "quollara-docs-landing"
+
+
+@contextlib.contextmanager
+def _gcs() -> Iterator[dict[str, str]]:
+    """Writes the Google Cloud Storage page's holdings to its bucket.
+
+    The page reads ``gs://quollara-docs-landing`` with the test user's
+    Application Default Credentials, and skips without them. The objects are
+    removed after the page.
+
+    Yields:
+        A short-lived access token in ``GCS_ACCESS_TOKEN``, and its expiry
+        in ``GCS_TOKEN_EXPIRY``, as a token service would provide them.
+    """
+    import google.auth
+    import google.auth.exceptions
+    from google.auth.transport.requests import Request
+
+    try:
+        credentials, _ = google.auth.default(
+            scopes=["https://www.googleapis.com/auth/devstorage.read_only"]
+        )
+        credentials.refresh(Request())  # type: ignore[no-untyped-call]
+    except google.auth.exceptions.GoogleAuthError:
+        pytest.skip("Application Default Credentials for the Google Cloud page")
+    token, expiry = credentials.token, credentials.expiry
+    assert token is not None, "refreshed credentials have a token"
+    assert expiry is not None, "refreshed credentials have an expiry"
+    filesystem, _ = pafs.FileSystem.from_uri(f"gs://{GCS_BUCKET}")
+    _write_holdings(filesystem, GCS_BUCKET)
+    try:
+        yield {
+            "GCS_ACCESS_TOKEN": token,
+            "GCS_TOKEN_EXPIRY": expiry.replace(tzinfo=UTC).isoformat(),
+        }
+    finally:
+        for path in _HOLDINGS:
+            filesystem.delete_file(f"{GCS_BUCKET}/{path}")
+
+
 _SNOWFLAKE_SETTINGS = (
     "ACCOUNT",
     "USER",
@@ -796,5 +847,6 @@ SERVICES: dict[str, Callable[[], contextlib.AbstractContextManager[dict[str, str
     "spark": _spark,
     "ckan": _ckan,
     "trino": _trino,
+    "gcs": _gcs,
     "snowflake": _snowflake,
 }
