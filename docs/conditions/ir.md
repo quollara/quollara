@@ -1,9 +1,9 @@
-# The ir language
+# Intermediate representation (IR)
 
-`ir` is the language in which you write conditions and the aggregations of a
-custom rule. IR means intermediate representation: the form between the
-Python you write and the work that an engine does. An `ir` value that you
-write computes nothing. It is a description, made of nodes. When a suite
+IR is the language in which you write conditions and the aggregations of a
+custom rule. You write it in Python with the `ir` module. IR is short for
+intermediate representation: the form between the Python you write and the
+work that an engine does. An IR value that you write computes nothing. It is a description, made of nodes. When a suite
 runs, the run checks the nodes against the column types of the data it
 reads. Then the runtime translates the nodes into the terms of its engine: a
 Polars expression, or SQL in the dialect of the database.
@@ -28,7 +28,7 @@ own dialect, such as the quotes around a column name.
 
 ## Expressions, conditions and aggregations
 
-`ir` has three kinds of value. Each kind builds on the kind before it.
+IR has three kinds of value. Each kind builds on the kind before it.
 
 | Kind | Its value | Examples | Where you use it |
 | --- | --- | --- | --- |
@@ -120,4 +120,4 @@ records](../records.md).
 
 [Conditions](README.md) shows how to write and combine conditions. The
 [reference](../reference/conditions.md) lists every function and method of
-`ir`.
+the `ir` module.

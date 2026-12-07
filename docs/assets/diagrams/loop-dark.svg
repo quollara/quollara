@@ -11,7 +11,7 @@ svg { --md-code-font-family: "Roboto Mono", ui-monospace, SFMono-Regular,
   --md-default-fg-color--light: hsla(215, 15%, 90%, .56); }
 /* Drawn diagrams, from website/diagrams.py: one colour per layer of a run,
    blue for what you declare, green for the run, violet for what you use
-   afterwards; teal for the ir nodes a condition builds. Hubs are filled. */
+   afterwards; teal for the IR nodes a condition builds. Hubs are filled. */
 
 [data-md-color-scheme="default"] {
   --qa-declare: #2563eb; --qa-declare-soft: #eff5ff;

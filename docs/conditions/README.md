@@ -8,8 +8,8 @@ computes.
 
 The built-in rules cover the common requirements. A condition covers the
 rest, such as a requirement across columns, without a change to the source.
-You write a condition once, with [`ir`](ir.md), and every runtime computes
-it with the same meaning.
+You write a condition once, in [IR](ir.md), and every runtime computes it
+with the same meaning.
 
 ## Write a condition
 
@@ -93,12 +93,13 @@ Python's `==` compares two expression objects and gives a Boolean, which is
 not a condition. Python's `and` asks whether an expression is true. An
 expression has no truth value until a runtime computes it for a row, so
 Quollara refuses the question. Text is not parsed: build the condition with
-`ir`. The messages use the words of [the ir language](ir.md#expressions-conditions-and-aggregations):
-expression and node.
+`ir`. The messages use the words of
+[IR](ir.md#expressions-conditions-and-aggregations): expression and node.
 
 ## Next
 
-[Write conditions](write.md) shows conditions across columns, on nested
-fields and lists, on dates, with patterns and with arithmetic. [Select
-rows](select-rows.md) shows `where=`. [The ir language](ir.md) explains what
-`ir` is, how each runtime computes it, and what the record keeps.
+[Intermediate representation (IR)](ir.md) explains what IR is, how each
+runtime computes it, and what the record keeps. [Write
+conditions](write.md) shows conditions across columns, on nested fields and
+lists, on dates, with patterns and with arithmetic. [Select
+rows](select-rows.md) shows `where=`.

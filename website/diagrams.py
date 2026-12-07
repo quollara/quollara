@@ -10,7 +10,7 @@ what this module draws.
 
 The diagrams of how Quollara works use three layers, each with its colour:
 Declare (blue) for what you declare, Run (green) for what a run does, and
-Analyze (violet) for what you use afterwards; the ir diagram adds Build
+Analyze (violet) for what you use afterwards; the IR diagram adds Build
 nodes (teal) for the nodes a condition builds. The incident loop instead
 gives each of its steps a colour. A box shows an icon, its name, its role
 and, in its colour, the code you write for it or what it gives you. A hub,

@@ -160,9 +160,9 @@ nav:
           - Testing checks: testing.md
       - Conditions:
           - conditions/README.md
+          - Intermediate representation (IR): conditions/ir.md
           - Write conditions: conditions/write.md
           - Select rows: conditions/select-rows.md
-          - The ir language: conditions/ir.md
       - Rules:
           - rules/README.md
           - NotNull: rules/not-null.md

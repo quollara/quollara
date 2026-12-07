@@ -15,7 +15,7 @@ together.
 - [Check a delivery](deliveries/README.md). Check a data delivery against its contract with the producer.
 - [Choose a rule](rules/README.md). Write a business requirement as a check on a column or a group of fields.
 - [Write a condition](conditions/README.md). Check a requirement across columns, and [select the rows](conditions/select-rows.md) a check applies to.
-- [Learn the ir language](conditions/ir.md). See how one condition gives the same answer on every runtime.
+- [Learn the intermediate representation (IR)](conditions/ir.md). See how one condition gives the same answer on every runtime.
 - [Run a suite from a DAG](scheduled/run-from-a-dag.md). Save the record, then fail the task when a check fails.
 - [Check a delivery on schedule](scheduled/on-schedule.md). Try again while a delivery is late, and fail at once when its data breaks a check.
 

@@ -3,7 +3,7 @@
 This page shows the conditions of common requirements: across columns, on
 nested fields and lists, on dates, with patterns and with arithmetic. See
 [Conditions](README.md) for what a condition is and how to combine
-conditions, and [the ir language](ir.md) for how each runtime computes them.
+conditions, and [IR](ir.md) for how each runtime computes them.
 
 ## Across columns
 
