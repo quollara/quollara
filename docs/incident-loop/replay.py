@@ -8,6 +8,7 @@ as in the DAG. Like a run in Airflow, a replayed run returns nothing: it
 leaves the records that its checks save, and their reports in the log.
 """
 
+import os
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 
@@ -76,8 +77,22 @@ def load_and_check_lake(
     """Runs the tasks load and check_lake, as when they are cleared."""
     with time_machine.travel(at, tick=False):
         load(day)
+    date_lake_files(day, at)
     suite = green_trips.lake_suite(day, agreement)
     check_at(suite, "check_lake", day, try_number, at + TASK_TIME)
+
+
+def date_lake_files(day: date, at: datetime) -> None:
+    """Dates the files of a day's partition in the lake at a replayed time.
+
+    The clock is set back in time, but the file system dates a file with the
+    time it is really written. As ``producer.write`` does for the landing
+    file, this gives the lake's files the time the load would have written
+    them.
+    """
+    partition = green_trips.LAKE / "green_trips" / f"file_date={day:%Y-%m-%d}"
+    for path in partition.glob("*.parquet"):
+        os.utime(path, (at.timestamp(), at.timestamp()))
 
 
 def dag_run(
