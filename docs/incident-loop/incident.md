@@ -22,7 +22,7 @@ block runs the DAG for one day with `replay.dag_run`, as Airflow would. The
 team then works from the records that the checks saved. The function
 `records_of` reads the records of one day's delivery, and `show` prints one
 line for each check attempt: when it started, which task and try it was, its
-status, and what broke an agreement.
+status, and what broke an agreement or could not be checked.
 
 ```python
 import hashlib
@@ -52,14 +52,16 @@ def records_of(day: date) -> list[dict]:
 
 
 def finding(record: dict) -> str:
-    """Returns what broke an agreement in a run, in a few words."""
+    """Returns what broke an agreement in a run, or could not be checked."""
     for step in record["delivery_steps"]:
-        if step["status"] == "failed":
+        if step["status"] in ("failed", "error"):
             return f"{step['step']}: {step['reason']}"
     broken = [
         check["check_id"]
-        for check in record["checks"]
         if check["status"] == "failed"
+        else f"{check['check_id']} ({check['status']})"
+        for check in record["checks"]
+        if check["status"] in ("failed", "error")
     ]
     return ", ".join(broken)
 
