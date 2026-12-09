@@ -130,7 +130,7 @@ function evidence(calls: UpdateModel['evidence']): string[] {
         : []),
     ].join('\n'),
   );
-  const count = `${calls.length} MCP call${calls.length === 1 ? '' : 's'}`;
+  const count = `${calls.length} call${calls.length === 1 ? '' : 's'}`;
 
   return [
     [
@@ -138,7 +138,7 @@ function evidence(calls: UpdateModel['evidence']): string[] {
       '',
       table(
         'The calls',
-        ['Call', 'MCP call', 'Time', 'Duration', 'Status', 'Cited by'],
+        ['Call', 'Tool', 'Time', 'Duration', 'Status', 'Cited by'],
         rows,
       ),
       '',

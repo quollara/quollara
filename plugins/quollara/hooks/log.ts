@@ -194,7 +194,7 @@ export function logFile(
   return `${folder}/${call.started.replace(/[:.]/g, '-')}_${call.id}.json`;
 }
 
-/** One MCP call as the hook saw it. */
+/** One call as the hook saw it: an MCP call, or a file read. */
 export interface SeenCall {
   /** The event as the hook received it. */
   event: {tool: string; tool_use_id: string};

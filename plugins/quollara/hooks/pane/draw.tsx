@@ -24,7 +24,7 @@ import {stepSection} from './steps';
 export interface PaneView extends LogView {
   /** The open incident, or null before the agent opens one. */
   incident: Incident | null;
-  /** Every MCP call that the agent made, in order. */
+  /** Every call that the incident log keeps, by number. */
   calls: Call[];
 }
 
@@ -114,7 +114,7 @@ function report(
           ),
         ),
       )}
-      {uncited.length > 0 && heading(kit, 'Other MCP calls')}
+      {uncited.length > 0 && heading(kit, 'Other calls')}
       {callLog(
         kit,
         view,
