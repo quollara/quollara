@@ -41,6 +41,11 @@ file by hand.
    they are missing.
 3. Run every check: `npm --prefix plugins run check`.
 
+CI runs the layout, the validation and the tests in the job `plugin` of
+`.github/workflows/tests.yml`, on the Claude Code version that it pins. It
+cannot lay the types, so it runs neither the type check nor ESLint: the
+pre-commit hooks run them on each commit that changes the plugin's code.
+
 ## Code style
 
 Follow the [Google TypeScript Style Guide](https://google.github.io/styleguide/tsguide.html).
