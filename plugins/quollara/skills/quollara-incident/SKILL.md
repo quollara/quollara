@@ -154,7 +154,8 @@ change and the pull request's text in the chat, and a person opens it.
 
 ## Keep the ticket current
 
-1. After each step, keep the ticket's summary current: call
+1. Keep the ticket's summary current, at the latest before you ask the
+   team anything and before the session ends: call
    `compose_update` with `update` false, and post the summary. Editing the
    summary notifies nobody.
 2. Post an update only when the team needs to know, because each comment
