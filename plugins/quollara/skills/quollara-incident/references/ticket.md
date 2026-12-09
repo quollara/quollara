@@ -10,7 +10,7 @@ in that tracker.
 The ticket holds one summary and a list of updates. The summary tells the
 incident so far as a short story, says where it is, and gives the action
 items. It is the first thing that a reader of the ticket sees, where the
-tracker's guide says. Keep one summary, and edit it after each step. An
+tracker's guide says. Keep one summary, and bring it up to date before you ask the team anything and before the session ends. An
 update leads with its news, then tells each step that it covers in full,
 with the changed action items. Post an update only when the team needs to know: an action item opens or
 changes, the data is right again, or the session ends with findings that
