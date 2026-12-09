@@ -27,11 +27,6 @@ SFTP and each engine.
 - `qa.report` shows a result in the terminal or a notebook, or as text,
   HTML or JSON. `qa.records` validates saved run records and turns many of
   them into tables.
-- The Claude Code plugin `quollara`, in `plugins/quollara`, brings Claude
-  into your team's data incident loop. Claude runs the loop on its own,
-  handling incidents and analyzing and reporting on data quality from the
-  run records, and the incident pane shows each finding with the MCP calls
-  it rests on.
 
 ### Fixed
 

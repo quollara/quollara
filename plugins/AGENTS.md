@@ -26,6 +26,22 @@ can pass for a fact about the team's own incident:
 3. Write test data as made-up, neutral values, such as a daily file for 1
    January 2000 and the account `acme-prod`.
 
+## Versioning
+
+The plugin is released apart from the Python library. Its version lives
+only in `quollara/.claude-plugin/plugin.json`, and follows the repository's
+versioning rules: Semantic Versioning, one bump per release at the level of
+the largest change, and before 1.0.0 a breaking change bumps the minor
+version. The plugin's public API is what its README and skills promise: the
+skills' names and what they do, `quollara.toml`, the incident pane's tools,
+and the ticket convention.
+
+Record each change users can see in the plugin's own `quollara/CHANGELOG.md`,
+under the next version's `— unreleased` heading, in the same change. A
+change to the plugin never goes in the library's `CHANGELOG.md`, and a
+change to the library never goes in the plugin's. A release of the plugin
+is tagged `plugin-v<version>`, apart from the library's `v<version>`.
+
 ## Tools and setup
 
 The mod's code runs inside Claude Code, which loads the TypeScript as it is.
