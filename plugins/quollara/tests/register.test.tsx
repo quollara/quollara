@@ -1,6 +1,7 @@
 import {describe, expect, test} from 'claude-code/testing';
 import {
   PANE,
+  QUERY_TOOL,
   TRIAGE,
   STORY,
   typed,
@@ -144,6 +145,37 @@ describe('the incident log', () => {
       context: [
         "Incident log: call 2. Give this number in record_finding's calls when a finding rests on this call.",
       ],
+    });
+  });
+
+  test('numbers calls made side by side in the order they started', async ($, on) => {
+    engine(on);
+    let finish: () => void = () => undefined;
+    const slow = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    on(
+      'tool.call',
+      {tool: QUERY_TOOL} as never,
+      (async (_: unknown, e: {query: string}) => {
+        if (e.query === 'SELECT slow') {
+          await slow;
+        }
+
+        return {result: '{}', text: 'rows'};
+      }) as never,
+    );
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+
+    const first = query($, 'SELECT slow');
+    const second = await query($, 'SELECT fast');
+    finish();
+
+    expect(second).toMatchObject({
+      context: [expect.stringContaining('Incident log: call 2.')],
+    });
+    expect(await first).toMatchObject({
+      context: [expect.stringContaining('Incident log: call 1.')],
     });
   });
 

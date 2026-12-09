@@ -6,20 +6,35 @@
 
 import type {Call, Cut, Step} from '../types';
 
-const MAX_LINES = 20;
-const MAX_CHARACTERS = 1500;
+/** How much of a value a reader sees: at most so many lines and characters. */
+interface Limits {
+  lines: number;
+  characters: number;
+}
+
+/** The pane shows a short start of each part of a call. */
+const PANE: Limits = {lines: 20, characters: 1500};
+
+/**
+ * The ticket shows a call's arguments whole, such as a long query, up to a
+ * size that keeps an update with many calls within a comment's size.
+ */
+const TICKET: Limits = {lines: Infinity, characters: 4000};
 
 /**
  * Writes a value as indented JSON, cut to what the pane shows.
  *
  * @param value - The raw value.
+ * @param limits - How much to keep; the pane's limits when not given.
  * @returns The first lines of the JSON, and how many characters were left out.
  */
-export function cut(value: unknown): Cut {
+export function cut(value: unknown, limits: Limits = PANE): Cut {
   const whole = json(value);
-  const lines = whole.split('\n').slice(0, MAX_LINES).join('\n');
+  const lines = whole.split('\n').slice(0, limits.lines).join('\n');
   const text =
-    lines.length > MAX_CHARACTERS ? lines.slice(0, MAX_CHARACTERS) : lines;
+    lines.length > limits.characters
+      ? lines.slice(0, limits.characters)
+      : lines;
 
   return {text, more: whole.length - text.length};
 }
@@ -192,15 +207,16 @@ export interface SeenCall {
 }
 
 /**
- * Writes a call's entry for the incident log. The log gives the entry its
- * number when it adds it, and a finding cites it later.
+ * Writes a call's entry for the incident log. A finding cites it later by its
+ * number.
  *
  * @param seen - The call.
- * @returns The entry, numbered 0 and cited by no step.
+ * @param number - The call's number, given when the call started.
+ * @returns The entry, cited by no step.
  */
-export function callOf(seen: SeenCall): Call {
+export function callOf(seen: SeenCall, number: number): Call {
   return {
-    number: 0,
+    number,
     cited: [],
     id: seen.event.tool_use_id,
     tool: seen.event.tool,
@@ -208,6 +224,7 @@ export function callOf(seen: SeenCall): Call {
     ended: seen.ended,
     status: statusOf(seen.result),
     event: cut(seen.event),
+    arguments: cut(seen.event, TICKET),
     result: cut(seen.result),
   };
 }
