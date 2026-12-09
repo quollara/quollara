@@ -2,8 +2,8 @@
   <img src="docs/assets/wordmark.png" alt="Quollara" width="560">
 </p>
 
-**Quollara is a Python library that gives your team the evidence for every
-step of the data incident loop.** It checks each data delivery against its contract
+**Quollara is a Python library that gives your team and AI agents the
+evidence for every step of the data incident loop.** It checks each data delivery against its contract
 with the producer and the data against your business requirements, and
 records what it found, so engineers and data owners can detect, triage,
 diagnose, resolve, prevent and report data incidents from the same facts.
