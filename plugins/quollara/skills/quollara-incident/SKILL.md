@@ -13,7 +13,7 @@ and report. It keeps the incident's ticket current, so that any person or
 agent can take the incident up from the ticket alone.
 
 The records are the evidence. Every finding rests on facts from the
-records, and the tools of the incident pane cite the MCP calls that read
+records, and the tools of the incident pane cite the calls that read
 them. What the records cannot show, such as why a producer was late, is a
 question for a person, never a guess.
 
@@ -28,7 +28,8 @@ question for a person, never a guess.
    the `kind` in `quollara.toml`. List each server's tools.
 4. Read the ticket, with its summary and updates, with the tracker's server.
 5. Open the incident with `open_incident`. If the ticket already holds
-   updates, give in `onTicket` the steps that they cover, with their
+   updates, give in `onTicket` every step that the ticket shows as done,
+   in its summary or in any comment, by an agent or by a person, with its
    headlines, and the action items that the summary shows, each with its
    state and note. Then continue
    from the ticket's step. Do the work of a step again only to check it
@@ -98,7 +99,9 @@ change can be a new check, a changed check, or an agreement with the
 producer.
 
 1. Count how often the change would have fired on past deliveries, for
-   each delivery key. For a changed check, the records hold what the check
+   each delivery key, over every delivery that the records hold, not only
+   the incident's: say how many of how many, and name the deliveries that
+   were not checked. For an alert, say whether a retry would fire it again. For a changed check, the records hold what the check
    observed. For a new check, nothing observed it yet: count in the data,
    with the meaning that the rule's documentation gives. If `quollara.toml`
    names no data for the dataset, say that the count is missing.
@@ -111,6 +114,10 @@ producer.
 3. Write the change as an open action item. For a pull request, the item
    asks whether to merge it, and its note links it. Never merge the pull
    request: the merge is the team's decision.
+
+Prevent can start while Resolve waits on the team, and its pull request
+can open, but the ticket's step stays at Resolve until Resolve is done.
+The ticket always shows the earliest step that is not done.
 
 The step is done when the team has made the change, and the records show
 the new check version or delivery version. Report comes after it. If the
@@ -157,7 +164,8 @@ change and the pull request's text in the chat, and a person opens it.
    `compose_update` with `update` true. One update covers every finding
    that is not on the ticket yet.
 3. Post the texts that it returns, as its result says, with the tracker's
-   MCP server.
+   MCP server. Post them as they are: never retype the evidence. If a text
+   is wrong, record the finding again, and compose again.
 4. Show the incident's step, and whether an action item is open, as the
    tracker's guide says.
 5. Before you close or reopen the ticket, or open a follow-up, read
@@ -174,3 +182,7 @@ behind each. Read the one that matches your task:
 | Call a delivery late | `examples/late-or-failed.md` |
 | Post after a session that finished several steps | `examples/several-steps.md` |
 | Close a ticket | `examples/closing.md` |
+| Give a time of the delivery, or call it late | `examples/times.md` |
+| Give a count, or how often a change would have fired | `examples/counts.md` |
+| Say how the data came to be wrong | `examples/what-runs-show.md` |
+| Say who saw the data, or what the team decided | `examples/who-saw.md` |

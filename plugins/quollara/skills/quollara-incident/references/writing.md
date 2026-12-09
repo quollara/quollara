@@ -40,7 +40,16 @@ data. "Next" says which step comes next and what it does.
    waits, such as "the question to the producer", never where it is, such
    as a step or a comment. A comment can fail to post, and the summary
    outlives every comment.
-8. Give `story` each time that you compose an update. It is the whole
-   incident so far, as a short story of two to four sentences: what
-   happened, what it meant for the data's consumers, the cause, and what is
-   being done. It opens the ticket's summary.
+8. Claim only what you counted, over the same deliveries and period. A
+   count of one month says nothing of the quarter. Give a count as how
+   many of how many, and say what each one is: deliveries or runs.
+9. Say who saw what, from where it was said. The reporter's own words in
+   the ticket tell what the reporter saw. Never say what other people saw,
+   were told or will see, or where an alert goes, unless the ticket or a
+   record says so. Write it as a question for the team instead.
+10. Give a team decision the scope that the team gave it. If it could
+    reach other deliveries or later ones, ask, and never widen it yourself.
+11. Give `story` each time that you compose an update. It is the whole
+    incident so far, as a short story of two to four sentences: what
+    happened, what it meant for the data's consumers, the cause, and what is
+    being done. It opens the ticket's summary.
