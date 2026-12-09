@@ -1,0 +1,220 @@
+import {describe, expect, test} from 'claude-code/testing';
+import {
+  PANE,
+  TRIAGE,
+  STORY,
+  typed,
+  engine,
+  recordsServer,
+  query,
+  call,
+  opened,
+  stored,
+} from './support/engine';
+import {INCIDENT} from './support/incident';
+
+describe('the /incident command', () => {
+  test('refuses arguments with how to use the command', async ($, on) => {
+    engine(on);
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+
+    for (const args of ['example', 'example report']) {
+      expect(await $.command.run(typed(args))).toMatchObject({
+        text: 'Use /incident with no arguments. It shows the incident pane.',
+      });
+    }
+  });
+});
+
+describe('the incident pane', () => {
+  test('reads as a report of the incident at its step', async ($, on) => {
+    engine(on);
+    stored(on, INCIDENT);
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+    const answer = await $.command.run(typed(''));
+
+    expect(answer).toMatchObject({
+      text: 'The incident pane shows the incident at Diagnose.',
+    });
+    for (const surface of [
+      'terminal',
+      'desktop',
+      'vscode',
+      'mobile',
+    ] as const) {
+      const ui = await $.ui.mount({...PANE, surface});
+
+      expect((await ui.find({type: 'Text', text: /arrived late$/}))?.text).toBe(
+        'Daily file for 1 January arrived late',
+      );
+      expect(await ui.find({type: 'Text', text: 'ACTION ITEMS'})).toBeDefined();
+      expect(await ui.find({type: 'Text', text: /\{\{/})).toBeUndefined();
+      // Times show in the tracker's zone, UTC here, with AM or PM.
+      expect(
+        await ui.find({
+          type: 'Text',
+          text: 'The producer wrote the file at 8:40 AM. It was due at 6:00 AM.',
+        }),
+      ).toBeDefined();
+      expect(
+        await ui.find({type: 'Text', text: '2 Jan 2000, 10:02 AM'}),
+      ).toBeDefined();
+      expect(
+        await ui.find({type: 'Text', text: 'File not found'}),
+      ).toBeDefined();
+      // Prevent has not started, so its findings are not shown yet.
+      expect(
+        await ui.find({type: 'Text', text: /would have told/i}),
+      ).toBeUndefined();
+      await ui.unmount();
+    }
+  });
+
+  test('shows the findings of every step up to its step', async ($, on) => {
+    engine(on);
+    stored(on, {...INCIDENT, step: 'report'});
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+
+    expect(
+      await ui.find({type: 'Text', text: '1 time, at 6:00 AM on 2 January'}),
+    ).toBeDefined();
+    await ui.unmount();
+  });
+
+  test('shows the calls made so far before the incident is open', async ($, on) => {
+    engine(on);
+    recordsServer(on, 3);
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+
+    expect(await $.command.run(typed(''))).toMatchObject({
+      text: 'No incident is open yet. The agent opens one with open_incident.',
+    });
+    await query($, 'SELECT 1');
+    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+
+    expect(
+      await ui.find({type: 'Text', text: 'No incident open yet'}),
+    ).toBeDefined();
+    expect(
+      await ui.find({type: 'Button', text: 'Show log (1 MCP call)'}),
+    ).toBeDefined();
+    await ui.unmount();
+  });
+
+  test(
+    'never shows the text that the person hides',
+    {options: {hide: 'acme-prod=example, A consumer'}},
+    async ($, on) => {
+      engine(on);
+      recordsServer(on, 1);
+      await opened($);
+
+      await query($, 'SELECT * FROM `acme-prod.records.runs`');
+      await call($, 'record_finding', {...TRIAGE, calls: [1]});
+      const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+      await ui.press({key: 'log-triage'});
+
+      expect(
+        await ui.find({
+          type: 'Code',
+          text: /example\.records\.runs/,
+        }),
+      ).toBeDefined();
+      expect(await ui.find({type: 'Code', text: /acme-prod/})).toBeUndefined();
+      expect(
+        await ui.find({type: 'Text', text: '•••• of the data'}),
+      ).toBeDefined();
+      await ui.unmount();
+    },
+  );
+});
+
+describe('the incident log', () => {
+  test('gives each call to the agent unchanged, followed by its number', async ($, on) => {
+    engine(on);
+    recordsServer(on, 1);
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+
+    await query($, 'SELECT 1');
+    const second = await query($, 'SELECT 2');
+
+    expect(second).toMatchObject({
+      text: 'rows',
+      context: [
+        "Incident log: call 2. Give this number in record_finding's calls when a finding rests on this call.",
+      ],
+    });
+  });
+
+  test('shows the calls that no finding cites apart', async ($, on) => {
+    engine(on);
+    recordsServer(on, 1);
+    await opened($);
+
+    await query($, 'SELECT 1');
+    await query($, 'SELECT 2');
+    await call($, 'record_finding', TRIAGE);
+    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+
+    expect(
+      await ui.find({type: 'Text', text: 'OTHER MCP CALLS'}),
+    ).toBeDefined();
+    expect(
+      await ui.find({type: 'Button', text: 'Show log (2 MCP calls)'}),
+    ).toBeDefined();
+    await ui.unmount();
+
+    await call($, 'record_finding', {
+      step: 'diagnose',
+      facts: [{label: 'Cause', value: 'Late file'}],
+      calls: [2],
+    });
+    const after = await $.ui.mount({...PANE, surface: 'terminal'});
+
+    await after.press({key: 'log-diagnose'});
+    await after.press({key: 'log-other'});
+    expect(
+      await after.findAll({type: 'Button', text: 'Hide log (1 MCP call)'}),
+    ).toHaveLength(2);
+    expect(await after.find({type: 'Code', text: /SELECT 2/})).toBeDefined();
+    expect(await after.find({type: 'Code', text: /SELECT 1/})).toBeDefined();
+    await after.unmount();
+  });
+
+  test('shows a failed call as an error, and cuts a long result', async ($, on) => {
+    engine(on);
+    recordsServer(on, 400, true);
+    await opened($);
+
+    const result = await query($, 'SELECT broken');
+    await call($, 'record_finding', {...TRIAGE, calls: [1]});
+    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+    await ui.press({key: 'log-triage'});
+
+    // The call's own result reaches the agent unchanged.
+    expect(result).toMatchObject({isError: true, text: 'rows'});
+    expect(await ui.find({type: 'Text', text: 'error'})).toBeDefined();
+    expect(
+      await ui.find({type: 'Text', text: /^… [\d,]+ more characters$/}),
+    ).toBeDefined();
+    await ui.unmount();
+  });
+});
+
+describe('the tools', () => {
+  test('need the incident open first', async ($, on) => {
+    engine(on);
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+
+    for (const [name, input] of [
+      ['record_finding', TRIAGE],
+      ['update_action_items', {items: []}],
+      ['compose_update', {story: STORY, update: true}],
+    ] as const) {
+      expect(await call($, name, input)).toMatchObject({
+        text: 'No incident is open. Open it with open_incident first.',
+      });
+    }
+  });
+});

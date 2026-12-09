@@ -1,0 +1,28 @@
+{
+  "name": "quollara-plugins-dev",
+  "private": true,
+  "description": "The checks of the repository's Claude Code plugins. Claude Code runs a plugin itself, with no package installed.",
+  "type": "module",
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint --fix --max-warnings 0 .",
+    "lint:check": "eslint --max-warnings 0 .",
+    "typecheck": "node scripts/require-types.mjs && tsc -p .",
+    "validate": "claude plugin validate quollara && claude plugin validate ..",
+    "test": "claude plugin test quollara",
+    "check": "npm run format:check && npm run lint:check && npm run typecheck && npm run validate && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-jsdoc": "65.7.5",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

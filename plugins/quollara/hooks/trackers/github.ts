@@ -1,0 +1,236 @@
+/**
+ * @fileoverview Writes the ticket's text for GitHub issues, in
+ * GitHub-flavoured Markdown. Each text leads with its news, then tells the
+ * rest in titled sections. Facts are lists with bold labels, tables hold only
+ * rows of data, and the raw calls fold under <details>. The summary sits at
+ * the top of the issue's body and ends with a hidden line, so the agent can
+ * replace it and keep the rest of the body. How to act on the issue is in
+ * the GitHub guide of the skill quollara-records-and-trackers.
+ */
+
+import type {ActionLine, Line, SummaryModel, UpdateModel} from '../ticket';
+import type {TrackerWriter} from '.';
+
+/** The summary's title. */
+const SUMMARY_TITLE = '## Incident summary';
+
+/** The summary's last line, hidden on GitHub. The body's text after it is not the summary. */
+const SUMMARY_END = '<!-- end of the incident summary -->';
+
+/**
+ * Writes labeled facts as a list, each label in bold.
+ *
+ * @param list - The facts.
+ * @returns The list's Markdown.
+ */
+function facts(list: Line[]): string {
+  return list
+    .map(one => `- **${one.label}:** ${oneLine(one.value)}`)
+    .join('\n');
+}
+
+/**
+ * Writes action items as a list. Each item's state and note sit in a quote
+ * under it, which GitHub draws as a muted side note.
+ *
+ * @param list - The action items.
+ * @returns The list's Markdown.
+ */
+function actionItems(list: ActionLine[]): string {
+  return list
+    .map(
+      one =>
+        `- **${oneLine(one.label)}**\n\n    > **${one.state}.** ${oneLine(one.note)}`,
+    )
+    .join('\n\n');
+}
+
+/**
+ * Writes text on one line, so that it stays in its list item or table cell.
+ *
+ * @param text - The text.
+ * @returns The text, with each line break as a space.
+ */
+function oneLine(text: string): string {
+  return text.replace(/\s*\r?\n\s*/g, ' ');
+}
+
+/**
+ * Writes a table cell, with each bar escaped so that it does not end the
+ * cell.
+ *
+ * @param text - The cell's text.
+ * @returns The cell's Markdown.
+ */
+function cell(text: string): string {
+  return oneLine(text).replace(/\|/g, '\\|');
+}
+
+/**
+ * Writes a table with its title above it.
+ *
+ * @param title - The table's title.
+ * @param columns - The column names.
+ * @param rows - The rows, one text for each column.
+ * @returns The table's Markdown.
+ */
+function table(title: string, columns: string[], rows: string[][]): string {
+  return [
+    `**${title}**`,
+    '',
+    `| ${columns.map(cell).join(' | ')} |`,
+    `| ${columns.map(() => '---').join(' | ')} |`,
+    ...rows.map(row => `| ${row.map(cell).join(' | ')} |`),
+  ].join('\n');
+}
+
+/**
+ * Writes text as a quote, line by line.
+ *
+ * @param text - The text.
+ * @returns The quote's Markdown.
+ */
+function quote(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map(line => (line ? `> ${line}` : '>'))
+    .join('\n');
+}
+
+/**
+ * Writes the cited calls, folded: a table of the calls, then each call's raw
+ * arguments.
+ *
+ * @param calls - The calls that the update's findings cite.
+ * @returns The folded block, or nothing when no call is cited.
+ */
+function evidence(calls: UpdateModel['evidence']): string[] {
+  if (calls.length === 0) {
+    return [];
+  }
+  const rows = calls.map(call => [
+    String(call.number),
+    `\`${call.tool}\``,
+    call.time,
+    call.duration,
+    call.status,
+    call.citedBy.join(', '),
+  ]);
+  const raw = calls.map(call =>
+    [
+      `**Call ${call.number}**`,
+      '',
+      '```json',
+      call.event,
+      '```',
+      ...(call.more > 0
+        ? [
+            `_… ${call.more.toLocaleString('en-US')} more characters in the session's log_`,
+          ]
+        : []),
+    ].join('\n'),
+  );
+  const count = `${calls.length} MCP call${calls.length === 1 ? '' : 's'}`;
+
+  return [
+    [
+      `<details><summary>Evidence: ${count}, as they ran</summary>`,
+      '',
+      table(
+        'The calls',
+        ['Call', 'MCP call', 'Time', 'Duration', 'Status', 'Cited by'],
+        rows,
+      ),
+      '',
+      raw.join('\n\n'),
+      '',
+      '</details>',
+    ].join('\n'),
+  ];
+}
+
+/**
+ * Writes what one step found: its heading, its summary, its facts, tables
+ * and months, and what it means.
+ *
+ * @param found - What the step found.
+ * @returns The section's Markdown, or nothing when the step adds nothing to
+ *   the update's lead.
+ */
+function section(found: UpdateModel['found'][number]): string[] {
+  const body = [
+    ...(found.summary ? [found.summary] : []),
+    ...(found.facts.length > 0 ? [facts(found.facts)] : []),
+    ...found.tables.map(one => table(one.title, one.columns, one.rows)),
+    ...found.months.map(one => `**${one.title}**\n\n${facts(one.lines)}`),
+    ...(found.meaning ? [`**What this means:** ${found.meaning}`] : []),
+  ];
+  if (body.length === 0) {
+    return [];
+  }
+  const title = found.headline
+    ? `${found.step}: ${found.headline}`
+    : found.step;
+
+  return [`### ${title}`, ...body];
+}
+
+/**
+ * Writes an update. Its news comes first: the leading step's headline
+ * and summary, what comes next, and the changed action items. Each step follows
+ * in order, then the drafts and the folded evidence.
+ *
+ * @param model - The update's model.
+ * @returns The update's Markdown.
+ */
+function update(model: UpdateModel): string {
+  const title = model.step
+    ? `## ${model.step}${model.headline ? `: ${model.headline}` : ''}`
+    : '## Action items, new or changed';
+  const parts = [title];
+  if (model.message) {
+    parts.push(model.message);
+  }
+  if (model.correction) {
+    parts.push(model.correction);
+  }
+  if (model.next) {
+    parts.push(`**Next:** ${model.next}`);
+  }
+  if (model.changed.length > 0) {
+    if (model.step) {
+      parts.push('### Action items, new or changed');
+    }
+    parts.push(actionItems(model.changed));
+  }
+  parts.push(...model.found.flatMap(section));
+  for (const draft of model.drafts) {
+    parts.push(`### Draft: ${draft.title}`, quote(draft.text));
+  }
+  parts.push(...evidence(model.evidence));
+  parts.push(`<sub>Times are in ${model.timeZone}.</sub>`);
+
+  return parts.join('\n\n');
+}
+
+/**
+ * Writes the summary, which the agent keeps current at the top of the
+ * issue's body.
+ *
+ * @param model - The summary's model.
+ * @returns The summary's Markdown, ending with its hidden last line.
+ */
+function summary(model: SummaryModel): string {
+  return [
+    SUMMARY_TITLE,
+    model.story,
+    `**Where it is:** ${model.where}`,
+    '### Action items',
+    model.actions.length > 0 ? actionItems(model.actions) : 'No action items.',
+    '<sub>The agent keeps this summary current. The comments below tell each step in full.</sub>',
+    SUMMARY_END,
+  ].join('\n\n');
+}
+
+/** The writer of GitHub issues. */
+export const github: TrackerWriter = {name: 'GitHub', summary, update};

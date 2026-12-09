@@ -56,6 +56,41 @@ repos:
         entry: uv run --locked check-yaml --unsafe
         language: unsupported
         files: ^mkdocs\.yml$
+      # The Claude Code plugin's TypeScript runs on Node, outside uv: its
+      # tools are pinned in plugins/package-lock.json and installed with
+      # `npm ci --prefix plugins`. Each hook runs only when the plugin's code
+      # or its tools change.
+      - id: plugin-format
+        name: plugin prettier
+        entry: npm --prefix plugins run --silent format
+        language: unsupported
+        files: &plugin-code ^plugins/(quollara/((hooks|types|tests)/.*|\.claude-plugin/plugin\.json)|scripts/.*|[^/]+\.(json|mjs))$
+        pass_filenames: false
+      - id: plugin-lint
+        name: plugin eslint
+        entry: npm --prefix plugins run --silent lint
+        language: unsupported
+        files: *plugin-code
+        pass_filenames: false
+      - id: plugin-typecheck
+        name: plugin tsc
+        entry: npm --prefix plugins run --silent typecheck
+        language: unsupported
+        files: *plugin-code
+        pass_filenames: false
+      - id: plugin-test
+        name: plugin tests
+        entry: npm --prefix plugins run --silent test
+        language: unsupported
+        files: *plugin-code
+        pass_filenames: false
+      # Validation reads the skills and the marketplace too.
+      - id: plugin-validate
+        name: plugin validate
+        entry: npm --prefix plugins run --silent validate
+        language: unsupported
+        files: ^(plugins/quollara/|\.claude-plugin/marketplace\.json$)
+        pass_filenames: false
       - id: end-of-file-fixer
         name: fix end of files
         entry: uv run --locked end-of-file-fixer
