@@ -389,6 +389,37 @@ describe('compose_update', () => {
     expect(update).not.toContain('more characters');
   });
 
+  test("names a file read by its path in the workspace, never the machine's folders", async ($, on) => {
+    engine(on);
+    on(
+      'tool.call',
+      {tool: 'Read'} as never,
+      (() => ({
+        result: '{}',
+        text: 'file',
+      })) as never,
+    );
+    await opened($);
+
+    await $.tool.call({
+      tool: 'Read',
+      file_path: '/work/records/run-1.json',
+    } as never);
+    await $.tool.call({
+      tool: 'Read',
+      file_path: '/home/someone/shared/records/run-2.json',
+    } as never);
+    await call($, 'record_finding', {...TRIAGE, calls: [1, 2]});
+    const {update} = posted(
+      await call($, 'compose_update', {story: STORY, update: true}),
+    );
+
+    expect(update).toContain('"file_path": "records/run-1.json"');
+    expect(update).toContain('"file_path": "records/run-2.json"');
+    expect(update).not.toContain('/work/');
+    expect(update).not.toContain('/home/');
+  });
+
   test('covers every step that the ticket does not hold yet', async ($, on) => {
     engine(on);
     recordsServer(on, 1);

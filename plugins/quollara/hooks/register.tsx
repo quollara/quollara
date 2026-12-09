@@ -225,7 +225,17 @@ export const register: Register = (on, options) => {
     const ended = new Date(await $.clock.now()).toISOString();
     const kept =
       number &&
-      (await keepCall($, {event: e, result, started: at, ended}, number));
+      (await keepCall(
+        $,
+        {
+          event: e,
+          result,
+          started: at,
+          ended,
+          workspace: (await $.process.hookEnv()).CLAUDE_PROJECT_DIR,
+        },
+        number,
+      ));
     // The agent reads the call's number after the result, which reaches it
     // unchanged. The person never sees the note.
     if (kept && result.deny === undefined) {
