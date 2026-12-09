@@ -58,7 +58,7 @@ const liveIncident = atom(
   {shape: 'incident-5'},
 );
 
-/** Every MCP call that the agent made in this session, in order. */
+/** Every call that the incident log keeps for this session, by number. */
 const calls = atom({plugin: 'quollara', key: 'calls'} as const, [] as Call[], {
   shape: 'calls-3',
 });
@@ -207,9 +207,14 @@ export const register: Register = (on, options) => {
     return {result: composed.text};
   }).catch(() => ({deny: 'The update could not be composed.'}));
 
-  // Every other MCP call: run it unchanged, and keep it in the incident log.
-  on('tool.call', {tool: /^mcp__/}, async ($, e, next) => {
-    if ((e.tool as string).startsWith(TOOL_PREFIX)) {
+  // Every other MCP call, and every file that the agent reads outside the
+  // plugin, such as a run record in a folder: run it unchanged, and keep it
+  // in the incident log.
+  on('tool.call', {tool: /^(mcp__.*|Read)$/}, async ($, e, next) => {
+    if (
+      (e.tool as string).startsWith(TOOL_PREFIX) ||
+      (await isPluginFile($, e))
+    ) {
       return next(e);
     }
     const number = await update($, started, count => count + 1).catch(
@@ -291,6 +296,32 @@ async function keepCall(
     // The pane misses this call; the agent's work goes on.
     return undefined;
   }
+}
+
+/** A call as the hook receives it: the tool, and its input's fields. */
+interface ToolEvent {
+  tool: unknown;
+  file_path?: unknown;
+}
+
+/**
+ * Tells whether a call reads one of the plugin's own files, such as a skill's
+ * guide. Those reads are not evidence, so the log leaves them out.
+ *
+ * @param $ - The engine of the hook that saw the call.
+ * @param event - The call, as the hook received it.
+ * @returns True when the call reads a file under the plugin's folder.
+ */
+async function isPluginFile(
+  $: EngineInterface,
+  event: ToolEvent,
+): Promise<boolean> {
+  if (event.tool !== 'Read' || typeof event.file_path !== 'string') {
+    return false;
+  }
+  const root = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT;
+
+  return Boolean(root) && event.file_path.startsWith(`${root}/`);
 }
 
 /**

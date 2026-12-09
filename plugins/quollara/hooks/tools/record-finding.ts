@@ -31,7 +31,7 @@ export const RECORD_FINDING = {
   description: [
     'Records what one step of the incident loop found, and shows it in the incident pane.',
     'Call it when you finish one of the six steps of the loop. A new finding for a step replaces the old one.',
-    'Each MCP call that you make gets a number in the incident log, and its result ends with that number.',
+    'Each MCP call that you make, and each file that you read outside the plugin, gets a number in the incident log, and its result ends with that number.',
     'Give in calls the numbers of the calls that the finding rests on.',
     'It changes only the pane. To put the finding on the ticket, call compose_update.',
     'The quollara-incident skill says what each step finds and how to write it.',
@@ -136,7 +136,7 @@ export const RECORD_FINDING = {
         type: 'array',
         items: {type: 'integer', minimum: 1},
         description:
-          'The numbers of the MCP calls this finding rests on, as the incident log numbered them.',
+          'The numbers of the calls this finding rests on, as the incident log numbered them.',
       },
     },
     required: ['step', 'headline', 'summary', 'facts'],

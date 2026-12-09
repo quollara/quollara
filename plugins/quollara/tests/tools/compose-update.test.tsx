@@ -95,7 +95,7 @@ describe('compose_update', () => {
         '**What this means:** No data for 1 January until 9:10 AM.',
       );
       expect(update).toContain(
-        '<details><summary>Evidence: 1 MCP call, as they ran</summary>',
+        '<details><summary>Evidence: 1 call, as they ran</summary>',
       );
       expect(update.endsWith('<sub>Times are in UTC.</sub>')).toBe(true);
       // The ticket keeps what the pane hides: the team reads its own names.
@@ -245,7 +245,7 @@ describe('compose_update', () => {
     expect(summary.split('\n\n')).toEqual([
       '## Incident summary',
       'The producer wrote the file at 8:40 AM. The data was complete.',
-      '**Where it is:** Diagnose, step 3 of 6. Detect is done. Triage was skipped.',
+      '**Where it is:** Diagnose, step 3 of 6. Detect is done. Triage has no finding yet.',
       '### Action items',
       'No action items.',
       '<sub>The agent keeps this summary current. The comments below tell each step in full.</sub>',
@@ -426,7 +426,7 @@ describe('compose_update', () => {
     ]);
     // Each call once, with the steps that cite it.
     expect(update).toContain(
-      '<details><summary>Evidence: 3 MCP calls, as they ran</summary>',
+      '<details><summary>Evidence: 3 calls, as they ran</summary>',
     );
     expect(
       [...update.matchAll(/^\| (\d) \|.*\| ([^|]+) \|$/gm)].map(

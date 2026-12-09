@@ -123,7 +123,7 @@ export interface Cut {
   more: number;
 }
 
-/** One MCP call the agent made, as the mod observed it. */
+/** One call the agent made, as the mod observed it: an MCP call, or a file read outside the plugin. */
 export interface Call {
   /** The call's number in the incident log, from 1, in the order the calls started; the agent cites it. */
   number: number;
@@ -148,9 +148,9 @@ declare module 'claude-code' {
     quollara: {
       /** The incident the agent opened, or none yet. */
       incident: Shaped<Incident | null>;
-      /** Every MCP call the agent made in this session, in order. */
+      /** Every call that the incident log keeps for this session, by number. */
       calls: Shaped<Call[]>;
-      /** How many MCP calls have started in this session. */
+      /** How many calls that the log keeps have started in this session. */
       started: Shaped<number>;
       /** The logs the reader opened, by key. */
       opened: Shaped<string[]>;

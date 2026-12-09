@@ -98,7 +98,7 @@ describe('the incident pane', () => {
       await ui.find({type: 'Text', text: 'No incident open yet'}),
     ).toBeDefined();
     expect(
-      await ui.find({type: 'Button', text: 'Show log (1 MCP call)'}),
+      await ui.find({type: 'Button', text: 'Show log (1 call)'}),
     ).toBeDefined();
     await ui.unmount();
   });
@@ -179,6 +179,33 @@ describe('the incident log', () => {
     });
   });
 
+  test("numbers a file read outside the plugin, and not the plugin's own files", async ($, on) => {
+    engine(on);
+    on(
+      'tool.call',
+      {tool: 'Read'} as never,
+      (() => ({
+        result: '{}',
+        text: 'file',
+      })) as never,
+    );
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+
+    const guide = await $.tool.call({
+      tool: 'Read',
+      file_path: '/plugins/quollara/skills/guide.md',
+    } as never);
+    const record = await $.tool.call({
+      tool: 'Read',
+      file_path: '/work/records/run-1.json',
+    } as never);
+
+    expect(guide).not.toHaveProperty('context');
+    expect(record).toMatchObject({
+      context: [expect.stringContaining('Incident log: call 1.')],
+    });
+  });
+
   test('shows the calls that no finding cites apart', async ($, on) => {
     engine(on);
     recordsServer(on, 1);
@@ -189,11 +216,9 @@ describe('the incident log', () => {
     await call($, 'record_finding', TRIAGE);
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
+    expect(await ui.find({type: 'Text', text: 'OTHER CALLS'})).toBeDefined();
     expect(
-      await ui.find({type: 'Text', text: 'OTHER MCP CALLS'}),
-    ).toBeDefined();
-    expect(
-      await ui.find({type: 'Button', text: 'Show log (2 MCP calls)'}),
+      await ui.find({type: 'Button', text: 'Show log (2 calls)'}),
     ).toBeDefined();
     await ui.unmount();
 
@@ -207,7 +232,7 @@ describe('the incident log', () => {
     await after.press({key: 'log-diagnose'});
     await after.press({key: 'log-other'});
     expect(
-      await after.findAll({type: 'Button', text: 'Hide log (1 MCP call)'}),
+      await after.findAll({type: 'Button', text: 'Hide log (1 call)'}),
     ).toHaveLength(2);
     expect(await after.find({type: 'Code', text: /SELECT 2/})).toBeDefined();
     expect(await after.find({type: 'Code', text: /SELECT 1/})).toBeDefined();

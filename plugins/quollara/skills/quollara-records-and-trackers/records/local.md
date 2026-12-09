@@ -32,6 +32,9 @@ To check the setup, count the record files, and find the newest
 `run.started_at`.
 
 To read the records, find the files of a delivery by `run.suite` and
-`run.delivery_key`, and order them by `run.started_at`. A folder with many
+`run.delivery_key`, and order them by `run.started_at`. Read each record
+that a finding rests on with the Read tool, one file each. The incident log
+numbers each read, so that the finding can cite it and the ticket names the
+file. A folder with many
 records is faster to read as tables: tell the user that
 `qa.records.to_tables` turns the records into the record tables.

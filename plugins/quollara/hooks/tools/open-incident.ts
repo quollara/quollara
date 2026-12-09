@@ -47,7 +47,7 @@ export const OPEN_INCIDENT = {
           steps: {
             type: 'array',
             description:
-              "Each step the ticket's updates cover, with its headline as the ticket gives it.",
+              'Each step that the ticket shows as done, in its summary or in any comment, by an agent or by a person, with its headline as the ticket gives it.',
             items: {
               type: 'object',
               properties: {

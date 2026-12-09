@@ -35,9 +35,7 @@ describe('record_finding', () => {
     expect(
       await ui.find({type: 'Text', text: '1 (the file for 1 January)'}),
     ).toBeDefined();
-    expect(
-      await ui.find({type: 'Text', text: 'OTHER MCP CALLS'}),
-    ).toBeUndefined();
+    expect(await ui.find({type: 'Text', text: 'OTHER CALLS'})).toBeUndefined();
 
     await ui.press({key: 'log-triage'});
     expect(await ui.find({type: 'Text', text: QUERY_TOOL})).toBeDefined();
@@ -79,14 +77,14 @@ describe('record_finding', () => {
     expect(
       await ui.find({
         type: 'Button',
-        text: 'Show log (1 MCP call)',
+        text: 'Show log (1 call)',
         key: 'log-triage',
       }),
     ).toBeDefined();
     expect(
       await ui.find({
         type: 'Button',
-        text: 'Show log (1 MCP call)',
+        text: 'Show log (1 call)',
         key: 'log-other',
       }),
     ).toBeDefined();

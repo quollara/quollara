@@ -151,7 +151,7 @@ function listed(names: string[]): string {
 
 /**
  * Writes where the incident is: its step, the steps done before it, and the
- * steps skipped.
+ * earlier steps that have no finding yet.
  *
  * @param incident - The incident.
  * @returns The sentences, such as "Diagnose, step 3 of 6. Detect and Triage
@@ -163,7 +163,7 @@ function where(incident: Incident): string {
   const done = before
     .filter(one => headlineOf(incident, one) !== undefined)
     .map(one => STEP_NAME[one]);
-  const skipped = before
+  const missing = before
     .filter(one => headlineOf(incident, one) === undefined)
     .map(one => STEP_NAME[one]);
   const parts = [
@@ -172,9 +172,9 @@ function where(incident: Incident): string {
   if (done.length > 0) {
     parts.push(`${listed(done)} ${done.length === 1 ? 'is' : 'are'} done.`);
   }
-  if (skipped.length > 0) {
+  if (missing.length > 0) {
     parts.push(
-      `${listed(skipped)} ${skipped.length === 1 ? 'was' : 'were'} skipped.`,
+      `${listed(missing)} ${missing.length === 1 ? 'has' : 'have'} no finding yet.`,
     );
   }
 

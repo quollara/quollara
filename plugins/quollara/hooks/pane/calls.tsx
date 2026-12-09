@@ -41,7 +41,7 @@ export function callLog(
   }
   const {Box, Text, Button} = kit.ui;
   const isOpen = view.open.includes(key);
-  const count = `${list.length} MCP call${list.length === 1 ? '' : 's'}`;
+  const count = `${list.length} call${list.length === 1 ? '' : 's'}`;
 
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -82,7 +82,7 @@ function entry(kit: Kit, call: Call) {
   return (
     <Box flexDirection="column" marginTop={1}>
       {line('Number', <Text>{call.number}</Text>)}
-      {line('MCP call', <Text>{call.tool}</Text>)}
+      {line('Tool', <Text>{call.tool}</Text>)}
       {line('Time', <Text>{kit.clock.clock(call.started)}</Text>)}
       {line('Duration', <Text>{duration(call)}</Text>)}
       {line('Status', <Text color={STATUS[call.status]}>{call.status}</Text>)}
