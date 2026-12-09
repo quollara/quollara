@@ -17,8 +17,9 @@ consumers.
 ## Data owners
 
 **Did the producer keep the data contract?** For each delivery that was
-due, compare when the producer wrote the file (`source_files.modified_at`)
-with when it was due. Count the files that could not be read (the step
+due, compare when the producer last wrote the file
+(`source_files.modified_at`) with when it was due. The time that it was
+written is not the time that it arrived. Count the files that could not be read (the step
 `readable` failed) and the files with other columns (`expected_schema`
 failed). Each breach is the producer's, with its date and reason.
 
@@ -47,7 +48,8 @@ limit is a question for the data owner before it fails.
 
 **Was old data sent as new?** Compare the files' digests
 (`source_files.sha256`) between deliveries. The same digest for two
-delivery keys is the same file, sent twice.
+delivery keys is the same file, sent twice. Different digests do not show
+different rows: a file written again can hold the same rows.
 
 **What do the checks not look at?** Compare the columns of the latest
 delivery with the columns that the checks name (`check_columns`). A column

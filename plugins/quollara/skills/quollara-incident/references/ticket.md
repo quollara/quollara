@@ -48,5 +48,9 @@ follow-up ticket:
 3. Mark the action item decided, with a note that says where it went.
    Compose and post the update, and then close the ticket.
 
+Close the ticket in the same write that brings its summary up to date, so
+that the closed ticket never says that it waits. If the close waits on the
+team's review, write that summary with the close, not before it.
+
 A ticket that the team closes as already resolved, or as not to be acted
 on, follows the same rule.

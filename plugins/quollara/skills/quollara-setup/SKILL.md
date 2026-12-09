@@ -47,7 +47,9 @@ password, a token or a key, and never write one in the file.
    user which server the guide names and how to connect it, and stop.
 8. Tell the user what you found: where the records are, the number of
    record tables or files, the time of the newest run, the tracker that you
-   can read, and the checks and data that you can read.
+   can read, and the checks and data that you can read. Count only the
+   record tables that the location's guide names, and name any other table
+   beside them, such as a data table, apart.
 
 ## The file
 

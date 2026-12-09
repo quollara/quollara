@@ -37,7 +37,8 @@ what failed, but it cannot say what was late.
    connected MCP server that reaches their place.
 3. If the team keeps no expectations, or nobody will answer, report
    without them. Say that the report cannot tell on time from late, and
-   what the team would need to keep. Never take an expected time from a
+   what the team would need to keep. Call no delivery late or on time,
+   and name no usual time as a deadline. Never take an expected time from a
    ticket, a chat or a guess: a report that the team repeats must give the
    same answer.
 4. Answer from the records, as `references/questions.md` says for the
@@ -60,6 +61,8 @@ Write for the reader that you found in step 1, who does not read SQL.
    expectation, or a cause that only the producer knows.
 5. Give each fact once. Give times in the time zone of `[tracker]
    time_zone`, or UTC, and say which.
+6. Before you answer, check each number of the text against the table: the
+   counts in the answer and the notes must add up to the table's.
 
 Answer in the chat. Write the report in a file or a document only when the
 person asks for one, where the person says.
