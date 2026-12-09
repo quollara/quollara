@@ -60,7 +60,16 @@ const liveIncident = atom(
 
 /** Every MCP call that the agent made in this session, in order. */
 const calls = atom({plugin: 'quollara', key: 'calls'} as const, [] as Call[], {
-  shape: 'calls-2',
+  shape: 'calls-3',
+});
+
+/**
+ * How many MCP calls have started in this session. Each call takes its
+ * number from it as it starts, so calls made side by side are numbered in the
+ * order the agent made them, whichever ends first.
+ */
+const started = atom({plugin: 'quollara', key: 'started'} as const, 0, {
+  shape: 'started-1',
 });
 
 /** The keys of the logs that the person opened in the pane. */
@@ -203,14 +212,19 @@ export const register: Register = (on, options) => {
     if ((e.tool as string).startsWith(TOOL_PREFIX)) {
       return next(e);
     }
-    const started = new Date(await $.clock.now()).toISOString();
+    const number = await update($, started, count => count + 1).catch(
+      () => undefined,
+    );
+    const at = new Date(await $.clock.now()).toISOString();
     const result = await next(e);
     const ended = new Date(await $.clock.now()).toISOString();
-    const number = await keepCall($, {event: e, result, started, ended});
+    const kept =
+      number &&
+      (await keepCall($, {event: e, result, started: at, ended}, number));
     // The agent reads the call's number after the result, which reaches it
     // unchanged. The person never sees the note.
-    if (number && result.deny === undefined) {
-      return {...result, context: [...(result.context ?? []), note(number)]};
+    if (kept && result.deny === undefined) {
+      return {...result, context: [...(result.context ?? []), note(kept)]};
     }
 
     return result;
@@ -231,29 +245,29 @@ export const register: Register = (on, options) => {
 };
 
 /**
- * Keeps a call in the incident log, and writes its full log file. When the
- * call posts the pending update, the incident counts the update as posted.
+ * Keeps a call in the incident log, in the order of the calls' numbers, and
+ * writes its full log file. When the call posts the pending update, the
+ * incident counts the update as posted.
  *
  * Keeping the call is the mod's own business: a failure here never fails or
  * repeats the call.
  *
  * @param $ - The engine of the hook that saw the call.
  * @param seen - The call.
+ * @param number - The call's number, taken when it started.
  * @returns The call's number in the log, or undefined when it could not be
  *   kept.
  */
 async function keepCall(
   $: EngineInterface,
   seen: SeenCall,
+  number: number,
 ): Promise<number | undefined> {
   try {
-    const call = callOf(seen);
-    // The number is the call's place in the log, given as it is added, so
-    // calls made side by side still get one each.
-    await update($, calls, list => [
-      ...list,
-      {...call, number: list.length + 1},
-    ]);
+    const call = callOf(seen, number);
+    await update($, calls, list =>
+      [...list, call].sort((one, other) => one.number - other.number),
+    );
     const posted = notePosted(
       await read($, liveIncident),
       seen.event,
@@ -272,7 +286,7 @@ async function keepCall(
       }),
     );
 
-    return (await read($, calls)).find(one => one.id === call.id)?.number;
+    return number;
   } catch {
     // The pane misses this call; the agent's work goes on.
     return undefined;

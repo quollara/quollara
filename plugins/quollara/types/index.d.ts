@@ -125,7 +125,7 @@ export interface Cut {
 
 /** One MCP call the agent made, as the mod observed it. */
 export interface Call {
-  /** The call's number in the incident log, from 1; the agent cites it. */
+  /** The call's number in the incident log, from 1, in the order the calls started; the agent cites it. */
   number: number;
   id: string;
   tool: string;
@@ -137,6 +137,8 @@ export interface Call {
   cited: Step[];
   /** The event as the hook received it. */
   event: Cut;
+  /** The same event as the ticket's evidence shows it, cut far later. */
+  arguments: Cut;
   /** The result as the call resolved. */
   result: Cut;
 }
@@ -148,6 +150,8 @@ declare module 'claude-code' {
       incident: Shaped<Incident | null>;
       /** Every MCP call the agent made in this session, in order. */
       calls: Shaped<Call[]>;
+      /** How many MCP calls have started in this session. */
+      started: Shaped<number>;
       /** The logs the reader opened, by key. */
       opened: Shaped<string[]>;
       /** The folder the full log is written to, once known. */

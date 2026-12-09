@@ -371,6 +371,24 @@ describe('compose_update', () => {
     );
   });
 
+  test('shows a long query whole in the evidence', async ($, on) => {
+    engine(on);
+    recordsServer(on, 1);
+    await opened($);
+
+    // One query of over 2,000 characters, longer than the pane shows.
+    const columns = Array.from({length: 150}, (_, i) => `column_${i}`);
+    const sql = `SELECT ${columns.join(', ')} FROM daily_file`;
+    await query($, sql);
+    await call($, 'record_finding', {...TRIAGE, calls: [1]});
+    const {update} = posted(
+      await call($, 'compose_update', {story: STORY, update: true}),
+    );
+
+    expect(update).toContain(`"query": "${sql}"`);
+    expect(update).not.toContain('more characters');
+  });
+
   test('covers every step that the ticket does not hold yet', async ($, on) => {
     engine(on);
     recordsServer(on, 1);

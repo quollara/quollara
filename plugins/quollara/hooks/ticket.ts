@@ -295,8 +295,8 @@ export function updateModel(
         time: clock.value({at: call.started}),
         duration: `${(Math.max(0, Date.parse(call.ended) - Date.parse(call.started)) / 1000).toFixed(1)} s`,
         status: call.status,
-        event: call.event.text,
-        more: call.event.more,
+        event: call.arguments.text,
+        more: call.arguments.more,
         citedBy: covered
           .filter(one => call.cited.includes(one))
           .map(one => STEP_NAME[one]),
