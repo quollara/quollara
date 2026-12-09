@@ -204,6 +204,33 @@ export interface SeenCall {
   started: string;
   /** When the call ended, as an ISO-8601 instant. */
   ended: string;
+  /** The session's workspace folder, when the hook knows it. */
+  workspace?: string;
+}
+
+/**
+ * Writes a file read's path as the ticket shows it: relative to the
+ * workspace, or else its folder and name. The ticket never shows the
+ * machine's own folders, such as a home folder.
+ *
+ * @param event - The call, as the hook received it.
+ * @param workspace - The session's workspace folder.
+ * @returns The event, with its path shortened when it names a file.
+ */
+export function shownOnTicket(
+  event: SeenCall['event'] & {file_path?: unknown},
+  workspace?: string,
+): SeenCall['event'] {
+  const path = event.file_path;
+  if (typeof path !== 'string') {
+    return event;
+  }
+  const shown =
+    workspace && path.startsWith(`${workspace}/`)
+      ? path.slice(workspace.length + 1)
+      : path.split('/').slice(-2).join('/');
+
+  return {...event, file_path: shown} as SeenCall['event'];
 }
 
 /**
@@ -224,7 +251,7 @@ export function callOf(seen: SeenCall, number: number): Call {
     ended: seen.ended,
     status: statusOf(seen.result),
     event: cut(seen.event),
-    arguments: cut(seen.event, TICKET),
+    arguments: cut(shownOnTicket(seen.event, seen.workspace), TICKET),
     result: cut(seen.result),
   };
 }

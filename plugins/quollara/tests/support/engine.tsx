@@ -84,6 +84,7 @@ export function engine(on: On, written: string[] = []) {
   on('process.hookEnv', () => ({
     value: {
       CLAUDE_PLUGIN_ROOT: '/plugins/quollara',
+      CLAUDE_PROJECT_DIR: '/work',
       CLAUDE_PLUGIN_DATA: '/data/quollara',
       CLAUDE_CODE_SESSION_ID: 'session-1',
     },
