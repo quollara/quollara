@@ -40,9 +40,23 @@ from types import ModuleType
 import pytest
 from support.pages import PLACEHOLDERS, SERVICES
 
+import quollara as qa
+
 _ROOT = Path(__file__).parents[1]
 _PAGES = sorted([_ROOT / "README.md", *(_ROOT / "docs").rglob("*.md")])
 _REFERENCE = _ROOT / "docs" / "reference"
+# The plugin's guide to record tables in BigQuery, which lists them.
+_BIGQUERY_GUIDE = (
+    _ROOT
+    / "plugins"
+    / "quollara"
+    / "skills"
+    / "quollara-records-and-trackers"
+    / "records"
+    / "bigquery.md"
+)
+# A row of a Markdown table whose first cell is a name in backticks.
+_NAMED_ROW = re.compile(r"^\| `(\w+)` \|")
 _WEBSITE = _ROOT / "website"
 # The modules whose public names, their __all__, the reference must list.
 _PUBLIC_MODULES = (
@@ -443,6 +457,20 @@ class TestReference:
             if any(_RST_TABLE_BORDER.match(line) for line in docstring.splitlines())
         ]
         assert not written, f"write these tables in Markdown: {module}: {written}"
+
+
+class TestPluginGuides:
+    def test_bigquery_guide_lists_the_record_tables(self) -> None:
+        # The agent counts the record tables from this list, so it must
+        # name every table of the records and nothing else.
+        text = _BIGQUERY_GUIDE.read_text(encoding="utf-8")
+        section = text.split("## Setup")[0]
+        listed = {
+            match.group(1)
+            for line in section.splitlines()
+            if (match := _NAMED_ROW.match(line))
+        }
+        assert listed == set(qa.records.to_tables([]))
 
 
 class TestAnchor:
