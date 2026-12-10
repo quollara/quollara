@@ -87,7 +87,8 @@ restore the data as an action item: the producer delivers the data again, a
 fix, or a changed requirement. Never take that action yourself. If the
 action is a message, such as a question to the producer, put a draft in
 the finding's `drafts`. The step is done when the records show a passing
-run for the same delivery key. When no check covers what went wrong, a
+run for the same delivery key. Until then, record the finding with `done`
+false, because the step waits. When no check covers what went wrong, a
 passing run does not show that the data is right: look at the data itself.
 Then the step is done when the data is right, or when the team decides to
 keep the data as it is.
@@ -117,7 +118,9 @@ producer.
 
 Prevent can start while Resolve waits on the team, and its pull request
 can open, but the ticket's step stays at Resolve until Resolve is done.
-The ticket always shows the earliest step that is not done.
+The ticket always shows the earliest step that is not done. A finding
+recorded with `done` false keeps the incident at its step. When the step
+is done, record its finding again without `done`.
 
 The step is done when the team has made the change, and the records show
 the new check version or delivery version. Report comes after it. If the

@@ -127,4 +127,43 @@ describe('record_finding', () => {
       ),
     });
   });
+
+  test('stays at a step that waits while a later step starts', async ($, on) => {
+    engine(on);
+    await opened($);
+
+    await call($, 'record_finding', {
+      step: 'resolve',
+      headline: 'no run of the delivery has passed',
+      facts: [],
+      done: false,
+    });
+    const waiting = await call($, 'record_finding', {
+      step: 'prevent',
+      headline: 'an earlier alert would have helped',
+      facts: [],
+    });
+    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+
+    expect(waiting).toMatchObject({
+      result: expect.stringContaining(
+        'Resolve waits, so the incident stays at Resolve.',
+      ),
+    });
+    // The later step's finding shows, though the incident is not there yet.
+    expect(
+      await ui.find({type: 'Text', text: /an earlier alert would have helped/}),
+    ).toBeDefined();
+    await ui.unmount();
+
+    const done = await call($, 'record_finding', {
+      step: 'resolve',
+      headline: 'a later run passed',
+      facts: [],
+    });
+    expect(done).toMatchObject({
+      result:
+        "Recorded in the incident pane under Resolve. This corrects Resolve; the incident stays at Prevent. Keep the ticket's summary current with compose_update.",
+    });
+  });
 });
