@@ -38,6 +38,17 @@ each write shows in the session and follows its permissions.
     /plugin install quollara@quollara
     ```
 
+   Claude Code adds the marketplace to your user settings, and installs the
+   plugin for you in every project. To install it for one project only,
+   and share it with the team through the project's `.claude/settings.json`,
+   run `claude plugin install quollara@quollara --scope project` in the
+   project's folder.
+
+   Claude Code can say that the option `hide` is not set. You can leave it
+   unset. It lists text that the incident pane hides, such as an account
+   or a server name: set it with `/plugin configure quollara@quollara`
+   when you need it.
+
 2. Connect an MCP server that reads the run records, such as Google's
    BigQuery MCP server, and the MCP server of your tracker, such as
    GitHub's.
