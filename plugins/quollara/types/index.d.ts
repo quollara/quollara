@@ -17,6 +17,11 @@ export type Value = string | {at: string};
 export interface Fact {
   label: string;
   value: Value;
+  /**
+   * A finding's fact: the numbers of the calls that it rests on, empty when
+   * no call showed it. Other facts, such as the header's, cite nothing.
+   */
+  calls?: number[];
 }
 
 /** A table whose last column may hold a result drawn as a coloured word. */
@@ -24,6 +29,8 @@ export interface Table {
   title: string;
   columns: string[];
   rows: Array<{cells: Value[]; tone?: Tone}>;
+  /** The numbers of the calls that the table rests on. */
+  calls?: number[];
 }
 
 /** One month as a calendar, each day coloured by how its delivery went. */

@@ -13,11 +13,12 @@ and report. It keeps the incident's ticket current, so that any person or
 agent can take the incident up from the ticket alone.
 
 The records are the evidence. Every fact of a finding is what a call that
-you made showed: a record, the ticket, the data, or a file. The tools of
-the incident pane cite the calls that each finding rests on. What no call
-showed, such as why a producer was late or what a person saw, is a
-question for a person, or it is not known yet. Never fill the gap with
-what usually happens.
+you made showed: a record, the ticket, the data, or a file. Each fact
+cites the calls that showed it, and the pane and the ticket show them
+beside it. What no call showed, such as why a producer was late or what a
+person saw, is a question for a person, or it is not known yet: such a
+fact cites no call, and the pane and the ticket show that too. Never fill
+the gap with what usually happens.
 
 ## Before the first step
 
@@ -41,8 +42,8 @@ what usually happens.
 
 Work the steps in order. Each step has a question to answer from the
 records, and it is done when the records answer it. When a step is done,
-record its finding with `record_finding`, and cite the calls that it rests
-on. Give in `at` the step that the incident is at: the finding's own step,
+record its finding with `record_finding`. Give each fact and each table
+the calls that showed it. Give in `at` the step that the incident is at: the finding's own step,
 or an earlier step that is not done yet. The pane and the ticket show the
 incident at that step. Write the finding as `references/writing.md` says.
 

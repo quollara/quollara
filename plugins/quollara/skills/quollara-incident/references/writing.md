@@ -49,7 +49,8 @@ data. "Next" says which step comes next and what it does.
    of what people saw, were told or will see, of what another system such
    as an alert or a dashboard shows, or of what a person or a change will
    do. Write each of these as a question for the team, or say that it is
-   not known yet.
+   not known yet, and give the fact no call. A summary or a headline
+   says nothing that no fact shows.
 10. Give a team decision the scope that the team gave it. If it could
     reach other deliveries or later ones, ask, and never widen it yourself.
 11. Give `story` each time that you compose an update. It is the whole

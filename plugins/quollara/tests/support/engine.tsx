@@ -46,8 +46,19 @@ export const TRIAGE = {
   at: 'triage',
   headline: 'one late file, no bad data',
   summary: 'The file for 1 January arrived late. Nothing else was hit.',
-  facts: [{label: 'Deliveries hit', value: '1 (the file for 1 January)'}],
+  facts: [
+    {label: 'Deliveries hit', value: '1 (the file for 1 January)', calls: []},
+  ],
 };
+
+/**
+ * The triage finding, with its fact resting on the calls given.
+ *
+ * @param calls - The numbers of the calls that the fact cites.
+ */
+export function triageCiting(calls: number[]) {
+  return {...TRIAGE, facts: TRIAGE.facts.map(one => ({...one, calls}))};
+}
 
 export const STORY = 'The 1 January file arrived late; the data was complete.';
 

@@ -25,7 +25,12 @@ import {notePosted} from './tools/compose-update';
 import type {ComposeUpdateInput} from './tools/compose-update';
 import {OPEN_INCIDENT, openIncident} from './tools/open-incident';
 import type {OpenIncidentInput} from './tools/open-incident';
-import {RECORD_FINDING, recorded, recordFinding} from './tools/record-finding';
+import {
+  citedCalls,
+  RECORD_FINDING,
+  recorded,
+  recordFinding,
+} from './tools/record-finding';
 import type {RecordFindingInput} from './tools/record-finding';
 import {
   UPDATE_ACTION_ITEMS,
@@ -162,13 +167,13 @@ export const register: Register = (on, options) => {
     if ('error' in applied) {
       return {deny: applied.error};
     }
-    const citing = cite(await read($, calls), input.step, input.calls ?? []);
+    const citing = cite(await read($, calls), input.step, citedCalls(input));
     if ('error' in citing) {
       return {deny: citing.error};
     }
     await update($, liveIncident, () => applied.incident);
     await update($, calls, list => {
-      const named = cite(list, input.step, input.calls ?? []);
+      const named = cite(list, input.step, citedCalls(input));
 
       return 'calls' in named ? named.calls : list;
     });

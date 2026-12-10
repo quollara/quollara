@@ -66,6 +66,25 @@ export const FACTS = {
   },
 };
 
+/** The schema of the calls that a fact or a table rests on. */
+export const CALLS = {
+  type: 'array',
+  items: {type: 'integer', minimum: 1},
+  description:
+    'The numbers of the calls that this rests on, as the incident log numbered them. Give an empty list when no call showed it, such as a cause that is not known yet.',
+};
+
+/** The schema of a finding's facts: each one cites the calls it rests on. */
+export const CITED_FACTS = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {label: {type: 'string'}, value: VALUE, calls: CALLS},
+    required: ['label', 'value', 'calls'],
+    additionalProperties: false,
+  },
+};
+
 /** The schema of a list of action items. */
 export const ACTIONS = {
   type: 'array',
@@ -105,6 +124,24 @@ export const TONE = {
 /** The reply of a tool that needs an open incident. */
 export const NOT_OPEN =
   'No incident is open. Open it with open_incident first.';
+
+/**
+ * Says which calls something rests on, as the pane and the ticket show it.
+ *
+ * @param calls - The numbers of the calls, in the order the agent gave them.
+ * @returns The words, such as "call 4", "calls 4 and 7" or "no call".
+ */
+export function citing(calls: number[]): string {
+  const numbers = [...new Set(calls)].sort((a, b) => a - b).map(String);
+  if (numbers.length === 0) {
+    return 'no call';
+  }
+  if (numbers.length === 1) {
+    return `call ${numbers[0]}`;
+  }
+
+  return `calls ${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]}`;
+}
 
 /**
  * Gives a step's headline. A finding of this session comes first, then the

@@ -8,7 +8,7 @@
 import type {RenderChildren} from 'claude-code';
 
 import type {Finding, Incident, Step, Strip, Table, Tone} from '../../types';
-import {STEP_NAME, STEPS} from '../incident';
+import {citing, STEP_NAME, STEPS} from '../incident';
 import {fact, heading, result} from './kit';
 import type {Kit} from './kit';
 import {MARK, STEP_COLOUR, TONE} from './look';
@@ -98,8 +98,8 @@ function finding(kit: Kit, found: Finding, calls: RenderChildren) {
 }
 
 /**
- * Draws a table with its title and column headings. A row's tone colours its
- * last cell.
+ * Draws a table with its title, the calls that it rests on, and its column
+ * headings. A row's tone colours its last cell.
  *
  * @param kit - What the pane draws with.
  * @param raw - The table, with times as the agent gave them.
@@ -122,7 +122,10 @@ function table(kit: Kit, raw: Table) {
 
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Text weight="semibold">{raw.title}</Text>
+      <Box flexDirection="row" gap={2}>
+        <Text weight="semibold">{raw.title}</Text>
+        {raw.calls && <Text dimColor>{citing(raw.calls)}</Text>}
+      </Box>
       <Box flexDirection="row">
         {heads.map((name, i) => (
           <Box width={widths[i]} flexShrink={0}>
