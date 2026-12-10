@@ -3,6 +3,7 @@ import {
   PANE,
   QUERY_TOOL,
   TRIAGE,
+  triageCiting,
   typed,
   engine,
   recordsServer,
@@ -22,7 +23,7 @@ describe('record_finding', () => {
       $,
       "SELECT step FROM delivery_steps WHERE delivery_key = 'day=2000-01-01'",
     );
-    const answer = await call($, 'record_finding', {...TRIAGE, calls: [1]});
+    const answer = await call($, 'record_finding', triageCiting([1]));
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
     expect(answer).toMatchObject({
@@ -70,12 +71,11 @@ describe('record_finding', () => {
 
     await query($, 'SELECT 1');
     await query($, 'SELECT 2');
-    await call($, 'record_finding', {...TRIAGE, calls: [1, 2]});
+    await call($, 'record_finding', triageCiting([1, 2]));
     await call($, 'record_finding', {
       step: 'triage',
       at: 'triage',
-      facts: [],
-      calls: [2],
+      facts: [{label: 'Deliveries hit', value: '1', calls: [2]}],
     });
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
@@ -102,7 +102,7 @@ describe('record_finding', () => {
     await opened($);
 
     await query($, 'SELECT 1');
-    const answer = await call($, 'record_finding', {...TRIAGE, calls: [1, 7]});
+    const answer = await call($, 'record_finding', triageCiting([1, 7]));
 
     expect(answer).toMatchObject({
       text: 'No call 7 in the incident log; it has calls 1 to 1.',
@@ -110,6 +110,38 @@ describe('record_finding', () => {
     expect(await $.command.run(typed(''))).toMatchObject({
       text: 'The incident pane shows the incident at Detect.',
     });
+  });
+
+  test('shows beside each fact the calls that it rests on, or that it has none', async ($, on) => {
+    engine(on);
+    recordsServer(on, 1);
+    await opened($);
+
+    await query($, 'SELECT 1');
+    await query($, 'SELECT 2');
+    await call($, 'record_finding', {
+      ...TRIAGE,
+      facts: [
+        {label: 'Deliveries hit', value: '1', calls: [2, 1]},
+        {label: 'Why it was late', value: 'Not known yet', calls: []},
+      ],
+      tables: [
+        {
+          title: 'Runs of the delivery',
+          columns: ['Run', 'Result'],
+          rows: [{cells: ['First', 'Failed']}],
+          calls: [2],
+        },
+      ],
+    });
+    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+
+    expect(await ui.find({type: 'Text', text: 'calls 1 and 2'})).toBeDefined();
+    expect(await ui.find({type: 'Text', text: 'no call'})).toBeDefined();
+    expect(await ui.find({type: 'Text', text: 'call 2'})).toBeDefined();
+    // The header names the incident and cites nothing.
+    expect(await ui.findAll({type: 'Text', text: 'no call'})).toHaveLength(1);
+    await ui.unmount();
   });
 
   test('refuses a finding that does not say where the incident is', async ($, on) => {

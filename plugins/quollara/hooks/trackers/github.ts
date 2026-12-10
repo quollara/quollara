@@ -25,7 +25,10 @@ const SUMMARY_END = '<!-- end of the incident summary -->';
  */
 function facts(list: Line[]): string {
   return list
-    .map(one => `- **${one.label}:** ${oneLine(one.value)}`)
+    .map(
+      one =>
+        `- **${one.label}:** ${oneLine(one.value)}${one.source ? ` (${one.source})` : ''}`,
+    )
     .join('\n');
 }
 
@@ -161,7 +164,12 @@ function section(found: UpdateModel['found'][number]): string[] {
   const body = [
     ...(found.summary ? [found.summary] : []),
     ...(found.facts.length > 0 ? [facts(found.facts)] : []),
-    ...found.tables.map(one => table(one.title, one.columns, one.rows)),
+    ...found.tables.map(one =>
+      [
+        table(one.title, one.columns, one.rows),
+        ...(one.source ? [`<sub>From ${one.source}.</sub>`] : []),
+      ].join('\n\n'),
+    ),
     ...found.months.map(one => `**${one.title}**\n\n${facts(one.lines)}`),
     ...(found.meaning ? [`**What this means:** ${found.meaning}`] : []),
   ];

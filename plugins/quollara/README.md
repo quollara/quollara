@@ -10,7 +10,7 @@ Claude asks a person only for what the team keeps for itself, such as
 telling the producer or changing a check.
 
 The incident pane beside the chat shows the incident's steps, what each
-step found, and the calls that each finding rests on.
+step found, and the calls that each fact rests on.
 
 ## What it holds
 

@@ -16,7 +16,13 @@ import type {
   Step,
   Strip,
 } from '../types';
-import {ACTION_STATE_NAME, headlineOf, STEP_NAME, STEPS} from './incident';
+import {
+  ACTION_STATE_NAME,
+  citing,
+  headlineOf,
+  STEP_NAME,
+  STEPS,
+} from './incident';
 import {clockIn} from './time';
 import type {Clock} from './time';
 
@@ -24,6 +30,8 @@ import type {Clock} from './time';
 export interface Line {
   label: string;
   value: string;
+  /** For a finding's fact, the calls that it rests on, such as "call 4". */
+  source?: string;
 }
 
 /** An action item, as the reader sees it. */
@@ -45,7 +53,13 @@ export interface FoundModel {
    */
   summary?: string;
   facts: Line[];
-  tables: Array<{title: string; columns: string[]; rows: string[][]}>;
+  tables: Array<{
+    title: string;
+    columns: string[];
+    rows: string[][];
+    /** The calls that the table rests on, such as "calls 4 and 7". */
+    source?: string;
+  }>;
   months: Array<{title: string; lines: Line[]}>;
   meaning?: string;
 }
@@ -191,6 +205,22 @@ function where(incident: Incident): string {
 }
 
 /**
+ * Writes a fact as a line, with the calls that it rests on when it is a
+ * finding's fact.
+ *
+ * @param one - The fact.
+ * @param write - Writes the fact's value in the tracker's zone.
+ * @returns The line.
+ */
+function line(one: Fact, write: (value: Fact['value']) => string): Line {
+  return {
+    label: one.label,
+    value: write(one.value),
+    ...(one.calls ? {source: citing(one.calls)} : {}),
+  };
+}
+
+/**
  * Writes a month as lines: the number of days of each result, then the notes.
  *
  * @param strip - The month, with a tone for each day.
@@ -210,10 +240,7 @@ function month(
       {label: 'On time and usable', value: count('good')},
       {label: 'Late', value: count('late')},
       {label: 'Could not be used', value: count('bad')},
-      ...strip.notes.map(note => ({
-        label: note.label,
-        value: write(note.value),
-      })),
+      ...strip.notes.map(note => line(note, write)),
     ],
   };
 }
@@ -244,8 +271,7 @@ export function updateModel(
   calls: Call[],
 ): UpdateModel {
   const clock = clockIn(incident.timeZone);
-  const lines = (list: Fact[]) =>
-    list.map(one => ({label: one.label, value: clock.value(one.value)}));
+  const lines = (list: Fact[]) => list.map(one => line(one, clock.value));
   const latest = covered[covered.length - 1];
   // The incident's news leads. A report of the period follows the steps
   // that it counts, so it leads only an update that carries nothing else.
@@ -287,6 +313,7 @@ export function updateModel(
             rows: table.rows.map(row =>
               row.cells.map(value => clock.value(value)),
             ),
+            ...(table.calls ? {source: citing(table.calls)} : {}),
           })),
           months: found.strip ? [month(found.strip, clock.value)] : [],
           ...(found.meaning ? {meaning: found.meaning} : {}),

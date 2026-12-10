@@ -1,8 +1,8 @@
 /**
  * @fileoverview The tool record_finding. It puts what a step found in the
  * pane. The agent says what it concluded, and the mod keeps what it did
- * (log.ts). So a finding holds no queries, only the numbers of the calls that
- * it rests on.
+ * (log.ts). So a finding holds no queries: each fact and table holds only
+ * the numbers of the calls that it rests on.
  */
 
 import type {
@@ -14,7 +14,15 @@ import type {
   Strip,
   Table,
 } from '../../types';
-import {FACTS, NOT_OPEN, STEP_NAME, STEPS, TONE, VALUE} from '../incident';
+import {
+  CALLS,
+  CITED_FACTS,
+  NOT_OPEN,
+  STEP_NAME,
+  STEPS,
+  TONE,
+  VALUE,
+} from '../incident';
 
 /** The tool's name, description and input schema, as the agent reads them. */
 export const RECORD_FINDING = {
@@ -24,7 +32,7 @@ export const RECORD_FINDING = {
     'Records what one step of the incident loop found, and shows it in the incident pane.',
     'Call it when you finish one of the six steps of the loop. A new finding for a step replaces the old one.',
     'Each MCP call that you make, and each file that you read outside the plugin, gets a number in the incident log, and its result ends with that number.',
-    'Give in calls the numbers of the calls that the finding rests on.',
+    "Give in each fact's calls, and in each table's, the numbers of the calls that it rests on. Give an empty list for a fact that no call showed: the pane and the ticket show it as such.",
     'Give in at the step that the incident is at. The pane and the ticket show the incident there.',
     'It changes only the pane. To put the finding on the ticket, call compose_update.',
     'The quollara-incident skill says what each step finds and how to write it.',
@@ -48,7 +56,7 @@ export const RECORD_FINDING = {
           'Two or three sentences for someone who reads nothing else of the finding.',
       },
       facts: {
-        ...FACTS,
+        ...CITED_FACTS,
         description:
           'What the step found, one labeled fact each. Say what an identifier shows, such as "the same file as the day before", and leave run ids, digests and versions to the cited calls.',
       },
@@ -74,8 +82,9 @@ export const RECORD_FINDING = {
                 additionalProperties: false,
               },
             },
+            calls: CALLS,
           },
-          required: ['title', 'columns', 'rows'],
+          required: ['title', 'columns', 'rows', 'calls'],
           additionalProperties: false,
         },
       },
@@ -93,7 +102,7 @@ export const RECORD_FINDING = {
             description:
               'How the delivery of each day went, one per day of the month, from the 1st.',
           },
-          notes: FACTS,
+          notes: CITED_FACTS,
         },
         required: ['title', 'year', 'month', 'days', 'notes'],
         additionalProperties: false,
@@ -131,12 +140,6 @@ export const RECORD_FINDING = {
         description:
           "The step that the incident is at once this finding is recorded. Every step before it is done. Usually it is the finding's own step. Give an earlier step while that step waits, such as Resolve while no run of the delivery has passed.",
       },
-      calls: {
-        type: 'array',
-        items: {type: 'integer', minimum: 1},
-        description:
-          'The numbers of the calls this finding rests on, as the incident log numbered them.',
-      },
     },
     required: ['step', 'at', 'headline', 'summary', 'facts'],
     additionalProperties: false,
@@ -155,7 +158,23 @@ export interface RecordFindingInput {
   next?: string;
   drafts?: Draft[];
   at: Step;
-  calls?: number[];
+}
+
+/**
+ * Gives the calls that a finding cites: those of its facts, its tables and
+ * its calendar's notes.
+ *
+ * @param input - The tool's input.
+ * @returns The numbers of the calls, each once, in order.
+ */
+export function citedCalls(input: RecordFindingInput): number[] {
+  const all = [
+    ...input.facts,
+    ...(input.tables ?? []),
+    ...(input.calendar?.notes ?? []),
+  ].flatMap(one => one.calls ?? []);
+
+  return [...new Set(all)].sort((a, b) => a - b);
 }
 
 /**
@@ -186,12 +205,19 @@ export function recordFinding(
   if (!Array.isArray(input.facts)) {
     return {error: 'Give `facts`, the labeled facts the step found.'};
   }
+  // A finding's fact or table without calls cites none, and shows so.
+  const cited = <T extends {calls?: number[]}>(one: T) => ({
+    ...one,
+    calls: one.calls ?? [],
+  });
   const finding: Finding = {
     ...(input.headline ? {headline: input.headline} : {}),
     ...(input.summary ? {summary: input.summary} : {}),
-    facts: input.facts,
-    ...(input.tables ? {tables: input.tables} : {}),
-    ...(input.calendar ? {strip: input.calendar} : {}),
+    facts: input.facts.map(cited),
+    ...(input.tables ? {tables: input.tables.map(cited)} : {}),
+    ...(input.calendar
+      ? {strip: {...input.calendar, notes: input.calendar.notes.map(cited)}}
+      : {}),
     ...(input.meaning ? {meaning: input.meaning} : {}),
     ...(input.next ? {next: input.next} : {}),
     ...(input.drafts && input.drafts.length > 0 ? {drafts: input.drafts} : {}),

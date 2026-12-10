@@ -3,6 +3,7 @@ import {
   PANE,
   QUERY_TOOL,
   TRIAGE,
+  triageCiting,
   STORY,
   typed,
   engine,
@@ -113,7 +114,7 @@ describe('the incident pane', () => {
       await opened($);
 
       await query($, 'SELECT * FROM `acme-prod.records.runs`');
-      await call($, 'record_finding', {...TRIAGE, calls: [1]});
+      await call($, 'record_finding', triageCiting([1]));
       const ui = await $.ui.mount({...PANE, surface: 'terminal'});
       await ui.press({key: 'log-triage'});
 
@@ -144,7 +145,7 @@ describe('the incident log', () => {
     expect(second).toMatchObject({
       text: 'rows',
       context: [
-        "Incident log: call 2. Give this number in record_finding's calls when a finding rests on this call.",
+        'Incident log: call 2. Give this number in the calls of each fact or table of record_finding that rests on this call.',
       ],
     });
   });
@@ -226,8 +227,7 @@ describe('the incident log', () => {
     await call($, 'record_finding', {
       step: 'diagnose',
       at: 'diagnose',
-      facts: [{label: 'Cause', value: 'Late file'}],
-      calls: [2],
+      facts: [{label: 'Cause', value: 'Late file', calls: [2]}],
     });
     const after = await $.ui.mount({...PANE, surface: 'terminal'});
 
@@ -247,7 +247,7 @@ describe('the incident log', () => {
     await opened($);
 
     const result = await query($, 'SELECT broken');
-    await call($, 'record_finding', {...TRIAGE, calls: [1]});
+    await call($, 'record_finding', triageCiting([1]));
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
     await ui.press({key: 'log-triage'});
 

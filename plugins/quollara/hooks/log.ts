@@ -84,7 +84,7 @@ export function statusOf(result: unknown): Call['status'] {
  * @returns The line.
  */
 export function note(number: number): string {
-  return `Incident log: call ${number}. Give this number in record_finding's calls when a finding rests on this call.`;
+  return `Incident log: call ${number}. Give this number in the calls of each fact or table of record_finding that rests on this call.`;
 }
 
 /**

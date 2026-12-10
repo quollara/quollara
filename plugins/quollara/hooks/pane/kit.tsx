@@ -7,6 +7,7 @@
 import type {ElementTable, RenderChildren} from 'claude-code';
 
 import type {Fact, Tone} from '../../types';
+import {citing} from '../incident';
 import type {Clock} from '../time';
 import {LABEL_COLUMNS, TONE} from './look';
 import type {Mark} from './look';
@@ -89,7 +90,8 @@ export function labeled(
 }
 
 /**
- * Draws one labeled fact, with any time in the incident's time zone.
+ * Draws one labeled fact, with any time in the incident's time zone. A
+ * finding's fact shows the calls that it rests on beside it, or "no call".
  *
  * @param kit - What the pane draws with.
  * @param one - The fact.
@@ -97,12 +99,24 @@ export function labeled(
  * @returns The fact.
  */
 export function fact(kit: Kit, one: Fact, labelColumns = LABEL_COLUMNS) {
-  const {Text} = kit.ui;
+  const {Box, Text} = kit.ui;
+  const value = <Text>{kit.clock.value(one.value)}</Text>;
 
   return labeled(
     kit,
     one.label,
-    <Text>{kit.clock.value(one.value)}</Text>,
+    one.calls ? (
+      <Box flexDirection="row" gap={2}>
+        <Box flexGrow={1} flexShrink={1}>
+          {value}
+        </Box>
+        <Box flexShrink={0}>
+          <Text dimColor>{citing(one.calls)}</Text>
+        </Box>
+      </Box>
+    ) : (
+      value
+    ),
     labelColumns,
   );
 }
