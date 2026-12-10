@@ -71,7 +71,12 @@ describe('record_finding', () => {
     await query($, 'SELECT 1');
     await query($, 'SELECT 2');
     await call($, 'record_finding', {...TRIAGE, calls: [1, 2]});
-    await call($, 'record_finding', {step: 'triage', facts: [], calls: [2]});
+    await call($, 'record_finding', {
+      step: 'triage',
+      at: 'triage',
+      facts: [],
+      calls: [2],
+    });
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
     expect(
@@ -107,24 +112,37 @@ describe('record_finding', () => {
     });
   });
 
-  test('corrects an earlier step and keeps the current step', async ($, on) => {
+  test('refuses a finding that does not say where the incident is', async ($, on) => {
+    engine(on);
+    await opened($);
+
+    const {at: _, ...unplaced} = TRIAGE;
+    const answer = await call($, 'record_finding', unplaced);
+
+    expect(answer).toMatchObject({
+      text: 'Give in at the step that the incident is at, one of detect, triage, diagnose, resolve, prevent, report.',
+    });
+  });
+
+  test('corrects an earlier step at the step that the agent gives', async ($, on) => {
     engine(on);
     await opened($);
 
     await call($, 'record_finding', TRIAGE);
     await call($, 'record_finding', {
       step: 'diagnose',
+      at: 'diagnose',
       facts: [{label: 'Cause', value: 'Late file'}],
     });
     const answer = await call($, 'record_finding', {
       step: 'triage',
+      at: 'diagnose',
       facts: [{label: 'Deliveries hit', value: '2'}],
     });
 
     expect(answer).toMatchObject({
-      result: expect.stringContaining(
-        'This corrects Triage; the incident stays at Diagnose.',
-      ),
+      result:
+        "Recorded in the incident pane under Triage. The incident is at Diagnose. Keep the ticket's summary current with compose_update.",
     });
   });
 
@@ -134,21 +152,20 @@ describe('record_finding', () => {
 
     await call($, 'record_finding', {
       step: 'resolve',
+      at: 'resolve',
       headline: 'no run of the delivery has passed',
       facts: [],
-      done: false,
     });
-    const waiting = await call($, 'record_finding', {
+    const started = await call($, 'record_finding', {
       step: 'prevent',
+      at: 'resolve',
       headline: 'an earlier alert would have helped',
       facts: [],
     });
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
-    expect(waiting).toMatchObject({
-      result: expect.stringContaining(
-        'Resolve waits, so the incident stays at Resolve.',
-      ),
+    expect(started).toMatchObject({
+      result: expect.stringContaining('The incident is at Resolve.'),
     });
     // The later step's finding shows, though the incident is not there yet.
     expect(
@@ -156,14 +173,14 @@ describe('record_finding', () => {
     ).toBeDefined();
     await ui.unmount();
 
-    const done = await call($, 'record_finding', {
+    await call($, 'record_finding', {
       step: 'resolve',
+      at: 'prevent',
       headline: 'a later run passed',
       facts: [],
     });
-    expect(done).toMatchObject({
-      result:
-        "Recorded in the incident pane under Resolve. This corrects Resolve; the incident stays at Prevent. Keep the ticket's summary current with compose_update.",
+    expect(await $.command.run(typed(''))).toMatchObject({
+      text: 'The incident pane shows the incident at Prevent.',
     });
   });
 });

@@ -38,6 +38,7 @@ describe('open_incident', () => {
     const answer = await opened($, {
       ...OPENED,
       onTicket: {
+        at: 'diagnose',
         steps: [
           {step: 'detect', headline: 'the report had no data at 7 AM'},
           {step: 'triage', headline: 'one late file, no bad data'},
@@ -79,6 +80,7 @@ describe('open_incident', () => {
     await call($, 'record_finding', {
       ...TRIAGE,
       step: 'resolve',
+      at: 'resolve',
       headline: 'nothing to repair',
     });
     const {summary, update} = posted(
@@ -95,23 +97,43 @@ describe('open_incident', () => {
     );
   });
 
-  test("counts the ticket's steps as reached, so a finding for an earlier one corrects it", async ($, on) => {
+  test('takes the step from the ticket, not from the steps that it covers', async ($, on) => {
+    engine(on);
+    const answer = await opened($, {
+      ...OPENED,
+      onTicket: {
+        at: 'resolve',
+        steps: [
+          {step: 'resolve', headline: 'no run has passed yet'},
+          {step: 'prevent', headline: 'alert at 6 AM'},
+        ],
+        actions: [],
+      },
+    });
+
+    expect(answer).toMatchObject({
+      result: expect.stringContaining('the incident at Resolve.'),
+    });
+  });
+
+  test('corrects an earlier step while the incident stays at the step of the ticket', async ($, on) => {
     engine(on);
     await opened($, {
       ...OPENED,
       onTicket: {
+        at: 'prevent',
         steps: [{step: 'prevent', headline: 'alert at 6 AM'}],
         actions: [],
       },
     });
 
-    const answer = await call($, 'record_finding', TRIAGE);
+    const answer = await call($, 'record_finding', {...TRIAGE, at: 'prevent'});
     const {note, summary, update} = posted(
       await call($, 'compose_update', {story: STORY, update: true}),
     );
 
     expect(answer).toMatchObject({
-      result: expect.stringContaining('the incident stays at Prevent.'),
+      result: expect.stringContaining('The incident is at Prevent.'),
     });
     expect(note).toContain(
       'show on the ticket that the incident is at Prevent',

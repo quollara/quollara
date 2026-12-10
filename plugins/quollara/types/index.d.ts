@@ -83,8 +83,6 @@ export interface Finding {
   next?: string;
   /** Messages for the team to send, kept in the ticket with the step. */
   drafts?: Draft[];
-  /** False while the step waits, such as Resolve before a run passes. */
-  done?: false;
 }
 
 /** One incident, as the pane shows it. */
@@ -98,8 +96,8 @@ export interface Incident {
   /** What the ticket holds: given when the incident is taken up, kept as updates are seen posted. */
   ticket: OnTicket;
   /**
-   * The earliest step whose finding waits, or else the latest step that has a
-   * finding or that the ticket covers.
+   * The step the incident is at, as the agent last gave it. Every step before
+   * it is done.
    */
   step: Step;
   /** The action items, each with where it stands. */

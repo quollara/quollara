@@ -43,6 +43,7 @@ export const OPENED = {
 /** Its triage finding, as an agent records it. */
 export const TRIAGE = {
   step: 'triage',
+  at: 'triage',
   headline: 'one late file, no bad data',
   summary: 'The file for 1 January arrived late. Nothing else was hit.',
   facts: [{label: 'Deliveries hit', value: '1 (the file for 1 January)'}],

@@ -14,15 +14,7 @@ import type {
   Strip,
   Table,
 } from '../../types';
-import {
-  FACTS,
-  furthest,
-  NOT_OPEN,
-  STEP_NAME,
-  STEPS,
-  TONE,
-  VALUE,
-} from '../incident';
+import {FACTS, NOT_OPEN, STEP_NAME, STEPS, TONE, VALUE} from '../incident';
 
 /** The tool's name, description and input schema, as the agent reads them. */
 export const RECORD_FINDING = {
@@ -33,6 +25,7 @@ export const RECORD_FINDING = {
     'Call it when you finish one of the six steps of the loop. A new finding for a step replaces the old one.',
     'Each MCP call that you make, and each file that you read outside the plugin, gets a number in the incident log, and its result ends with that number.',
     'Give in calls the numbers of the calls that the finding rests on.',
+    'Give in at the step that the incident is at. The pane and the ticket show the incident there.',
     'It changes only the pane. To put the finding on the ticket, call compose_update.',
     'The quollara-incident skill says what each step finds and how to write it.',
   ].join(' '),
@@ -132,10 +125,11 @@ export const RECORD_FINDING = {
           additionalProperties: false,
         },
       },
-      done: {
-        type: 'boolean',
+      at: {
+        type: 'string',
+        enum: STEPS,
         description:
-          "Whether the finding answers the step's question. Give false while the step waits, such as Resolve while no run of the delivery has passed. The incident then stays at this step, and a later step can start. Leave it out when the step is done.",
+          "The step that the incident is at once this finding is recorded. Every step before it is done. Usually it is the finding's own step. Give an earlier step while that step waits, such as Resolve while no run of the delivery has passed.",
       },
       calls: {
         type: 'array',
@@ -144,7 +138,7 @@ export const RECORD_FINDING = {
           'The numbers of the calls this finding rests on, as the incident log numbered them.',
       },
     },
-    required: ['step', 'headline', 'summary', 'facts'],
+    required: ['step', 'at', 'headline', 'summary', 'facts'],
     additionalProperties: false,
   },
 } as const;
@@ -160,15 +154,13 @@ export interface RecordFindingInput {
   meaning?: string;
   next?: string;
   drafts?: Draft[];
-  done?: boolean;
+  at: Step;
   calls?: number[];
 }
 
 /**
  * Puts a step's finding in the incident, in place of the step's earlier
- * finding. The incident stays at the earliest step whose finding waits.
- * Without one, it moves to the step when the step is further than the
- * current one.
+ * finding, and puts the incident at the step that the agent gives.
  *
  * @param incident - The incident open in this session, or null.
  * @param input - The tool's input.
@@ -186,6 +178,11 @@ export function recordFinding(
       error: `No step "${input.step}". The steps are ${STEPS.join(', ')}.`,
     };
   }
+  if (!STEPS.includes(input.at)) {
+    return {
+      error: `Give in at the step that the incident is at, one of ${STEPS.join(', ')}.`,
+    };
+  }
   if (!Array.isArray(input.facts)) {
     return {error: 'Give `facts`, the labeled facts the step found.'};
   }
@@ -198,19 +195,13 @@ export function recordFinding(
     ...(input.meaning ? {meaning: input.meaning} : {}),
     ...(input.next ? {next: input.next} : {}),
     ...(input.drafts && input.drafts.length > 0 ? {drafts: input.drafts} : {}),
-    ...(input.done === false ? {done: false as const} : {}),
   };
-  const findings = {...incident.findings, [input.step]: finding};
-  const started = Object.keys(findings) as Step[];
-  const waiting = STEPS.find(one => findings[one]?.done === false);
 
   return {
     incident: {
       ...incident,
-      // A step that waits holds the incident. Otherwise the step moves
-      // forward only: a finding for an earlier step corrects it.
-      step: waiting ?? furthest([incident.step, ...started]),
-      findings,
+      step: input.at,
+      findings: {...incident.findings, [input.step]: finding},
     },
   };
 }
@@ -223,14 +214,10 @@ export function recordFinding(
  * @returns Where the finding shows, and what to call to post it.
  */
 export function recorded(incident: Incident, step: Step): string {
-  const at = STEPS.indexOf(incident.step);
-  const i = STEPS.indexOf(step);
   const where =
-    i < at
-      ? ` This corrects ${STEP_NAME[step]}; the incident stays at ${STEP_NAME[incident.step]}.`
-      : i > at
-        ? ` ${STEP_NAME[incident.step]} waits, so the incident stays at ${STEP_NAME[incident.step]}.`
-        : '';
+    step === incident.step
+      ? ''
+      : ` The incident is at ${STEP_NAME[incident.step]}.`;
 
   return `Recorded in the incident pane under ${STEP_NAME[step]}.${where} Keep the ticket's summary current with compose_update.`;
 }

@@ -63,10 +63,11 @@ describe('the incident pane', () => {
       expect(
         await ui.find({type: 'Text', text: 'File not found'}),
       ).toBeDefined();
-      // Prevent has not started, so its findings are not shown yet.
+      // A later step that has a finding shows it, though the incident is
+      // at Diagnose.
       expect(
         await ui.find({type: 'Text', text: /would have told/i}),
-      ).toBeUndefined();
+      ).toBeDefined();
       await ui.unmount();
     }
   });
@@ -224,6 +225,7 @@ describe('the incident log', () => {
 
     await call($, 'record_finding', {
       step: 'diagnose',
+      at: 'diagnose',
       facts: [{label: 'Cause', value: 'Late file'}],
       calls: [2],
     });

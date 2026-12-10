@@ -120,6 +120,7 @@ describe('compose_update', () => {
     await call($, 'record_finding', {
       ...TRIAGE,
       step: 'diagnose',
+      at: 'diagnose',
       headline: 'the producer wrote the file late',
     });
     const same = posted(
@@ -191,6 +192,7 @@ describe('compose_update', () => {
     await opened($, {
       ...OPENED,
       onTicket: {
+        at: 'report',
         steps: [{step: 'report', headline: '80 of 90 days were ready'}],
         actions: [],
       },
@@ -201,7 +203,7 @@ describe('compose_update', () => {
     ).toMatchObject({
       text: NOTHING_NEW,
     });
-    await call($, 'record_finding', {...TRIAGE, step: 'report'});
+    await call($, 'record_finding', {...TRIAGE, step: 'report', at: 'report'});
     await comment(
       $,
       posted(await call($, 'compose_update', {story: STORY, update: true}))
@@ -221,10 +223,12 @@ describe('compose_update', () => {
     await call($, 'record_finding', {
       ...TRIAGE,
       step: 'detect',
+      at: 'detect',
       headline: 'the report had no data at 7 AM',
     });
     await call($, 'record_finding', {
       step: 'diagnose',
+      at: 'diagnose',
       headline: 'the producer wrote the file late',
       summary: 'Late.',
       facts: [],
@@ -266,15 +270,20 @@ describe('compose_update', () => {
     engine(on);
     await opened($);
 
-    await call($, 'record_finding', {...TRIAGE, step: 'diagnose'});
+    await call($, 'record_finding', {
+      ...TRIAGE,
+      step: 'diagnose',
+      at: 'diagnose',
+    });
     await call($, 'record_finding', {
       step: 'resolve',
+      at: 'resolve',
       headline: 'no run of the delivery has passed',
       facts: [],
-      done: false,
     });
     await call($, 'record_finding', {
       step: 'prevent',
+      at: 'resolve',
       headline: 'an earlier alert would have helped',
       facts: [],
     });
@@ -344,12 +353,14 @@ describe('compose_update', () => {
 
     await call($, 'record_finding', {
       step: 'diagnose',
+      at: 'diagnose',
       headline: 'the producer sent the file of the day before',
       summary: 'The file held the trips of 31 December.',
       facts: [],
     });
     await call($, 'record_finding', {
       step: 'report',
+      at: 'report',
       headline: '30 of 31 days were usable on time',
       summary: 'January had one late day, this one.',
       facts: [{label: 'Days due', value: '31'}],
@@ -379,11 +390,13 @@ describe('compose_update', () => {
     await call($, 'record_finding', {
       ...TRIAGE,
       step: 'diagnose',
+      at: 'diagnose',
       drafts: question('Why was the file late?'),
     });
     await call($, 'record_finding', {
       ...TRIAGE,
       step: 'resolve',
+      at: 'resolve',
       drafts: question('Why was the file late, and will it be late again?'),
     });
     const {update} = posted(
@@ -457,6 +470,7 @@ describe('compose_update', () => {
     await call($, 'record_finding', {
       ...TRIAGE,
       step: 'detect',
+      at: 'detect',
       headline: 'the landing check failed',
       summary: 'The landing check failed at 6:00 AM.',
       calls: [1, 2],

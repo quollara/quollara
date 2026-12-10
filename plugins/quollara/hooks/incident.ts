@@ -107,18 +107,6 @@ export const NOT_OPEN =
   'No incident is open. Open it with open_incident first.';
 
 /**
- * Finds the furthest step of the loop among the steps given.
- *
- * @param steps - The steps reached, in any order. The list can be empty.
- * @returns The furthest step, or detect when the list is empty.
- */
-export function furthest(steps: Step[]): Step {
-  return (
-    STEPS[Math.max(0, ...steps.map(one => STEPS.indexOf(one)))] ?? 'detect'
-  );
-}
-
-/**
  * Gives a step's headline. A finding of this session comes first, then the
  * headline that the ticket already holds.
  *

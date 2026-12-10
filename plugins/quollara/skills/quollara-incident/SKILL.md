@@ -28,19 +28,21 @@ question for a person, never a guess.
    the `kind` in `quollara.toml`. List each server's tools.
 4. Read the ticket, with its summary and updates, with the tracker's server.
 5. Open the incident with `open_incident`. If the ticket already holds
-   updates, give in `onTicket` every step that the ticket shows as done,
-   in its summary or in any comment, by an agent or by a person, with its
-   headlines, and the action items that the summary shows, each with its
-   state and note. Then continue
-   from the ticket's step. Do the work of a step again only to check it
-   against newer records.
+   updates, give in `onTicket` the step that the ticket shows the incident
+   at, every step that the ticket covers, in its summary or in any
+   comment, by an agent or by a person, with its headlines, and the action
+   items that the summary shows, each with its state and note. Then
+   continue from the ticket's step. Do the work of a step again only to
+   check it against newer records.
 
 ## The steps
 
 Work the steps in order. Each step has a question to answer from the
 records, and it is done when the records answer it. When a step is done,
 record its finding with `record_finding`, and cite the calls that it rests
-on. Write the finding as `references/writing.md` says.
+on. Give in `at` the step that the incident is at: the finding's own step,
+or an earlier step that is not done yet. The pane and the ticket show the
+incident at that step. Write the finding as `references/writing.md` says.
 
 The team keeps some decisions for itself, such as telling the producer or
 changing a check. When a step needs one, write it as an open action item
@@ -89,11 +91,11 @@ restore the data as an action item: the producer delivers the data again, a
 fix, or a changed requirement. Never take that action yourself. If the
 action is a message, such as a question to the producer, put a draft in
 the finding's `drafts`. The step is done when the records show a passing
-run for the same delivery key. Until then, record the finding with `done`
-false, because the step waits. When no check covers what went wrong, a
-passing run does not show that the data is right: look at the data itself.
-Then the step is done when the data is right, or when the team decides to
-keep the data as it is.
+run for the same delivery key. Until then, the step waits: give `at` as
+Resolve. When no check covers what went wrong, a passing run does not show
+that the data is right: look at the data itself. Then the step is done
+when the data is right, or when the team decides to keep the data as it
+is.
 
 ### Prevent
 
@@ -125,10 +127,9 @@ producer.
    request: the merge is the team's decision.
 
 Prevent can start while Resolve waits on the team, and its pull request
-can open, but the ticket's step stays at Resolve until Resolve is done.
-The ticket always shows the earliest step that is not done. A finding
-recorded with `done` false keeps the incident at its step. When the step
-is done, record its finding again without `done`.
+can open, but the incident stays at Resolve until Resolve is done: record
+Prevent's finding with `at` as Resolve. When Resolve is done, record its
+finding again, with `at` as Prevent.
 
 The step is done when the team has made the change, and the records show
 the new check version or delivery version. Report comes after it. If the
