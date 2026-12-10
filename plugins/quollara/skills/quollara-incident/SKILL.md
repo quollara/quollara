@@ -52,7 +52,9 @@ continue the step.
 
 The question: which delivery broke an agreement, and how was it found?
 Find the suite and the delivery key, or the run, that the ticket or the
-alert names. The step is done when the incident is open with this starting
+alert names. Cite the call that read the text you rest on: for the report
+or the alert, the call that read the ticket's body, not the call that read
+its comments. The step is done when the incident is open with this starting
 fact.
 
 ### Triage
@@ -102,17 +104,23 @@ producer.
 1. Count how often the change would have fired on past deliveries, for
    each delivery key, over every delivery that the records hold, not only
    the incident's: say how many of how many, and name the deliveries that
-   were not checked. For an alert, say whether a retry would fire it again. For a changed check, the records hold what the check
-   observed. For a new check, nothing observed it yet: count in the data,
-   with the meaning that the rule's documentation gives. If `quollara.toml`
-   names no data for the dataset, say that the count is missing.
-2. When the change is a check, and `[checks]` in `quollara.toml` names the
+   were not checked. For an alert, say whether it fires once for each
+   delivery, or again at each later check of the same delivery. For a
+   changed check, the records hold what the check observed. For a new
+   check, nothing observed it yet: count in the data, with the meaning that
+   the rule's documentation gives. If `quollara.toml` names no data for the
+   dataset, say that the count is missing.
+2. Say what the change would catch or stop, and what it would not. A
+   change that depends on how someone else works, such as the way the
+   producer writes its files, is a proposal for them: say that it works
+   only if their process is as you assume, and ask them.
+3. When the change is a check, and `[checks]` in `quollara.toml` names the
    team's checks, propose the change as a pull request there, as the
    checks guide says. Write it the way the team writes its other checks,
    and as small as it can be. The pull request says what went wrong, what
    the check does, and how often it would have fired, and it links the
    ticket.
-3. Write the change as an open action item. For a pull request, the item
+4. Write the change as an open action item. For a pull request, the item
    asks whether to merge it, and its note links it. Never merge the pull
    request: the merge is the team's decision.
 
@@ -172,8 +180,8 @@ change and the pull request's text in the chat, and a person opens it.
    is wrong, record the finding again, and compose again.
 4. Show the incident's step, and whether an action item is open, as the
    tracker's guide says.
-5. Before you close or reopen the ticket, or open a follow-up, read
-   `references/ticket.md`.
+5. Before you close or reopen the ticket, or open or propose a follow-up,
+   read `references/ticket.md`.
 
 ## Examples
 
@@ -184,9 +192,10 @@ behind each. Read the one that matches your task:
 | --- | --- |
 | Say that a delivery is still broken | `examples/reruns.md` |
 | Call a delivery late | `examples/late-or-failed.md` |
+| Rest a finding on a place that looks like the team's expectations | `examples/expectations.md` |
 | Post after a session that finished several steps | `examples/several-steps.md` |
 | Close a ticket | `examples/closing.md` |
 | Give a time of the delivery, or call it late | `examples/times.md` |
 | Give a count, or how often a change would have fired | `examples/counts.md` |
 | Say how the data came to be wrong | `examples/what-runs-show.md` |
-| Say who saw the data, or what the team decided | `examples/who-saw.md` |
+| Say who saw the data, what another system shows, or what the team decided | `examples/who-saw.md` |

@@ -20,9 +20,12 @@ calls the delivery neither late nor on time until it has them.
 The agent writes that the file arrived at 7:30 AM, and that it was late
 because the other files were written before 6:00 AM. The modified time
 becomes an arrival time, and the usual time becomes a deadline that nobody
-agreed.
+agreed. It writes that the delivery of the day before passed at 6:00 AM,
+the schedule's usual time, without reading that delivery's runs: they
+passed at 8:30 AM.
 
 ## The rule
 
-Name each time for what it is, and only the team's expectations make a
-delivery late. See rules 4 and 6 in `references/records.md`.
+Name each time for what it is, take it from the run that it names, and
+only the team's expectations make a delivery late. See rules 4, 6 and 11
+in `references/records.md`.

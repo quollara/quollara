@@ -39,13 +39,16 @@ Close the ticket only when no action item is open. If an item is still
 open, and the team wants to close the incident, first move the item to a
 follow-up ticket:
 
-1. Open the follow-up ticket. Write it for a reader who never saw the
-   incident: the background in two sentences, each open action item with
-   who decides it, what the incident already decided, and when the follow-up
-   is done.
-2. Link the follow-up from the incident, and the incident from the
+1. Search the tracker for an open ticket about the same delivery or the
+   same question. If there is one, move the item there, and link it. If
+   you cannot search the tracker, say so before you propose a new ticket.
+2. Otherwise, open the follow-up ticket. Write it for a reader who never
+   saw the incident: the background in two sentences, each open action
+   item with who decides it, what the incident already decided, and when
+   the follow-up is done.
+3. Link the follow-up from the incident, and the incident from the
    follow-up.
-3. Mark the action item decided, with a note that says where it went.
+4. Mark the action item decided, with a note that says where it went.
    Compose and post the update, and then close the ticket.
 
 Close the ticket in the same write that brings its summary up to date, so

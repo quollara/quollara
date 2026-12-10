@@ -25,4 +25,4 @@ different digests mean different rows.
 ## The rule
 
 The records show what each run observed, not how the data came to be. See
-rules 2, 8 and 9 in `references/records.md`.
+rules 2, 9 and 10 in `references/records.md`.

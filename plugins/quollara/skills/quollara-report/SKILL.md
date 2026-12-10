@@ -33,7 +33,8 @@ what failed, but it cannot say what was late.
    the team keeps them, such as a table, a page or a document. If you find
    a likely place yourself, such as a table beside the records that
    describes due times, you can report from it: say which place you used,
-   and ask the person to confirm it. Read the expectations with the
+   and ask the person to confirm it. Until the person confirms it, name the
+   place in each sentence that rests on it, the answer too. Read the expectations with the
    connected MCP server that reaches their place.
 3. If the team keeps no expectations, or nobody will answer, report
    without them. Say that the report cannot tell on time from late, and
