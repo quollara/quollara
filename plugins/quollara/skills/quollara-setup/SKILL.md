@@ -26,9 +26,9 @@ password, a token or a key, and never write one in the file.
 3. Read the guide for that location in quollara-records-and-trackers. Ask
    only the questions that the guide lists. If the user chooses "somewhere
    else", ask what the location is and how an agent can read it.
-   Each section of the file takes only the keys that its guide lists. If
-   you cannot read a guide, say so, and write no draft of its section
-   until you can.
+   Write in each section of the file only the keys that its guide lists.
+   If you cannot read a guide, say so, and draft its section only once you
+   can.
 4. Ask which tracker holds the team's incidents, and which time zone the
    tracker shows times in. Read the guide for that tracker in
    quollara-records-and-trackers, and ask the questions that it lists. Ask
@@ -49,13 +49,12 @@ password, a token or a key, and never write one in the file.
    ticket. If the file names checks or data, read the checks' files, and
    the schema of each data table. If a server is not connected, tell the
    user which server the guide names and how to connect it, and stop.
-8. Tell the user what you found: where the records are, the number of
+8. Tell the user what you read: where the records are, the number of
    record tables or files, the start time of the newest run, the tracker
    that you can read, and the checks and data that you can read. Count
    only the record tables that the location's guide names, and name each
-   other table beside them apart, such as a data table or a table of the
-   team's own. The newest run tells when the last check ran, not when the
-   records were last loaded.
+   other table beside them apart. Say nothing that you did not read, such
+   as when the records were last loaded.
 
 ## The file
 

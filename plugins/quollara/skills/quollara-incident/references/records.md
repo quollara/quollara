@@ -27,9 +27,8 @@ A delivery's steps come first: `availability`, `readable`,
 `expected_schema` and `rows`. Each step is `passed`, `failed` or `not_run`.
 A failed step has a reason code, such as `file_missing` or
 `columns_mismatch`. The table `reasons` gives the `meaning` of each
-`code`. When a
-step fails, the steps and checks after it do not run, and `stopped_by`
-names the step that stopped them.
+`code`. When a step fails, the steps and checks after it do not run, and
+`stopped_by` names the step that stopped them.
 
 A check's status is `passed`, `warned`, `failed`, `error` or `not_run`. A
 check gives the value that it observed and the range that it requires. It
@@ -64,25 +63,23 @@ same fingerprint or digest means the same data.
    data was written, the time it reached its destination, or the time a
    check passed. Say which time you use.
 6. Only the team's expectations make a delivery late or on time. The usual
-   time of a file or a check is a pattern, not an agreement. Without the
-   expectations, say when the delivery was written and when the checks saw
-   it, and call it neither late nor on time. If you find no expectations,
-   say that you found none, never that none exist.
-7. A place that looks like the team's expectations, such as a table of due
-   times beside the records, is the team's only when the team says so.
-   When the team can answer, ask before a finding rests on it. When nobody
-   will answer, name the place in each sentence that rests on it, the
-   headline too, such as "after the due time in the table of due times".
-8. A day with no run is a day that no check looked at. Missing runs are not
+   time of a file or a check is a pattern, not an agreement. A place that
+   looks like expectations, such as a table of due times beside the
+   records, is the team's only when the team says so: ask before a finding
+   rests on it, and while nobody answers, name the place in each sentence
+   that rests on it. Without the expectations, say when the delivery was
+   written and when the checks saw it, and call it neither late nor on
+   time. If you find no expectations, say that you found none, never that
+   none exist.
+7. A day with no run is a day that no check looked at. Missing runs are not
    passing runs, and a day that one suite never checked is not a pass of
    that suite.
-9. The records show what each run observed, not what happened between
+8. The records show what each run observed, not what happened between
    runs. Never tell how the data came to be as a run saw it: say what the
    run observed, and ask the owner of that step how it happened.
-10. The same digest shows the same file. Different digests show different
-    bytes, not different rows: a file written again can hold the same rows.
-11. Take each time and count from the result of the call that read it, for
-    the run that the fact names. Never fill one in from memory, from another
-    run, or from the usual time of the schedule. A neighbouring delivery
-    has runs of its own: read them before you give its times.
-12. The records keep times in UTC. Write them in the tracker's time zone.
+9. The same digest shows the same file. Different digests show different
+   bytes, not different rows: a file written again can hold the same rows.
+10. Take each time and count from the result of the call that read it, for
+    the run that the fact names. Never fill one in from memory, from the
+    usual time, or from another run, such as a run of another delivery.
+11. The records keep times in UTC. Write them in the tracker's time zone.

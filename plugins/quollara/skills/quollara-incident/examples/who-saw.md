@@ -28,6 +28,6 @@ which nobody said.
 
 ## The rule
 
-Say who saw what from where it was said, say what another system shows
-only from that system, and give a decision the scope that the team gave
-it. See rules 9, 10 and 11 in `references/writing.md`.
+Write each fact from what a call showed, for the time that it showed it,
+and give a decision the scope that the team gave it. See rules 9 and 10 in
+`references/writing.md`.

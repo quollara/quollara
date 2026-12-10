@@ -27,5 +27,5 @@ passed at 8:30 AM.
 ## The rule
 
 Name each time for what it is, take it from the run that it names, and
-only the team's expectations make a delivery late. See rules 4, 6 and 11
+only the team's expectations make a delivery late. See rules 4, 6 and 10
 in `references/records.md`.

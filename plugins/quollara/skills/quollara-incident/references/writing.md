@@ -43,20 +43,16 @@ data. "Next" says which step comes next and what it does.
 8. Claim only what you counted, over the same deliveries and period. A
    count of one month says nothing of the quarter. Give a count as how
    many of how many, and say what each one is: deliveries or runs.
-9. Say who saw what, from where it was said. The reporter's own words in
-   the ticket tell what the reporter saw. Never say what other people saw,
-   were told or will see, or where an alert goes, unless the ticket or a
-   record says so. Write it as a question for the team instead.
-10. Say what another system shows only from that system. A passing run
-    does not show that an alert cleared, that a dashboard shows the data,
-    or that consumers used it. Each observation is of its own time: a check
-    that found no file at five times says nothing of the hours between
-    them, or after the last one.
-11. Give a team decision the scope that the team gave it. If it could
+9. Write each fact from what a call that you made showed, for the time
+   that it showed it: the ticket's words, a record, the data, or a file.
+   A run observes one moment. It shows nothing of the hours between runs,
+   of what people saw, were told or will see, of what another system such
+   as an alert or a dashboard shows, or of what a person or a change will
+   do. Write each of these as a question for the team, or say that it is
+   not known yet.
+10. Give a team decision the scope that the team gave it. If it could
     reach other deliveries or later ones, ask, and never widen it yourself.
-    An answer that names who handles an action item does not decide the
-    item, and promises nothing of its result.
-12. Give `story` each time that you compose an update. It is the whole
+11. Give `story` each time that you compose an update. It is the whole
     incident so far, as a short story of two to four sentences: what
     happened, what it meant for the data's consumers, the cause, and what is
     being done. It opens the ticket's summary.

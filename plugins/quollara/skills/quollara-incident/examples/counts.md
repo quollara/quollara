@@ -25,4 +25,4 @@ checked as a pass. Its headline says 88, and its table adds up to 87.
 ## The rule
 
 Claim only what you counted, as how many of how many. See rule 8 in
-`references/writing.md` and rule 8 in `references/records.md`.
+`references/writing.md` and rule 7 in `references/records.md`.
