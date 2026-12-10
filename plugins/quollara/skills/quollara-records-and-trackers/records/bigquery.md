@@ -1,9 +1,28 @@
 # Records in BigQuery
 
-A team loads its run records into a BigQuery dataset as the record tables
-of `qa.records.to_tables`: `runs`, `delivery_steps`, `check_results`,
-`source_files` and the others. Each table is one table of the dataset, with
-the same name.
+A team loads its run records into a BigQuery dataset as the 14 record
+tables of `qa.records.to_tables`. Each is one table of the dataset, with
+the same name:
+
+| Table | What a row holds |
+| --- | --- |
+| `runs` | One run: its suite, delivery key, times, status and source |
+| `delivery_steps` | One step of a run's delivery, with its reason code when it failed |
+| `check_results` | One check of a run, with the value it observed and its status |
+| `source_files` | One file that a run read, with its digest |
+| `source_columns` | One column of the source that a run read |
+| `schema_mismatches` | One difference between the columns found and the columns expected |
+| `warnings` | One warning that a run gave |
+| `engine_jobs` | One piece of work that an engine ran for a run |
+| `check_definitions` | One version of a check, as it was declared |
+| `check_columns` | One column that a version of a check reads |
+| `delivery_definitions` | One version of a delivery's declaration |
+| `expected_columns` | One column that a version of a delivery expects |
+| `reasons` | One reason code: its step, `code` and `meaning` |
+| `mismatch_kinds` | One kind of schema difference, and its meaning |
+
+The dataset can hold other tables beside these, such as the team's own
+tables. They are not record tables.
 
 ## Setup
 
