@@ -262,6 +262,31 @@ describe('compose_update', () => {
     expect(update).not.toContain('<details>');
   });
 
+  test('keeps the summary at a step that waits, and names the steps that started', async ($, on) => {
+    engine(on);
+    await opened($);
+
+    await call($, 'record_finding', {...TRIAGE, step: 'diagnose'});
+    await call($, 'record_finding', {
+      step: 'resolve',
+      headline: 'no run of the delivery has passed',
+      facts: [],
+      done: false,
+    });
+    await call($, 'record_finding', {
+      step: 'prevent',
+      headline: 'an earlier alert would have helped',
+      facts: [],
+    });
+    const {summary} = posted(
+      await call($, 'compose_update', {story: STORY, update: false}),
+    );
+
+    expect(summary).toContain(
+      '**Where it is:** Resolve, step 4 of 6. Diagnose is done. Detect and Triage have no finding yet. Prevent has started.',
+    );
+  });
+
   test('counts the update as posted only once a call posts it', async ($, on) => {
     engine(on);
     trackerServer(on);

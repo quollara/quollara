@@ -16,6 +16,8 @@ import {MARK, STEP_COLOUR, TONE} from './look';
 /**
  * Draws one step's section: its mark and name, then what it found. A step
  * that the ticket covers from an earlier session shows the ticket's headline.
+ * While the incident's step waits, a later step that started shows its
+ * finding too.
  *
  * @param kit - What the pane draws with.
  * @param incident - The incident.
@@ -33,6 +35,10 @@ export function stepSection(
   const at = STEPS.indexOf(incident.step);
   const i = STEPS.indexOf(step);
   const found: Finding | undefined = incident.findings[step];
+  // A later step shows its finding only while the incident's step waits.
+  const isShown =
+    found !== undefined &&
+    (i <= at || incident.findings[incident.step]?.done === false);
   const mark = i < at ? MARK.done : i === at ? MARK.current : MARK.later;
   const fromTicket =
     !found && i <= at ? incident.ticket.steps[step] : undefined;
@@ -42,7 +48,7 @@ export function stepSection(
       {heading(kit, STEP_NAME[step], {
         colour: STEP_COLOUR[step],
         mark,
-        isDim: i > at,
+        isDim: i > at && !isShown,
       })}
       {fromTicket !== undefined && (
         <Box flexDirection="column" marginTop={1}>
@@ -50,7 +56,7 @@ export function stepSection(
           <Text dimColor>On the ticket, from an earlier session.</Text>
         </Box>
       )}
-      {i <= at && found && finding(kit, found, calls)}
+      {isShown && finding(kit, found, calls)}
     </Box>
   );
 }
