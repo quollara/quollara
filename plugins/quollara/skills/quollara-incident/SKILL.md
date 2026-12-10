@@ -12,10 +12,12 @@ steps of the data incident loop: detect, triage, diagnose, resolve, prevent
 and report. It keeps the incident's ticket current, so that any person or
 agent can take the incident up from the ticket alone.
 
-The records are the evidence. Every finding rests on facts from the
-records, and the tools of the incident pane cite the calls that read
-them. What the records cannot show, such as why a producer was late, is a
-question for a person, never a guess.
+The records are the evidence. Every fact of a finding is what a call that
+you made showed: a record, the ticket, the data, or a file. The tools of
+the incident pane cite the calls that each finding rests on. What no call
+showed, such as why a producer was late or what a person saw, is a
+question for a person, or it is not known yet. Never fill the gap with
+what usually happens.
 
 ## Before the first step
 
@@ -54,10 +56,8 @@ continue the step.
 
 The question: which delivery broke an agreement, and how was it found?
 Find the suite and the delivery key, or the run, that the ticket or the
-alert names. Cite the call that read the text you rest on: for the report
-or the alert, the call that read the ticket's body, not the call that read
-its comments. The step is done when the incident is open with this starting
-fact.
+alert names, and cite the call that read the text that names it. The
+step is done when the incident is open with this starting fact.
 
 ### Triage
 
