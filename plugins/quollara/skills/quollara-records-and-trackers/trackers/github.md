@@ -2,8 +2,8 @@
 
 An incident is a GitHub issue with the label `incident`. The top of its
 body holds the incident's summary, so that every reader sees it first. Its
-comments hold the updates, and its labels show the step and whether an
-action item is open.
+comments hold the updates, and its labels show the steps that are not done
+and whether an action item is open.
 
 ## Setup
 
@@ -50,7 +50,7 @@ quollara-incident says.
 | Find a ticket | Search the repository's issues, open and closed, with `search_issues`, by the delivery's date or name, such as `repo:<owner>/<name> is:issue <delivery date>`. Read each issue that matches before you say that it covers the delivery. |
 | Post an update | Add a comment to the issue. |
 | Keep the summary current | Edit the issue's body. Replace the summary, up to and with its hidden last line, and keep the rest of the body as it is. If the body has no summary, put the summary at the top, then a line `---`, the heading `### Original report`, and the body's text as it was. |
-| Show the step | Set the label `step: <step>` for the earliest step that is not done, and remove the other `step:` labels. Keep the label `incident`. |
+| Show the steps | Set the label `step: <step>` for each step that is not done, and remove the `step:` label of each step that is done. When every step is done, no `step:` label stays. Keep the label `incident`. |
 | Show that an action item is open | Add the label `open action item` while an action item is open. Remove it when none is open. |
 | Open a follow-up | Create an issue that links the incident's issue in its first line, such as "Follow-up to #<number>". |
 | Close the incident | Close the issue with the reason "completed". Use "not planned" when the team decides not to act. |
