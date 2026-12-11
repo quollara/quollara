@@ -1,13 +1,19 @@
 /**
  * @fileoverview Draws the top of the pane: the incident's title and header
- * facts, the loop's progress, and the action items.
+ * facts, the stages' progress, and the action items.
  */
 
 import type {ActionItem, Fact, Incident} from '../../types';
-import {ACTION_STATE_NAME, shownStep, STEP_NAME, STEPS} from '../incident';
+import {
+  ACTION_STATE_NAME,
+  STAGE_NAME,
+  stageState,
+  STAGES,
+  stageWords,
+} from '../incident';
 import {fact, heading, labeled} from './kit';
 import type {Kit} from './kit';
-import {ACTION_STATE, STEP_COLOUR} from './look';
+import {ACTION_STATE, STAGE_COLOUR} from './look';
 
 /**
  * Draws the incident's title and its header facts. The facts sit in two
@@ -50,9 +56,9 @@ export function header(kit: Kit, incident: Incident, columns: number) {
 }
 
 /**
- * Draws the loop's progress: each step by the status that the agent gave
- * it. The terminal and the desktop app draw the progress bar module; other
- * surfaces draw the steps' names in a row.
+ * Draws the stages' progress: each stage by how far it has come, then each
+ * stage's status in words. The terminal and the desktop app draw the
+ * progress bar module; other surfaces draw the stages' names in a row.
  *
  * @param kit - What the pane draws with.
  * @param incident - The incident.
@@ -62,8 +68,8 @@ export function header(kit: Kit, incident: Incident, columns: number) {
 export function progress(kit: Kit, incident: Incident, columns: number) {
   const {Box, Text} = kit.ui;
   const Client = 'Client' in kit.ui ? kit.ui.Client : undefined;
-  // Each step's status, or "none" for a step that has not started.
-  const states = STEPS.map(one => shownStep(incident, one)?.status ?? 'none');
+  // Each stage's state: ended, started, or none for one that has not started.
+  const states = STAGES.map(one => stageState(incident, one));
 
   return (
     <Box flexDirection="column">
@@ -77,16 +83,24 @@ export function progress(kit: Kit, incident: Incident, columns: number) {
           />
         ) : (
           <Box flexDirection="row" gap={2} flexWrap="wrap">
-            {STEPS.map((one, i) => (
+            {STAGES.map((one, i) => (
               <Text
-                color={states[i] !== 'none' ? STEP_COLOUR[one] : undefined}
+                color={states[i] !== 'none' ? STAGE_COLOUR[one] : undefined}
                 dimColor={states[i] === 'none'}
-                weight={states[i] === 'waiting' ? 'semibold' : undefined}
+                weight={states[i] === 'started' ? 'semibold' : undefined}
               >
-                {STEP_NAME[one]}
+                {STAGE_NAME[one]}
               </Text>
             ))}
           </Box>
+        )}
+      </Box>
+      <Box flexDirection="column" marginTop={1}>
+        {STAGES.map(one =>
+          fact(kit, {
+            label: STAGE_NAME[one],
+            value: kit.clock.times(stageWords(incident, one)),
+          }),
         )}
       </Box>
     </Box>

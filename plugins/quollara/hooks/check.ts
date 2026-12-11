@@ -83,9 +83,9 @@ export const READING_SCHEMA = {
 };
 
 /** What the reader is asked to do, the same for every incident. */
-const TASK = `You read a data incident's ticket texts before they are posted. Below are the texts, then the calls whose results the texts rest on: each call's input and its result, as they ran.
+const TASK = `You read a data incident's ticket texts before they are posted. Below are the texts, then the calls whose results the texts rest on, with each call's input and its result, as they ran.
 
-Go through the texts sentence by sentence: each sentence of the story and the summaries, each labeled line, each table title and each line under "Assessment". For each one, find the result that shows it. List each sentence that states something that no result shows. Look in particular for:
+Go through the texts sentence by sentence. Read each sentence of the story and the summaries, each labeled line, each table title and each line under "Assessment". For each one, find the result that shows it. List each sentence that states something that no result shows. Look in particular for these.
 - a word that stretches a moment over time, such as never, still, since, always, has been or no longer, when each result shows only the moment that it was read;
 - a history or a sequence of events, a cause, or how the data came to be as a result shows it;
 - a kind of failure, such as a missing file, that no status or reason code in the results shows;
@@ -93,7 +93,7 @@ Go through the texts sentence by sentence: each sentence of the story and the su
 - a list or a count that the query made itself, such as a series of expected dates, given as what the runs observed;
 - who did, approved, will do or saw something, or who owns it.
 
-Do not list a sentence that a result shows, a question, a sentence that says what is not known, or a draft message. Do not list an action item, or a sentence that says who decides or answers an open question: that is how the ticket hands work to the team, not a claim about the data. Under "Assessment", a proposal or a judgment is the writer's own, but list it when it states as observed a fact, a time or a count that no result shows. Do not judge style or wording. A result that ends with "characters not shown" is cut: do not list a sentence that the part not shown could show. Quote each sentence as it is written. If every sentence is shown, give an empty list.`;
+Do not list a sentence that a result shows, a question, a sentence that says what is not known, or a draft message. Do not list an action item, or a sentence that says who decides or answers an open question. That is how the ticket hands work to the team, not a claim about the data. Under "Assessment", a proposal or a judgment is the writer's own, but list it when it states as observed a fact, a time or a count that no result shows. Do not judge style or wording. A result that ends with "characters not shown" is cut. Do not list a sentence that the part not shown could show. Quote each sentence as it is written. If every sentence is shown, give an empty list.`;
 
 /**
  * Builds what the reader reads.
@@ -164,6 +164,6 @@ export function readingNote(unshown: Unshown[] | undefined): string {
   return [
     'A second reading of the texts against the cited calls found sentences that the calls do not show:',
     ...unshown.map(one => `- "${one.sentence}" ${one.why}`),
-    'For each one, decide: record the finding again so that it says what the calls show, write it as an unknown or as your assessment, or keep it if the reading is wrong. Compose again after a change, and post only the texts of the last compose.',
+    'For each one, record the finding again so that it says what the calls show, write it as an unknown or as your assessment, or keep it if the reading is wrong. Compose again after a change, and post only the texts of the last compose.',
   ].join('\n');
 }

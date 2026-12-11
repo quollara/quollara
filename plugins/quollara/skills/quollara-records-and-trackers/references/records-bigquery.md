@@ -2,7 +2,7 @@
 
 A team loads its run records into a BigQuery dataset as the 14 record
 tables of `qa.records.to_tables`. Each is one table of the dataset, with
-the same name:
+the same name.
 
 | Table | What a row holds |
 | --- | --- |
@@ -26,7 +26,7 @@ tables. They are not record tables.
 
 ## Setup
 
-Ask the user for these facts, and write them in `[records]`:
+Ask the user for these facts, and write them in `[records]`.
 
 | Key | What it is | Example |
 | --- | --- | --- |
@@ -43,8 +43,9 @@ dataset and BigQuery Job User on the project.
 Use an MCP server for BigQuery that lists datasets and tables and runs
 read-only SQL, such as Google's BigQuery MCP server.
 
-The permission settings allow the tools that read: the tools that list
-datasets and tables, read a table's schema, and run read-only SQL. They
+The permission settings allow the tools that read. These are the tools
+that list datasets and tables, read a table's schema, and run read-only
+SQL. They
 deny each tool that writes data, changes a table, or cancels a job. A
 BigQuery role that can only read the dataset keeps the same boundary
 outside the agent.

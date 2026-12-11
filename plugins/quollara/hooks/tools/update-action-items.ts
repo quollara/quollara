@@ -1,7 +1,7 @@
 /**
  * @fileoverview The tool update_action_items. It keeps the action items: what
  * the team keeps for itself, such as telling the producer, and where each
- * stands. They change apart from the steps, because the team answers when it
+ * stands. They change apart from the parts, because the team answers when it
  * answers.
  */
 
@@ -68,5 +68,5 @@ export function updated(incident: Incident): string {
       ? 'no action items'
       : `${count} action item${count === 1 ? '' : 's'}`;
 
-  return `The incident pane shows ${shown}. A new or changed action item is news for the team: post it with compose_update, with update true.`;
+  return `The incident pane shows ${shown}. A new or changed action item is news for the team. Post it with compose_update, with update true.`;
 }

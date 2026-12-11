@@ -4,7 +4,7 @@
  * short. The full log keeps it whole, one file per call.
  */
 
-import type {Call, Cut, Step} from '../types';
+import type {Call, Cut, Part} from '../types';
 
 /** How much of a value a reader sees: at most so many lines and characters. */
 interface Limits {
@@ -88,18 +88,18 @@ export function note(number: number): string {
 }
 
 /**
- * Marks the calls that a step's finding rests on. The marks replace the ones
- * that the step's earlier finding made.
+ * Marks the calls that a part's finding rests on. The marks replace the ones
+ * that the part's earlier finding made.
  *
  * @param calls - The incident log.
- * @param step - The step of the finding.
+ * @param part - The part of the finding.
  * @param numbers - The numbers of the calls that the finding cites.
  * @returns The log with the marks, or an error for the agent when a number is
  *   not in the log.
  */
 export function cite(
   calls: Call[],
-  step: Step,
+  part: Part,
   numbers: number[],
 ): {calls: Call[]} | {error: string} {
   const unknown = numbers.filter(
@@ -110,17 +110,17 @@ export function cite(
       calls.length > 0 ? `calls 1 to ${calls.length}` : 'no calls yet';
 
     return {
-      error: `No call ${unknown.join(', ')} in the incident log; it has ${range}.`,
+      error: `No call ${unknown.join(', ')} in the incident log. It has ${range}.`,
     };
   }
 
   return {
     calls: calls.map(call => {
-      const others = call.cited.filter(one => one !== step);
+      const others = call.cited.filter(one => one !== part);
 
       return {
         ...call,
-        cited: numbers.includes(call.number) ? [...others, step] : others,
+        cited: numbers.includes(call.number) ? [...others, part] : others,
       };
     }),
   };
@@ -239,7 +239,7 @@ export function shownOnTicket(
  *
  * @param seen - The call.
  * @param number - The call's number, given when the call started.
- * @returns The entry, cited by no step.
+ * @returns The entry, cited by no part.
  */
 export function callOf(seen: SeenCall, number: number): Call {
   return {

@@ -1,56 +1,66 @@
 /**
- * @fileoverview Draws one titled section for each step of the data incident
- * loop, with its status and what the step found: its headline, summary and
- * facts, its tables or calendar, what is not known yet, the agent's
- * assessment, drafts, and the calls it rests on.
+ * @fileoverview Draws one titled section for each part of the incident, with
+ * its status and what the part found: its headline, summary and facts, its
+ * tables, what is not known yet, the agent's assessment, drafts, and the
+ * calls it rests on.
  */
 
 import type {RenderChildren} from 'claude-code';
 
-import type {Finding, Incident, Step, Strip, Table, Tone} from '../../types';
-import {canAnswer, citing, shownStep, STEP_NAME} from '../incident';
+import type {Finding, Incident, Part, Table} from '../../types';
+import {
+  canAnswer,
+  citing,
+  ENDED,
+  PART_NAME,
+  shownPart,
+  STAGE_OF,
+  statusWords,
+} from '../incident';
 import {fact, heading, result} from './kit';
 import type {Kit} from './kit';
-import {MARK, STEP_COLOUR, TONE} from './look';
+import {MARK, STAGE_COLOUR} from './look';
 
 /**
- * Draws one step's section: its mark and name, what it waits on, then what
- * it found. A step that the ticket covers from an earlier session shows the
- * ticket's headline. Each step shows its status as the agent gave it.
+ * Draws one part's section: its mark and name, its status, then what it
+ * found. A part that the ticket covers from an earlier session shows the
+ * ticket's headline. Each part shows its status as the agent gave it.
  *
  * @param kit - What the pane draws with.
  * @param incident - The incident.
- * @param step - The step.
- * @param calls - The log of the calls that the step's finding cites.
+ * @param part - The part.
+ * @param calls - The log of the calls that the part's finding cites.
  * @returns The section.
  */
-export function stepSection(
+export function partSection(
   kit: Kit,
   incident: Incident,
-  step: Step,
+  part: Part,
   calls: RenderChildren,
 ) {
   const {Box, Text} = kit.ui;
-  const found: Finding | undefined = incident.findings[step];
-  const shown = shownStep(incident, step);
-  const mark =
-    shown?.status === 'done'
-      ? MARK.done
-      : shown?.status === 'waiting'
-        ? MARK.waiting
-        : MARK.notStarted;
-  const fromTicket = found ? undefined : incident.ticket.steps[step];
+  const found: Finding | undefined = incident.findings[part];
+  const shown = shownPart(incident, part);
+  const mark = !shown?.status
+    ? MARK.none
+    : ENDED.includes(shown.status)
+      ? MARK.ended
+      : MARK.started;
+  const fromTicket = found ? undefined : incident.ticket.parts[part];
 
   return (
     <Box flexDirection="column">
-      {heading(kit, STEP_NAME[step], {
-        colour: STEP_COLOUR[step],
+      {heading(kit, PART_NAME[part], {
+        colour: STAGE_COLOUR[STAGE_OF[part]],
         mark,
         isDim: shown === undefined,
       })}
-      {shown?.status === 'waiting' && (
+      {shown?.status && shown.status !== 'done' && (
         <Box marginTop={1}>
-          {fact(kit, {label: 'Waits on', value: shown.waitingOn ?? ''})}
+          {fact(kit, {
+            label: 'Status',
+            value: kit.clock.times(statusWords(shown)),
+          })}
         </Box>
       )}
       {fromTicket !== undefined && (
@@ -65,10 +75,10 @@ export function stepSection(
 }
 
 /**
- * Draws what a step found, from its headline down to the calls it rests on.
+ * Draws what a part found, from its headline down to the calls it rests on.
  *
  * @param kit - What the pane draws with.
- * @param found - The step's finding.
+ * @param found - The part's finding.
  * @param calls - The log of the calls that the finding cites.
  * @returns The finding.
  */
@@ -87,7 +97,6 @@ function finding(kit: Kit, found: Finding, calls: RenderChildren) {
       {isIntroduced && found.facts.length > 0 && <Box marginTop={1} />}
       {found.facts.map(one => fact(kit, one))}
       {found.tables?.map(one => table(kit, one))}
-      {found.strip && calendar(kit, found.strip)}
       {found.unknowns && found.unknowns.length > 0 && (
         <Box flexDirection="column" marginTop={1}>
           {found.unknowns.map(one =>
@@ -163,66 +172,6 @@ function table(kit: Kit, raw: Table) {
           ))}
         </Box>
       ))}
-    </Box>
-  );
-}
-
-/**
- * Draws a month as a calendar, with each day's number in the colour of how
- * its delivery went, then a legend and the month's notes.
- *
- * @param kit - What the pane draws with.
- * @param month - The month.
- * @returns The calendar.
- */
-function calendar(kit: Kit, month: Strip) {
-  const {Box, Text} = kit.ui;
-  // Monday first: getUTCDay gives Sunday as 0.
-  const first =
-    (new Date(Date.UTC(month.year, month.month - 1, 1)).getUTCDay() + 6) % 7;
-  const cells: Array<number | null> = [
-    ...Array.from({length: first}, () => null),
-    ...month.days.map((_, i) => i + 1),
-  ];
-  const weeks = Array.from({length: Math.ceil(cells.length / 7)}, (_, w) =>
-    cells.slice(w * 7, w * 7 + 7),
-  );
-
-  return (
-    <Box flexDirection="column" marginTop={1}>
-      <Text weight="semibold">{month.title}</Text>
-      <Box flexDirection="row">
-        {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(day => (
-          <Box width={4}>
-            <Text dimColor>{day}</Text>
-          </Box>
-        ))}
-      </Box>
-      {weeks.map(week => (
-        <Box flexDirection="row">
-          {week.map(day => (
-            <Box width={4}>
-              {day === null ? (
-                <Text> </Text>
-              ) : (
-                result(
-                  kit,
-                  String(day).padStart(2, ' '),
-                  month.days[day - 1] ?? 'good',
-                )
-              )}
-            </Box>
-          ))}
-        </Box>
-      ))}
-      <Box flexDirection="row" gap={2} marginTop={1} flexWrap="wrap">
-        {(['good', 'late', 'bad'] as Tone[]).map(tone => (
-          <Box>{result(kit, TONE[tone].name, tone)}</Box>
-        ))}
-      </Box>
-      <Box flexDirection="column" marginTop={1}>
-        {month.notes.map(note => fact(kit, note))}
-      </Box>
     </Box>
   );
 }

@@ -1,15 +1,15 @@
 ---
 name: quollara-records-and-trackers
-description: How to reach Quollara's run records where a team keeps them, how to act on an incident's ticket in the team's tracker, how to propose a change to the team's checks, and how to read a dataset's rows. One guide for each supported system. Read the guide you need when quollara-setup or quollara-incident sends you here.
+description: How to reach Quollara's run records where a team keeps them, how to act on an incident's ticket in the team's tracker, how to propose a change to the team's checks, and how to read a dataset's rows. One guide for each supported system. Read the guide you need when another Quollara skill sends you here.
 ---
 
 # Records and trackers
 
-Read the guide for each system that quollara-setup or quollara-incident
-needs, and only those guides. Find it in the tables below by the section
-of `quollara.toml` and the `kind` in it. A guide says what to ask at
-setup, what to write in `quollara.toml`, which MCP server reaches the
-system, and how to do each task with that server.
+Read the guide for each system that quollara-setup, quollara-incident,
+quollara-prevent or quollara-report needs, and only those guides. Find it in
+the tables below by the section of `quollara.toml` and the `kind` in it. A
+guide says what to ask at setup, what to write in `quollara.toml`, which MCP
+server reaches the system, and how to do each task with that server.
 
 ## Locations of the records
 

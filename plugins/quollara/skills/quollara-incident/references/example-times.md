@@ -11,7 +11,7 @@ another time zone.
 
 ## Done well
 
-The agent writes three facts, each with its own label: the file was last
+The agent writes three facts, each with its own label. The file was last
 written at 7:30 AM, a check first found it at 8:00 AM, and the data was
 first known to be usable at 8:10 AM. It writes that the file was not there
 at 6:00 AM or 7:00 AM. It asks where the team keeps its expectations, and
@@ -26,7 +26,7 @@ The agent writes that the file arrived at 7:30 AM, and that it was late
 because the other files were written before 6:00 AM. The modified time
 becomes an arrival time, and the usual time becomes a deadline that nobody
 agreed. It writes that the delivery of the day before passed at 6:00 AM,
-the schedule's usual time, without reading that delivery's runs: they
+the schedule's usual time, without reading that delivery's runs. They
 passed at 8:30 AM. It reads the instants in UTC, works out the time zone
 and the hours between two runs in its head, and gets both wrong.
 

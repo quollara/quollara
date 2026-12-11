@@ -8,17 +8,21 @@ import type {
   ActionItem,
   Fact,
   Incident,
-  Step,
-  TicketStep,
+  Part,
+  TicketPart,
   Tracker,
 } from '../../types';
 import {
   ACTIONS,
+  ALL_STATUSES,
+  ANSWERED,
   asRecorded,
   FACTS,
   isTimeZone,
+  PART_NAME,
+  PARTS,
   STATUSES,
-  STEPS,
+  statusChoice,
 } from '../incident';
 import {TRACKERS} from '../trackers';
 
@@ -30,7 +34,7 @@ export const OPEN_INCIDENT = {
     'Opens an incident in the incident pane, beside the chat.',
     'Call it first when you start on an incident, and when a new session takes up an incident from its ticket.',
     'Give the tracker, the title, the time zone that the tracker shows times in, and the header facts.',
-    'When the ticket already holds updates, give in onTicket each step that the ticket covers, with its headline and status, and the action items that the ticket shows.',
+    'When the ticket already holds updates, give in onTicket each part that the ticket covers, with its headline and status, and the action items that the ticket shows.',
     'The quollara-incident skill gives the procedure.',
   ].join(' '),
   inputSchema: {
@@ -58,22 +62,27 @@ export const OPEN_INCIDENT = {
         description:
           'What the ticket already holds, when you take the incident up from it.',
         properties: {
-          steps: {
+          parts: {
             type: 'array',
             description:
-              'Each step that the ticket covers, in its summary or in any comment, by an agent or by a person, with its headline and its status as the ticket gives them.',
+              'Each part that the ticket covers, in its summary or in any comment, by an agent or by a person, with its headline and its status as the ticket gives them.',
             items: {
               type: 'object',
               properties: {
-                step: {type: 'string', enum: STEPS},
+                part: {type: 'string', enum: PARTS},
                 headline: {type: 'string'},
-                status: {type: 'string', enum: STATUSES},
+                status: {type: 'string', enum: ALL_STATUSES},
                 waitingOn: {
                   type: 'string',
-                  description: 'What the step waits on, when it waits.',
+                  description: 'What the part waits on, when it waits.',
+                },
+                answer: {
+                  type: 'string',
+                  description:
+                    "The team's answer that resolved, agreed or declined rests on, word for word, as the ticket gives it.",
                 },
               },
-              required: ['step', 'headline', 'status'],
+              required: ['part', 'headline', 'status'],
               additionalProperties: false,
             },
           },
@@ -82,7 +91,7 @@ export const OPEN_INCIDENT = {
             description: 'The action items that the ticket shows.',
           },
         },
-        required: ['steps', 'actions'],
+        required: ['parts', 'actions'],
         additionalProperties: false,
       },
     },
@@ -98,7 +107,7 @@ export interface OpenIncidentInput {
   timeZone: string;
   header: Fact[];
   onTicket?: {
-    steps: Array<{step: Step} & TicketStep>;
+    parts: Array<{part: Part} & TicketPart>;
     actions: ActionItem[];
   };
 }
@@ -110,7 +119,7 @@ export interface OpenIncidentInput {
  * @param current - The incident open in this session, or null.
  * @param input - The tool's input.
  * @returns The incident, or an error for the agent when the tracker, the time
- *   zone or a step on the ticket is unknown.
+ *   zone or a part on the ticket is unknown or has no valid status.
  */
 export function openIncident(
   current: Incident | null,
@@ -127,23 +136,33 @@ export function openIncident(
     };
   }
   const given = input.onTicket;
-  if (given?.steps.some(one => !STEPS.includes(one.step))) {
-    return {error: `A step in onTicket is not one of ${STEPS.join(', ')}.`};
+  if (given?.parts.some(one => !PARTS.includes(one.part))) {
+    return {error: `A part in onTicket is not one of ${PARTS.join(', ')}.`};
   }
-  const unstated = given?.steps.find(one => !STATUSES.includes(one.status));
+  const unstated = given?.parts.find(
+    one => !STATUSES[one.part].includes(one.status),
+  );
   if (unstated) {
     return {
-      error: `Give the status of ${unstated.step} in onTicket: done, or waiting with what it waits on.`,
+      error: `Give ${PART_NAME[unstated.part]} in onTicket the status ${statusChoice(unstated.part)}.`,
+    };
+  }
+  const unanswered = given?.parts.find(
+    one => ANSWERED.includes(one.status) && !one.answer?.trim(),
+  );
+  if (unanswered) {
+    return {
+      error: `Give in onTicket the team's answer that ${PART_NAME[unanswered.part]} ${unanswered.status} rests on, word for word.`,
     };
   }
   const ticket = given
     ? {
-        steps: Object.fromEntries(
-          given.steps.map(({step, ...shown}) => [step, shown]),
+        parts: Object.fromEntries(
+          given.parts.map(({part, ...shown}) => [part, shown]),
         ),
         actions: given.actions,
       }
-    : (current?.ticket ?? {steps: {}, actions: []});
+    : (current?.ticket ?? {parts: {}, actions: []});
 
   return {
     incident: {
@@ -162,11 +181,11 @@ export function openIncident(
 
 /**
  * Writes what the agent reads once the incident is open, ending with its
- * steps as recorded: from its ticket, or none started.
+ * parts as recorded: from its ticket, or none started.
  *
  * @param incident - The open incident.
- * @returns What the pane shows, what to call next, and the steps.
+ * @returns What the pane shows, what to call next, and the parts.
  */
 export function openedText(incident: Incident): string {
-  return `The incident pane shows the incident. Record each step with record_finding. ${asRecorded(incident)}`;
+  return `The incident pane shows the incident. Record each part with record_finding. ${asRecorded(incident)}`;
 }

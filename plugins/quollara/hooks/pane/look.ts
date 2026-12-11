@@ -1,46 +1,43 @@
 /**
- * @fileoverview The pane's look. It holds each step's colour, the marks before
- * the steps' headings, the colours of results and of call statuses, and the
- * widths of the label columns.
+ * @fileoverview The pane's look. It holds each stage's colour, the marks
+ * before the parts' headings, the colours of results and of call statuses,
+ * and the widths of the label columns.
  */
 
-import type {ActionState, Call, Step, Tone} from '../../types';
+import type {ActionState, Call, Stage, Tone} from '../../types';
 
-/** Each step's colour, as Quollara's docs draw the data incident loop. */
-export const STEP_COLOUR: Record<Step, string> = {
-  detect: '#f43f5e',
-  triage: '#f97316',
-  diagnose: '#8b5cf6',
+/**
+ * Each stage's colour, as Quollara's docs draw the data incident loop:
+ * Investigate takes Diagnose's, the loop's last step that it covers.
+ */
+export const STAGE_COLOUR: Record<Stage, string> = {
+  investigate: '#8b5cf6',
   resolve: '#3b82f6',
   prevent: '#22c55e',
-  report: '#06b6d4',
 };
 
-/** The mark before a step's heading, and its colour. */
+/** The mark before a part's heading, and its colour. */
 export interface Mark {
   text: string;
   colour?: 'success' | 'warning';
 }
 
-/** The marks of a step that is done, that waits, and that has not started. */
-export const MARK: Record<'done' | 'waiting' | 'notStarted', Mark> = {
-  done: {text: '[✓]', colour: 'success'},
-  waiting: {text: '[●]', colour: 'warning'},
-  notStarted: {text: '[ ]'},
+/** The marks of a part that has ended, that has started, and that has not. */
+export const MARK: Record<'ended' | 'started' | 'none', Mark> = {
+  ended: {text: '[✓]', colour: 'success'},
+  started: {text: '[●]', colour: 'warning'},
+  none: {text: '[ ]'},
 };
 
 // Results are coloured words. Their colours are the session theme's own
 // success, warning and error, which Claude Code keeps readable on the
 // person's light or dark background.
 
-/** Each result's colour, and its name in a calendar's legend. */
-export const TONE: Record<
-  Tone,
-  {colour: 'success' | 'warning' | 'error'; name: string}
-> = {
-  good: {colour: 'success', name: 'On time and usable'},
-  late: {colour: 'warning', name: 'Late'},
-  bad: {colour: 'error', name: 'No passing run recorded'},
+/** Each result's colour. */
+export const TONE: Record<Tone, {colour: 'success' | 'warning' | 'error'}> = {
+  good: {colour: 'success'},
+  late: {colour: 'warning'},
+  bad: {colour: 'error'},
 };
 
 /** The colour of each action item state. */

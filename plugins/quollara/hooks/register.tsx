@@ -15,7 +15,7 @@
 import {atom, read, update} from 'claude-code';
 import type {EngineInterface, Register} from 'claude-code';
 
-import type {Call, Incident, Step} from '../types';
+import type {Call, Incident, Part} from '../types';
 import {
   evidenceOf,
   READING_SCHEMA,
@@ -24,7 +24,7 @@ import {
   unshownIn,
 } from './check';
 import type {WholeCall} from './check';
-import {shownStep, STEP_NAME, STEPS, TOOL_PREFIX} from './incident';
+import {PART_NAME, shownPart, STATED, TOOL_PREFIX} from './incident';
 import {callOf, cite, hidden, hide, json, logFile, note} from './log';
 import type {SeenCall} from './log';
 import {drawPane} from './pane/draw';
@@ -42,6 +42,7 @@ import {
   RECORD_FINDING,
   recorded,
   recordFinding,
+  showsQuote,
 } from './tools/record-finding';
 import type {RecordFindingInput} from './tools/record-finding';
 import {
@@ -184,15 +185,52 @@ async function wholeCall(
 }
 
 /**
- * Asks the agent to give each step a status before it ends its turn.
+ * Asks the agent to give each part a status before it ends its turn.
  *
- * @param steps - The steps that have no status.
+ * @param parts - The parts that have no status.
  * @returns The note.
  */
-function stopNote(steps: Step[]): string {
-  const names = steps.map(one => STEP_NAME[one]).join(', ');
+function stopNote(parts: Part[]): string {
+  const names = parts.map(one => PART_NAME[one]);
+  const listed =
+    names.length > 1
+      ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} have`
+      : `${names[0]} has`;
 
-  return `Before you end, give each step of the incident a status. These have none: ${names}. Work each one whose evidence is at hand, or record it with record_finding as waiting, with what it waits on.`;
+  return `Before you end, give each part of the incident a status. ${listed} none. Work each one whose evidence is at hand, or record with record_finding where it stands. That is waiting, with what it waits on, or for Resolve passing once a later run passed.`;
+}
+
+/**
+ * Finds the first quoted answer that no call it cites shows word for word.
+ *
+ * @param $ - The engine of the hook that reads the calls.
+ * @param log - The incident log.
+ * @param quote - The team's answer, as the agent quoted it.
+ * @param numbers - The calls that the agent says read it.
+ * @returns An error for the agent, or undefined when a cited call shows the
+ *   quote.
+ */
+async function unshownQuote(
+  $: EngineInterface,
+  log: Call[],
+  quote: string,
+  numbers: number[],
+): Promise<string | undefined> {
+  const cited = log.filter(call => numbers.includes(call.number));
+  let folder: string | undefined;
+  try {
+    folder = await folderOf($);
+  } catch {
+    folder = undefined;
+  }
+  for (const call of cited) {
+    const whole = folder ? await wholeCall($, folder, call) : undefined;
+    if (showsQuote(quote, whole ? whole.result : call.result.text)) {
+      return undefined;
+    }
+  }
+
+  return `No cited call shows the team's answer as you quoted it. Quote it word for word from the call that read it, such as the call that read the ticket's comments.`;
 }
 
 /** Registers the mod's hooks. Claude Code calls it when it loads the mod. */
@@ -252,18 +290,25 @@ export const register: Register = (on, options) => {
     if ('error' in applied) {
       return {deny: applied.error};
     }
-    const citing = cite(await read($, calls), input.step, citedCalls(input));
+    const log = await read($, calls);
+    const citing = cite(log, input.part, citedCalls(input));
     if ('error' in citing) {
       return {deny: citing.error};
     }
+    const unshown = input.answer
+      ? await unshownQuote($, log, input.answer.quote, input.answer.calls)
+      : undefined;
+    if (unshown) {
+      return {deny: unshown};
+    }
     await update($, liveIncident, () => applied.incident);
     await update($, calls, list => {
-      const named = cite(list, input.step, citedCalls(input));
+      const named = cite(list, input.part, citedCalls(input));
 
       return 'calls' in named ? named.calls : list;
     });
 
-    return {result: recorded(applied.incident, input.step)};
+    return {result: recorded(applied.incident, input.part)};
   }).catch(() => ({deny: 'The incident pane could not show this finding.'}));
 
   on('tool.run', {tool: tool(UPDATE_ACTION_ITEMS.name)}, async ($, e) => {
@@ -298,14 +343,14 @@ export const register: Register = (on, options) => {
     return {result: `${reading}\n\n${composed.text}`};
   }).catch(() => ({deny: 'The update could not be composed.'}));
 
-  // Before the agent ends its turn, each step has a status that the agent
-  // gave it. The hook names the steps that have none, once a turn, and
-  // judges nothing that the agent recorded.
+  // Before the agent ends its turn, each part that a session works has a
+  // status that the agent gave it. The hook names the parts that have none,
+  // once a turn, and judges nothing that the agent recorded.
   on('classic.Stop', async ($, e, next) => {
     const answer = await next(e);
     const incident = e.stop_hook_active ? null : await read($, liveIncident);
     const unstated = incident
-      ? STEPS.filter(one => shownStep(incident, one) === undefined)
+      ? STATED.filter(one => shownPart(incident, one) === undefined)
       : [];
 
     return unstated.length > 0

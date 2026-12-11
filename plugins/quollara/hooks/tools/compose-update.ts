@@ -7,8 +7,8 @@
  * does not show yet.
  */
 
-import type {Call, Incident, Pending, Step, TicketStep} from '../../types';
-import {headlineOf, NOT_OPEN, STEPS} from '../incident';
+import type {Call, Incident, Part, Pending, TicketPart} from '../../types';
+import {headlineOf, NOT_OPEN, PARTS} from '../incident';
 import {changedActions, summaryModel, updateModel} from '../ticket';
 import {TRACKERS} from '../trackers';
 
@@ -19,9 +19,9 @@ export const COMPOSE_UPDATE = {
   description: [
     "Writes the ticket's text from the incident pane, in the format of the incident's tracker.",
     'The summary tells the whole incident, and the ticket keeps it current. Editing it notifies nobody.',
-    'With update true, it also writes an update: a comment that holds every finding that is not on the ticket yet, and the action items that changed.',
-    "A comment takes the team's attention, so ask for one only when the team needs to know: an action item is new or changed, the data is right again, or the session ends with findings that the ticket does not hold.",
-    'After any other step, ask for the summary alone.',
+    'With update true, it also writes an update. An update is a comment that holds every finding that is not on the ticket yet, and the action items that changed.',
+    "A comment takes the team's attention, so ask for one only when the team needs to know. That is when an action item is new or changed, when a stage's status changes, or when the session ends with findings that the ticket does not hold.",
+    'Otherwise, ask for the summary alone.',
     "It posts nothing. Post the texts with the tracker's MCP server. With update true, it refuses when nothing is new.",
     'The incident counts the update as posted when an MCP call that posts it succeeds.',
   ].join(' '),
@@ -31,7 +31,7 @@ export const COMPOSE_UPDATE = {
       story: {
         type: 'string',
         description:
-          "The whole incident so far, for the ticket's summary, as a short story of two to four sentences: what happened, what it meant for the data's consumers, the cause, and what is being done.",
+          "The whole incident so far, for the ticket's summary, as a short story of two to four sentences. Tell what happened, what it meant for the data's consumers, the cause, and what is being done to resolve and prevent it.",
       },
       update: {
         type: 'boolean',
@@ -80,8 +80,8 @@ export function composeUpdate(
 
     return {incident, text: posting(incident, summaryText)};
   }
-  // Every step whose finding is not on the ticket as it reads now.
-  const covered = STEPS.filter(one => {
+  // Every part whose finding is not on the ticket as it reads now.
+  const covered = PARTS.filter(one => {
     const finding = incident.findings[one];
 
     return (
@@ -96,8 +96,8 @@ export function composeUpdate(
   }
   const updateText = writer.update(updateModel(incident, covered, calls));
   const pending: Pending = {
-    steps: covered.map(one => ({
-      step: one,
+    parts: covered.map(one => ({
+      part: one,
       shown: shownOnTicket(incident, one),
       finding: JSON.stringify(incident.findings[one]),
     })),
@@ -108,9 +108,9 @@ export function composeUpdate(
   const after: Incident = {
     ...incident,
     ticket: {
-      steps: {
-        ...incident.ticket.steps,
-        ...Object.fromEntries(pending.steps.map(one => [one.step, one.shown])),
+      parts: {
+        ...incident.ticket.parts,
+        ...Object.fromEntries(pending.parts.map(one => [one.part, one.shown])),
       },
       actions: incident.actions,
     },
@@ -124,19 +124,20 @@ export function composeUpdate(
 }
 
 /**
- * Gives a step as the ticket shows it once its finding is posted.
+ * Gives a part as the ticket shows it once its finding is posted.
  *
  * @param incident - The incident.
- * @param step - A step that has a finding.
- * @returns The step's headline and status.
+ * @param part - A part that has a finding.
+ * @returns The part's headline, status and the team's answer.
  */
-function shownOnTicket(incident: Incident, step: Step): TicketStep {
-  const found = incident.findings[step];
+function shownOnTicket(incident: Incident, part: Part): TicketPart {
+  const found = incident.findings[part];
 
   return {
-    headline: headlineOf(incident, step) ?? '',
+    headline: headlineOf(incident, part) ?? '',
     status: found?.status ?? 'done',
     ...(found?.waitingOn ? {waitingOn: found.waitingOn} : {}),
+    ...(found?.answer ? {answer: found.answer.quote} : {}),
   };
 }
 
@@ -157,14 +158,14 @@ function posting(incident: Incident, summary: string, update?: string): string {
     update === undefined
       ? "Post the summary below on the incident's ticket with the tracker's MCP server, as it is."
       : "Post the two texts below on the incident's ticket with the tracker's MCP server, each as it is.",
-    "1. The summary: put it in place of the ticket's summary, where the tracker's guide in",
+    "1. Put the summary in place of the ticket's summary, where the tracker's guide in",
     '   quollara-records-and-trackers says the summary is. If the ticket has no summary, add this one there.',
     ...(update === undefined
       ? []
       : [
-          "2. The update: add it to the ticket, after the ticket's earlier updates.",
+          "2. Add the update to the ticket, after the ticket's earlier updates.",
         ]),
-    'Then show the steps that are not done, and whether an action item is open,',
+    'Then show the stages that have not ended, and whether an action item is open,',
     "as the tracker's guide says. Change the ticket's state or close it only as the ticket convention of",
     'quollara-incident says.',
     '',
@@ -222,12 +223,12 @@ export function notePosted(
   }
   const {pending: _, ...rest} = incident;
 
-  const steps = {...incident.ticket.steps};
+  const parts = {...incident.ticket.parts};
   const posted = {...incident.posted};
-  for (const one of pending.steps) {
-    steps[one.step] = one.shown;
-    posted[one.step] = one.finding;
+  for (const one of pending.parts) {
+    parts[one.part] = one.shown;
+    posted[one.part] = one.finding;
   }
 
-  return {...rest, ticket: {steps, actions: pending.actions}, posted};
+  return {...rest, ticket: {parts, actions: pending.actions}, posted};
 }

@@ -22,9 +22,9 @@ needs the role BigQuery Data Viewer on the table.
 
 ## The MCP server
 
-Use the BigQuery MCP server of the records guide, `references/records-bigquery.md`,
-with the same permission settings. Compute times and counts in the query,
-as that guide says.
+Use the BigQuery MCP server of the records guide,
+`references/records-bigquery.md`, with the same permission settings. Compute
+times and counts in the query, as that guide says.
 
 ## Tasks
 

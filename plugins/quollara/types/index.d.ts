@@ -3,9 +3,18 @@
  * log. Claude Code reads the PluginState at the end to check the mod's state.
  */
 
-/** The steps of the data incident loop, in order. */
-export type Step =
-  'detect' | 'triage' | 'diagnose' | 'resolve' | 'prevent' | 'report';
+/**
+ * The stages that the agent tracks an incident in, in order. Investigate
+ * covers the loop's detect, triage and diagnose; resolve and prevent are the
+ * loop's own.
+ */
+export type Stage = 'investigate' | 'resolve' | 'prevent';
+
+/**
+ * The parts that hold a finding, in order. Investigate has two, posted as
+ * each is known: what happened, then the cause.
+ */
+export type Part = 'happened' | 'cause' | 'resolve' | 'prevent';
 
 /** How a result reads: its colour comes from this, its words from the result. */
 export type Tone = 'good' | 'late' | 'bad';
@@ -33,16 +42,6 @@ export interface Table {
   calls?: number[];
 }
 
-/** One month as a calendar, each day coloured by how its delivery went. */
-export interface Strip {
-  title: string;
-  year: number;
-  /** The month, from 1 for January. */
-  month: number;
-  days: Tone[];
-  notes: Fact[];
-}
-
 /** A message the agent wrote for someone else to send, such as the producer. */
 export interface Draft {
   title: string;
@@ -64,8 +63,28 @@ export interface ActionItem {
   note: string;
 }
 
-/** Where a step stands, as the agent stated it. */
-export type Status = 'done' | 'waiting';
+/**
+ * Where a part stands, as the agent stated it. What happened and cause are
+ * done or waiting. Resolve waits on the team's action, passes again, or is
+ * resolved. Prevent is proposed, agreed or declined. Resolved, agreed and
+ * declined rest on the team's answer.
+ */
+export type Status =
+  | 'done'
+  | 'waiting'
+  | 'passing'
+  | 'resolved'
+  | 'proposed'
+  | 'agreed'
+  | 'declined';
+
+/** The team's answer that a status rests on, quoted from the call that read it. */
+export interface TeamAnswer {
+  /** The answer, word for word. */
+  quote: string;
+  /** The numbers of the calls that read the answer. */
+  calls: number[];
+}
 
 /** A question that no call answered, and who can answer it. */
 export interface Unknown {
@@ -73,36 +92,40 @@ export interface Unknown {
   whoCanAnswer: string;
 }
 
-/** A step as a ticket shows it: its headline and its status. */
-export interface TicketStep {
+/** A part as a ticket shows it: its headline and its status. */
+export interface TicketPart {
   headline: string;
   status: Status;
-  /** What the step waits on, when it waits. */
+  /** What the part waits on, when it waits. */
   waitingOn?: string;
+  /** The team's answer that the status rests on, word for word. */
+  answer?: string;
 }
 
 /** The trackers the mod writes ticket text for. */
 export type Tracker = 'github';
 
 /**
- * What a ticket holds, as far as the mod knows: each step that its updates
+ * What a ticket holds, as far as the mod knows: each part that its updates
  * cover, with its headline and status, and the action items that it shows.
  */
 export interface OnTicket {
-  steps: Partial<Record<Step, TicketStep>>;
+  parts: Partial<Record<Part, TicketPart>>;
   actions: ActionItem[];
 }
 
-/** What one step found, as the agent wrote it. */
+/** What one part found, as the agent wrote it. */
 export interface Finding {
-  /** What the step found, in a few words. */
+  /** What the part found, in a few words. */
   headline?: string;
   /** Two or three sentences for someone who reads nothing else. */
   summary?: string;
-  /** Whether the step is done, or waits. */
+  /** Where the part stands. */
   status: Status;
-  /** What the step waits on, when it waits. */
+  /** What the part waits on, when it waits. */
   waitingOn?: string;
+  /** The team's answer that the status rests on. */
+  answer?: TeamAnswer;
   /** What calls showed, each fact with the calls that showed it. */
   facts: Fact[];
   /** The questions that no call answered. */
@@ -110,8 +133,7 @@ export interface Finding {
   /** The agent's own reading or proposal, one labeled line each. */
   assessment?: Fact[];
   tables?: Table[];
-  strip?: Strip;
-  /** Messages for the team to send, kept in the ticket with the step. */
+  /** Messages for the team to send, kept in the ticket with the part. */
   drafts?: Draft[];
 }
 
@@ -127,17 +149,17 @@ export interface Incident {
   ticket: OnTicket;
   /** The action items, each with where it stands. */
   actions: ActionItem[];
-  findings: Partial<Record<Step, Finding>>;
-  /** Each step's finding as its update was last seen posted, so an unchanged one is not posted twice. */
-  posted: Partial<Record<Step, string>>;
+  findings: Partial<Record<Part, Finding>>;
+  /** Each part's finding as its update was last seen posted, so an unchanged one is not posted twice. */
+  posted: Partial<Record<Part, string>>;
   /** The update last composed, until a call that posts it is seen. */
   pending?: Pending;
 }
 
 /** A composed update, and what the ticket holds once it is posted. */
 export interface Pending {
-  /** Each step whose finding the update carries, as the ticket will show it, and the finding as JSON. */
-  steps: Array<{step: Step; shown: TicketStep; finding: string}>;
+  /** Each part whose finding the update carries, as the ticket will show it, and the finding as JSON. */
+  parts: Array<{part: Part; shown: TicketPart; finding: string}>;
   /** The action items as the update shows them. */
   actions: ActionItem[];
   /** The update's first line: a call whose input holds it posts the update. */
@@ -161,8 +183,8 @@ export interface Call {
   started: string;
   ended: string;
   status: 'ok' | 'error' | 'refused';
-  /** The steps whose findings name this call. */
-  cited: Step[];
+  /** The parts whose findings name this call. */
+  cited: Part[];
   /** The event as the hook received it. */
   event: Cut;
   /** The same event as the ticket's evidence shows it, cut far later. */

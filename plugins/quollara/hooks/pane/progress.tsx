@@ -1,11 +1,10 @@
 /**
- * @fileoverview The progress bar of the data incident loop. The surface draws it
- * on its own frame clock, so its pulse costs the hooks module nothing. Each step
- * has the colour that the docs' loop diagram gives it, in the middle shade,
- * which reads on light and dark backgrounds. Each step shows the status that
- * the agent gave it: a done step is full, a step that waits pulses, and a step
- * that has not started is grey. The bar is still for a person who asks for less
- * motion.
+ * @fileoverview The progress bar of an incident's stages. The surface draws it
+ * on its own frame clock, so its pulse costs the hooks module nothing. Each
+ * stage has the colour that the docs' loop diagram gives its steps, in the
+ * middle shade, which reads on light and dark backgrounds. An ended stage is
+ * full, a started stage pulses, and a stage that has not started is grey. The
+ * bar is still for a person who asks for less motion.
  */
 
 import type {ClientModule} from 'claude-code';
@@ -13,21 +12,18 @@ import type {ClientModule} from 'claude-code';
 // A Client's props are plain JSON, which an interface cannot promise.
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 type Props = {
-  /** Each step's status, in the loop's order: done, waiting or none. */
+  /** Each stage's state, in order: ended, started or none. */
   states: string[];
   columns: number;
 };
 
-const STEPS = [
-  {id: 'detect', name: 'Detect', colour: '#f43f5e'},
-  {id: 'triage', name: 'Triage', colour: '#f97316'},
-  {id: 'diagnose', name: 'Diagnose', colour: '#8b5cf6'},
+const STAGES = [
+  {id: 'investigate', name: 'Investigate', colour: '#8b5cf6'},
   {id: 'resolve', name: 'Resolve', colour: '#3b82f6'},
   {id: 'prevent', name: 'Prevent', colour: '#22c55e'},
-  {id: 'report', name: 'Report', colour: '#06b6d4'},
 ];
 const GREY = '#8a8a8a';
-// How far a waiting step's colour moves toward grey, frame by frame: one
+// How far a started stage's colour moves toward grey, frame by frame: one
 // slow breath every 1.6 seconds.
 const BREATH = [0, 0.2, 0.45, 0.6, 0.45, 0.2];
 const FRAME_MS = 270;
@@ -52,7 +48,7 @@ function mix(from: string, to: string, share: number): string {
   return `#${parts.join('')}`;
 }
 
-/** Draws the progress bar. Its props are each step's status and the width. */
+/** Draws the progress bar. Its props are each stage's state and the width. */
 export const Progress: ClientModule<Props, number> = (props, surface) => {
   const {Box, Text} = surface.elements;
   if (surface.state === undefined) {
@@ -64,17 +60,17 @@ export const Progress: ClientModule<Props, number> = (props, surface) => {
     });
   }
   const frame = surface.isMotionReduced ? 0 : (surface.state ?? 0);
-  const width = Math.max(8, Math.floor(props.columns / STEPS.length));
+  const width = Math.max(8, Math.floor(props.columns / STAGES.length));
 
   return (
     <Box flexDirection="row">
-      {STEPS.map((step, i) => {
-        const isDone = props.states[i] === 'done';
-        const isCurrent = props.states[i] === 'waiting';
+      {STAGES.map((stage, i) => {
+        const isDone = props.states[i] === 'ended';
+        const isCurrent = props.states[i] === 'started';
         const colour = isCurrent
-          ? mix(step.colour, GREY, BREATH[frame] ?? 0)
+          ? mix(stage.colour, GREY, BREATH[frame] ?? 0)
           : isDone
-            ? step.colour
+            ? stage.colour
             : GREY;
         const bar = (isDone || isCurrent ? '━' : '─').repeat(width - 1);
 
@@ -82,11 +78,11 @@ export const Progress: ClientModule<Props, number> = (props, surface) => {
           <Box flexDirection="column" width={width}>
             <Text color={colour}>{bar}</Text>
             <Text
-              color={isDone || isCurrent ? step.colour : undefined}
+              color={isDone || isCurrent ? stage.colour : undefined}
               dimColor={!isDone && !isCurrent}
               weight={isCurrent ? 'semibold' : undefined}
             >
-              {step.name}
+              {stage.name}
             </Text>
           </Box>
         );

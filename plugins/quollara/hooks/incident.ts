@@ -1,33 +1,77 @@
 /**
- * @fileoverview What the tools share: the steps of the data incident loop,
- * the parts of the tools' input schemas, and the reply of a tool that needs an
- * open incident.
+ * @fileoverview What the tools share: the stages and parts of an incident,
+ * the statuses of each part, the parts of the tools' input schemas, and the
+ * reply of a tool that needs an open incident.
  */
 
-import type {ActionState, Incident, Status, Step, TicketStep} from '../types';
+import type {
+  ActionState,
+  Incident,
+  Part,
+  Stage,
+  Status,
+  TicketPart,
+} from '../types';
 
-/** The steps of the data incident loop, in order. */
-export const STEPS: Step[] = [
-  'detect',
-  'triage',
-  'diagnose',
-  'resolve',
-  'prevent',
-  'report',
-];
+/** The stages of an incident, in order. */
+export const STAGES: Stage[] = ['investigate', 'resolve', 'prevent'];
 
-/** The statuses of a step, as the agent gives them. */
-export const STATUSES: Status[] = ['done', 'waiting'];
+/** The parts that hold a finding, in order. */
+export const PARTS: Part[] = ['happened', 'cause', 'resolve', 'prevent'];
 
-/** Each step's name, as people read it. */
-export const STEP_NAME: Record<Step, string> = {
-  detect: 'Detect',
-  triage: 'Triage',
-  diagnose: 'Diagnose',
+/** The stage of each part. */
+export const STAGE_OF: Record<Part, Stage> = {
+  happened: 'investigate',
+  cause: 'investigate',
+  resolve: 'resolve',
+  prevent: 'prevent',
+};
+
+/** Each stage's name, as people read it. */
+export const STAGE_NAME: Record<Stage, string> = {
+  investigate: 'Investigate',
   resolve: 'Resolve',
   prevent: 'Prevent',
-  report: 'Report',
 };
+
+/** Each part's name, as people read it. */
+export const PART_NAME: Record<Part, string> = {
+  happened: 'What happened',
+  cause: 'Cause',
+  resolve: 'Resolve',
+  prevent: 'Prevent',
+};
+
+/** The statuses that each part takes, as the agent gives them. */
+export const STATUSES: Record<Part, Status[]> = {
+  happened: ['done', 'waiting'],
+  cause: ['done', 'waiting'],
+  resolve: ['waiting', 'passing', 'resolved'],
+  prevent: ['proposed', 'agreed', 'declined'],
+};
+
+/** Every status, once each. */
+export const ALL_STATUSES: Status[] = [
+  'done',
+  'waiting',
+  'passing',
+  'resolved',
+  'proposed',
+  'agreed',
+  'declined',
+];
+
+/** The statuses that rest on the team's answer: the agent quotes it. */
+export const ANSWERED: Status[] = ['resolved', 'agreed', 'declined'];
+
+/** The statuses that end a part: nothing more is asked of it. */
+export const ENDED: Status[] = ['done', 'resolved', 'agreed', 'declined'];
+
+/**
+ * The parts that each session gives a status before it ends. Prevent starts
+ * only when the team or the user starts it.
+ */
+export const STATED: Part[] = ['happened', 'cause', 'resolve'];
 
 /** Each action item state's word, as people read it. */
 export const ACTION_STATE_NAME: Record<ActionState, string> = {
@@ -84,7 +128,7 @@ export const CALLS = {
   items: {type: 'integer', minimum: 1},
   minItems: 1,
   description:
-    'The numbers of the calls that showed this, as the incident log numbered them. Give one at least: what no call showed is an unknown, or your own reading.',
+    'The numbers of the calls that showed this, as the incident log numbered them. Give one at least. What no call showed is an unknown, or your own reading.',
 };
 
 /** The schema of a finding's facts: each one cites the calls it rests on. */
@@ -137,7 +181,7 @@ export const ACTIONS = {
       note: {
         type: 'string',
         description:
-          'Where the item stands, in a sentence that stands on its own, such as "The data owner decides." or the team\'s answer. Name what waits, such as the question to the producer, never a step or a comment where it is.',
+          'Where the item stands, in a sentence that stands on its own, such as "The data owner decides." or the team\'s answer. Name what waits, such as the question to the producer, never a part or a comment where it is.',
       },
     },
     required: ['label', 'state', 'note'],
@@ -150,7 +194,7 @@ export const TONE = {
   type: 'string',
   enum: ['good', 'late', 'bad'],
   description:
-    "How a delivery went for the data's consumers. good: a run passed by the agreed time. late: a run passed, but after the agreed time, such as after a rerun. bad: no passing run is recorded in the period.",
+    "How a delivery went for the data's consumers. good means that a run passed by the agreed time. late means that a run passed, but after the agreed time, such as after a rerun. bad means that no passing run is recorded in the period.",
 };
 
 /** The reply of a tool that needs an open incident. */
@@ -176,46 +220,106 @@ export function citing(calls: number[]): string {
 }
 
 /**
- * Gives a step as the incident shows it: a finding of this session first,
- * then the step as the ticket holds it.
+ * Gives a part as the incident shows it: a finding of this session first,
+ * then the part as the ticket holds it.
  *
  * @param incident - The incident that holds the findings and the ticket.
- * @param step - The step.
- * @returns The step's headline and status, or undefined when the step has
- *   none, which means that it has not started.
+ * @param part - The part.
+ * @returns The part's headline, status and answer, or undefined when the
+ *   part has none, which means that it has not started.
  */
-export function shownStep(
+export function shownPart(
   incident: Incident,
-  step: Step,
-): Partial<TicketStep> | undefined {
-  const found = incident.findings[step];
+  part: Part,
+): Partial<TicketPart> | undefined {
+  const found = incident.findings[part];
   if (found) {
     return {
       ...(found.headline ? {headline: found.headline} : {}),
       status: found.status,
       ...(found.waitingOn ? {waitingOn: found.waitingOn} : {}),
+      ...(found.answer ? {answer: found.answer.quote} : {}),
     };
   }
 
-  return incident.ticket.steps[step];
+  return incident.ticket.parts[part];
 }
 
 /**
- * Writes a step's status in words, as the agent gave it.
+ * Writes a part's status in words, as the agent gave it.
  *
- * @param shown - The step as the incident shows it, or undefined.
- * @returns The words, such as "done", "waits on the producer's answer" or
- *   "not started".
+ * @param shown - The part as the incident shows it, or undefined.
+ * @returns The words, such as "done", "waits on the producer's answer",
+ *   "resolved: “Rerun done, data is fine.”" or "not started".
  */
-export function statusWords(shown: Partial<TicketStep> | undefined): string {
-  if (!shown?.status) {
-    return 'not started';
+export function statusWords(shown: Partial<TicketPart> | undefined): string {
+  const answer = shown?.answer ? `. The team said “${shown.answer}”` : '';
+  switch (shown?.status) {
+    case undefined:
+      return 'not started';
+    case 'done':
+      return 'done';
+    case 'waiting':
+      return shown.waitingOn ? `waits on ${shown.waitingOn}` : 'waits';
+    case 'passing':
+      return "data passes again, awaiting the team's confirmation";
+    case 'resolved':
+      return `resolved${answer}`;
+    case 'proposed':
+      return 'proposed, awaiting the team';
+    case 'agreed':
+      return `agreed${answer}`;
+    case 'declined':
+      return `not now${answer}`;
   }
-  if (shown.status === 'done') {
+}
+
+/**
+ * Writes a stage's status in words. Investigate's comes from its two parts:
+ * it is done when both are, and waits when either waits.
+ *
+ * @param incident - The incident.
+ * @param stage - The stage.
+ * @returns The words, such as "waits on the producer's answer" or "not
+ *   started".
+ */
+export function stageWords(incident: Incident, stage: Stage): string {
+  if (stage !== 'investigate') {
+    return statusWords(shownPart(incident, stage));
+  }
+  const happened = shownPart(incident, 'happened');
+  const cause = shownPart(incident, 'cause');
+  const waiting = [cause, happened].find(one => one?.status === 'waiting');
+  if (waiting) {
+    return statusWords(waiting);
+  }
+  if (happened?.status === 'done' && cause?.status === 'done') {
     return 'done';
   }
 
-  return shown.waitingOn ? `waits on ${shown.waitingOn}` : 'waits';
+  return happened || cause ? 'in progress' : 'not started';
+}
+
+/**
+ * Tells how far a stage has come, for the pane's marks and progress.
+ *
+ * @param incident - The incident.
+ * @param stage - The stage.
+ * @returns ended when nothing more is asked of it, started when it has a
+ *   status, and none when it has not started.
+ */
+export function stageState(
+  incident: Incident,
+  stage: Stage,
+): 'ended' | 'started' | 'none' {
+  const statuses = PARTS.filter(one => STAGE_OF[one] === stage).map(
+    one => shownPart(incident, one)?.status,
+  );
+  if (statuses.every(one => one !== undefined && ENDED.includes(one))) {
+    return 'ended';
+  }
+
+  return statuses.some(one => one !== undefined) ? 'started' : 'none';
 }
 
 /**
@@ -231,31 +335,44 @@ export function canAnswer(who: string): string {
 }
 
 /**
- * Writes the steps as the agent recorded them, for the agent to read back.
+ * Writes the statuses a part takes as a list, such as "done or waiting".
  *
- * @param incident - The incident.
- * @returns The sentence, such as "As you recorded it: Detect done. Triage
- *   waits on the producer's answer. Diagnose not started. …".
+ * @param part - The part.
+ * @returns The statuses, joined with commas and "or".
  */
-export function asRecorded(incident: Incident): string {
-  const parts = STEPS.map(
-    one => `${STEP_NAME[one]} ${statusWords(shownStep(incident, one))}.`,
-  );
+export function statusChoice(part: Part): string {
+  const all = STATUSES[part];
 
-  return `As you recorded it: ${parts.join(' ')}`;
+  return `${all.slice(0, -1).join(', ')} or ${all[all.length - 1]}`;
 }
 
 /**
- * Gives a step's headline. A finding of this session comes first, then the
+ * Writes the parts as the agent recorded them, for the agent to read back.
+ *
+ * @param incident - The incident.
+ * @returns The sentences, such as "The parts stand as you recorded them.
+ *   What happened, done. Cause, waits on the producer's answer. Resolve, not
+ *   started. Prevent, not started.".
+ */
+export function asRecorded(incident: Incident): string {
+  const parts = PARTS.map(
+    one => `${PART_NAME[one]}, ${statusWords(shownPart(incident, one))}.`,
+  );
+
+  return `The parts stand as you recorded them. ${parts.join(' ')}`;
+}
+
+/**
+ * Gives a part's headline. A finding of this session comes first, then the
  * headline that the ticket already holds.
  *
  * @param incident - The incident that holds the findings and the ticket.
- * @param step - The step whose headline to give.
- * @returns The headline, or undefined when the step has none.
+ * @param part - The part whose headline to give.
+ * @returns The headline, or undefined when the part has none.
  */
-export function headlineOf(incident: Incident, step: Step): string | undefined {
+export function headlineOf(incident: Incident, part: Part): string | undefined {
   return (
-    incident.findings[step]?.headline ?? incident.ticket.steps[step]?.headline
+    incident.findings[part]?.headline ?? incident.ticket.parts[part]?.headline
   );
 }
 

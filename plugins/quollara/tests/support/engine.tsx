@@ -40,28 +40,28 @@ export const OPENED = {
   ],
 };
 
-/** Its triage finding, as an agent records it before it cites any call. */
-export const TRIAGE = {
-  step: 'triage',
+/** What happened, as an agent records it before it cites any call. */
+export const HAPPENED = {
+  part: 'happened',
   status: 'done',
   headline: 'one late file, no bad data',
   summary: 'The file for 1 January arrived late. Nothing else was hit.',
   facts: [],
 };
 
-/** The fact that the triage finding rests on, without its calls. */
+/** The fact that what happened rests on, without its calls. */
 export const DELIVERIES_HIT = {
   label: 'Deliveries hit',
   value: '1 (the file for 1 January)',
 };
 
 /**
- * The triage finding, with its fact resting on the calls given.
+ * What happened, with its fact resting on the calls given.
  *
  * @param calls - The numbers of the calls that the fact cites.
  */
-export function triageCiting(calls: number[]) {
-  return {...TRIAGE, facts: [{...DELIVERIES_HIT, calls}]};
+export function happenedCiting(calls: number[]) {
+  return {...HAPPENED, facts: [{...DELIVERIES_HIT, calls}]};
 }
 
 export const STORY = 'The 1 January file arrived late; the data was complete.';
@@ -193,6 +193,38 @@ export function query($: Engine, sql: string) {
     tool: QUERY_TOOL,
     query: sql,
   } as never);
+}
+
+export const READ_TOOL = 'mcp__tracker__issue_read';
+
+/**
+ * The tracker's MCP server, answering each read of the ticket with the
+ * comments given, as JSON inside the result's text.
+ *
+ * @param on - Where the test hooks the engine's calls.
+ * @param bodies - The comments' text.
+ */
+export function ticketServer(on: On, bodies: string[]) {
+  on('tool.call', {tool: READ_TOOL} as never, () => ({
+    result: JSON.stringify({
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(bodies.map(body => ({body}))),
+        },
+      ],
+    }),
+    text: 'comments',
+  }));
+}
+
+/**
+ * The agent reading the ticket's comments.
+ *
+ * @param $ - The engine.
+ */
+export function readTicket($: Engine) {
+  return $.tool.call({tool: READ_TOOL, issue: 1} as never);
 }
 
 export const COMMENT_TOOL = 'mcp__tracker__add_comment';
