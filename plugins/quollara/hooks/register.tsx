@@ -16,7 +16,14 @@ import {atom, read, update} from 'claude-code';
 import type {EngineInterface, Register} from 'claude-code';
 
 import type {Call, Incident, Step} from '../types';
-import {READING_SCHEMA, readingPrompt, readingNote, unshownIn} from './check';
+import {
+  evidenceOf,
+  READING_SCHEMA,
+  readingPrompt,
+  readingNote,
+  unshownIn,
+} from './check';
+import type {WholeCall} from './check';
 import {shownStep, STEP_NAME, STEPS, TOOL_PREFIX} from './incident';
 import {callOf, cite, hidden, hide, json, logFile, note} from './log';
 import type {SeenCall} from './log';
@@ -133,18 +140,46 @@ async function secondReading(
     .slice(Math.max(0, composed.indexOf(TEXTS_START)))
     .replace(/<details>[\s\S]*?<\/details>/g, '');
   try {
+    const folder = await folderOf($);
+    const evidence = await Promise.all(
+      log
+        .filter(call => call.cited.length > 0)
+        .map(async call => evidenceOf(call, await wholeCall($, folder, call))),
+    );
     const reply = await $.model.complete({
       model: await $.session.model(),
-      prompt: readingPrompt(
-        [texts],
-        log.filter(call => call.cited.length > 0),
-      ),
+      prompt: readingPrompt([texts], evidence),
       schema: READING_SCHEMA,
     });
 
     return readingNote(reply.isAnswered ? unshownIn(reply.text) : undefined);
   } catch {
     return readingNote(undefined);
+  }
+}
+
+/**
+ * Reads a call as the full log keeps it, whole.
+ *
+ * @param $ - The engine of the hook that reads it.
+ * @param folder - The folder of the session's full log.
+ * @param call - The call's entry in the incident log.
+ * @returns The call's event and result, or undefined when its file could not
+ *   be read.
+ */
+async function wholeCall(
+  $: EngineInterface,
+  folder: string,
+  call: Call,
+): Promise<WholeCall | undefined> {
+  try {
+    const text = await $.fs.read(logFile(folder, call));
+
+    return typeof text === 'string'
+      ? (JSON.parse(text) as WholeCall)
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 

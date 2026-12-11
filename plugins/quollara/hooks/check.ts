@@ -7,6 +7,53 @@
  */
 
 import type {Call} from '../types';
+import {cut} from './log';
+
+/**
+ * How much of a cited call the reader reads: the whole of most results, and
+ * the start of a very long one, so that one reading stays within reason.
+ */
+const READER = {lines: Infinity, characters: 40000};
+
+/** A call as the full log keeps it, whole. */
+export interface WholeCall {
+  event: unknown;
+  result: unknown;
+}
+
+/** A cited call as the reader reads it. */
+export interface Evidence {
+  number: number;
+  tool: string;
+  status: Call['status'];
+  input: string;
+  result: string;
+  /** How many characters of the result the reader does not see. */
+  more: number;
+}
+
+/**
+ * Gives a cited call as the reader reads it: from the full log when it could
+ * be read, else from the log entry, which holds only the start of each part.
+ *
+ * @param call - The call's entry in the incident log.
+ * @param whole - The call as the full log keeps it, or undefined when it could
+ *   not be read.
+ * @returns The call's input and result, and how much of the result is left out.
+ */
+export function evidenceOf(call: Call, whole?: WholeCall): Evidence {
+  const input = whole ? cut(whole.event, READER) : call.event;
+  const result = whole ? cut(whole.result, READER) : call.result;
+
+  return {
+    number: call.number,
+    tool: call.tool,
+    status: call.status,
+    input: input.text,
+    result: result.text,
+    more: result.more,
+  };
+}
 
 /** One sentence that the cited calls do not show, and why. */
 export interface Unshown {
@@ -46,7 +93,7 @@ Go through the texts sentence by sentence: each sentence of the story and the su
 - a list or a count that the query made itself, such as a series of expected dates, given as what the runs observed;
 - who did, approved, will do or saw something, or who owns it.
 
-Do not list a sentence that a result shows, a question, a sentence that says what is not known, or a draft message. Do not list an action item, or a sentence that says who decides or answers an open question: that is how the ticket hands work to the team, not a claim about the data. Under "Assessment", a proposal or a judgment is the writer's own, but list it when it states as observed a fact, a time or a count that no result shows. Do not judge style or wording. Quote each sentence as it is written. If every sentence is shown, give an empty list.`;
+Do not list a sentence that a result shows, a question, a sentence that says what is not known, or a draft message. Do not list an action item, or a sentence that says who decides or answers an open question: that is how the ticket hands work to the team, not a claim about the data. Under "Assessment", a proposal or a judgment is the writer's own, but list it when it states as observed a fact, a time or a count that no result shows. Do not judge style or wording. A result that ends with "characters not shown" is cut: do not list a sentence that the part not shown could show. Quote each sentence as it is written. If every sentence is shown, give an empty list.`;
 
 /**
  * Builds what the reader reads.
@@ -55,14 +102,16 @@ Do not list a sentence that a result shows, a question, a sentence that says wha
  * @param calls - The calls that the incident's findings cite.
  * @returns The reader's prompt.
  */
-export function readingPrompt(texts: string[], calls: Call[]): string {
+export function readingPrompt(texts: string[], calls: Evidence[]): string {
   const evidence = calls.map(call =>
     [
       `### Call ${call.number}: ${call.tool}, ${call.status}`,
       'Input:',
-      call.event.text,
+      call.input,
       'Result:',
-      call.result.text,
+      call.more > 0
+        ? `${call.result}\n… ${call.more} characters not shown`
+        : call.result,
     ].join('\n'),
   );
 
