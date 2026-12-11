@@ -150,7 +150,7 @@ export const TONE = {
   type: 'string',
   enum: ['good', 'late', 'bad'],
   description:
-    "How a delivery went for the data's consumers. good: usable by the agreed time. late: usable, but after the agreed time, such as after a rerun. bad: never usable in the period.",
+    "How a delivery went for the data's consumers. good: a run passed by the agreed time. late: a run passed, but after the agreed time, such as after a rerun. bad: no passing run is recorded in the period.",
 };
 
 /** The reply of a tool that needs an open incident. */

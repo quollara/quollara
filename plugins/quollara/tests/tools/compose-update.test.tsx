@@ -401,6 +401,38 @@ describe('compose_update', () => {
     ]);
   });
 
+  test("counts the report's days by what the runs showed, each in its unit", async ($, on) => {
+    engine(on);
+    recordsServer(on, 1);
+    await opened($);
+
+    await query($, 'SELECT 1');
+    await call($, 'record_finding', {
+      step: 'report',
+      status: 'done',
+      headline: '29 of 31 days were usable on time',
+      summary: 'January had one late day and one day with no passing run.',
+      facts: [{label: 'Days due', value: '31', calls: [1]}],
+      calendar: {
+        title: 'January',
+        year: 2000,
+        month: 1,
+        days: Array.from({length: 31}, (_, i) =>
+          i === 0 ? 'late' : i === 17 ? 'bad' : 'good',
+        ),
+        notes: [],
+      },
+    });
+    const {update} = posted(
+      await call($, 'compose_update', {story: STORY, update: true}),
+    );
+
+    expect(update).toContain('- **On time and usable:** 29 days');
+    expect(update).toContain('- **Late:** 1 day');
+    expect(update).toContain('- **No passing run recorded:** 1 day');
+    expect(update).not.toContain('Could not be used');
+  });
+
   test('writes a draft once, as the later step gives it', async ($, on) => {
     engine(on);
     await opened($);

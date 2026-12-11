@@ -208,15 +208,17 @@ function month(
   strip: Strip,
   write: (one: Fact['value']) => string,
 ): {title: string; lines: Line[]} {
-  const count = (tone: string) =>
-    `${strip.days.filter(day => day === tone).length} days`;
+  const count = (tone: string) => {
+    const days = strip.days.filter(day => day === tone).length;
+    return days === 1 ? '1 day' : `${days} days`;
+  };
 
   return {
     title: strip.title,
     lines: [
       {label: 'On time and usable', value: count('good')},
       {label: 'Late', value: count('late')},
-      {label: 'Could not be used', value: count('bad')},
+      {label: 'No passing run recorded', value: count('bad')},
       ...strip.notes.map(note => line(note, write)),
     ],
   };

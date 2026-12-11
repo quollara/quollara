@@ -212,7 +212,7 @@ export const INCIDENT: Incident = {
         notes: [
           {label: 'Late', value: '1 January'},
           {
-            label: 'Could not be used',
+            label: 'No passing run recorded',
             value: '18 January (the file could not be read)',
           },
         ],
@@ -225,7 +225,7 @@ export const INCIDENT: Incident = {
             'Due',
             'On time and usable',
             'Late',
-            'Could not be used',
+            'No passing run recorded',
           ],
           rows: [
             {cells: ['January 2000', '31', '29', '1', '1']},

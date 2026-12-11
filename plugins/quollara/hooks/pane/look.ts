@@ -40,7 +40,7 @@ export const TONE: Record<
 > = {
   good: {colour: 'success', name: 'On time and usable'},
   late: {colour: 'warning', name: 'Late'},
-  bad: {colour: 'error', name: 'Could not be used'},
+  bad: {colour: 'error', name: 'No passing run recorded'},
 };
 
 /** The colour of each action item state. */
