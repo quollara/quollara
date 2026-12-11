@@ -42,6 +42,7 @@ access to issues in the repository.
 | Task | How |
 | --- | --- |
 | Read the ticket | Read the issue, then its comments. The summary is the top of the issue's body, from `## Incident summary` to the hidden line `<!-- end of the incident summary -->`. |
+| Find a ticket | Search the repository's issues, open and closed, with `search_issues`, by the delivery's date or name, such as `repo:<owner>/<name> is:issue <delivery date>`. Read each issue that matches before you say that it covers the delivery. |
 | Post an update | Add a comment to the issue. |
 | Keep the summary current | Edit the issue's body. Replace the summary, up to and with its hidden last line, and keep the rest of the body as it is. If the body has no summary, put the summary at the top, then a line `---`, the heading `### Original report`, and the body's text as it was. |
 | Show the step | Set the label `step: <step>` for the earliest step that is not done, and remove the other `step:` labels. Keep the label `incident`. |
