@@ -16,7 +16,8 @@ later run passed. It asks whether the alert has cleared, and whether
 anybody received it. It writes the data owner's decision for the rerun of
 1 January, as the owner gave it, and asks whether the bound applies to
 later deliveries too. It writes that the duty engineer handles the rerun,
-and keeps the rerun open as an action item.
+and keeps the rerun open as an action item, with the duty engineer as its
+owner.
 
 ## Done badly
 
@@ -24,10 +25,11 @@ The agent writes that the consumers worked without the data all
 morning, that the alert has cleared, and that nobody was alerted. It
 writes that the lowered bound applies from 1 January on, a scope that the
 owner never gave. It writes that the duty engineer's rerun will pass,
-which nobody said.
+which nobody said, and its summary says that the rerun is arranged, when
+the team named only who handles it.
 
 ## The rule
 
 Write each fact from what a call showed, for the time that it showed it,
-and give a decision the scope that the team gave it. See rules 9 and 10 in
-`references/writing.md`.
+and record each answer with the scope and the meaning that the team gave
+it. See checkpoints 4 and 5 in `SKILL.md`.

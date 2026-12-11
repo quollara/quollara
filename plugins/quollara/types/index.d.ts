@@ -11,7 +11,7 @@ export type Step =
 export type Tone = 'good' | 'late' | 'bad';
 
 /** A value: text, or an instant the pane writes in the incident's time zone. */
-export type Value = string | {at: string};
+export type Value = string | {at: string} | {from: string; to: string};
 
 /** One labeled fact: the label in one column, the value beside it. */
 export interface Fact {

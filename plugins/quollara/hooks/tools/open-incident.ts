@@ -161,14 +161,12 @@ export function openIncident(
 }
 
 /**
- * Writes what the agent reads once the incident is open. An incident taken
- * up from its ticket ends with its steps as recorded there.
+ * Writes what the agent reads once the incident is open, ending with its
+ * steps as recorded: from its ticket, or none started.
  *
  * @param incident - The open incident.
- * @returns What the pane shows, and what to call next.
+ * @returns What the pane shows, what to call next, and the steps.
  */
 export function openedText(incident: Incident): string {
-  const isTakenUp = Object.keys(incident.ticket.steps).length > 0;
-
-  return `The incident pane shows the incident. Record each step with record_finding.${isTakenUp ? ` ${asRecorded(incident)}` : ''}`;
+  return `The incident pane shows the incident. Record each step with record_finding. ${asRecorded(incident)}`;
 }

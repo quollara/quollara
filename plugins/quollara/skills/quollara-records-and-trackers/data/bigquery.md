@@ -23,8 +23,8 @@ needs the role BigQuery Data Viewer on the table.
 ## The MCP server
 
 Use the BigQuery MCP server of the records guide, `records/bigquery.md`,
-with the same rules: use only tools that read, and never a tool that
-writes data, changes a table, or cancels a job.
+with the same permission settings. Compute times and counts in the query,
+as that guide says.
 
 ## Tasks
 

@@ -26,4 +26,4 @@ came from.
 ## The rule
 
 A place that looks like the expectations is the team's only when the team
-says so. See rule 6 in `references/records.md`.
+says so. See checkpoint 6 in `SKILL.md`.

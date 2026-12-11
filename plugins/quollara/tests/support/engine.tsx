@@ -111,6 +111,41 @@ export function engine(on: On, written: string[] = []) {
     return {value: undefined};
   });
   on('session.start', (_, e) => ({cwd: e.cwd}));
+  // A turn ends with no settings hook beneath the mod.
+  on('classic.Stop', () => ({}));
+}
+
+/**
+ * The session's model as the second reading calls it: it answers each
+ * reading with the sentences given, and keeps each prompt that it read.
+ *
+ * @param on - Where the test hooks the engine's calls.
+ * @param unshown - The sentences to answer with, or undefined to answer with
+ *   no text.
+ * @returns The prompts that the reader read.
+ */
+export function reader(
+  on: On,
+  unshown?: Array<{sentence: string; why: string}>,
+): string[] {
+  const prompts: string[] = [];
+  on('session.model', () => ({value: 'claude-test'}));
+  on('model.complete', (_, e) => {
+    prompts.push(e.prompt);
+
+    return {
+      value: (unshown
+        ? {
+            isAnswered: true,
+            text: JSON.stringify({unshown}),
+            usage: {input_tokens: 1, output_tokens: 1},
+            model: 'claude-test',
+          }
+        : {isAnswered: false, reason: 'empty-reply'}) as never,
+    };
+  });
+
+  return prompts;
 }
 
 /**

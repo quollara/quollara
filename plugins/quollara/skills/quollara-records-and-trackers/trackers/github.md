@@ -37,6 +37,11 @@ comments, adds and edits comments, edits an issue's body, and changes an
 issue's labels and state. It signs in as a GitHub user, who needs write
 access to issues in the repository.
 
+The permission settings allow the tools that the tasks below use. The tool
+that edits an issue also closes and reopens it, so a permission rule
+cannot keep closing apart from editing. Closing stays with the team as
+quollara-incident says.
+
 ## Tasks
 
 | Task | How |

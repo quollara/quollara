@@ -21,9 +21,13 @@ Ask the user for these facts, and write them in `[checks]`:
 Use GitHub's MCP server with its `repos` and `pull_requests` toolsets. It
 reads files, creates a branch, writes files on it, and opens a pull
 request. It signs in as a GitHub user, who needs write access to the
-repository to create a branch. Never use a tool that merges a pull
-request, writes to the team's branch, or deletes a branch. Ask the user to
-allow only the tools that the tasks below use.
+repository to create a branch.
+
+The permission settings allow the tools that the tasks below use, and
+deny `merge_pull_request` and each tool that deletes a branch or a file.
+The tool that writes a file can write to any branch, so a permission rule
+cannot keep it off the team's branch. Protect `branch` in GitHub, so that
+only a reviewed pull request changes it.
 
 ## Tasks
 

@@ -283,3 +283,50 @@ describe('the tools', () => {
     }
   });
 });
+
+describe('the end of a turn', () => {
+  test('names the steps that have no status, once a turn', async ($, on) => {
+    engine(on);
+    await opened($);
+
+    await call($, 'record_finding', TRIAGE);
+    const first = await $.classic.Stop({stop_hook_active: false});
+    const again = await $.classic.Stop({stop_hook_active: true});
+
+    expect(first).toMatchObject({
+      block:
+        'Before you end, give each step of the incident a status. These have none: Detect, Diagnose, Resolve, Prevent, Report. Work each one whose evidence is at hand, or record it with record_finding as waiting, with what it waits on.',
+    });
+    expect(again).not.toHaveProperty('block');
+  });
+
+  test('lets the turn end when every step has a status, or no incident is open', async ($, on) => {
+    engine(on);
+    await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
+
+    expect(await $.classic.Stop({stop_hook_active: false})).not.toHaveProperty(
+      'block',
+    );
+    await opened($);
+    for (const step of [
+      'detect',
+      'triage',
+      'diagnose',
+      'resolve',
+      'prevent',
+      'report',
+    ]) {
+      await call($, 'record_finding', {
+        ...TRIAGE,
+        step,
+        status: step === 'report' ? 'waiting' : 'done',
+        ...(step === 'report'
+          ? {waitingOn: 'the team asking for a period'}
+          : {}),
+      });
+    }
+    expect(await $.classic.Stop({stop_hook_active: false})).not.toHaveProperty(
+      'block',
+    );
+  });
+});

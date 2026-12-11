@@ -15,12 +15,17 @@
 import {atom, read, update} from 'claude-code';
 import type {EngineInterface, Register} from 'claude-code';
 
-import type {Call, Incident} from '../types';
-import {TOOL_PREFIX} from './incident';
+import type {Call, Incident, Step} from '../types';
+import {READING_SCHEMA, readingPrompt, readingNote, unshownIn} from './check';
+import {shownStep, STEP_NAME, STEPS, TOOL_PREFIX} from './incident';
 import {callOf, cite, hidden, hide, json, logFile, note} from './log';
 import type {SeenCall} from './log';
 import {drawPane} from './pane/draw';
-import {COMPOSE_UPDATE, composeUpdate} from './tools/compose-update';
+import {
+  COMPOSE_UPDATE,
+  composeUpdate,
+  TEXTS_START,
+} from './tools/compose-update';
 import {notePosted} from './tools/compose-update';
 import type {ComposeUpdateInput} from './tools/compose-update';
 import {OPEN_INCIDENT, openedText, openIncident} from './tools/open-incident';
@@ -108,6 +113,51 @@ function tool(name: string): RegExp {
  */
 async function showIncident($: EngineInterface): Promise<void> {
   await $.ui.open({id: PANE, title: TITLE, columns: WIDEST});
+}
+
+/**
+ * Reads the texts that compose_update wrote beside the calls that the
+ * findings cite, with the session's model and none of its history.
+ *
+ * @param $ - The engine of the hook that composed the texts.
+ * @param composed - compose_update's result: how to post, then the texts.
+ * @param log - The incident log's calls.
+ * @returns The reading, as a note for the agent.
+ */
+async function secondReading(
+  $: EngineInterface,
+  composed: string,
+  log: Call[],
+): Promise<string> {
+  const texts = composed
+    .slice(Math.max(0, composed.indexOf(TEXTS_START)))
+    .replace(/<details>[\s\S]*?<\/details>/g, '');
+  try {
+    const reply = await $.model.complete({
+      model: await $.session.model(),
+      prompt: readingPrompt(
+        [texts],
+        log.filter(call => call.cited.length > 0),
+      ),
+      schema: READING_SCHEMA,
+    });
+
+    return readingNote(reply.isAnswered ? unshownIn(reply.text) : undefined);
+  } catch {
+    return readingNote(undefined);
+  }
+}
+
+/**
+ * Asks the agent to give each step a status before it ends its turn.
+ *
+ * @param steps - The steps that have no status.
+ * @returns The note.
+ */
+function stopNote(steps: Step[]): string {
+  const names = steps.map(one => STEP_NAME[one]).join(', ');
+
+  return `Before you end, give each step of the incident a status. These have none: ${names}. Work each one whose evidence is at hand, or record it with record_finding as waiting, with what it waits on.`;
 }
 
 /** Registers the mod's hooks. Claude Code calls it when it loads the mod. */
@@ -208,9 +258,25 @@ export const register: Register = (on, options) => {
       return {deny: composed.error};
     }
     await update($, liveIncident, () => composed.incident);
+    const reading = await secondReading($, composed.text, await read($, calls));
 
-    return {result: composed.text};
+    return {result: `${reading}\n\n${composed.text}`};
   }).catch(() => ({deny: 'The update could not be composed.'}));
+
+  // Before the agent ends its turn, each step has a status that the agent
+  // gave it. The hook names the steps that have none, once a turn, and
+  // judges nothing that the agent recorded.
+  on('classic.Stop', async ($, e, next) => {
+    const answer = await next(e);
+    const incident = e.stop_hook_active ? null : await read($, liveIncident);
+    const unstated = incident
+      ? STEPS.filter(one => shownStep(incident, one) === undefined)
+      : [];
+
+    return unstated.length > 0
+      ? {...answer, block: stopNote(unstated)}
+      : answer;
+  });
 
   // Every other MCP call, and every file that the agent reads outside the
   // plugin, such as a run record in a folder: run it unchanged, and keep it
