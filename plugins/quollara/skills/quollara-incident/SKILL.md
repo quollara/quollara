@@ -1,6 +1,6 @@
 ---
 name: quollara-incident
-description: Handles a data incident from Quollara's run records, such as a failed check, a late or missing delivery, a pipeline alert, or a ticket that says data is wrong or late. Finds what happened in the records, keeps the incident's ticket current, and proposes the change that prevents it. Asks a person only for what the team keeps for itself, such as telling the producer or changing a check. Use it when the user gives an incident ticket or an alert, or asks to continue an incident.
+description: Handles a data incident from Quollara's run records, such as a failed check, a late or missing delivery, a pipeline alert, or a ticket that says data is wrong or late. Finds what happened in the records, keeps the incident's ticket current, and proposes the change that prevents it. Leaves to the team what the team keeps for itself, such as telling the producer or changing a check. Use it when the user gives an incident ticket or an alert, or asks to continue an incident.
 ---
 
 # Handle a data incident
@@ -9,206 +9,193 @@ A data incident is a delivery of data that broke an agreement: it was late
 or missing, it was wrong, or no check looked at it. Quollara's run records
 hold what each run observed. This skill moves an incident through the six
 steps of the data incident loop: detect, triage, diagnose, resolve, prevent
-and report. It keeps the incident's ticket current, so that any person or
-agent can take the incident up from the ticket alone.
+and report. Take the incident as far as the evidence allows, and say
+plainly what each step that is left waits on. The ticket holds the
+incident's state, so that any person or agent can take it up from the
+ticket alone.
 
-The records are the evidence. Every fact of a finding is what a call that
-you made showed: a record, the ticket, the data, or a file. Each fact
-cites the calls that showed it, and the pane and the ticket show them
-beside it. What no call showed, such as why a producer was late or what a
-person saw, is not a fact: it is a question that someone can answer.
-Your own reading of the facts, and what you propose, is your assessment.
-Never fill a gap with what usually happens.
+This skill says three things: the boundary of what you do on your own, the
+procedure that every session follows, and the checkpoints where a mistake
+misleads the team. Within them, use your own judgment. How you
+investigate, in what order, and how you write are yours to decide.
 
-## Before the first step
+## The boundary
+
+On your own, you may read the records, the data, the checks repository and
+the tracker. You may record findings in the incident pane, post the
+summary and updates on the incident's ticket, and set its labels. You may
+open a branch and a pull request that proposes a change, and propose a
+ticket for another delivery.
+
+The team keeps the rest: merging a pull request, closing or reopening the
+ticket, any message that leaves the ticket, any change to data, checks,
+requirements or agreements, and any decision on the team's behalf. Write
+each of these as an open action item with `update_action_items`, with a
+note that says who decides. When the team answers, mark the item decided,
+with the answer as its note.
+
+`[agent] level` in `quollara.toml` sets how you work inside the boundary.
+At level 3, the default, ask before you close or reopen the ticket, and
+before a message leaves it. At level 4, or when the user says that nobody
+will answer, never ask: leave each decision on the ticket as an action
+item. At level 2, write your findings, updates and proposed changes in the
+chat, and a person posts them. The workspace's permission settings may
+enforce part of the boundary. Where one tool can do both, such as a tool
+that edits a ticket and also closes it, the boundary still holds.
+
+## The procedure
 
 1. Read `quollara.toml` at the top of the workspace. If it is missing, use
-   the skill quollara-setup first.
-2. Read `references/records.md`. It says what the records mean.
-3. Find the connected MCP servers that reach the records and the tracker,
-   and, when `quollara.toml` names them, the team's checks and the data.
-   The skill quollara-records-and-trackers has a guide for each, named by
-   the `kind` in `quollara.toml`. List each server's tools.
-4. Read the ticket, with its summary and updates, with the tracker's server.
-5. Open the incident with `open_incident`. If the ticket already holds
-   updates, give in `onTicket` every step that the ticket covers, in its
-   summary or in any comment, by an agent or by a person, with its
-   headline and its status, and the action items that the summary shows,
-   each with its state and note. Then continue from there. Do the work of
-   a step again only to check it against newer records.
+   the skill quollara-setup first. Read `references/records.md`, which
+   says what the records mean. Find the connected MCP servers that reach
+   the records, the tracker and, when the file names them, the checks and
+   the data. The skill quollara-records-and-trackers has a guide for each,
+   named by the `kind` in the file. List each server's tools.
+2. Read the ticket, with its summary and updates. Open the incident with
+   `open_incident`. If the ticket already holds updates, give in
+   `onTicket` each step that the ticket covers, by an agent or by a
+   person, with its headline and status, and the action items that the
+   summary shows. Do the work of a step again only to check it against
+   newer records.
+3. Record each step with `record_finding` once it is done, or once it
+   waits, with what it waits on. A finding holds three kinds of statement.
+   Its facts each give the calls that showed them. Its unknowns are the
+   questions that no call answered, each with who can answer it. Your
+   assessment is your own reading of the facts and what you propose.
+   Write the finding as `references/writing.md` says.
+4. Keep the ticket current with `compose_update`, as "Keep the ticket
+   current" says. Its result starts with a second reading of the texts.
+   Decide on each sentence that the reading lists before you post.
+5. Before you end the session, give each step a status: done, or waiting
+   on something that you name.
+
+## The checkpoints
+
+These are the points where a mistake misleads the team. Check each one
+before you record a finding or post a text.
+
+1. **The kind of failure.** Name it from the failed step and its reason
+   code, read for that run. A delivery is late when it was not there by
+   the agreed time. It failed when it was there and failed a step or a
+   check. A missing value is not a reason: if your query did not read the
+   step that failed, read the run's steps before you name the kind. See
+   `examples/kind-of-failure.md`.
+2. **Times, dates, durations and counts.** Take each one from a result.
+   Compute it in the query: the time zone, the time between two instants,
+   the days between two dates, and each count. The records guide says
+   how. When no query can compute it, give the instants to the mod as
+   `{"at": …}` or `{"from": …, "to": …}`, and the mod writes them. Never
+   work one out yourself. Give a count as how many of how many, and say
+   what each one is, such as deliveries or runs. See `examples/times.md`
+   and `examples/counts.md`.
+3. **The data is right again.** Only a later passing run of the same
+   delivery key shows it, and a failed run that such a run follows is
+   resolved. When no check covers what went wrong, only the data itself
+   shows it. See `examples/reruns.md`.
+4. **What a record shows.** A record shows what one run observed, at the
+   moment that it ran. It does not show what happened between runs, how
+   the data came to be as it was, who saw what, or what a person or a
+   system will do. Write each of these as an unknown. The headline, the
+   summary and the story say no more than the facts. See
+   `examples/what-runs-show.md`.
+5. **The team's answers.** Record each answer with the scope and the
+   meaning that the team gave it. That someone owns an action does not
+   mean that the action was done or approved. See `examples/who-saw.md`.
+6. **Agreements.** Only the team's expectations make a delivery late or on
+   time. A place that looks like them, such as a table of due times, is
+   the team's only when the team says so. Until then, name the place in
+   each sentence that rests on it. See `examples/expectations.md`.
 
 ## The steps
 
-Each step has a question to answer, and says when it is done and what it
-can wait on. Detect comes first. Triage and Diagnose need it. Resolve and
-Prevent need Diagnose, and can run side by side. Report comes last. Work
-each step whose evidence is at hand.
-
-When a step is done, or when it waits, record its finding with
-`record_finding`, with its status: done, or waiting with what it waits
-on, such as the team's answer or a passing run. The pane and the ticket
-show each step's status as you give it. A finding holds three kinds of
-statement: its facts, each with the calls that showed it; its unknowns,
-the questions that no call answered, each with who can answer it; and
-your assessment. Write the finding as `references/writing.md` says.
-
-The team keeps some decisions for itself, such as telling the producer or
-changing a check. When a step needs one, write it as an open action item
-with `update_action_items`, with a note that says who decides. When the
-team answers, mark the item decided, with the answer as its note, and
-continue the step.
+Each step has a question. Work a step as soon as its evidence is at hand.
+A step that waits does not hold back another step, unless that step needs
+its answer.
 
 ### Detect
 
-The question: which delivery broke an agreement, and how was it found?
-Find the suite and the delivery key, or the run, that the ticket or the
-alert names, and cite the call that read the text that names it. The
-step is done when the incident is open with this starting fact.
+Which delivery broke an agreement, and how was it found? The evidence is
+the text of the ticket or the alert that names the suite and the delivery
+key, or the run. The step is done when the incident is open with this
+fact.
 
 ### Triage
 
-The question: what kind of failure is it, and what does it affect? Read
-every run of the delivery, in time order. The kind is one of these: the
-delivery was late or missing, it broke its contract (for example its
-columns), it failed a check, no check ran, or its checks passed but the data
-is wrong in a way that no check covers. For the last kind, the records
-cannot show what is wrong: find it in the data, where `[data]` in
-`quollara.toml` says the dataset's rows are. Find the other deliveries and
-the consumers that the failure affects, and who owns the fix. The step is
-done when the kind, the owner, and the affected deliveries and consumers are
+What kind of failure is it, what does it affect, and who owns the fix?
+Read every run of the delivery, in time order. The kind is one of these:
+late or missing, a broken contract such as changed columns, a failed
+check, no check ran, or checks that passed on data that is wrong in a way
+that no check covers. For the last kind, look in the data, where `[data]`
+in `quollara.toml` says the rows are. The step is done when the kind, the
+owner, and the deliveries and consumers that the failure affects are
 recorded.
 
 ### Diagnose
 
-The question: what caused it? Compare the failed run with the runs before
-it. Find what changed: the data, the source that the run read, or the
-declaration, which shows as a new check version or delivery version. State
-the cause with facts from the records: the run, the step, the reason code,
-the check and its version, and the source's fingerprint. If the records
-cannot show the cause, say so, and name who can answer. The step is done
-when the cause is stated with these facts, or the question is an action
-item.
+What caused it? Compare the failed run with the runs before it, and find
+what changed: the data, which shows in the source's fingerprint, or the
+declaration, which shows as a new check version or delivery version. When
+the records cannot show the cause, it is an unknown for the person who can
+answer, and the step waits on that answer.
 
 ### Resolve
 
-The question: is the data right again? Look for a later run of the same
-delivery key that passed. If there is none, write the action that would
-restore the data as an action item: the producer delivers the data again, a
-fix, or a changed requirement. Never take that action yourself. If the
-action is a message, such as a question to the producer, put a draft in
-the finding's `drafts`. The step is done when the records show a passing
-run for the same delivery key. Until then, the step waits on that run, or
-on the team's action. When no check covers what went wrong, a passing run does not show
-that the data is right: look at the data itself. Then the step is done
-when the data is right, or when the team decides to keep the data as it
-is.
+Is the data right again? Checkpoint 3 says what shows it. Until then, the
+action that would restore the data is the team's. Write it as an action
+item, and put a message for someone outside the ticket in the finding's
+`drafts`.
 
 ### Prevent
 
-The question: what change catches this failure earlier, or stops it? The
-change can be a new check, a changed check, or an agreement with the
-producer.
+What change catches this failure earlier, or stops it? It can be a new or
+changed check, or an agreement with the producer. Prevent needs the kind of
+failure. It needs the cause only when the change depends on it.
 
-1. Count how often the change would have fired on past deliveries, for
-   each delivery key, over every delivery that the records hold, not only
-   the incident's: say how many of how many, and name the deliveries that
+1. Count how often the change would have fired over every delivery that
+   the records hold, not only the incident's, and name the deliveries that
    were not checked. For an alert, say whether it fires once for each
-   delivery, or again at each later check of the same delivery. For a
-   changed check, the records hold what the check observed. For a new
-   check, nothing observed it yet: count in the data, with the meaning that
-   the rule's documentation gives. If `quollara.toml` names no data for the
-   dataset, say that the count is missing.
-2. Say what the change would catch or stop, and what it would not. A
-   change that depends on how someone else works, such as the way the
-   producer writes its files, is a proposal for them: say that it works
-   only if their process is as you assume, and ask them.
-3. When the change is a check, and `[checks]` in `quollara.toml` names the
-   team's checks, propose the change as a pull request there, as the
-   checks guide says. Write it the way the team writes its other checks,
-   and as small as it can be. The pull request says what went wrong, what
-   the check does, and how often it would have fired, and it links the
-   ticket.
-4. Write the change as an open action item. For a pull request, the item
-   asks whether to merge it, and its note links it. Never merge the pull
-   request: the merge is the team's decision.
+   delivery or at each check. For a new check, count in the data, with the
+   meaning that the rule's documentation gives.
+2. Say what the change would catch and what it would not. A change that
+   depends on how someone else works is a proposal to them. Say what it
+   assumes.
+3. When the change is a check and `[checks]` names the team's checks,
+   propose it as a pull request there, as the checks guide says, written
+   the way the team writes its checks. The pull request says what went
+   wrong, what the check does and how often it would have fired, and it
+   links the ticket. Then add an action item that asks whether to merge
+   it.
 
-Prevent can start once Diagnose is done, while Resolve waits, and its
-pull request can open.
-
-The step is done when the team has made the change, and the records show
-the new check version or delivery version. Report comes after it. If the
-team decides against the change, mark the item decided with the team's
-answer, and the step is done.
+The step is done when the records show the new check version or delivery
+version, or when the team decides against the change.
 
 ### Report
 
-The question: how did deliveries go over the period that the team asks
-about, and how does this incident count in it? Answer with the skill
-quollara-report, for the period of the incident, such as its month. It says
-where to find the team's expectations, and how to read the records. The
-incident's own story is in the steps before: do not tell it again. The step
-is done when the period's table is on the ticket.
+How did deliveries go over the period, by default the incident's month,
+and how does this incident count in it? Use the skill quollara-report. The
+step needs only the period's records, so it can run while other steps
+wait. Do not tell the incident's own story again. The step is done when
+the period's table is on the ticket.
 
 When the user asks how deliveries went, and no incident is open, use
-quollara-report. Open no incident for the question.
-
-## Ask, or act
-
-`[agent] level` in `quollara.toml` says what you do on your own; the
-default is 3. At every level, work each step whose evidence is at hand,
-and stop when every step that is left waits. At level 3, post findings and updates, and show the step and
-the open action items, without asking. Ask before you close or reopen the
-ticket. At level 4, or when the user says that nobody will answer, never
-ask. Keep the ticket current in the same way, leave it open, and leave
-every decision as an action item.
-
-At every level, the team keeps for itself each decision that changes data,
-a check, a requirement, or anything outside the ticket. Record such a
-decision as an open action item, and mark it decided when the team
-answers. A pull request only proposes a change: at levels 3 and 4, open it
-without asking, and leave the merge to the team. At level 2, write the
-change and the pull request's text in the chat, and a person opens it.
+quollara-report, and open no incident.
 
 ## Keep the ticket current
 
-1. Keep the ticket's summary current, at the latest before you ask the
-   team anything and before the session ends: call
-   `compose_update` with `update` false, and post the summary. Editing the
-   summary notifies nobody.
-2. Post an update only when the team needs to know, because each comment
-   takes the team's attention. The team needs to know when an action item
-   opens or changes, when the data is right again, and when the session
-   ends with findings that the ticket does not hold. Then call
-   `compose_update` with `update` true. One update covers every finding
-   that is not on the ticket yet.
-3. Post the texts that it returns, as its result says, with the tracker's
-   MCP server. Post them as they are: never retype the evidence. If a text
-   is wrong, record the finding again, and compose again.
-4. Show the incident's step, and whether an action item is open, as the
-   tracker's guide says.
-5. The reporter and the team read the ticket. Answer the reporter there,
-   in the summary and the updates. Write a draft only for someone who
-   does not read the ticket, such as the producer.
-6. A finding about another delivery belongs to its own incident. Name it
-   as one fact in the finding that found it. Before you propose a ticket
-   for it, search the tracker for a ticket that covers it. If you cannot
-   search the tracker, say so, and leave the question to the team.
-7. Before you close or reopen the ticket, or open or propose a follow-up,
-   read `references/ticket.md`.
-
-## Examples
-
-The folder `examples/` shows tasks done well and done badly, and the rule
-behind each. Read the one that matches your task:
-
-| Before you | Read |
-| --- | --- |
-| Say that a delivery is still broken | `examples/reruns.md` |
-| Call a delivery late | `examples/late-or-failed.md` |
-| Rest a finding on a place that looks like the team's expectations | `examples/expectations.md` |
-| Post after a session that finished several steps | `examples/several-steps.md` |
-| Close a ticket | `examples/closing.md` |
-| Give a time of the delivery, or call it late | `examples/times.md` |
-| Give a count, or how often a change would have fired | `examples/counts.md` |
-| Say how the data came to be wrong | `examples/what-runs-show.md` |
-| Say who saw the data, what another system shows, or what the team decided | `examples/who-saw.md` |
+1. Keep the summary current, at the latest before you ask the team
+   anything and before the session ends. Compose with `update` false, and
+   post the summary. Editing the summary notifies nobody.
+2. Post an update only when the team needs to know: an action item opens
+   or changes, the data is right again, or the session ends with findings
+   that the ticket does not hold. Compose with `update` true. One update
+   covers every finding that the ticket does not hold yet.
+3. Post each text as its result says, as it is. If a text is wrong,
+   record the finding again and compose again. Show the incident's step,
+   and whether an action item is open, as the tracker's guide says.
+4. The reporter and the team read the ticket. Answer the reporter there,
+   and write a draft only for someone who does not read the ticket.
+5. A failure of another delivery belongs to its own incident. Name it as
+   one fact. Before you propose a ticket for it, search the tracker for a
+   ticket that covers it. If you cannot search, say so.
+6. Before you close or reopen the ticket, or open a follow-up, read
+   `references/ticket.md`.

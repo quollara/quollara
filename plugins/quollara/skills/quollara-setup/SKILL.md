@@ -1,6 +1,6 @@
 ---
 name: quollara-setup
-description: Sets up Quollara in a workspace. Asks the user where the run records are and which tracker holds the team's incidents, writes quollara.toml, and checks that the agent can read the records. Use it when quollara.toml is missing, when the user asks to set up or connect Quollara, or when an incident cannot start because the records are not found.
+description: Sets up Quollara in a workspace. Asks the user where the run records are and which tracker holds the team's incidents, writes quollara.toml and the workspace's permission settings, and checks that the agent can read the records. Use it when quollara.toml is missing, when the user asks to set up or connect Quollara, or when an incident cannot start because the records are not found.
 ---
 
 # Set up Quollara
@@ -43,13 +43,22 @@ password, a token or a key, and never write one in the file.
 6. Ask how much the agent does on its own: the level, in the table below.
    Check each section of the file against its guide. Then show the user
    the file, and write it when the user agrees.
-7. Check the setup. Find the connected MCP server that reaches the records,
+7. Propose the workspace's permission settings, in `.claude/settings.json`
+   at the top of the workspace. Each guide says which tools of its MCP
+   server to allow and which to deny: allow the tools that the agent's
+   tasks use, deny the tools that act for the team, and leave every other
+   tool to ask. Name each tool as `mcp__<server>__<tool>`, with the
+   server's name in the workspace. Where a guide says that a rule cannot
+   keep the team's part apart, tell the user, and name the protection that
+   the guide suggests. Show the user the rules, and write them when the
+   user agrees, keeping the file's other settings.
+8. Check the setup. Find the connected MCP server that reaches the records,
    as the location's guide says, and list the record tables or files. Then
    find the connected MCP server that reaches the tracker, and read one
    ticket. If the file names checks or data, read the checks' files, and
    the schema of each data table. If a server is not connected, tell the
    user which server the guide names and how to connect it, and stop.
-8. Tell the user what you read: where the records are, the number of
+9. Tell the user what you read: where the records are, the number of
    record tables or files, the start time of the newest run, the tracker
    that you can read, and the checks and data that you can read. Count
    only the record tables that the location's guide names, and name each

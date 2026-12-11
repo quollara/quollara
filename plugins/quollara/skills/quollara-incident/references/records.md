@@ -2,8 +2,7 @@
 
 Quollara writes one run record for each run of a suite. A record says what
 the run observed: the delivery, its steps, the checks and their results. It
-never says why something happened. Read the records with the rules below
-before you state a finding.
+never says why something happened.
 
 ## A run and its delivery
 
@@ -43,43 +42,27 @@ requirement. A run's source has a fingerprint (`source_fingerprint`), and
 each file that the run read has a `sha256` digest in `source_files`. The
 same fingerprint or digest means the same data.
 
-## Rules for reading
+## Reading several runs
 
-1. Judge a delivery by its latest run. A failed run that a passing run of
-   the same delivery key follows is resolved. Never call it open.
-2. Before you say that the data changed, compare the runs' fingerprints and
-   versions. A run that passes on the same digest after the version changed
-   passed because the requirement changed, not the data. Never call it a
-   corrected or a new file.
-3. Keep late and failed apart. A delivery is late when it was not there in
-   time: its availability step failed, or the source was modified after the
-   time that the team agreed. A delivery that was there in time and failed
-   a step or a check is failed, not late.
-4. Keep the times apart, and name each one for what it is. The source's
-   modified time is when the file was last written, not when it arrived.
-   The first run that found the delivery, and the first passing run of the
-   consumers' suite, are times of their own.
-5. When the data was usable depends on the team's agreement: the time the
-   data was written, the time it reached its destination, or the time a
-   check passed. Say which time you use.
-6. Only the team's expectations make a delivery late or on time. The usual
-   time of a file or a check is a pattern, not an agreement. A place that
-   looks like expectations, such as a table of due times beside the
-   records, is the team's only when the team says so: ask before a finding
-   rests on it, and while nobody answers, name the place in each sentence
-   that rests on it. Without the expectations, say when the delivery was
-   written and when the checks saw it, and call it neither late nor on
-   time. If you find no expectations, say that you found none, never that
-   none exist.
-7. A day with no run is a day that no check looked at. Missing runs are not
-   passing runs, and a day that one suite never checked is not a pass of
-   that suite.
-8. The records show what each run observed, not what happened between
-   runs. Never tell how the data came to be as a run saw it: say what the
-   run observed, and ask the owner of that step how it happened.
-9. The same digest shows the same file. Different digests show different
-   bytes, not different rows: a file written again can hold the same rows.
-10. Take each time and count from the result of the call that read it, for
-    the run that the fact names. Never fill one in from memory, from the
-    usual time, or from another run, such as a run of another delivery.
-11. The records keep times in UTC. Write them in the tracker's time zone.
+The latest run of a delivery key says where the delivery stands. Before you
+say that the data changed, compare the runs' fingerprints and versions. A
+run that passes on the same digest after a version changed passed because
+the requirement changed, not the data. The same digest shows the same
+file. Different digests show different bytes, not different rows: a file
+written again can hold the same rows.
+
+A day with no run is a day that no check looked at. A missing run is not a
+passing run.
+
+## Times
+
+Each time in a record is the time of one thing. The source's modified time
+is when the file was last written, not when it arrived. The start of the
+first run that found the delivery, and the start of the first passing run
+of the consumers' suite, are times of their own. When the data was usable
+depends on the team's agreement: the time that it was written, the time
+that it reached its destination, or the time that a check passed. Say
+which time you use.
+
+The records keep times in UTC. The ticket shows them in the tracker's time
+zone.

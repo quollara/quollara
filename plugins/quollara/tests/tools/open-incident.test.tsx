@@ -24,7 +24,7 @@ describe('open_incident', () => {
     });
     expect(await call($, 'open_incident', OPENED)).toMatchObject({
       result:
-        'The incident pane shows the incident. Record each step with record_finding.',
+        'The incident pane shows the incident. Record each step with record_finding. As you recorded it: Detect not started. Triage not started. Diagnose not started. Resolve not started. Prevent not started. Report not started.',
     });
   });
 

@@ -140,6 +140,9 @@ function shownOnTicket(incident: Incident, step: Step): TicketStep {
   };
 }
 
+/** The line that starts the texts in compose_update's result. */
+export const TEXTS_START = '----- summary -----';
+
 /**
  * Writes the tool's result: how to post the texts, then the texts. The
  * instructions are the same for every tracker.
@@ -165,7 +168,7 @@ function posting(incident: Incident, summary: string, update?: string): string {
     "as the tracker's guide says. Change the ticket's state or close it only as the ticket convention of",
     'quollara-incident says.',
     '',
-    '----- summary -----',
+    TEXTS_START,
     summary,
     ...(update === undefined ? [] : ['----- update -----', update]),
     '----- end -----',

@@ -19,4 +19,4 @@ still broken, and adds an action item to fix data that is already right.
 
 ## The rule
 
-Judge a delivery by its latest run. See rule 1 in `references/records.md`.
+Judge a delivery by its latest run. See checkpoint 3 in `SKILL.md`.

@@ -15,7 +15,14 @@ library's are in the repository's `CHANGELOG.md`.
   what. They keep apart each finding's facts, each with the calls it rests
   on, MCP calls and record files read from a folder; its questions that no
   call answered, with who can answer them; and Claude's own assessment.
-- The skill `quollara-setup` writes `quollara.toml` for the workspace.
+  Before Claude posts, a second reading with none of the session's history
+  checks the ticket's texts against the calls they cite, and lists each
+  sentence that those calls do not show. Claude gives each step a status
+  before it ends its turn. Times between two instants are computed, not
+  written by hand.
+- The skill `quollara-setup` writes `quollara.toml` and the workspace's
+  permission settings, which keep the team's actions, such as merging a
+  pull request, out of Claude's reach.
   The skills `quollara-incident` and `quollara-report` handle an incident
   and report on the deliveries of a period. The skill
   `quollara-records-and-trackers` holds a guide for each system they reach.

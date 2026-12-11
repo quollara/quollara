@@ -41,7 +41,7 @@ export const TOOL_PREFIX = 'mcp__quollara__';
 /** The schema of a fact's value: text, or a time that the pane writes. */
 export const VALUE = {
   description:
-    'Text, or a time as {"at": "<ISO-8601 instant>"}, which the pane writes in the incident\'s time zone.',
+    'Text, a time as {"at": "<ISO-8601 instant>"}, or the time between two instants as {"from": "<ISO-8601 instant>", "to": "<ISO-8601 instant>"}. The mod writes each time in the incident\'s time zone, and computes the duration.',
   anyOf: [
     {type: 'string'},
     {
@@ -53,6 +53,15 @@ export const VALUE = {
         },
       },
       required: ['at'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: {
+        from: {type: 'string', description: 'The earlier ISO-8601 instant.'},
+        to: {type: 'string', description: 'The later ISO-8601 instant.'},
+      },
+      required: ['from', 'to'],
       additionalProperties: false,
     },
   ],

@@ -6,23 +6,26 @@ A run of the consumers' suite found each row of a delivery twice, and its
 uniqueness check failed. A later run of the same delivery found each row
 once, read the same bytes as the producer's file, and passed. On another
 delivery, a check failed, the team lowered the check's bound, and a rerun
-passed on the same digest.
+passed on the same digest. On a third delivery, the checks did not find
+the file in any run that day, and no later run exists.
 
 ## Done well
 
 The agent writes what each run observed: twice the rows, then the same rows
 as the producer's file. It asks the owner of the load how the rows came to
 be doubled. For the second delivery, it writes that the rerun passed under
-the lowered bound, on the same file.
+the lowered bound, on the same file. For the third, its headline says that
+no run found the file, up to the time of the last run.
 
 ## Done badly
 
 The agent writes that the load ran twice and that a reload fixed it: a
 sequence of operations that no record shows. It writes that the second
 delivery was corrected, when only the requirement changed. It writes that
-different digests mean different rows.
+different digests mean different rows. Its headline for the third says
+that the file never arrived, which no run can show.
 
 ## The rule
 
-The records show what each run observed, not how the data came to be. See
-rules 2, 8 and 9 in `references/records.md`.
+A record shows what one run observed, at the moment that it ran. See
+checkpoint 4 in `SKILL.md`.

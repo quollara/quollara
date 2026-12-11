@@ -9,6 +9,8 @@ import {
   query,
   call,
   opened,
+  posted,
+  STORY,
 } from '../support/engine';
 
 describe('record_finding', () => {
@@ -220,5 +222,30 @@ describe('record_finding', () => {
       await ui.find({type: 'Text', text: 'a passing run of the delivery'}),
     ).toBeDefined();
     await ui.unmount();
+  });
+
+  test('computes the time between two instants, and writes both', async ($, on) => {
+    engine(on);
+    recordsServer(on, 1);
+    await opened($);
+    await query($, 'SELECT 1');
+
+    await call($, 'record_finding', {
+      ...TRIAGE,
+      facts: [
+        {
+          label: 'No run between',
+          value: {from: '2000-01-01T08:40:00Z', to: '2000-01-03T06:00:00Z'},
+          calls: [1],
+        },
+      ],
+    });
+    const {update} = posted(
+      await call($, 'compose_update', {story: STORY, update: true}),
+    );
+
+    expect(update).toContain(
+      '- **No run between:** 1 day 21 hours 20 minutes, from 1 Jan 2000, 8:40 AM to 3 Jan 2000, 6:00 AM (call 1)',
+    );
   });
 });

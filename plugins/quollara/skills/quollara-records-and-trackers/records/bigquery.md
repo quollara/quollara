@@ -41,8 +41,13 @@ dataset and BigQuery Job User on the project.
 ## The MCP server
 
 Use an MCP server for BigQuery that lists datasets and tables and runs
-read-only SQL, such as Google's BigQuery MCP server. Use only tools that
-read. Never use a tool that writes data, changes a table, or cancels a job.
+read-only SQL, such as Google's BigQuery MCP server.
+
+The permission settings allow the tools that read: the tools that list
+datasets and tables, read a table's schema, and run read-only SQL. They
+deny each tool that writes data, changes a table, or cancels a job. A
+BigQuery role that can only read the dataset keeps the same boundary
+outside the agent.
 
 ## Tasks
 
@@ -52,4 +57,12 @@ run with `SELECT MAX(started_at) FROM <dataset>.runs`.
 To read the records, run read-only SQL on the tables. Filter by `suite`
 and `delivery_key` first, as the tables repeat both in each fact. Each
 query bills the bytes that it reads, so select only the columns that you
-need, and read a table's schema before you query it.
+need. Read a table's schema before you query it, and use its column names.
+
+Compute times and counts in the query, so that the result holds the number
+that a fact gives. Write a time in the tracker's time zone with
+`FORMAT_TIMESTAMP('%d %b %Y, %I:%M %p', started_at, '<time zone>')`. Give
+the time between two instants with `TIMESTAMP_DIFF(later, earlier,
+MINUTE)`, and the days between two dates with `DATE_DIFF`. A series of
+dates that the query makes, such as with `GENERATE_DATE_ARRAY`, gives the
+days that you expect, not days that a run observed.
