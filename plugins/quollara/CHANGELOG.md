@@ -11,8 +11,10 @@ library's are in the repository's `CHANGELOG.md`.
 - The plugin brings Claude into your team's data incident loop. Claude runs
   the loop on its own, handling incidents and analyzing and reporting on
   data quality from the run records. The incident pane and the ticket show
-  each fact of a finding with the calls it rests on, MCP calls and record
-  files read from a folder, or that no call showed it.
+  each step with the status that Claude gave it, done or waiting and on
+  what. They keep apart each finding's facts, each with the calls it rests
+  on, MCP calls and record files read from a folder; its questions that no
+  call answered, with who can answer them; and Claude's own assessment.
 - The skill `quollara-setup` writes `quollara.toml` for the workspace.
   The skills `quollara-incident` and `quollara-report` handle an incident
   and report on the deliveries of a period. The skill

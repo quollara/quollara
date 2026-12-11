@@ -2,9 +2,10 @@
  * @fileoverview The progress bar of the data incident loop. The surface draws it
  * on its own frame clock, so its pulse costs the hooks module nothing. Each step
  * has the colour that the docs' loop diagram gives it, in the middle shade,
- * which reads on light and dark backgrounds. Done steps are full, the current
- * step pulses, and later steps are grey. The bar is still for a person who asks
- * for less motion.
+ * which reads on light and dark backgrounds. Each step shows the status that
+ * the agent gave it: a done step is full, a step that waits pulses, and a step
+ * that has not started is grey. The bar is still for a person who asks for less
+ * motion.
  */
 
 import type {ClientModule} from 'claude-code';
@@ -12,7 +13,8 @@ import type {ClientModule} from 'claude-code';
 // A Client's props are plain JSON, which an interface cannot promise.
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 type Props = {
-  current: string;
+  /** Each step's status, in the loop's order: done, waiting or none. */
+  states: string[];
   columns: number;
 };
 
@@ -25,7 +27,7 @@ const STEPS = [
   {id: 'report', name: 'Report', colour: '#06b6d4'},
 ];
 const GREY = '#8a8a8a';
-// How far the current step's colour moves toward grey, frame by frame: one
+// How far a waiting step's colour moves toward grey, frame by frame: one
 // slow breath every 1.6 seconds.
 const BREATH = [0, 0.2, 0.45, 0.6, 0.45, 0.2];
 const FRAME_MS = 270;
@@ -50,7 +52,7 @@ function mix(from: string, to: string, share: number): string {
   return `#${parts.join('')}`;
 }
 
-/** Draws the progress bar. Its props are the current step and the width. */
+/** Draws the progress bar. Its props are each step's status and the width. */
 export const Progress: ClientModule<Props, number> = (props, surface) => {
   const {Box, Text} = surface.elements;
   if (surface.state === undefined) {
@@ -62,14 +64,13 @@ export const Progress: ClientModule<Props, number> = (props, surface) => {
     });
   }
   const frame = surface.isMotionReduced ? 0 : (surface.state ?? 0);
-  const at = STEPS.findIndex(step => step.id === props.current);
   const width = Math.max(8, Math.floor(props.columns / STEPS.length));
 
   return (
     <Box flexDirection="row">
       {STEPS.map((step, i) => {
-        const isDone = i < at;
-        const isCurrent = i === at;
+        const isDone = props.states[i] === 'done';
+        const isCurrent = props.states[i] === 'waiting';
         const colour = isCurrent
           ? mix(step.colour, GREY, BREATH[frame] ?? 0)
           : isDone

@@ -29,14 +29,14 @@ describe('the /incident command', () => {
 });
 
 describe('the incident pane', () => {
-  test('reads as a report of the incident at its step', async ($, on) => {
+  test('reads as a report of the incident, each step with its status', async ($, on) => {
     engine(on);
     stored(on, INCIDENT);
     await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
     const answer = await $.command.run(typed(''));
 
     expect(answer).toMatchObject({
-      text: 'The incident pane shows the incident at Diagnose.',
+      text: 'The incident pane shows the incident.',
     });
     for (const surface of [
       'terminal',
@@ -64,8 +64,14 @@ describe('the incident pane', () => {
       expect(
         await ui.find({type: 'Text', text: 'File not found'}),
       ).toBeDefined();
-      // A later step that has a finding shows it, though the incident is
-      // at Diagnose.
+      // A step that waits says what it waits on, and a later step that is
+      // done shows its finding too.
+      expect(
+        await ui.find({
+          type: 'Text',
+          text: "the producer's answer on why the file was late",
+        }),
+      ).toBeDefined();
       expect(
         await ui.find({type: 'Text', text: /would have told/i}),
       ).toBeDefined();
@@ -73,9 +79,9 @@ describe('the incident pane', () => {
     }
   });
 
-  test('shows the findings of every step up to its step', async ($, on) => {
+  test("shows the report's month as a calendar with its notes", async ($, on) => {
     engine(on);
-    stored(on, {...INCIDENT, step: 'report'});
+    stored(on, INCIDENT);
     await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
@@ -226,7 +232,7 @@ describe('the incident log', () => {
 
     await call($, 'record_finding', {
       step: 'diagnose',
-      at: 'diagnose',
+      status: 'done',
       facts: [{label: 'Cause', value: 'Late file', calls: [2]}],
     });
     const after = await $.ui.mount({...PANE, surface: 'terminal'});

@@ -153,8 +153,39 @@ function evidence(calls: UpdateModel['evidence']): string[] {
 }
 
 /**
+ * Writes the questions that no call answered, each with who can answer it.
+ *
+ * @param list - The questions.
+ * @returns The list's Markdown.
+ */
+function unknowns(list: UpdateModel['found'][number]['unknowns']): string {
+  return list
+    .map(one => `- ${oneLine(one.question)} ${oneLine(one.whoCanAnswer)}`)
+    .join('\n');
+}
+
+/**
+ * Writes a step's heading: its name, "updated" when the ticket held the
+ * step's finding before, and its headline.
+ *
+ * @param step - The step's name.
+ * @param isUpdated - Whether the ticket held the step's finding before.
+ * @param headline - The step's headline, if any.
+ * @returns The heading's text, without its Markdown level.
+ */
+function stepTitle(
+  step: string,
+  isUpdated: boolean | undefined,
+  headline: string | undefined,
+): string {
+  const name = isUpdated ? `${step}, updated` : step;
+
+  return headline ? `${name}: ${headline}` : name;
+}
+
+/**
  * Writes what one step found: its heading, its summary, its facts, tables
- * and months, and what it means.
+ * and months, what is not known yet, and the agent's assessment.
  *
  * @param found - What the step found.
  * @returns The section's Markdown, or nothing when the step adds nothing to
@@ -171,21 +202,26 @@ function section(found: UpdateModel['found'][number]): string[] {
       ].join('\n\n'),
     ),
     ...found.months.map(one => `**${one.title}**\n\n${facts(one.lines)}`),
-    ...(found.meaning ? [`**What this means:** ${found.meaning}`] : []),
+    ...(found.unknowns.length > 0
+      ? [`**Not known yet**\n\n${unknowns(found.unknowns)}`]
+      : []),
+    ...(found.assessment.length > 0
+      ? [`**Assessment**\n\n${facts(found.assessment)}`]
+      : []),
   ];
   if (body.length === 0) {
     return [];
   }
-  const title = found.headline
-    ? `${found.step}: ${found.headline}`
-    : found.step;
 
-  return [`### ${title}`, ...body];
+  return [
+    `### ${stepTitle(found.step, found.isUpdated, found.headline)}`,
+    ...body,
+  ];
 }
 
 /**
  * Writes an update. Its news comes first: the leading step's headline
- * and summary, what comes next, and the changed action items. Each step follows
+ * and summary, and the changed action items. Each step follows
  * in order, then the drafts and the folded evidence.
  *
  * @param model - The update's model.
@@ -193,17 +229,11 @@ function section(found: UpdateModel['found'][number]): string[] {
  */
 function update(model: UpdateModel): string {
   const title = model.step
-    ? `## ${model.step}${model.headline ? `: ${model.headline}` : ''}`
+    ? `## ${stepTitle(model.step, model.isUpdated, model.headline)}`
     : '## Action items, new or changed';
   const parts = [title];
   if (model.message) {
     parts.push(model.message);
-  }
-  if (model.correction) {
-    parts.push(model.correction);
-  }
-  if (model.next) {
-    parts.push(`**Next:** ${model.next}`);
   }
   if (model.changed.length > 0) {
     if (model.step) {
@@ -232,7 +262,11 @@ function summary(model: SummaryModel): string {
   return [
     SUMMARY_TITLE,
     model.story,
-    `**Where it is:** ${model.where}`,
+    `**Where it is:**\n\n${
+      model.steps.length > 0
+        ? model.steps.map(one => `- ${one.step}: ${one.status}.`).join('\n')
+        : 'No step has started.'
+    }`,
     '### Action items',
     model.actions.length > 0 ? actionItems(model.actions) : 'No action items.',
     '<sub>The agent keeps this summary current. The comments below tell each step in full.</sub>',

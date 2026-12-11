@@ -4,7 +4,7 @@
  * open incident.
  */
 
-import type {ActionState, Incident, Step} from '../types';
+import type {ActionState, Incident, Status, Step, TicketStep} from '../types';
 
 /** The steps of the data incident loop, in order. */
 export const STEPS: Step[] = [
@@ -15,6 +15,9 @@ export const STEPS: Step[] = [
   'prevent',
   'report',
 ];
+
+/** The statuses of a step, as the agent gives them. */
+export const STATUSES: Status[] = ['done', 'waiting'];
 
 /** Each step's name, as people read it. */
 export const STEP_NAME: Record<Step, string> = {
@@ -70,8 +73,9 @@ export const FACTS = {
 export const CALLS = {
   type: 'array',
   items: {type: 'integer', minimum: 1},
+  minItems: 1,
   description:
-    'The numbers of the calls that this rests on, as the incident log numbered them. Give an empty list when no call showed it, such as a cause that is not known yet.',
+    'The numbers of the calls that showed this, as the incident log numbered them. Give one at least: what no call showed is an unknown, or your own reading.',
 };
 
 /** The schema of a finding's facts: each one cites the calls it rests on. */
@@ -81,6 +85,25 @@ export const CITED_FACTS = {
     type: 'object',
     properties: {label: {type: 'string'}, value: VALUE, calls: CALLS},
     required: ['label', 'value', 'calls'],
+    additionalProperties: false,
+  },
+};
+
+/** The schema of a finding's unknowns. */
+export const UNKNOWNS = {
+  type: 'array',
+  description:
+    'The questions that no call answered, such as why a producer was late. Each says who can answer it.',
+  items: {
+    type: 'object',
+    properties: {
+      question: {type: 'string', description: 'The question, as a question.'},
+      whoCanAnswer: {
+        type: 'string',
+        description: 'Who can answer it, such as "the producer".',
+      },
+    },
+    required: ['question', 'whoCanAnswer'],
     additionalProperties: false,
   },
 };
@@ -144,6 +167,76 @@ export function citing(calls: number[]): string {
 }
 
 /**
+ * Gives a step as the incident shows it: a finding of this session first,
+ * then the step as the ticket holds it.
+ *
+ * @param incident - The incident that holds the findings and the ticket.
+ * @param step - The step.
+ * @returns The step's headline and status, or undefined when the step has
+ *   none, which means that it has not started.
+ */
+export function shownStep(
+  incident: Incident,
+  step: Step,
+): Partial<TicketStep> | undefined {
+  const found = incident.findings[step];
+  if (found) {
+    return {
+      ...(found.headline ? {headline: found.headline} : {}),
+      status: found.status,
+      ...(found.waitingOn ? {waitingOn: found.waitingOn} : {}),
+    };
+  }
+
+  return incident.ticket.steps[step];
+}
+
+/**
+ * Writes a step's status in words, as the agent gave it.
+ *
+ * @param shown - The step as the incident shows it, or undefined.
+ * @returns The words, such as "done", "waits on the producer's answer" or
+ *   "not started".
+ */
+export function statusWords(shown: Partial<TicketStep> | undefined): string {
+  if (!shown?.status) {
+    return 'not started';
+  }
+  if (shown.status === 'done') {
+    return 'done';
+  }
+
+  return shown.waitingOn ? `waits on ${shown.waitingOn}` : 'waits';
+}
+
+/**
+ * Writes who can answer a question, as a sentence.
+ *
+ * @param who - Who can answer it, such as "the producer".
+ * @returns The sentence, such as "The producer can answer.".
+ */
+export function canAnswer(who: string): string {
+  const trimmed = who.trim();
+
+  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)} can answer.`;
+}
+
+/**
+ * Writes the steps as the agent recorded them, for the agent to read back.
+ *
+ * @param incident - The incident.
+ * @returns The sentence, such as "As you recorded it: Detect done. Triage
+ *   waits on the producer's answer. Diagnose not started. …".
+ */
+export function asRecorded(incident: Incident): string {
+  const parts = STEPS.map(
+    one => `${STEP_NAME[one]} ${statusWords(shownStep(incident, one))}.`,
+  );
+
+  return `As you recorded it: ${parts.join(' ')}`;
+}
+
+/**
  * Gives a step's headline. A finding of this session comes first, then the
  * headline that the ticket already holds.
  *
@@ -152,7 +245,9 @@ export function citing(calls: number[]): string {
  * @returns The headline, or undefined when the step has none.
  */
 export function headlineOf(incident: Incident, step: Step): string | undefined {
-  return incident.findings[step]?.headline ?? incident.ticket.steps[step];
+  return (
+    incident.findings[step]?.headline ?? incident.ticket.steps[step]?.headline
+  );
 }
 
 /**

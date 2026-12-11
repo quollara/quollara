@@ -18,8 +18,11 @@ import type {
 } from '../types';
 import {
   ACTION_STATE_NAME,
+  canAnswer,
   citing,
   headlineOf,
+  shownStep,
+  statusWords,
   STEP_NAME,
   STEPS,
 } from './incident';
@@ -42,9 +45,18 @@ export interface ActionLine {
   note: string;
 }
 
+/** A question that no call answered, as the reader sees it. */
+export interface UnknownLine {
+  question: string;
+  /** Who can answer, as a sentence, such as "The producer can answer.". */
+  whoCanAnswer: string;
+}
+
 /** What one step found, as an update tells it. */
 export interface FoundModel {
   step: string;
+  /** True when the ticket already held a finding for this step. */
+  isUpdated: boolean;
   /** The step's headline, for a step that does not lead the update. */
   headline?: string;
   /**
@@ -61,7 +73,9 @@ export interface FoundModel {
     source?: string;
   }>;
   months: Array<{title: string; lines: Line[]}>;
-  meaning?: string;
+  unknowns: UnknownLine[];
+  /** The agent's own reading or proposal. */
+  assessment: Line[];
 }
 
 /**
@@ -72,12 +86,11 @@ export interface FoundModel {
 export interface UpdateModel {
   /** The step that leads the update. Missing when it carries no finding. */
   step?: string;
+  /** True when the ticket already held a finding for the leading step. */
+  isUpdated?: boolean;
   headline?: string;
   /** The leading step's summary. */
   message?: string;
-  /** Says which step the update corrects, when it is before the incident's. */
-  correction?: string;
-  next?: string;
   /** The action items that are new or changed since the ticket last showed them. */
   changed: ActionLine[];
   /** What each step found, in the loop's order. */
@@ -105,7 +118,8 @@ export interface UpdateModel {
  */
 export interface SummaryModel {
   story: string;
-  where: string;
+  /** Each step that has a status, with the status in words, in order. */
+  steps: Array<{step: string; status: string}>;
   actions: ActionLine[];
 }
 
@@ -152,56 +166,19 @@ export function changedActions(incident: Incident): ActionItem[] {
 }
 
 /**
- * Writes names as a list in a sentence, such as "A, B and C".
- *
- * @param names - The names, in order.
- * @returns The list, or an empty text when there are no names.
- */
-function listed(names: string[]): string {
-  return names.length < 2
-    ? (names[0] ?? '')
-    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
-
-/**
- * Writes where the incident is: its step, the steps done before it, the
- * earlier steps that have no finding yet, and the later steps that started
- * while the step waits.
+ * Gives each step that has a status, as the agent gave it.
  *
  * @param incident - The incident.
- * @returns The sentences, such as "Diagnose, step 3 of 6. Detect and Triage
- *   are done.".
+ * @returns Each started step's name and status in words, in order.
  */
-function where(incident: Incident): string {
-  const at = STEPS.indexOf(incident.step);
-  const before = STEPS.slice(0, at);
-  const done = before
-    .filter(one => headlineOf(incident, one) !== undefined)
-    .map(one => STEP_NAME[one]);
-  const missing = before
-    .filter(one => headlineOf(incident, one) === undefined)
-    .map(one => STEP_NAME[one]);
-  const parts = [
-    `${STEP_NAME[incident.step]}, step ${at + 1} of ${STEPS.length}.`,
-  ];
-  if (done.length > 0) {
-    parts.push(`${listed(done)} ${done.length === 1 ? 'is' : 'are'} done.`);
-  }
-  if (missing.length > 0) {
-    parts.push(
-      `${listed(missing)} ${missing.length === 1 ? 'has' : 'have'} no finding yet.`,
-    );
-  }
-  const started = STEPS.slice(at + 1)
-    .filter(one => incident.findings[one] !== undefined)
-    .map(one => STEP_NAME[one]);
-  if (started.length > 0) {
-    parts.push(
-      `${listed(started)} ${started.length === 1 ? 'has' : 'have'} started.`,
-    );
-  }
+function statuses(incident: Incident): SummaryModel['steps'] {
+  return STEPS.flatMap(one => {
+    const shown = shownStep(incident, one);
 
-  return parts.join(' ');
+    return shown?.status
+      ? [{step: STEP_NAME[one], status: statusWords(shown)}]
+      : [];
+  });
 }
 
 /**
@@ -278,21 +255,13 @@ export function updateModel(
   const step = covered.filter(one => one !== 'report').pop() ?? latest;
   const lead = step ? incident.findings[step] : undefined;
   const headline = step ? headlineOf(incident, step) : undefined;
-  const isCorrection =
-    latest !== undefined &&
-    STEPS.indexOf(latest) < STEPS.indexOf(incident.step);
-  const next = latest ? incident.findings[latest]?.next : undefined;
+  // The mod saw the ticket hold this step's finding before.
+  const isHeld = (one: Step) => incident.ticket.steps[one] !== undefined;
 
   return {
-    ...(step ? {step: STEP_NAME[step]} : {}),
+    ...(step ? {step: STEP_NAME[step], isUpdated: isHeld(step)} : {}),
     ...(headline ? {headline} : {}),
     ...(lead?.summary ? {message: lead.summary} : {}),
-    ...(isCorrection
-      ? {
-          correction: `This corrects ${STEP_NAME[latest]}. The incident is at ${STEP_NAME[incident.step]}.`,
-        }
-      : {}),
-    ...(next ? {next} : {}),
     changed: actionLines(changedActions(incident), clock),
     found: covered.flatMap(one => {
       const found = incident.findings[one];
@@ -304,6 +273,7 @@ export function updateModel(
       return [
         {
           step: STEP_NAME[one],
+          isUpdated: isHeld(one),
           ...(!isLead && found.headline ? {headline: found.headline} : {}),
           ...(!isLead && found.summary ? {summary: found.summary} : {}),
           facts: lines(found.facts),
@@ -316,7 +286,11 @@ export function updateModel(
             ...(table.calls ? {source: citing(table.calls)} : {}),
           })),
           months: found.strip ? [month(found.strip, clock.value)] : [],
-          ...(found.meaning ? {meaning: found.meaning} : {}),
+          unknowns: (found.unknowns ?? []).map(one => ({
+            question: clock.times(one.question),
+            whoCanAnswer: canAnswer(clock.times(one.whoCanAnswer)),
+          })),
+          assessment: lines(found.assessment ?? []),
         },
       ];
     }),
@@ -351,7 +325,7 @@ export function updateModel(
 export function summaryModel(incident: Incident, story: string): SummaryModel {
   return {
     story,
-    where: where(incident),
+    steps: statuses(incident),
     actions: actionLines(incident.actions, clockIn(incident.timeZone)),
   };
 }

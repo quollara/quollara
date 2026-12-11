@@ -24,11 +24,11 @@ describe('open_incident', () => {
     });
     expect(await call($, 'open_incident', OPENED)).toMatchObject({
       result:
-        'The incident pane shows the incident at Detect. Record each step with record_finding.',
+        'The incident pane shows the incident. Record each step with record_finding.',
     });
   });
 
-  test('takes the incident up where its ticket left it', async ($, on) => {
+  test('takes the incident up with the steps as its ticket gives them', async ($, on) => {
     engine(on);
     const asked = {
       label: 'Tell the producer?',
@@ -38,20 +38,33 @@ describe('open_incident', () => {
     const answer = await opened($, {
       ...OPENED,
       onTicket: {
-        at: 'diagnose',
         steps: [
-          {step: 'detect', headline: 'the report had no data at 7 AM'},
-          {step: 'triage', headline: 'one late file, no bad data'},
-          {step: 'diagnose', headline: 'the producer wrote the file late'},
+          {
+            step: 'detect',
+            headline: 'the report had no data at 7 AM',
+            status: 'done',
+          },
+          {
+            step: 'triage',
+            headline: 'one late file, no bad data',
+            status: 'done',
+          },
+          {
+            step: 'diagnose',
+            headline: 'the producer wrote the file late',
+            status: 'waiting',
+            waitingOn: "the producer's answer",
+          },
         ],
         actions: [asked],
       },
     });
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
+    // The ticket's steps, read back as the agent gave them.
     expect(answer).toMatchObject({
       result:
-        'The incident pane shows the incident at Diagnose. Record each step with record_finding.',
+        "The incident pane shows the incident. Record each step with record_finding. As you recorded it: Detect done. Triage done. Diagnose waits on the producer's answer. Resolve not started. Prevent not started. Report not started.",
     });
     expect(
       await ui.find({type: 'Text', text: 'the producer wrote the file late'}),
@@ -80,7 +93,6 @@ describe('open_incident', () => {
     await call($, 'record_finding', {
       ...TRIAGE,
       step: 'resolve',
-      at: 'resolve',
       headline: 'nothing to repair',
     });
     const {summary, update} = posted(
@@ -91,58 +103,51 @@ describe('open_incident', () => {
       '### Action items, new or changed\n\n- **Agree a deadline?**\n\n    > **Open.** The producer decides.',
     );
     expect(update).not.toContain('Tell the producer?');
-    // The ticket's steps count as done.
     expect(summary).toContain(
-      '**Where it is:** Resolve, step 4 of 6. Detect, Triage and Diagnose are done.',
+      "**Where it is:**\n\n- Detect: done.\n- Triage: done.\n- Diagnose: waits on the producer's answer.\n- Resolve: done.",
     );
   });
 
-  test('takes the step from the ticket, not from the steps that it covers', async ($, on) => {
+  test("refuses a ticket's step without its status", async ($, on) => {
     engine(on);
-    const answer = await opened($, {
+
+    expect(
+      await opened($, {
+        ...OPENED,
+        onTicket: {
+          steps: [{step: 'detect', headline: 'the report had no data'}],
+          actions: [],
+        },
+      }),
+    ).toMatchObject({
+      text: 'Give the status of detect in onTicket: done, or waiting with what it waits on.',
+    });
+  });
+
+  test('heads the update of a step that the ticket held as updated', async ($, on) => {
+    engine(on);
+    await opened($, {
       ...OPENED,
       onTicket: {
-        at: 'resolve',
         steps: [
-          {step: 'resolve', headline: 'no run has passed yet'},
-          {step: 'prevent', headline: 'alert at 6 AM'},
+          {
+            step: 'triage',
+            headline: 'one late file, no bad data',
+            status: 'done',
+          },
         ],
         actions: [],
       },
     });
 
-    expect(answer).toMatchObject({
-      result: expect.stringContaining('the incident at Resolve.'),
-    });
-  });
-
-  test('corrects an earlier step while the incident stays at the step of the ticket', async ($, on) => {
-    engine(on);
-    await opened($, {
-      ...OPENED,
-      onTicket: {
-        at: 'prevent',
-        steps: [{step: 'prevent', headline: 'alert at 6 AM'}],
-        actions: [],
-      },
-    });
-
-    const answer = await call($, 'record_finding', {...TRIAGE, at: 'prevent'});
-    const {note, summary, update} = posted(
+    await call($, 'record_finding', TRIAGE);
+    const {update} = posted(
       await call($, 'compose_update', {story: STORY, update: true}),
     );
 
-    expect(answer).toMatchObject({
-      result: expect.stringContaining('The incident is at Prevent.'),
-    });
-    expect(note).toContain(
-      'show on the ticket that the incident is at Prevent',
-    );
-    expect(summary).toContain('**Where it is:** Prevent, step 5 of 6.');
-    expect(update.split('\n\n').slice(0, 3)).toEqual([
-      '## Triage: one late file, no bad data',
+    expect(update.split('\n\n').slice(0, 2)).toEqual([
+      '## Triage, updated: one late file, no bad data',
       'The file for 1 January arrived late. Nothing else was hit.',
-      'This corrects Triage. The incident is at Prevent.',
     ]);
   });
 });

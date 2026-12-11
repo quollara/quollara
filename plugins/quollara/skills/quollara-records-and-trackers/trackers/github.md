@@ -44,7 +44,7 @@ access to issues in the repository.
 | Read the ticket | Read the issue, then its comments. The summary is the top of the issue's body, from `## Incident summary` to the hidden line `<!-- end of the incident summary -->`. |
 | Post an update | Add a comment to the issue. |
 | Keep the summary current | Edit the issue's body. Replace the summary, up to and with its hidden last line, and keep the rest of the body as it is. If the body has no summary, put the summary at the top, then a line `---`, the heading `### Original report`, and the body's text as it was. |
-| Show the step | Set the label `step: <step>`, and remove the other `step:` labels. Keep the label `incident`. |
+| Show the step | Set the label `step: <step>` for the earliest step that is not done, and remove the other `step:` labels. Keep the label `incident`. |
 | Show that an action item is open | Add the label `open action item` while an action item is open. Remove it when none is open. |
 | Open a follow-up | Create an issue that links the incident's issue in its first line, such as "Follow-up to #<number>". |
 | Close the incident | Close the issue with the reason "completed". Use "not planned" when the team decides not to act. |
