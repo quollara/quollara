@@ -16,7 +16,9 @@ step found, and the calls that each fact rests on.
 
 The skill `quollara-setup` asks where the team keeps its run records and
 which tracker holds its incidents, writes `quollara.toml` in the workspace,
-and checks that Claude can read the records. The skill `quollara-incident`
+and checks that Claude can read the records. It also proposes the
+workspace's permission settings, which keep the team's actions, such as
+merging a pull request, out of Claude's reach. The skill `quollara-incident`
 handles an incident through the six steps of the data incident loop. The
 skill `quollara-report` reports how the team's deliveries went over a
 period, from the records and the team's own expectations. The skill
@@ -26,8 +28,10 @@ data.
 
 The incident pane opens with `/incident`. Its four tools open the
 incident, record a step's finding, update the action items, and compose the
-ticket's text. Claude posts the text with the tracker's own MCP server, so
-each write shows in the session and follows its permissions.
+ticket's text. Before Claude posts, a second reading with none of the
+session's history checks the text against the calls that it cites. Claude
+posts the text with the tracker's own MCP server, so each write shows in the
+session and follows its permissions.
 
 ## Install
 
