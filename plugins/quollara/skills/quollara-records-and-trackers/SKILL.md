@@ -19,26 +19,26 @@ Read only the guide that you need. Its name is the `kind` in
 
 | Kind | Location | Guide |
 | --- | --- | --- |
-| `bigquery` | The record tables in a BigQuery dataset | `records/bigquery.md` |
-| `local` | Record files in a folder | `records/local.md` |
+| `bigquery` | The record tables in a BigQuery dataset | `references/records-bigquery.md` |
+| `local` | Record files in a folder | `references/records-local.md` |
 
 ## Trackers
 
 | Kind | Tracker | Guide |
 | --- | --- | --- |
-| `github` | GitHub issues | `trackers/github.md` |
+| `github` | GitHub issues | `references/tracker-github.md` |
 
 ## Checks
 
 | Kind | Where the team keeps its checks | Guide |
 | --- | --- | --- |
-| `github` | The suites' code in a GitHub repository | `checks/github.md` |
+| `github` | The suites' code in a GitHub repository | `references/checks-github.md` |
 
 ## Data
 
 | Kind | Where a dataset's rows are | Guide |
 | --- | --- | --- |
-| `bigquery` | A BigQuery table | `data/bigquery.md` |
+| `bigquery` | A BigQuery table | `references/data-bigquery.md` |
 
 ## A system without a guide
 

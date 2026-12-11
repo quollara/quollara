@@ -52,8 +52,8 @@ _BIGQUERY_GUIDE = (
     / "quollara"
     / "skills"
     / "quollara-records-and-trackers"
-    / "records"
-    / "bigquery.md"
+    / "references"
+    / "records-bigquery.md"
 )
 # A row of a Markdown table whose first cell is a name in backticks.
 _NAMED_ROW = re.compile(r"^\| `(\w+)` \|")

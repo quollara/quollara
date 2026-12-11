@@ -79,32 +79,32 @@ before you record a finding or post a text.
    the agreed time. It failed when it was there and failed a step or a
    check. A missing value is not a reason: if your query did not read the
    step that failed, read the run's steps before you name the kind. See
-   `examples/kind-of-failure.md`.
+   `references/example-kind-of-failure.md`.
 2. **Times, dates, durations and counts.** Take each one from a result.
    Compute it in the query: the time zone, the time between two instants,
    the days between two dates, and each count. The records guide says
    how. When no query can compute it, give the instants to the mod as
    `{"at": …}` or `{"from": …, "to": …}`, and the mod writes them. Never
    work one out yourself. Give a count as how many of how many, and say
-   what each one is, such as deliveries or runs. See `examples/times.md`
-   and `examples/counts.md`.
+   what each one is, such as deliveries or runs. See `references/example-times.md`
+   and `references/example-counts.md`.
 3. **The data is right again.** Only a later passing run of the same
    delivery key shows it, and a failed run that such a run follows is
    resolved. When no check covers what went wrong, only the data itself
-   shows it. See `examples/reruns.md`.
+   shows it. See `references/example-reruns.md`.
 4. **What a record shows.** A record shows what one run observed, at the
    moment that it ran. It does not show what happened between runs, how
    the data came to be as it was, who saw what, or what a person or a
    system will do. Write each of these as an unknown. The headline, the
    summary and the story say no more than the facts. See
-   `examples/what-runs-show.md`.
+   `references/example-what-runs-show.md`.
 5. **The team's answers.** Record each answer with the scope and the
    meaning that the team gave it. That someone owns an action does not
-   mean that the action was done or approved. See `examples/who-saw.md`.
+   mean that the action was done or approved. See `references/example-who-saw.md`.
 6. **Agreements.** Only the team's expectations make a delivery late or on
    time. A place that looks like them, such as a table of due times, is
    the team's only when the team says so. Until then, name the place in
-   each sentence that rests on it. See `examples/expectations.md`.
+   each sentence that rests on it. See `references/example-expectations.md`.
 
 ## The steps
 
