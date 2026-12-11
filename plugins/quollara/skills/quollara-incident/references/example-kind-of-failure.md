@@ -27,4 +27,4 @@ no reason. The step that failed was one that its query did not read.
 ## The rule
 
 Name the kind of failure from the failed step and its reason code, read for
-that run. See checkpoint 1 in `SKILL.md`.
+that run. See rule 1 of "Get these facts right" in `SKILL.md`.

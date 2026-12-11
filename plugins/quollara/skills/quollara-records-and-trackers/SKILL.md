@@ -5,15 +5,11 @@ description: How to reach Quollara's run records where a team keeps them, how to
 
 # Records and trackers
 
-This skill holds one guide for each location where a team can keep its
-Quollara run records, each tracker that can hold its incidents, each place
-where it can keep its checks, and each place where an agent can read a
-dataset's rows. A guide says what to ask at setup, what to write in
-`quollara.toml`, which MCP server reaches the system, and how to do each
-task of quollara-setup and quollara-incident with that server.
-
-Read only the guide that you need. Its name is the `kind` in
-`quollara.toml`.
+Read the guide for each system that quollara-setup or quollara-incident
+needs, and only those guides. Find it in the tables below by the section
+of `quollara.toml` and the `kind` in it. A guide says what to ask at
+setup, what to write in `quollara.toml`, which MCP server reaches the
+system, and how to do each task with that server.
 
 ## Locations of the records
 

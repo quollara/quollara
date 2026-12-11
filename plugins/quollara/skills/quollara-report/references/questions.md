@@ -18,15 +18,16 @@ consumers.
 
 **Did the producer keep the data contract?** For each delivery that was
 due, compare when the producer last wrote the file
-(`source_files.modified_at`) with when it was due. The time that it was
-written is not the time that it arrived. Count the files that could not be read (the step
+(`source_files.modified_at`) with when it was due. Call it the time that
+the file was written, not the time that it arrived. Count the files that could not be read (the step
 `readable` failed) and the files with other columns (`expected_schema`
 failed). Each breach is the producer's, with its date and reason.
 
 **Was the data usable when the consumers needed it?** For each delivery
 that was due, find when a run of the consumers' suite first passed. Compare
-that time with when the data had to be usable. A delivery that never
-passed, or that no run checked, missed.
+that time with when the data had to be usable. Count a delivery as
+missed when no run of the consumers' suite passed, or when no run checked
+it.
 
 **Why was a delivery late, and on whose side?** For each delivery that
 missed, name the first thing that broke: the producer's file (late, not

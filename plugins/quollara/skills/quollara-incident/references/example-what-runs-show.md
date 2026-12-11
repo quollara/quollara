@@ -27,5 +27,5 @@ that the file never arrived, which no run can show.
 
 ## The rule
 
-A record shows what one run observed, at the moment that it ran. See
-checkpoint 4 in `SKILL.md`.
+Write as a fact only what one run observed, at the moment that it ran. See
+rule 4 of "Get these facts right" in `SKILL.md`.

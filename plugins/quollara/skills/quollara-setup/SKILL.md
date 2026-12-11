@@ -5,16 +5,15 @@ description: Sets up Quollara in a workspace. Asks the user where the run record
 
 # Set up Quollara
 
-Quollara saves a run record for each run of a suite. To work an incident,
-an agent must find these records and the incident's ticket. This skill asks
-the user for these facts and writes them in `quollara.toml`, at the top of
-the workspace. The team keeps the file in its repository, so every person
-and every agent on the team reads the same facts, and a change to them is
+Write `quollara.toml` at the top of the workspace, so that every person
+and every agent on the team finds the run records, the tracker that holds
+the team's incidents, and, when the team has them, its checks and its
+data. The team keeps the file in its repository, so that a change to it is
 reviewed.
 
-The file holds no secrets. Each location of the records and each tracker
-signs in its own way, through its MCP server. Never ask the user for a
-password, a token or a key, and never write one in the file.
+Keep secrets out of the file. Each system signs in through its own MCP
+server. Never ask the user for a password, a token or a key, and never
+write one in the file.
 
 ## Procedure
 
@@ -36,9 +35,9 @@ password, a token or a key, and never write one in the file.
    guide's default names.
 5. Ask whether the team keeps its checks in a repository where the agent
    may propose changes, and where the agent may read the rows of the
-   datasets that the suites check. Both are optional: without them, the
-   agent writes a proposed check as an action item, and cannot look at
-   data that no check covers. For each, read the guide in
+   datasets that the suites check. Tell the user that both are optional:
+   without them, the agent writes a proposed check as an action item, and
+   cannot look at data that no check covers. For each, read the guide in
    quollara-records-and-trackers, and ask the questions that it lists.
 6. Ask how much the agent does on its own: the level, in the table below.
    Check each section of the file against its guide. Then show the user

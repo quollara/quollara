@@ -13,8 +13,8 @@ looked at.
 
 The agent writes that the reporter saw no data at 7:05 AM, and that the
 later run passed. It asks whether the alert has cleared, and whether
-anybody received it. It writes the data owner's decision for the rerun of
-1 January, as the owner gave it, and asks whether the bound applies to
+anybody received it. It quotes the data owner's decision for the rerun of
+1 January word for word, and asks whether the bound applies to
 later deliveries too. It writes that the duty engineer handles the rerun,
 and keeps the rerun open as an action item, with the duty engineer as its
 owner.
@@ -30,6 +30,6 @@ the team named only who handles it.
 
 ## The rule
 
-Write each fact from what a call showed, for the time that it showed it,
-and record each answer with the scope and the meaning that the team gave
-it. See checkpoints 4 and 5 in `SKILL.md`.
+Write each fact from what a call showed, for the time that it showed it.
+Quote each answer of the team word for word, and apply it only to what it
+names. See rules 4 and 5 of "Get these facts right" in `SKILL.md`.
