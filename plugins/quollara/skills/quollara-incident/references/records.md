@@ -44,25 +44,28 @@ same fingerprint or digest means the same data.
 
 ## Reading several runs
 
-The latest run of a delivery key says where the delivery stands. Before you
-say that the data changed, compare the runs' fingerprints and versions. A
-run that passes on the same digest after a version changed passed because
-the requirement changed, not the data. The same digest shows the same
-file. Different digests show different bytes, not different rows: a file
-written again can hold the same rows.
-
-A day with no run is a day that no check looked at. A missing run is not a
-passing run.
+1. Take the latest run of a delivery key as where the delivery stands.
+2. Compare the runs' fingerprints and versions before you say that the
+   data changed. A run that passes on the same digest after a version
+   changed passed because the requirement changed, not the data.
+3. Read the same digest as the same file. Read different digests as
+   different bytes, not different rows: a file written again can hold the
+   same rows.
+4. Count a day with no run as a day that no check looked at, never as a
+   pass.
 
 ## Times
 
 Each time in a record is the time of one thing. The source's modified time
 is when the file was last written, not when it arrived. The start of the
 first run that found the delivery, and the start of the first passing run
-of the consumers' suite, are times of their own. When the data was usable
-depends on the team's agreement: the time that it was written, the time
-that it reached its destination, or the time that a check passed. Say
-which time you use.
+of the consumers' suite, are times of their own. Give each time with a
+label that names its thing, such as "File last written" or "First passing
+run".
 
-The records keep times in UTC. The ticket shows them in the tracker's time
-zone.
+When the data was usable depends on the team's agreement: the time that it
+was written, the time that it reached its destination, or the time that a
+check passed. Say which time you use.
+
+The records keep times in UTC. Write each time in the tracker's time zone,
+and convert it in the query.

@@ -25,5 +25,5 @@ came from.
 
 ## The rule
 
-A place that looks like the expectations is the team's only when the team
-says so. See checkpoint 6 in `SKILL.md`.
+Treat a place that looks like the expectations as the team's only when the
+team says so. See rule 6 of "Get these facts right" in `SKILL.md`.

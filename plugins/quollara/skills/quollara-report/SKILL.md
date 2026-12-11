@@ -5,19 +5,19 @@ description: Reports how a team's data deliveries went over a period, from Quoll
 
 # Report how deliveries went
 
-Quollara's run records say what happened in each run. They never say what
-the team expected, such as when a delivery is due, or when its data must be
-usable. Each team decides that from its own agreements, and keeps it in its
-own place: a table in the warehouse, a page in a wiki, or a document. A
-report joins the two. Without the team's expectations, a report can say
-what failed, but it cannot say what was late.
+Answer how deliveries went by joining Quollara's run records with the
+team's expectations. The records say what each run observed. The
+expectations say when a delivery is due and when its data must be usable.
+The team keeps them in its own place, such as a table in the warehouse, a
+page in a wiki, or a document. Without the expectations, report what
+failed, and call no delivery late or on time.
 
 ## Before you report
 
 1. Read `quollara.toml` at the top of the workspace. If it is missing, use
    the skill quollara-setup first.
-2. Read `references/records.md` of the skill quollara-incident. It says
-   what the records mean.
+2. Read `references/records.md` of the skill quollara-incident before
+   your first query.
 3. Find the connected MCP server that reaches the records, as the
    location's guide in quollara-records-and-trackers says.
 
@@ -62,7 +62,10 @@ Write for the reader that you found in step 1, who does not read SQL.
    expectation, or a cause that only the producer knows.
 5. Give each fact once. Give times in the time zone of `[tracker]
    time_zone`, or UTC, and say which.
-6. Before you answer, check each number of the text against the table: the
+6. Name each outcome by what the records show. For a delivery that no run
+   passed, write that no passing run is recorded, not that the data was
+   never usable. Compute each count in the query.
+7. Before you answer, check each number of the text against the table: the
    counts in the answer and the notes must add up to the table's.
 
 Answer in the chat. Write the report in a file or a document only when the
@@ -70,10 +73,10 @@ person asks for one, where the person says.
 
 ## In an incident
 
-The Report step of quollara-incident uses this skill for the incident's
-period. Find the expectations in the same way. Put the period's table in
+When the Report step of quollara-incident uses this skill, report the
+incident's period. Find the expectations in the same way. Put the period's table in
 the finding, and the incident's own days in the table's notes.
 
-## Ask, or act
+## What you may change
 
-A report reads and changes nothing, at every level.
+Change nothing. A report only reads, at every level.

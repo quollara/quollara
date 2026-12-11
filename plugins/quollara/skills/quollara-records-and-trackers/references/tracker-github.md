@@ -55,6 +55,4 @@ quollara-incident says.
 | Open a follow-up | Create an issue that links the incident's issue in its first line, such as "Follow-up to #<number>". |
 | Close the incident | Close the issue with the reason "completed". Use "not planned" when the team decides not to act. |
 
-Setting the labels keeps the issue current. Closing or reopening an issue
-changes its state: do it only as the ticket convention of quollara-incident
-says.
+Close or reopen an issue only as the skill quollara-incident says.

@@ -63,6 +63,6 @@ Compute times and counts in the query, so that the result holds the number
 that a fact gives. Write a time in the tracker's time zone with
 `FORMAT_TIMESTAMP('%d %b %Y, %I:%M %p', started_at, '<time zone>')`. Give
 the time between two instants with `TIMESTAMP_DIFF(later, earlier,
-MINUTE)`, and the days between two dates with `DATE_DIFF`. A series of
-dates that the query makes, such as with `GENERATE_DATE_ARRAY`, gives the
-days that you expect, not days that a run observed.
+MINUTE)`, and the days between two dates with `DATE_DIFF`. When the query
+makes a series of dates, such as with `GENERATE_DATE_ARRAY`, count those
+dates as days that you expect, not as days that a run observed.

@@ -7,33 +7,22 @@ in that tracker.
 
 ## What the ticket holds
 
-The ticket holds one summary and a list of updates. The summary tells the
-incident so far as a short story, gives each step that started with its
-status, and gives the action items. It is the first thing that a reader of the ticket sees, where the
-tracker's guide says. Keep one summary, and bring it up to date before you ask the team anything and before the session ends. An
-update leads with its news, then tells each step that it covers in full,
-with the changed action items. Post an update only when the team needs to know: an action item opens or
-changes, the data is right again, or the session ends with findings that
-the ticket does not hold. Each text stands on its own and never points to
-another, because a post can fail.
+1. One summary, the first thing that a reader of the ticket sees, where the
+   tracker's guide says. It tells the incident so far as a short story,
+   gives each step that started with its status, and gives the action
+   items.
+2. A list of updates. An update leads with its news, then tells each step
+   that it covers in full, with the changed action items.
+3. The action items. An item is open while it waits on the team, and
+   decided once the team answers. Its note says where it stands, such as
+   who decides, or the team's answer, quoted.
+4. Each step that is not done, and whether an action item is open, shown in
+   the tracker's own way, such as labels or a state. Show every step that
+   is not done, not only the first: several steps can wait at once, and a
+   later step can be done while an earlier one waits.
 
-An action item is open while it waits on the team, and decided once the
-team answers. Its note says where it stands, such as who decides, or the
-team's answer.
-
-The ticket also shows each step that is not done, and whether an action
-item is open, in the tracker's own way, such as labels or a state. Show
-every step that is not done, not only the first: several steps can wait at
-once, and a later step can be done while an earlier one waits.
-
-## When to post, and when to ask
-
-The level in `quollara.toml` decides; quollara-incident describes the
-levels. Posting updates, editing the summary, and showing the steps that are not done and the
-open action items keep the ticket current. At the default level, do them
-without asking, and ask before you close or reopen the ticket. When nobody
-will answer, never ask. Keep the ticket current, leave the ticket open, and
-leave each decision as an action item.
+Write each text so that it stands on its own. Never point to another text,
+because a post can fail.
 
 ## When to close
 
@@ -57,5 +46,5 @@ Close the ticket in the same write that brings its summary up to date, so
 that the closed ticket never says that it waits. If the close waits on the
 team's review, write that summary with the close, not before it.
 
-A ticket that the team closes as already resolved, or as not to be acted
-on, follows the same rule.
+Follow the same rule when the team closes the ticket as already resolved,
+or as not to be acted on.
