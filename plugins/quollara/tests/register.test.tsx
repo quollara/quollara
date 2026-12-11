@@ -2,8 +2,8 @@ import {describe, expect, test} from 'claude-code/testing';
 import {
   PANE,
   QUERY_TOOL,
-  TRIAGE,
-  triageCiting,
+  HAPPENED,
+  happenedCiting,
   STORY,
   typed,
   engine,
@@ -29,7 +29,7 @@ describe('the /incident command', () => {
 });
 
 describe('the incident pane', () => {
-  test('reads as a report of the incident, each step with its status', async ($, on) => {
+  test('reads as a report of the incident, each stage and part with its status', async ($, on) => {
     engine(on);
     stored(on, INCIDENT);
     await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
@@ -64,14 +64,17 @@ describe('the incident pane', () => {
       expect(
         await ui.find({type: 'Text', text: 'File not found'}),
       ).toBeDefined();
-      // A step that waits says what it waits on, and a later step that is
-      // done shows its finding too.
+      // Each stage says where it stands, and a part that has not ended says
+      // its status in words.
       expect(
-        await ui.find({
+        await ui.findAll({
           type: 'Text',
-          text: "the producer's answer on why the file was late",
+          text: "data passes again, awaiting the team's confirmation",
         }),
-      ).toBeDefined();
+      ).toHaveLength(2);
+      expect(
+        await ui.findAll({type: 'Text', text: 'proposed, awaiting the team'}),
+      ).toHaveLength(2);
       expect(
         await ui.find({type: 'Text', text: /would have told/i}),
       ).toBeDefined();
@@ -79,15 +82,22 @@ describe('the incident pane', () => {
     }
   });
 
-  test("shows the report's month as a calendar with its notes", async ($, on) => {
+  test('shows the three stages in order, each with its status', async ($, on) => {
     engine(on);
     stored(on, INCIDENT);
     await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
-    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+    const ui = await $.ui.mount({...PANE, surface: 'vscode'});
 
-    expect(
-      await ui.find({type: 'Text', text: '1 time, at 6:00 AM on 2 January'}),
-    ).toBeDefined();
+    const names = await ui.findAll({
+      type: 'Text',
+      text: /^(Investigate|Resolve|Prevent)$/,
+    });
+    expect(names.map(one => one.text)).toEqual([
+      'Investigate',
+      'Resolve',
+      'Prevent',
+    ]);
+    expect(await ui.find({type: 'Text', text: 'done'})).toBeDefined();
     await ui.unmount();
   });
 
@@ -120,9 +130,9 @@ describe('the incident pane', () => {
       await opened($);
 
       await query($, 'SELECT * FROM `acme-prod.records.runs`');
-      await call($, 'record_finding', triageCiting([1]));
+      await call($, 'record_finding', happenedCiting([1]));
       const ui = await $.ui.mount({...PANE, surface: 'terminal'});
-      await ui.press({key: 'log-triage'});
+      await ui.press({key: 'log-happened'});
 
       expect(
         await ui.find({
@@ -221,7 +231,7 @@ describe('the incident log', () => {
 
     await query($, 'SELECT 1');
     await query($, 'SELECT 2');
-    await call($, 'record_finding', TRIAGE);
+    await call($, 'record_finding', HAPPENED);
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
     expect(await ui.find({type: 'Text', text: 'OTHER CALLS'})).toBeDefined();
@@ -231,13 +241,13 @@ describe('the incident log', () => {
     await ui.unmount();
 
     await call($, 'record_finding', {
-      step: 'diagnose',
+      part: 'cause',
       status: 'done',
       facts: [{label: 'Cause', value: 'Late file', calls: [2]}],
     });
     const after = await $.ui.mount({...PANE, surface: 'terminal'});
 
-    await after.press({key: 'log-diagnose'});
+    await after.press({key: 'log-cause'});
     await after.press({key: 'log-other'});
     expect(
       await after.findAll({type: 'Button', text: 'Hide log (1 call)'}),
@@ -253,9 +263,9 @@ describe('the incident log', () => {
     await opened($);
 
     const result = await query($, 'SELECT broken');
-    await call($, 'record_finding', triageCiting([1]));
+    await call($, 'record_finding', happenedCiting([1]));
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
-    await ui.press({key: 'log-triage'});
+    await ui.press({key: 'log-happened'});
 
     // The call's own result reaches the agent unchanged.
     expect(result).toMatchObject({isError: true, text: 'rows'});
@@ -273,7 +283,7 @@ describe('the tools', () => {
     await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
 
     for (const [name, input] of [
-      ['record_finding', TRIAGE],
+      ['record_finding', HAPPENED],
       ['update_action_items', {items: []}],
       ['compose_update', {story: STORY, update: true}],
     ] as const) {
@@ -285,22 +295,22 @@ describe('the tools', () => {
 });
 
 describe('the end of a turn', () => {
-  test('names the steps that have no status, once a turn', async ($, on) => {
+  test('names the parts that have no status, once a turn', async ($, on) => {
     engine(on);
     await opened($);
 
-    await call($, 'record_finding', TRIAGE);
+    await call($, 'record_finding', HAPPENED);
     const first = await $.classic.Stop({stop_hook_active: false});
     const again = await $.classic.Stop({stop_hook_active: true});
 
     expect(first).toMatchObject({
       block:
-        'Before you end, give each step of the incident a status. These have none: Detect, Diagnose, Resolve, Prevent, Report. Work each one whose evidence is at hand, or record it with record_finding as waiting, with what it waits on.',
+        'Before you end, give each part of the incident a status. Cause and Resolve have none. Work each one whose evidence is at hand, or record with record_finding where it stands. That is waiting, with what it waits on, or for Resolve passing once a later run passed.',
     });
     expect(again).not.toHaveProperty('block');
   });
 
-  test('lets the turn end when every step has a status, or no incident is open', async ($, on) => {
+  test('lets the turn end when each part but Prevent has a status, or no incident is open', async ($, on) => {
     engine(on);
     await $.session.start({cwd: '/', surface: 'terminal', isInteractive: true});
 
@@ -308,23 +318,14 @@ describe('the end of a turn', () => {
       'block',
     );
     await opened($);
-    for (const step of [
-      'detect',
-      'triage',
-      'diagnose',
-      'resolve',
-      'prevent',
-      'report',
-    ]) {
-      await call($, 'record_finding', {
-        ...TRIAGE,
-        step,
-        status: step === 'report' ? 'waiting' : 'done',
-        ...(step === 'report'
-          ? {waitingOn: 'the team asking for a period'}
-          : {}),
-      });
-    }
+    await call($, 'record_finding', HAPPENED);
+    await call($, 'record_finding', {...HAPPENED, part: 'cause'});
+    await call($, 'record_finding', {
+      ...HAPPENED,
+      part: 'resolve',
+      status: 'waiting',
+      waitingOn: "the team's rerun of the delivery",
+    });
     expect(await $.classic.Stop({stop_hook_active: false})).not.toHaveProperty(
       'block',
     );

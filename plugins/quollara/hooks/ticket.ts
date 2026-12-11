@@ -1,30 +1,24 @@
 /**
  * @fileoverview What the incident's ticket holds, for every tracker. The
  * ticket holds one summary, which the agent keeps current, and updates. Each
- * update covers the steps whose findings the ticket does not hold yet. This
+ * update covers the parts whose findings the ticket does not hold yet. This
  * module builds both as models of labeled lines, with the times already
  * written in the tracker's zone. A tracker's writer (trackers/) turns a model
  * into the tracker's own text.
  */
 
-import type {
-  ActionItem,
-  Call,
-  Draft,
-  Fact,
-  Incident,
-  Step,
-  Strip,
-} from '../types';
+import type {ActionItem, Call, Draft, Fact, Incident, Part} from '../types';
 import {
   ACTION_STATE_NAME,
   canAnswer,
   citing,
   headlineOf,
-  shownStep,
+  PART_NAME,
+  shownPart,
+  STAGE_NAME,
+  stageWords,
+  STAGES,
   statusWords,
-  STEP_NAME,
-  STEPS,
 } from './incident';
 import {clockIn} from './time';
 import type {Clock} from './time';
@@ -52,18 +46,20 @@ export interface UnknownLine {
   whoCanAnswer: string;
 }
 
-/** What one step found, as an update tells it. */
+/** What one part found, as an update tells it. */
 export interface FoundModel {
-  step: string;
-  /** True when the ticket already held a finding for this step. */
+  part: string;
+  /** True when the ticket already held a finding for this part. */
   isUpdated: boolean;
-  /** The step's headline, for a step that does not lead the update. */
+  /** The part's headline, for a part that does not lead the update. */
   headline?: string;
   /**
-   * The step's summary, for a step that does not lead the update. The leading
-   * step's headline and summary open the update instead.
+   * The part's summary, for a part that does not lead the update. The leading
+   * part's headline and summary open the update instead.
    */
   summary?: string;
+  /** The part's status in words, such as "waits on the producer's answer". */
+  status: string;
   facts: Line[];
   tables: Array<{
     title: string;
@@ -72,7 +68,6 @@ export interface FoundModel {
     /** The calls that the table rests on, such as "calls 4 and 7". */
     source?: string;
   }>;
-  months: Array<{title: string; lines: Line[]}>;
   unknowns: UnknownLine[];
   /** The agent's own reading or proposal. */
   assessment: Line[];
@@ -80,20 +75,21 @@ export interface FoundModel {
 
 /**
  * An update. It leads with its news, the headline and summary of its newest
- * step other than Report, then what comes next and the changed action items,
- * then each step in order.
+ * part, then the changed action items, then each part in order.
  */
 export interface UpdateModel {
-  /** The step that leads the update. Missing when it carries no finding. */
-  step?: string;
-  /** True when the ticket already held a finding for the leading step. */
+  /** The part that leads the update. Missing when it carries no finding. */
+  part?: string;
+  /** True when the ticket already held a finding for the leading part. */
   isUpdated?: boolean;
   headline?: string;
-  /** The leading step's summary. */
+  /** The leading part's summary. */
   message?: string;
+  /** The leading part's status in words. */
+  status?: string;
   /** The action items that are new or changed since the ticket last showed them. */
   changed: ActionLine[];
-  /** What each step found, in the loop's order. */
+  /** What each part found, in order. */
   found: FoundModel[];
   drafts: Draft[];
   /** The calls that the findings cite, each once, as they ran. */
@@ -105,7 +101,7 @@ export interface UpdateModel {
     status: string;
     event: string;
     more: number;
-    /** The steps whose findings cite the call. */
+    /** The parts whose findings cite the call. */
     citedBy: string[];
   }>;
   /** The zone the update's times are written in, by name. */
@@ -113,13 +109,13 @@ export interface UpdateModel {
 }
 
 /**
- * The ticket's summary. It tells the incident so far, says where it is, and
- * gives the action items.
+ * The ticket's summary. It tells the incident so far, says where each stage
+ * stands, and gives the action items.
  */
 export interface SummaryModel {
   story: string;
-  /** Each step that has a status, with the status in words, in order. */
-  steps: Array<{step: string; status: string}>;
+  /** Each stage, in order, with its status in words. */
+  stages: Array<{stage: string; status: string}>;
   actions: ActionLine[];
 }
 
@@ -166,22 +162,6 @@ export function changedActions(incident: Incident): ActionItem[] {
 }
 
 /**
- * Gives each step that has a status, as the agent gave it.
- *
- * @param incident - The incident.
- * @returns Each started step's name and status in words, in order.
- */
-function statuses(incident: Incident): SummaryModel['steps'] {
-  return STEPS.flatMap(one => {
-    const shown = shownStep(incident, one);
-
-    return shown?.status
-      ? [{step: STEP_NAME[one], status: statusWords(shown)}]
-      : [];
-  });
-}
-
-/**
  * Writes a fact as a line, with the calls that it rests on when it is a
  * finding's fact.
  *
@@ -198,37 +178,10 @@ function line(one: Fact, write: (value: Fact['value']) => string): Line {
 }
 
 /**
- * Writes a month as lines: the number of days of each result, then the notes.
+ * Keeps one draft for each title: a later part knows more, so its text
+ * replaces an earlier part's, in the place of the first.
  *
- * @param strip - The month, with a tone for each day.
- * @param write - Writes a note's value in the tracker's zone.
- * @returns The month's title and lines.
- */
-function month(
-  strip: Strip,
-  write: (one: Fact['value']) => string,
-): {title: string; lines: Line[]} {
-  const count = (tone: string) => {
-    const days = strip.days.filter(day => day === tone).length;
-    return days === 1 ? '1 day' : `${days} days`;
-  };
-
-  return {
-    title: strip.title,
-    lines: [
-      {label: 'On time and usable', value: count('good')},
-      {label: 'Late', value: count('late')},
-      {label: 'No passing run recorded', value: count('bad')},
-      ...strip.notes.map(note => line(note, write)),
-    ],
-  };
-}
-
-/**
- * Keeps one draft for each title: a later step knows more, so its text
- * replaces an earlier step's, in the place of the first.
- *
- * @param drafts - The drafts of the covered steps, in the order of the steps.
+ * @param drafts - The drafts of the covered parts, in the order of the parts.
  * @returns One draft for each title.
  */
 function oneOfEach(drafts: Draft[]): Draft[] {
@@ -239,29 +192,35 @@ function oneOfEach(drafts: Draft[]): Draft[] {
  * Builds an update.
  *
  * @param incident - The incident, with its ticket as last posted.
- * @param covered - The steps whose findings the update carries, in the loop's
- *   order. The list is empty for an update of changed action items alone.
+ * @param covered - The parts whose findings the update carries, in order. The
+ *   list is empty for an update of changed action items alone.
  * @param calls - The incident log.
  * @returns The update's model.
  */
 export function updateModel(
   incident: Incident,
-  covered: Step[],
+  covered: Part[],
   calls: Call[],
 ): UpdateModel {
   const clock = clockIn(incident.timeZone);
   const lines = (list: Fact[]) => list.map(one => line(one, clock.value));
-  const latest = covered[covered.length - 1];
-  // The incident's news leads. A report of the period follows the steps
-  // that it counts, so it leads only an update that carries nothing else.
-  const step = covered.filter(one => one !== 'report').pop() ?? latest;
-  const lead = step ? incident.findings[step] : undefined;
-  const headline = step ? headlineOf(incident, step) : undefined;
-  // The mod saw the ticket hold this step's finding before.
-  const isHeld = (one: Step) => incident.ticket.steps[one] !== undefined;
+  // The incident's news leads: the newest part of the data's own story. A
+  // proposal to prevent the next failure leads only an update that carries
+  // nothing else.
+  const part =
+    covered.filter(one => one !== 'prevent').pop() ??
+    covered[covered.length - 1];
+  const lead = part ? incident.findings[part] : undefined;
+  const headline = part ? headlineOf(incident, part) : undefined;
+  // The mod saw the ticket hold this part's finding before.
+  const isHeld = (one: Part) => incident.ticket.parts[one] !== undefined;
+  const status = (one: Part) =>
+    clock.times(statusWords(shownPart(incident, one)));
 
   return {
-    ...(step ? {step: STEP_NAME[step], isUpdated: isHeld(step)} : {}),
+    ...(part
+      ? {part: PART_NAME[part], isUpdated: isHeld(part), status: status(part)}
+      : {}),
     ...(headline ? {headline} : {}),
     ...(lead?.summary ? {message: lead.summary} : {}),
     changed: actionLines(changedActions(incident), clock),
@@ -270,14 +229,15 @@ export function updateModel(
       if (!found) {
         return [];
       }
-      const isLead = one === step;
+      const isLead = one === part;
 
       return [
         {
-          step: STEP_NAME[one],
+          part: PART_NAME[one],
           isUpdated: isHeld(one),
           ...(!isLead && found.headline ? {headline: found.headline} : {}),
           ...(!isLead && found.summary ? {summary: found.summary} : {}),
+          status: status(one),
           facts: lines(found.facts),
           tables: (found.tables ?? []).map(table => ({
             title: clock.times(table.title),
@@ -287,7 +247,6 @@ export function updateModel(
             ),
             ...(table.calls ? {source: citing(table.calls)} : {}),
           })),
-          months: found.strip ? [month(found.strip, clock.value)] : [],
           unknowns: (found.unknowns ?? []).map(one => ({
             question: clock.times(one.question),
             whoCanAnswer: canAnswer(clock.times(one.whoCanAnswer)),
@@ -311,7 +270,7 @@ export function updateModel(
         more: call.arguments.more,
         citedBy: covered
           .filter(one => call.cited.includes(one))
-          .map(one => STEP_NAME[one]),
+          .map(one => PART_NAME[one]),
       })),
     timeZone: clock.name,
   };
@@ -325,9 +284,14 @@ export function updateModel(
  * @returns The summary's model.
  */
 export function summaryModel(incident: Incident, story: string): SummaryModel {
+  const clock = clockIn(incident.timeZone);
+
   return {
     story,
-    steps: statuses(incident),
-    actions: actionLines(incident.actions, clockIn(incident.timeZone)),
+    stages: STAGES.map(one => ({
+      stage: STAGE_NAME[one],
+      status: clock.times(stageWords(incident, one)),
+    })),
+    actions: actionLines(incident.actions, clock),
   };
 }

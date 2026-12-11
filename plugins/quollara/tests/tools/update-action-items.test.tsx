@@ -24,7 +24,7 @@ describe('update_action_items', () => {
 
     expect(answer).toMatchObject({
       result:
-        'The incident pane shows 2 action items. A new or changed action item is news for the team: post it with compose_update, with update true.',
+        'The incident pane shows 2 action items. A new or changed action item is news for the team. Post it with compose_update, with update true.',
     });
     for (const text of [
       'Tell the producer?',

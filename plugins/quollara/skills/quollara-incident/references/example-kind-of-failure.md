@@ -3,7 +3,7 @@
 ## The situation
 
 Three deliveries were not usable at the time that the team agreed. The
-first was not there in time: its availability step failed in the runs
+first was not there in time. Its availability step failed in the runs
 before the agreed time, and passed in a run after it. The second was there
 in time, but its run failed a later step, such as `readable`, with a reason
 code. The agent's first query reads only the availability step of each
@@ -13,8 +13,8 @@ availability step has no reason code.
 ## Done well
 
 The agent calls the first delivery late and the second failed, and names
-the owner of each: the producer's timing for the first, and the producer's
-file for the second. For the third, it reads every step of the failed run
+the owner of each. The producer's timing owns the first, and the producer's
+file owns the second. For the third, it reads every step of the failed run
 before it names the kind, and finds which step failed and its reason code.
 
 ## Done badly

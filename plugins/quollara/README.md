@@ -9,8 +9,13 @@ ticket current. Your team reviews its work as needed to close the loop.
 Claude asks a person only for what the team keeps for itself, such as
 telling the producer or changing a check.
 
-The incident pane beside the chat shows the incident's steps, what each
-step found, and the calls that each fact rests on.
+Claude tracks each incident in three stages. Investigate covers the loop's
+detect, triage and diagnose, and finds what happened and then the cause. Resolve follows
+the team's fix until the data passes again and the team confirms it.
+Prevent is the change that catches or stops the next occurrence, which the
+team decides, often once a problem comes back. The incident pane beside the
+chat shows each stage's status, what each part found, and the calls that
+each fact rests on.
 
 ## What it holds
 
@@ -19,16 +24,19 @@ which tracker holds its incidents, writes `quollara.toml` in the workspace,
 and checks that Claude can read the records. It also proposes the
 workspace's permission settings, which keep the team's actions, such as
 merging a pull request, out of Claude's reach. The skill `quollara-incident`
-handles an incident through the six steps of the data incident loop. The
+investigates an incident and follows it until the team confirms it
+resolved. The skill `quollara-prevent` proposes the change that prevents a
+failure, from one ticket or several, and records the team's decision. The
 skill `quollara-report` reports how the team's deliveries went over a
 period, from the records and the team's own expectations. The skill
 `quollara-records-and-trackers` holds one guide for each system that the
-other skills reach: the records, the tracker, the team's checks and the
-data.
+other skills reach, such as the records, the tracker, the team's checks and
+the data.
 
 The incident pane opens with `/incident`. Its four tools open the
-incident, record a step's finding, update the action items, and compose the
-ticket's text. Before Claude posts, a second reading with none of the
+incident, record a part's finding and status, update the action items, and
+compose the ticket's text. A status that rests on the team, such as
+resolved, needs the team's answer, quoted from the call that read it. Before Claude posts, a second reading with none of the
 session's history checks the text against the calls that it cites. Claude
 posts the text with the tracker's own MCP server, so each write shows in the
 session and follows its permissions.
@@ -50,7 +58,7 @@ session and follows its permissions.
 
    Claude Code can say that the option `hide` is not set. You can leave it
    unset. It lists text that the incident pane hides, such as an account
-   or a server name: set it with `/plugin configure quollara@quollara`
+   or a server name. Set it with `/plugin configure quollara@quollara`
    when you need it.
 
 2. Connect an MCP server that reads the run records, such as Google's

@@ -2,23 +2,22 @@
  * @fileoverview Draws the incident pane.
  *
  * The pane shows one incident, read from top to bottom like a report: a
- * header of labeled facts, the loop's progress, the action items, then one
- * titled section for each step of the data incident loop, with what the step
- * found. The pane shows each MCP call, raw, under the findings that cite it,
+ * header of labeled facts, the stages' progress, the action items, then one
+ * titled section for each part of the incident, with what the part found. The pane shows each MCP call, raw, under the findings that cite it,
  * and shows the calls that no finding cites apart, so that none is hidden.
  */
 
 import type {ElementTable} from 'claude-code';
 
 import type {Call, Incident} from '../../types';
-import {STEPS} from '../incident';
+import {PARTS} from '../incident';
 import {clockIn} from '../time';
 import {callLog} from './calls';
 import type {LogView} from './calls';
 import {actionItems, header, progress} from './header';
 import {heading} from './kit';
 import type {Kit} from './kit';
-import {stepSection} from './steps';
+import {partSection} from './parts';
 
 /** What the pane shows. */
 export interface PaneView extends LogView {
@@ -101,16 +100,16 @@ function report(
       {header(kit, incident, columns)}
       {progress(kit, incident, columns)}
       {actionItems(kit, incident.actions)}
-      {STEPS.map(step =>
-        stepSection(
+      {PARTS.map(part =>
+        partSection(
           kit,
           incident,
-          step,
+          part,
           callLog(
             kit,
             view,
-            `log-${step}`,
-            log.filter(call => call.cited.includes(step)),
+            `log-${part}`,
+            log.filter(call => call.cited.includes(part)),
           ),
         ),
       )}

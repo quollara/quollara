@@ -13,7 +13,7 @@ When the team can answer, the agent asks whether the table holds the
 team's agreement before a finding rests on it. When nobody will answer, it
 writes that the data was first usable one hour and a half after the usable
 time in the table, and asks the team to confirm the table. Its headline
-says the same: "first usable after the time in the table of due times".
+says the same, "first usable after the time in the table of due times".
 
 ## Done badly
 

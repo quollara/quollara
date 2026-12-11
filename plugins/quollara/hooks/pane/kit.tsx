@@ -26,7 +26,7 @@ export interface HeadingLook {
   colour?: string;
   /** The mark before the title. */
   mark?: Mark;
-  /** Draws the title dimmed, as for a step that is not reached yet. */
+  /** Draws the title dimmed, as for a part that has not started. */
   isDim?: boolean;
 }
 

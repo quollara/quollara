@@ -11,16 +11,16 @@ the file in any run that day, and no later run exists.
 
 ## Done well
 
-The agent writes what each run observed: twice the rows, then the same rows
-as the producer's file. It asks the owner of the load how the rows came to
+The agent writes what each run observed. The first run found twice the
+rows, and the later run found the same rows as the producer's file. It asks the owner of the load how the rows came to
 be doubled. For the second delivery, it writes that the rerun passed under
 the lowered bound, on the same file. For the third, its headline says that
 no run found the file, up to the time of the last run.
 
 ## Done badly
 
-The agent writes that the load ran twice and that a reload fixed it: a
-sequence of operations that no record shows. It writes that the second
+The agent writes that the load ran twice and that a reload fixed it. No
+record shows that sequence of operations. It writes that the second
 delivery was corrected, when only the requirement changed. It writes that
 different digests mean different rows. Its headline for the third says
 that the file never arrived, which no run can show.

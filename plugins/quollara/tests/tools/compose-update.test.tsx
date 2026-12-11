@@ -1,8 +1,8 @@
 import {describe, expect, test} from 'claude-code/testing';
 import {
   OPENED,
-  TRIAGE,
-  triageCiting,
+  HAPPENED,
+  happenedCiting,
   STORY,
   engine,
   recordsServer,
@@ -24,7 +24,7 @@ function open(label: string) {
 
 describe('compose_update', () => {
   test(
-    'leads with the news, then tells each step in full',
+    'leads with the news, then tells each part in full',
     {options: {hide: 'acme-prod=example'}},
     async ($, on) => {
       engine(on);
@@ -33,7 +33,7 @@ describe('compose_update', () => {
 
       await query($, 'SELECT * FROM `acme-prod.records.delivery_steps`');
       await call($, 'record_finding', {
-        ...TRIAGE,
+        ...HAPPENED,
         facts: [
           {
             label: 'File arrived',
@@ -77,21 +77,22 @@ describe('compose_update', () => {
         "Post the two texts below on the incident's ticket with the tracker's MCP server",
       );
       expect(note).toContain(
-        "put it in place of the ticket's summary, where the tracker's guide",
+        "Put the summary in place of the ticket's summary, where the tracker's guide",
       );
       expect(note).toContain(
-        'show the steps that are not done, and whether an action item is open',
+        'show the stages that have not ended, and whether an action item is open',
       );
       expect(note).not.toMatch(/label|GitHub/);
       expect(update).toMatch(
         new RegExp(
           `^${[
-            '## Triage: one late file, no bad data',
+            '## What happened: one late file, no bad data',
             'The file for 1 January arrived late. Nothing else was hit.',
+            '\\*\\*Status:\\*\\* done\\.',
             '### Action items, new or changed',
             '- \\*\\*Tell the producer\\?\\*\\*',
             '    > \\*\\*Open.\\*\\* The data owner decides.',
-            '### Triage',
+            '### What happened',
             '- \\*\\*File arrived:\\*\\* 2 Jan 2000, 8:40 AM \\(call 1\\)',
             '\\*\\*Checks of the delivery\\*\\*',
           ].join('\\n\\n')}`,
@@ -121,15 +122,15 @@ describe('compose_update', () => {
     const asked = open('Tell the producer?');
 
     await call($, 'update_action_items', {items: [asked]});
-    await call($, 'record_finding', TRIAGE);
+    await call($, 'record_finding', HAPPENED);
     await comment(
       $,
       posted(await call($, 'compose_update', {story: STORY, update: true}))
         .update,
     );
     await call($, 'record_finding', {
-      ...TRIAGE,
-      step: 'diagnose',
+      ...HAPPENED,
+      part: 'cause',
       status: 'done',
       headline: 'the producer wrote the file late',
     });
@@ -171,7 +172,7 @@ describe('compose_update', () => {
     trackerServer(on);
     await opened($);
 
-    await call($, 'record_finding', TRIAGE);
+    await call($, 'record_finding', HAPPENED);
     const alone = posted(
       await call($, 'compose_update', {story: STORY, update: false}),
     );
@@ -188,12 +189,12 @@ describe('compose_update', () => {
     expect(alone.note).not.toContain('The update:');
     expect(alone.summary).toContain(`## Incident summary\n\n${STORY}`);
     expect(alone.update).toBe('');
-    expect(update).toContain('## Triage: one late file, no bad data');
+    expect(update).toContain('## What happened: one late file, no bad data');
     // With nothing new, the summary alone is still written.
     expect(
       posted(await call($, 'compose_update', {story: STORY, update: false}))
         .summary,
-    ).toContain('**Where it is:**\n\n- Triage: done.');
+    ).toContain('**Where it is:**\n\n- **Investigate:** in progress.');
   });
 
   test('refuses when nothing is new', async ($, on) => {
@@ -202,11 +203,11 @@ describe('compose_update', () => {
     await opened($, {
       ...OPENED,
       onTicket: {
-        steps: [
+        parts: [
           {
-            step: 'report',
-            headline: '80 of 90 days were ready',
-            status: 'done',
+            part: 'prevent',
+            headline: 'an alert when the file is not there by 6 AM',
+            status: 'proposed',
           },
         ],
         actions: [],
@@ -219,9 +220,9 @@ describe('compose_update', () => {
       text: NOTHING_NEW,
     });
     await call($, 'record_finding', {
-      ...TRIAGE,
-      step: 'report',
-      status: 'done',
+      ...HAPPENED,
+      part: 'prevent',
+      status: 'proposed',
     });
     await comment(
       $,
@@ -240,13 +241,11 @@ describe('compose_update', () => {
     await opened($);
 
     await call($, 'record_finding', {
-      ...TRIAGE,
-      step: 'detect',
-      status: 'done',
+      ...HAPPENED,
       headline: 'the report had no data at 7 AM',
     });
     await call($, 'record_finding', {
-      step: 'diagnose',
+      part: 'cause',
       status: 'done',
       headline: 'the producer wrote the file late',
       summary: 'Late.',
@@ -269,10 +268,10 @@ describe('compose_update', () => {
       '## Incident summary',
       'The producer wrote the file at 8:40 AM. The data was complete.',
       '**Where it is:**',
-      '- Detect: done.\n- Diagnose: done.',
+      '- **Investigate:** done.\n- **Resolve:** not started.\n- **Prevent:** not started.',
       '### Action items',
       'No action items.',
-      '<sub>The agent keeps this summary current. The comments below tell each step in full.</sub>',
+      '<sub>The agent keeps this summary current. The comments below tell each part in full.</sub>',
       '<!-- end of the incident summary -->',
     ]);
     // The summary names no other comment: each text stands on its own.
@@ -281,30 +280,32 @@ describe('compose_update', () => {
     expect(update).toContain(
       '### Draft: Question for the producer\n\n> Hello,\n>\n> why was the file late?',
     );
-    // A step that adds nothing to the update's lead gets no section.
-    expect(update).not.toContain('### Diagnose');
+    // A part that adds nothing to the update's lead gets no section.
+    expect(update).not.toContain('### Cause');
     expect(update).not.toContain('<details>');
   });
 
-  test("shows each step's status in the summary as the agent gave it", async ($, on) => {
+  test("shows each stage's status in the summary as the agent gave it", async ($, on) => {
     engine(on);
     await opened($);
 
+    await call($, 'record_finding', HAPPENED);
     await call($, 'record_finding', {
-      ...TRIAGE,
-      step: 'diagnose',
-      status: 'done',
+      ...HAPPENED,
+      part: 'cause',
+      status: 'waiting',
+      waitingOn: "the producer's answer",
     });
     await call($, 'record_finding', {
-      step: 'resolve',
+      part: 'resolve',
       status: 'waiting',
-      waitingOn: 'a passing run of the delivery',
+      waitingOn: "the team's rerun of the delivery",
       headline: 'no run of the delivery has passed',
       facts: [],
     });
     await call($, 'record_finding', {
-      step: 'prevent',
-      status: 'done',
+      part: 'prevent',
+      status: 'proposed',
       headline: 'an earlier alert would have helped',
       facts: [],
     });
@@ -313,7 +314,7 @@ describe('compose_update', () => {
     );
 
     expect(summary).toContain(
-      '**Where it is:**\n\n- Diagnose: done.\n- Resolve: waits on a passing run of the delivery.\n- Prevent: done.',
+      "**Where it is:**\n\n- **Investigate:** waits on the producer's answer.\n- **Resolve:** waits on the team's rerun of the delivery.\n- **Prevent:** proposed, awaiting the team.",
     );
   });
 
@@ -331,7 +332,7 @@ describe('compose_update', () => {
     // the item, and carries the finding.
     await call($, 'update_action_items', {items: [settled]});
     await call($, 'compose_update', {story: STORY, update: true});
-    await call($, 'record_finding', TRIAGE);
+    await call($, 'record_finding', HAPPENED);
     const second = posted(
       await call($, 'compose_update', {story: STORY, update: true}),
     );
@@ -339,7 +340,9 @@ describe('compose_update', () => {
     expect(second.update).toContain(
       '- **Alert at 6 AM?**\n\n    > **Decided.** Yes, to the on-call.',
     );
-    expect(second.update).toContain('## Triage: one late file, no bad data');
+    expect(second.update).toContain(
+      '## What happened: one late file, no bad data',
+    );
 
     // Posted with the agent's own words around it: on the ticket from then on.
     await comment($, `Posting the update.\n\n${second.update}`);
@@ -355,7 +358,7 @@ describe('compose_update', () => {
     trackerServer(on, true);
     await opened($);
 
-    await call($, 'record_finding', TRIAGE);
+    await call($, 'record_finding', HAPPENED);
     const first = posted(
       await call($, 'compose_update', {story: STORY, update: true}),
     );
@@ -365,75 +368,49 @@ describe('compose_update', () => {
       await call($, 'compose_update', {story: STORY, update: true}),
     );
 
-    expect(again.update).toContain('## Triage: one late file, no bad data');
+    expect(again.update).toContain(
+      '## What happened: one late file, no bad data',
+    );
   });
 
-  test("leads with the incident's news, not with a report of the period", async ($, on) => {
+  test("leads with the incident's news, not with a proposal to prevent it", async ($, on) => {
     engine(on);
     recordsServer(on, 1);
     await opened($);
 
     await query($, 'SELECT 1');
     await call($, 'record_finding', {
-      step: 'diagnose',
+      part: 'cause',
       status: 'done',
       headline: 'the producer sent the file of the day before',
       summary: 'The file held the trips of 31 December.',
       facts: [],
     });
     await call($, 'record_finding', {
-      step: 'report',
-      status: 'done',
-      headline: '30 of 31 days were usable on time',
-      summary: 'January had one late day, this one.',
-      facts: [{label: 'Days due', value: '31', calls: [1]}],
+      part: 'prevent',
+      status: 'proposed',
+      headline: 'an alert when the file is not there by 6 AM',
+      summary: 'The alert would have told the team at 6 AM.',
+      facts: [
+        {label: 'Would have fired', value: '1 of 90 deliveries', calls: [1]},
+      ],
     });
     const {update} = posted(
       await call($, 'compose_update', {story: STORY, update: true}),
     );
 
-    expect(update.split('\n\n').slice(0, 5)).toEqual([
-      '## Diagnose: the producer sent the file of the day before',
+    expect(update.split('\n\n').slice(0, 7)).toEqual([
+      '## Cause: the producer sent the file of the day before',
       'The file held the trips of 31 December.',
-      '### Report: 30 of 31 days were usable on time',
-      'January had one late day, this one.',
-      '- **Days due:** 31 (call 1)',
+      '**Status:** done.',
+      '### Prevent: an alert when the file is not there by 6 AM',
+      'The alert would have told the team at 6 AM.',
+      '**Status:** proposed, awaiting the team.',
+      '- **Would have fired:** 1 of 90 deliveries (call 1)',
     ]);
   });
 
-  test("counts the report's days by what the runs showed, each in its unit", async ($, on) => {
-    engine(on);
-    recordsServer(on, 1);
-    await opened($);
-
-    await query($, 'SELECT 1');
-    await call($, 'record_finding', {
-      step: 'report',
-      status: 'done',
-      headline: '29 of 31 days were usable on time',
-      summary: 'January had one late day and one day with no passing run.',
-      facts: [{label: 'Days due', value: '31', calls: [1]}],
-      calendar: {
-        title: 'January',
-        year: 2000,
-        month: 1,
-        days: Array.from({length: 31}, (_, i) =>
-          i === 0 ? 'late' : i === 17 ? 'bad' : 'good',
-        ),
-        notes: [],
-      },
-    });
-    const {update} = posted(
-      await call($, 'compose_update', {story: STORY, update: true}),
-    );
-
-    expect(update).toContain('- **On time and usable:** 29 days');
-    expect(update).toContain('- **Late:** 1 day');
-    expect(update).toContain('- **No passing run recorded:** 1 day');
-    expect(update).not.toContain('Could not be used');
-  });
-
-  test('writes a draft once, as the later step gives it', async ($, on) => {
+  test('writes a draft once, as the later part gives it', async ($, on) => {
     engine(on);
     await opened($);
 
@@ -441,15 +418,16 @@ describe('compose_update', () => {
       {title: 'Question for the producer', text},
     ];
     await call($, 'record_finding', {
-      ...TRIAGE,
-      step: 'diagnose',
+      ...HAPPENED,
+      part: 'cause',
       status: 'done',
       drafts: question('Why was the file late?'),
     });
     await call($, 'record_finding', {
-      ...TRIAGE,
-      step: 'resolve',
-      status: 'done',
+      ...HAPPENED,
+      part: 'resolve',
+      status: 'waiting',
+      waitingOn: "the team's rerun of the delivery",
       drafts: question('Why was the file late, and will it be late again?'),
     });
     const {update} = posted(
@@ -471,7 +449,7 @@ describe('compose_update', () => {
     const columns = Array.from({length: 150}, (_, i) => `column_${i}`);
     const sql = `SELECT ${columns.join(', ')} FROM daily_file`;
     await query($, sql);
-    await call($, 'record_finding', triageCiting([1]));
+    await call($, 'record_finding', happenedCiting([1]));
     const {update} = posted(
       await call($, 'compose_update', {story: STORY, update: true}),
     );
@@ -500,7 +478,7 @@ describe('compose_update', () => {
       tool: 'Read',
       file_path: '/home/someone/shared/records/run-2.json',
     } as never);
-    await call($, 'record_finding', triageCiting([1, 2]));
+    await call($, 'record_finding', happenedCiting([1, 2]));
     const {update} = posted(
       await call($, 'compose_update', {story: STORY, update: true}),
     );
@@ -520,7 +498,7 @@ describe('compose_update', () => {
     await query($, 'SELECT 2');
     await query($, 'SELECT 3');
     await call($, 'record_finding', {
-      ...TRIAGE,
+      ...HAPPENED,
       facts: [
         {label: 'Deliveries hit', value: '1', calls: [1]},
         {label: 'Rows', value: '20', calls: [1]},
@@ -546,7 +524,7 @@ describe('compose_update', () => {
     expect(update).not.toContain('**Call 2**');
   });
 
-  test('covers every step that the ticket does not hold yet', async ($, on) => {
+  test('covers every part that the ticket does not hold yet', async ($, on) => {
     engine(on);
     recordsServer(on, 1);
     trackerServer(on);
@@ -555,28 +533,30 @@ describe('compose_update', () => {
     await query($, 'SELECT 1');
     await query($, 'SELECT 2');
     await query($, 'SELECT 3');
+    await call($, 'record_finding', happenedCiting([1, 2]));
     await call($, 'record_finding', {
-      ...triageCiting([1, 2]),
-      step: 'detect',
-      status: 'done',
-      headline: 'the landing check failed',
-      summary: 'The landing check failed at 6:00 AM.',
+      ...happenedCiting([2, 3]),
+      part: 'cause',
+      headline: 'the producer wrote the file late',
+      summary: 'The producer wrote the file at 8:40 AM.',
     });
-    await call($, 'record_finding', triageCiting([2, 3]));
     const {update} = posted(
       await call($, 'compose_update', {story: STORY, update: true}),
     );
 
-    // The last step leads; each earlier step tells its own headline and summary.
-    expect(update.split('\n\n').slice(0, 6)).toEqual([
-      '## Triage: one late file, no bad data',
+    // The newest part leads; each earlier part tells its own headline,
+    // summary and status.
+    expect(update.split('\n\n').slice(0, 8)).toEqual([
+      '## Cause: the producer wrote the file late',
+      'The producer wrote the file at 8:40 AM.',
+      '**Status:** done.',
+      '### What happened: one late file, no bad data',
       'The file for 1 January arrived late. Nothing else was hit.',
-      '### Detect: the landing check failed',
-      'The landing check failed at 6:00 AM.',
+      '**Status:** done.',
       '- **Deliveries hit:** 1 (the file for 1 January) (calls 1 and 2)',
-      '### Triage',
+      '### Cause',
     ]);
-    // Each call once, with the steps that cite it.
+    // Each call once, with the parts that cite it.
     expect(update).toContain(
       '<details><summary>Evidence: 3 calls, as they ran</summary>',
     );
@@ -584,9 +564,9 @@ describe('compose_update', () => {
       [...update.matchAll(/^\| (\d) \|.*\| ([^|]+) \|$/gm)].map(
         one => `${one[1]}: ${one[2]}`,
       ),
-    ).toEqual(['1: Detect', '2: Detect, Triage', '3: Triage']);
+    ).toEqual(['1: What happened', '2: What happened, Cause', '3: Cause']);
 
-    // Posted once, both steps are on the ticket.
+    // Posted once, both parts are on the ticket.
     await comment($, update);
     expect(
       await call($, 'compose_update', {story: STORY, update: true}),

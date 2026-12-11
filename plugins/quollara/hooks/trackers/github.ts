@@ -165,35 +165,36 @@ function unknowns(list: UpdateModel['found'][number]['unknowns']): string {
 }
 
 /**
- * Writes a step's heading: its name, "updated" when the ticket held the
- * step's finding before, and its headline.
+ * Writes a part's heading: its name, "updated" when the ticket held the
+ * part's finding before, and its headline.
  *
- * @param step - The step's name.
- * @param isUpdated - Whether the ticket held the step's finding before.
- * @param headline - The step's headline, if any.
+ * @param part - The part's name.
+ * @param isUpdated - Whether the ticket held the part's finding before.
+ * @param headline - The part's headline, if any.
  * @returns The heading's text, without its Markdown level.
  */
-function stepTitle(
-  step: string,
+function partTitle(
+  part: string,
   isUpdated: boolean | undefined,
   headline: string | undefined,
 ): string {
-  const name = isUpdated ? `${step}, updated` : step;
+  const name = isUpdated ? `${part}, updated` : part;
 
   return headline ? `${name}: ${headline}` : name;
 }
 
 /**
- * Writes what one step found: its heading, its summary, its facts, tables
- * and months, what is not known yet, and the agent's assessment.
+ * Writes what one part found: its heading, its summary and status, its facts
+ * and tables, what is not known yet, and the agent's assessment.
  *
- * @param found - What the step found.
- * @returns The section's Markdown, or nothing when the step adds nothing to
+ * @param found - What the part found.
+ * @returns The section's Markdown, or nothing when the part adds nothing to
  *   the update's lead.
  */
 function section(found: UpdateModel['found'][number]): string[] {
   const body = [
     ...(found.summary ? [found.summary] : []),
+    ...(found.headline ? [statusLine(found.status)] : []),
     ...(found.facts.length > 0 ? [facts(found.facts)] : []),
     ...found.tables.map(one =>
       [
@@ -201,7 +202,6 @@ function section(found: UpdateModel['found'][number]): string[] {
         ...(one.source ? [`<sub>From ${one.source}.</sub>`] : []),
       ].join('\n\n'),
     ),
-    ...found.months.map(one => `**${one.title}**\n\n${facts(one.lines)}`),
     ...(found.unknowns.length > 0
       ? [`**Not known yet**\n\n${unknowns(found.unknowns)}`]
       : []),
@@ -214,29 +214,42 @@ function section(found: UpdateModel['found'][number]): string[] {
   }
 
   return [
-    `### ${stepTitle(found.step, found.isUpdated, found.headline)}`,
+    `### ${partTitle(found.part, found.isUpdated, found.headline)}`,
     ...body,
   ];
 }
 
 /**
- * Writes an update. Its news comes first: the leading step's headline
- * and summary, and the changed action items. Each step follows
- * in order, then the drafts and the folded evidence.
+ * Writes a part's status as a line of its own.
+ *
+ * @param status - The status in words.
+ * @returns The line's Markdown.
+ */
+function statusLine(status: string): string {
+  return `**Status:** ${oneLine(status)}.`;
+}
+
+/**
+ * Writes an update. Its news comes first: the leading part's headline,
+ * summary and status, and the changed action items. Each part follows in
+ * order, then the drafts and the folded evidence.
  *
  * @param model - The update's model.
  * @returns The update's Markdown.
  */
 function update(model: UpdateModel): string {
-  const title = model.step
-    ? `## ${stepTitle(model.step, model.isUpdated, model.headline)}`
+  const title = model.part
+    ? `## ${partTitle(model.part, model.isUpdated, model.headline)}`
     : '## Action items, new or changed';
   const parts = [title];
   if (model.message) {
     parts.push(model.message);
   }
+  if (model.status) {
+    parts.push(statusLine(model.status));
+  }
   if (model.changed.length > 0) {
-    if (model.step) {
+    if (model.part) {
       parts.push('### Action items, new or changed');
     }
     parts.push(actionItems(model.changed));
@@ -262,14 +275,12 @@ function summary(model: SummaryModel): string {
   return [
     SUMMARY_TITLE,
     model.story,
-    `**Where it is:**\n\n${
-      model.steps.length > 0
-        ? model.steps.map(one => `- ${one.step}: ${one.status}.`).join('\n')
-        : 'No step has started.'
-    }`,
+    `**Where it is:**\n\n${model.stages
+      .map(one => `- **${one.stage}:** ${oneLine(one.status)}.`)
+      .join('\n')}`,
     '### Action items',
     model.actions.length > 0 ? actionItems(model.actions) : 'No action items.',
-    '<sub>The agent keeps this summary current. The comments below tell each step in full.</sub>',
+    '<sub>The agent keeps this summary current. The comments below tell each part in full.</sub>',
     SUMMARY_END,
   ].join('\n\n');
 }

@@ -2,19 +2,21 @@ import {describe, expect, test} from 'claude-code/testing';
 import {
   PANE,
   QUERY_TOOL,
-  TRIAGE,
-  triageCiting,
+  HAPPENED,
+  happenedCiting,
   engine,
   recordsServer,
   query,
   call,
   opened,
   posted,
+  readTicket,
   STORY,
+  ticketServer,
 } from '../support/engine';
 
 describe('record_finding', () => {
-  test('shows the calls that the finding cites, raw, under its step', async ($, on) => {
+  test('shows the calls that the finding cites, raw, under its part', async ($, on) => {
     const written: string[] = [];
     engine(on, written);
     recordsServer(on, 2);
@@ -24,12 +26,12 @@ describe('record_finding', () => {
       $,
       "SELECT step FROM delivery_steps WHERE delivery_key = 'day=2000-01-01'",
     );
-    const answer = await call($, 'record_finding', triageCiting([1]));
+    const answer = await call($, 'record_finding', happenedCiting([1]));
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
     expect(answer).toMatchObject({
       result: expect.stringContaining(
-        "Recorded in the incident pane under Triage. Keep the ticket's summary current with compose_update. As you recorded it: Detect not started. Triage done.",
+        "Recorded in the incident pane under What happened. Keep the ticket's summary current with compose_update. The parts stand as you recorded them. What happened, done. Cause, not started.",
       ),
     });
     expect(
@@ -40,7 +42,7 @@ describe('record_finding', () => {
     ).toBeDefined();
     expect(await ui.find({type: 'Text', text: 'OTHER CALLS'})).toBeUndefined();
 
-    await ui.press({key: 'log-triage'});
+    await ui.press({key: 'log-happened'});
     expect(await ui.find({type: 'Text', text: QUERY_TOOL})).toBeDefined();
     expect(await ui.find({type: 'Text', text: 'ok'})).toBeDefined();
     expect(await ui.find({type: 'Text', text: '8:23 PM'})).toBeDefined();
@@ -61,7 +63,7 @@ describe('record_finding', () => {
     expect(written).toHaveLength(1);
     expect(written[0]).toMatch(/^\/data\/quollara\/logs\/session-1\/.+\.json$/);
 
-    await ui.press({key: 'log-triage'});
+    await ui.press({key: 'log-happened'});
     expect(await ui.find({type: 'Text', text: QUERY_TOOL})).toBeUndefined();
     await ui.unmount();
   });
@@ -73,9 +75,9 @@ describe('record_finding', () => {
 
     await query($, 'SELECT 1');
     await query($, 'SELECT 2');
-    await call($, 'record_finding', triageCiting([1, 2]));
+    await call($, 'record_finding', happenedCiting([1, 2]));
     await call($, 'record_finding', {
-      step: 'triage',
+      part: 'happened',
       status: 'done',
       facts: [{label: 'Deliveries hit', value: '1', calls: [2]}],
     });
@@ -85,7 +87,7 @@ describe('record_finding', () => {
       await ui.find({
         type: 'Button',
         text: 'Show log (1 call)',
-        key: 'log-triage',
+        key: 'log-happened',
       }),
     ).toBeDefined();
     expect(
@@ -104,15 +106,15 @@ describe('record_finding', () => {
     await opened($);
 
     await query($, 'SELECT 1');
-    const answer = await call($, 'record_finding', triageCiting([1, 7]));
+    const answer = await call($, 'record_finding', happenedCiting([1, 7]));
 
     expect(answer).toMatchObject({
-      text: 'No call 7 in the incident log; it has calls 1 to 1.',
+      text: 'No call 7 in the incident log. It has calls 1 to 1.',
     });
     // The finding was not recorded.
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
     expect(
-      await ui.find({type: 'Text', text: TRIAGE.headline}),
+      await ui.find({type: 'Text', text: HAPPENED.headline}),
     ).toBeUndefined();
     await ui.unmount();
   });
@@ -125,7 +127,7 @@ describe('record_finding', () => {
     await query($, 'SELECT 1');
     await query($, 'SELECT 2');
     await call($, 'record_finding', {
-      ...TRIAGE,
+      ...HAPPENED,
       facts: [{label: 'Deliveries hit', value: '1', calls: [2, 1]}],
       tables: [
         {
@@ -148,7 +150,7 @@ describe('record_finding', () => {
     await opened($);
 
     const answer = await call($, 'record_finding', {
-      ...TRIAGE,
+      ...HAPPENED,
       facts: [{label: 'Why it was late', value: 'Not known', calls: []}],
     });
 
@@ -162,7 +164,7 @@ describe('record_finding', () => {
     await opened($);
 
     await call($, 'record_finding', {
-      ...TRIAGE,
+      ...HAPPENED,
       unknowns: [
         {question: 'Why was the file late?', whoCanAnswer: 'the producer'},
       ],
@@ -183,45 +185,123 @@ describe('record_finding', () => {
     await ui.unmount();
   });
 
-  test('refuses a step that waits without saying on what', async ($, on) => {
+  test('refuses a part that waits without saying on what', async ($, on) => {
     engine(on);
     await opened($);
 
     const answer = await call($, 'record_finding', {
-      ...TRIAGE,
+      ...HAPPENED,
       status: 'waiting',
     });
 
     expect(answer).toMatchObject({
-      text: 'Give in waitingOn what the step waits on.',
+      text: 'Give in waitingOn what the part waits on.',
     });
   });
 
-  test('keeps each step at the status given, and reads the steps back', async ($, on) => {
+  test('keeps each part at the status given, and reads the parts back', async ($, on) => {
     engine(on);
     await opened($);
 
     await call($, 'record_finding', {
-      ...TRIAGE,
-      step: 'resolve',
+      ...HAPPENED,
+      part: 'resolve',
       status: 'waiting',
-      waitingOn: 'a passing run of the delivery',
+      waitingOn: "the team's rerun of the delivery",
     });
     const answer = await call($, 'record_finding', {
-      ...TRIAGE,
-      step: 'prevent',
+      ...HAPPENED,
+      part: 'prevent',
+      status: 'proposed',
     });
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
     // The agent's own record, read back word for word.
     expect(answer).toMatchObject({
       result:
-        "Recorded in the incident pane under Prevent. Keep the ticket's summary current with compose_update. As you recorded it: Detect not started. Triage not started. Diagnose not started. Resolve waits on a passing run of the delivery. Prevent done. Report not started.",
+        "Recorded in the incident pane under Prevent. Keep the ticket's summary current with compose_update. The parts stand as you recorded them. What happened, not started. Cause, not started. Resolve, waits on the team's rerun of the delivery. Prevent, proposed, awaiting the team.",
     });
     expect(
-      await ui.find({type: 'Text', text: 'a passing run of the delivery'}),
+      await ui.find({
+        type: 'Text',
+        text: "waits on the team's rerun of the delivery",
+      }),
     ).toBeDefined();
     await ui.unmount();
+  });
+
+  test('refuses a status that the part does not take', async ($, on) => {
+    engine(on);
+    await opened($);
+
+    const answer = await call($, 'record_finding', {
+      ...HAPPENED,
+      part: 'cause',
+      status: 'resolved',
+    });
+
+    expect(answer).toMatchObject({
+      text: 'Give Cause the status done or waiting.',
+    });
+  });
+
+  test("refuses a status that rests on the team without the team's answer", async ($, on) => {
+    engine(on);
+    await opened($);
+
+    const answer = await call($, 'record_finding', {
+      ...HAPPENED,
+      part: 'resolve',
+      status: 'resolved',
+    });
+
+    expect(answer).toMatchObject({
+      text: "resolved rests on the team. Give in answer the team's answer, word for word, with the call that read it. Until the team answers, keep the status that the evidence shows.",
+    });
+  });
+
+  test('refuses an answer that no cited call shows word for word', async ($, on) => {
+    engine(on);
+    ticketServer(on, ['The rerun is done; the data is fine now.']);
+    await opened($);
+    await readTicket($);
+
+    const answer = await call($, 'record_finding', {
+      ...HAPPENED,
+      part: 'resolve',
+      status: 'resolved',
+      answer: {quote: 'The data is fixed.', calls: [1]},
+    });
+
+    expect(answer).toMatchObject({
+      text: "No cited call shows the team's answer as you quoted it. Quote it word for word from the call that read it, such as the call that read the ticket's comments.",
+    });
+  });
+
+  test("shows a status that rests on the team with the team's answer, quoted", async ($, on) => {
+    engine(on);
+    ticketServer(on, ['The rerun is done;\nthe data is fine now.']);
+    await opened($);
+    await readTicket($);
+
+    const answer = await call($, 'record_finding', {
+      ...HAPPENED,
+      part: 'resolve',
+      status: 'resolved',
+      answer: {quote: 'The rerun is done; the data is fine now.', calls: [1]},
+    });
+    const {summary} = posted(
+      await call($, 'compose_update', {story: STORY, update: false}),
+    );
+
+    expect(answer).toMatchObject({
+      result: expect.stringContaining(
+        'Resolve, resolved. The team said “The rerun is done; the data is fine now.”',
+      ),
+    });
+    expect(summary).toContain(
+      '- **Resolve:** resolved. The team said “The rerun is done; the data is fine now.”.',
+    );
   });
 
   test('computes the time between two instants, and writes both', async ($, on) => {
@@ -231,7 +311,7 @@ describe('record_finding', () => {
     await query($, 'SELECT 1');
 
     await call($, 'record_finding', {
-      ...TRIAGE,
+      ...HAPPENED,
       facts: [
         {
           label: 'No run between',
