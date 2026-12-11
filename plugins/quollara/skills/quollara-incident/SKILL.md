@@ -190,8 +190,8 @@ quollara-report, and open no incident.
    that the ticket does not hold. Compose with `update` true. One update
    covers every finding that the ticket does not hold yet.
 3. Post each text as its result says, as it is. If a text is wrong,
-   record the finding again and compose again. Show the incident's step,
-   and whether an action item is open, as the tracker's guide says.
+   record the finding again and compose again. Show the steps that are not
+   done, and whether an action item is open, as the tracker's guide says.
 4. The reporter and the team read the ticket. Answer the reporter there,
    and write a draft only for someone who does not read the ticket.
 5. A failure of another delivery belongs to its own incident. Name it as

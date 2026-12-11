@@ -164,7 +164,7 @@ function posting(incident: Incident, summary: string, update?: string): string {
       : [
           "2. The update: add it to the ticket, after the ticket's earlier updates.",
         ]),
-    "Then show the incident's step, and whether an action item is open,",
+    'Then show the steps that are not done, and whether an action item is open,',
     "as the tracker's guide says. Change the ticket's state or close it only as the ticket convention of",
     'quollara-incident says.',
     '',

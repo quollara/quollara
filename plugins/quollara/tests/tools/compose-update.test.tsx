@@ -80,7 +80,7 @@ describe('compose_update', () => {
         "put it in place of the ticket's summary, where the tracker's guide",
       );
       expect(note).toContain(
-        "show the incident's step, and whether an action item is open",
+        'show the steps that are not done, and whether an action item is open',
       );
       expect(note).not.toMatch(/label|GitHub/);
       expect(update).toMatch(

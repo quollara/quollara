@@ -21,14 +21,15 @@ An action item is open while it waits on the team, and decided once the
 team answers. Its note says where it stands, such as who decides, or the
 team's answer.
 
-The ticket also shows the incident's step, and whether an action item is
-open, in the tracker's own way, such as a label or a state. The incident's
-step is the earliest step that is not done.
+The ticket also shows each step that is not done, and whether an action
+item is open, in the tracker's own way, such as labels or a state. Show
+every step that is not done, not only the first: several steps can wait at
+once, and a later step can be done while an earlier one waits.
 
 ## When to post, and when to ask
 
 The level in `quollara.toml` decides; quollara-incident describes the
-levels. Posting updates, editing the summary, and showing the step and the
+levels. Posting updates, editing the summary, and showing the steps that are not done and the
 open action items keep the ticket current. At the default level, do them
 without asking, and ask before you close or reopen the ticket. When nobody
 will answer, never ask. Keep the ticket current, leave the ticket open, and
