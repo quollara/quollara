@@ -7,8 +7,8 @@
  * does not show yet.
  */
 
-import type {Call, Incident, Pending} from '../../types';
-import {NOT_OPEN, STEP_NAME, STEPS} from '../incident';
+import type {Call, Incident, Pending, Step, TicketStep} from '../../types';
+import {headlineOf, NOT_OPEN, STEPS} from '../incident';
 import {changedActions, summaryModel, updateModel} from '../ticket';
 import {TRACKERS} from '../trackers';
 
@@ -98,24 +98,20 @@ export function composeUpdate(
   const pending: Pending = {
     steps: covered.map(one => ({
       step: one,
-      ...(incident.findings[one]?.headline
-        ? {headline: incident.findings[one].headline}
-        : {}),
+      shown: shownOnTicket(incident, one),
       finding: JSON.stringify(incident.findings[one]),
     })),
     actions: incident.actions,
     marker: updateText.split('\n')[0] ?? updateText,
   };
-  const headlines = Object.fromEntries(
-    pending.steps.flatMap(one =>
-      one.headline ? [[one.step, one.headline]] : [],
-    ),
-  );
   // The summary reads as the ticket will once this update is posted.
   const after: Incident = {
     ...incident,
     ticket: {
-      steps: {...incident.ticket.steps, ...headlines},
+      steps: {
+        ...incident.ticket.steps,
+        ...Object.fromEntries(pending.steps.map(one => [one.step, one.shown])),
+      },
       actions: incident.actions,
     },
   };
@@ -124,6 +120,23 @@ export function composeUpdate(
   return {
     incident: {...incident, pending},
     text: posting(after, summaryText, updateText),
+  };
+}
+
+/**
+ * Gives a step as the ticket shows it once its finding is posted.
+ *
+ * @param incident - The incident.
+ * @param step - A step that has a finding.
+ * @returns The step's headline and status.
+ */
+function shownOnTicket(incident: Incident, step: Step): TicketStep {
+  const found = incident.findings[step];
+
+  return {
+    headline: headlineOf(incident, step) ?? '',
+    status: found?.status ?? 'done',
+    ...(found?.waitingOn ? {waitingOn: found.waitingOn} : {}),
   };
 }
 
@@ -148,7 +161,7 @@ function posting(incident: Incident, summary: string, update?: string): string {
       : [
           "2. The update: add it to the ticket, after the ticket's earlier updates.",
         ]),
-    `Then show on the ticket that the incident is at ${STEP_NAME[incident.step]}, and whether an action item is open,`,
+    "Then show the incident's step, and whether an action item is open,",
     "as the tracker's guide says. Change the ticket's state or close it only as the ticket convention of",
     'quollara-incident says.',
     '',
@@ -209,9 +222,7 @@ export function notePosted(
   const steps = {...incident.ticket.steps};
   const posted = {...incident.posted};
   for (const one of pending.steps) {
-    if (one.headline) {
-      steps[one.step] = one.headline;
-    }
+    steps[one.step] = one.shown;
     posted[one.step] = one.finding;
   }
 

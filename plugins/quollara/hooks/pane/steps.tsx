@@ -1,23 +1,22 @@
 /**
  * @fileoverview Draws one titled section for each step of the data incident
- * loop, with what the step found: its headline, summary and facts, its tables
- * or calendar, what it means, the next step, drafts, and the calls it rests
- * on.
+ * loop, with its status and what the step found: its headline, summary and
+ * facts, its tables or calendar, what is not known yet, the agent's
+ * assessment, drafts, and the calls it rests on.
  */
 
 import type {RenderChildren} from 'claude-code';
 
 import type {Finding, Incident, Step, Strip, Table, Tone} from '../../types';
-import {citing, STEP_NAME, STEPS} from '../incident';
+import {canAnswer, citing, shownStep, STEP_NAME} from '../incident';
 import {fact, heading, result} from './kit';
 import type {Kit} from './kit';
 import {MARK, STEP_COLOUR, TONE} from './look';
 
 /**
- * Draws one step's section: its mark and name, then what it found. A step
- * that the ticket covers from an earlier session shows the ticket's headline.
- * A later step that started, while an earlier step waits, shows its finding
- * too.
+ * Draws one step's section: its mark and name, what it waits on, then what
+ * it found. A step that the ticket covers from an earlier session shows the
+ * ticket's headline. Each step shows its status as the agent gave it.
  *
  * @param kit - What the pane draws with.
  * @param incident - The incident.
@@ -32,23 +31,31 @@ export function stepSection(
   calls: RenderChildren,
 ) {
   const {Box, Text} = kit.ui;
-  const at = STEPS.indexOf(incident.step);
-  const i = STEPS.indexOf(step);
   const found: Finding | undefined = incident.findings[step];
-  const mark = i < at ? MARK.done : i === at ? MARK.current : MARK.later;
-  const fromTicket =
-    !found && i <= at ? incident.ticket.steps[step] : undefined;
+  const shown = shownStep(incident, step);
+  const mark =
+    shown?.status === 'done'
+      ? MARK.done
+      : shown?.status === 'waiting'
+        ? MARK.waiting
+        : MARK.notStarted;
+  const fromTicket = found ? undefined : incident.ticket.steps[step];
 
   return (
     <Box flexDirection="column">
       {heading(kit, STEP_NAME[step], {
         colour: STEP_COLOUR[step],
         mark,
-        isDim: i > at && !found,
+        isDim: shown === undefined,
       })}
+      {shown?.status === 'waiting' && (
+        <Box marginTop={1}>
+          {fact(kit, {label: 'Waits on', value: shown.waitingOn ?? ''})}
+        </Box>
+      )}
       {fromTicket !== undefined && (
         <Box flexDirection="column" marginTop={1}>
-          <Text weight="semibold">{fromTicket}</Text>
+          <Text weight="semibold">{fromTicket.headline}</Text>
           <Text dimColor>On the ticket, from an earlier session.</Text>
         </Box>
       )}
@@ -81,12 +88,22 @@ function finding(kit: Kit, found: Finding, calls: RenderChildren) {
       {found.facts.map(one => fact(kit, one))}
       {found.tables?.map(one => table(kit, one))}
       {found.strip && calendar(kit, found.strip)}
-      {found.meaning && (
-        <Box marginTop={1}>
-          {fact(kit, {label: 'What this means', value: found.meaning})}
+      {found.unknowns && found.unknowns.length > 0 && (
+        <Box flexDirection="column" marginTop={1}>
+          {found.unknowns.map(one =>
+            fact(kit, {
+              label: 'Not known yet',
+              value: `${one.question} ${canAnswer(one.whoCanAnswer)}`,
+            }),
+          )}
         </Box>
       )}
-      {found.next && fact(kit, {label: 'Next', value: found.next})}
+      {found.assessment && found.assessment.length > 0 && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text dimColor>Assessment</Text>
+          {found.assessment.map(one => fact(kit, one))}
+        </Box>
+      )}
       {found.drafts?.map(draft => (
         <Box marginTop={1}>
           {fact(kit, {label: `Draft: ${draft.title}`, value: draft.text})}

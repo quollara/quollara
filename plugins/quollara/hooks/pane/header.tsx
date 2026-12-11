@@ -3,8 +3,8 @@
  * facts, the loop's progress, and the action items.
  */
 
-import type {ActionItem, Fact, Incident, Step} from '../../types';
-import {ACTION_STATE_NAME, STEP_NAME, STEPS} from '../incident';
+import type {ActionItem, Fact, Incident} from '../../types';
+import {ACTION_STATE_NAME, shownStep, STEP_NAME, STEPS} from '../incident';
 import {fact, heading, labeled} from './kit';
 import type {Kit} from './kit';
 import {ACTION_STATE, STEP_COLOUR} from './look';
@@ -50,18 +50,20 @@ export function header(kit: Kit, incident: Incident, columns: number) {
 }
 
 /**
- * Draws the loop's progress. The terminal and the desktop app draw the
- * progress bar module; other surfaces draw the steps' names in a row.
+ * Draws the loop's progress: each step by the status that the agent gave
+ * it. The terminal and the desktop app draw the progress bar module; other
+ * surfaces draw the steps' names in a row.
  *
  * @param kit - What the pane draws with.
- * @param current - The step the incident is at.
+ * @param incident - The incident.
  * @param columns - The pane's width.
  * @returns The progress section.
  */
-export function progress(kit: Kit, current: Step, columns: number) {
+export function progress(kit: Kit, incident: Incident, columns: number) {
   const {Box, Text} = kit.ui;
   const Client = 'Client' in kit.ui ? kit.ui.Client : undefined;
-  const at = STEPS.indexOf(current);
+  // Each step's status, or "none" for a step that has not started.
+  const states = STEPS.map(one => shownStep(incident, one)?.status ?? 'none');
 
   return (
     <Box flexDirection="column">
@@ -71,15 +73,15 @@ export function progress(kit: Kit, current: Step, columns: number) {
           <Client
             key="progress"
             module="./progress.tsx"
-            props={{current, columns}}
+            props={{states, columns}}
           />
         ) : (
           <Box flexDirection="row" gap={2} flexWrap="wrap">
             {STEPS.map((one, i) => (
               <Text
-                color={i <= at ? STEP_COLOUR[one] : undefined}
-                dimColor={i > at}
-                weight={i === at ? 'semibold' : undefined}
+                color={states[i] !== 'none' ? STEP_COLOUR[one] : undefined}
+                dimColor={states[i] === 'none'}
+                weight={states[i] === 'waiting' ? 'semibold' : undefined}
               >
                 {STEP_NAME[one]}
               </Text>

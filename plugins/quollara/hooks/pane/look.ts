@@ -22,11 +22,11 @@ export interface Mark {
   colour?: 'success' | 'warning';
 }
 
-/** The marks of a step done, of the current step and of a later step. */
-export const MARK: Record<'done' | 'current' | 'later', Mark> = {
+/** The marks of a step that is done, that waits, and that has not started. */
+export const MARK: Record<'done' | 'waiting' | 'notStarted', Mark> = {
   done: {text: '[✓]', colour: 'success'},
-  current: {text: '[●]', colour: 'warning'},
-  later: {text: '[ ]'},
+  waiting: {text: '[●]', colour: 'warning'},
+  notStarted: {text: '[ ]'},
 };
 
 // Results are coloured words. Their colours are the session theme's own

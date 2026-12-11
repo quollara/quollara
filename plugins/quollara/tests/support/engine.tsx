@@ -40,15 +40,19 @@ export const OPENED = {
   ],
 };
 
-/** Its triage finding, as an agent records it. */
+/** Its triage finding, as an agent records it before it cites any call. */
 export const TRIAGE = {
   step: 'triage',
-  at: 'triage',
+  status: 'done',
   headline: 'one late file, no bad data',
   summary: 'The file for 1 January arrived late. Nothing else was hit.',
-  facts: [
-    {label: 'Deliveries hit', value: '1 (the file for 1 January)', calls: []},
-  ],
+  facts: [],
+};
+
+/** The fact that the triage finding rests on, without its calls. */
+export const DELIVERIES_HIT = {
+  label: 'Deliveries hit',
+  value: '1 (the file for 1 January)',
 };
 
 /**
@@ -57,7 +61,7 @@ export const TRIAGE = {
  * @param calls - The numbers of the calls that the fact cites.
  */
 export function triageCiting(calls: number[]) {
-  return {...TRIAGE, facts: TRIAGE.facts.map(one => ({...one, calls}))};
+  return {...TRIAGE, facts: [{...DELIVERIES_HIT, calls}]};
 }
 
 export const STORY = 'The 1 January file arrived late; the data was complete.';

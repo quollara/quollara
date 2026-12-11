@@ -16,9 +16,9 @@ The records are the evidence. Every fact of a finding is what a call that
 you made showed: a record, the ticket, the data, or a file. Each fact
 cites the calls that showed it, and the pane and the ticket show them
 beside it. What no call showed, such as why a producer was late or what a
-person saw, is a question for a person, or it is not known yet: such a
-fact cites no call, and the pane and the ticket show that too. Never fill
-the gap with what usually happens.
+person saw, is not a fact: it is a question that someone can answer.
+Your own reading of the facts, and what you propose, is your assessment.
+Never fill a gap with what usually happens.
 
 ## Before the first step
 
@@ -31,21 +31,26 @@ the gap with what usually happens.
    the `kind` in `quollara.toml`. List each server's tools.
 4. Read the ticket, with its summary and updates, with the tracker's server.
 5. Open the incident with `open_incident`. If the ticket already holds
-   updates, give in `onTicket` the step that the ticket shows the incident
-   at, every step that the ticket covers, in its summary or in any
-   comment, by an agent or by a person, with its headlines, and the action
-   items that the summary shows, each with its state and note. Then
-   continue from the ticket's step. Do the work of a step again only to
-   check it against newer records.
+   updates, give in `onTicket` every step that the ticket covers, in its
+   summary or in any comment, by an agent or by a person, with its
+   headline and its status, and the action items that the summary shows,
+   each with its state and note. Then continue from there. Do the work of
+   a step again only to check it against newer records.
 
 ## The steps
 
-Work the steps in order. Each step has a question to answer from the
-records, and it is done when the records answer it. When a step is done,
-record its finding with `record_finding`. Give each fact and each table
-the calls that showed it. Give in `at` the step that the incident is at: the finding's own step,
-or an earlier step that is not done yet. The pane and the ticket show the
-incident at that step. Write the finding as `references/writing.md` says.
+Each step has a question to answer, and says when it is done and what it
+can wait on. Detect comes first. Triage and Diagnose need it. Resolve and
+Prevent need Diagnose, and can run side by side. Report comes last. Work
+each step whose evidence is at hand.
+
+When a step is done, or when it waits, record its finding with
+`record_finding`, with its status: done, or waiting with what it waits
+on, such as the team's answer or a passing run. The pane and the ticket
+show each step's status as you give it. A finding holds three kinds of
+statement: its facts, each with the calls that showed it; its unknowns,
+the questions that no call answered, each with who can answer it; and
+your assessment. Write the finding as `references/writing.md` says.
 
 The team keeps some decisions for itself, such as telling the producer or
 changing a check. When a step needs one, write it as an open action item
@@ -92,8 +97,8 @@ restore the data as an action item: the producer delivers the data again, a
 fix, or a changed requirement. Never take that action yourself. If the
 action is a message, such as a question to the producer, put a draft in
 the finding's `drafts`. The step is done when the records show a passing
-run for the same delivery key. Until then, the step waits: give `at` as
-Resolve. When no check covers what went wrong, a passing run does not show
+run for the same delivery key. Until then, the step waits on that run, or
+on the team's action. When no check covers what went wrong, a passing run does not show
 that the data is right: look at the data itself. Then the step is done
 when the data is right, or when the team decides to keep the data as it
 is.
@@ -127,10 +132,8 @@ producer.
    asks whether to merge it, and its note links it. Never merge the pull
    request: the merge is the team's decision.
 
-Prevent can start while Resolve waits on the team, and its pull request
-can open, but the incident stays at Resolve until Resolve is done: record
-Prevent's finding with `at` as Resolve. When Resolve is done, record its
-finding again, with `at` as Prevent.
+Prevent can start once Diagnose is done, while Resolve waits, and its
+pull request can open.
 
 The step is done when the team has made the change, and the records show
 the new check version or delivery version. Report comes after it. If the
@@ -152,7 +155,8 @@ quollara-report. Open no incident for the question.
 ## Ask, or act
 
 `[agent] level` in `quollara.toml` says what you do on your own; the
-default is 3. At level 3, post findings and updates, and show the step and
+default is 3. At every level, work each step whose evidence is at hand,
+and stop when every step that is left waits. At level 3, post findings and updates, and show the step and
 the open action items, without asking. Ask before you close or reopen the
 ticket. At level 4, or when the user says that nobody will answer, never
 ask. Keep the ticket current in the same way, leave it open, and leave
@@ -182,7 +186,14 @@ change and the pull request's text in the chat, and a person opens it.
    is wrong, record the finding again, and compose again.
 4. Show the incident's step, and whether an action item is open, as the
    tracker's guide says.
-5. Before you close or reopen the ticket, or open or propose a follow-up,
+5. The reporter and the team read the ticket. Answer the reporter there,
+   in the summary and the updates. Write a draft only for someone who
+   does not read the ticket, such as the producer.
+6. A finding about another delivery belongs to its own incident. Name it
+   as one fact in the finding that found it. Before you propose a ticket
+   for it, search the tracker for a ticket that covers it. If you cannot
+   search the tracker, say so, and leave the question to the team.
+7. Before you close or reopen the ticket, or open or propose a follow-up,
    read `references/ticket.md`.
 
 ## Examples

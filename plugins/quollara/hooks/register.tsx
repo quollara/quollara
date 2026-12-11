@@ -16,14 +16,14 @@ import {atom, read, update} from 'claude-code';
 import type {EngineInterface, Register} from 'claude-code';
 
 import type {Call, Incident} from '../types';
-import {STEP_NAME, TOOL_PREFIX} from './incident';
+import {TOOL_PREFIX} from './incident';
 import {callOf, cite, hidden, hide, json, logFile, note} from './log';
 import type {SeenCall} from './log';
 import {drawPane} from './pane/draw';
 import {COMPOSE_UPDATE, composeUpdate} from './tools/compose-update';
 import {notePosted} from './tools/compose-update';
 import type {ComposeUpdateInput} from './tools/compose-update';
-import {OPEN_INCIDENT, openIncident} from './tools/open-incident';
+import {OPEN_INCIDENT, openedText, openIncident} from './tools/open-incident';
 import type {OpenIncidentInput} from './tools/open-incident';
 import {
   citedCalls,
@@ -139,7 +139,7 @@ export const register: Register = (on, options) => {
 
     return {
       text: incident
-        ? `The incident pane shows the incident at ${STEP_NAME[incident.step]}.`
+        ? 'The incident pane shows the incident.'
         : 'No incident is open yet. The agent opens one with open_incident.',
     };
   });
@@ -156,7 +156,7 @@ export const register: Register = (on, options) => {
     await showIncident($);
 
     return {
-      result: `The incident pane shows the incident at ${STEP_NAME[applied.incident.step]}. Record each step with record_finding.`,
+      result: openedText(applied.incident),
     };
   }).catch(() => ({deny: 'The incident pane could not open the incident.'}));
 

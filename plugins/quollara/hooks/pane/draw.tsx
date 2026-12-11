@@ -99,7 +99,7 @@ function report(
   return (
     <Box flexDirection="column" paddingX={1} width={columns}>
       {header(kit, incident, columns)}
-      {progress(kit, incident.step, columns)}
+      {progress(kit, incident, columns)}
       {actionItems(kit, incident.actions)}
       {STEPS.map(step =>
         stepSection(

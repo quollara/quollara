@@ -1,6 +1,6 @@
 /**
- * @fileoverview A made-up incident at Diagnose, for the tests that draw a
- * whole pane: a daily file arrived late. It fills each part of the pane.
+ * @fileoverview A made-up incident whose Resolve waits, for the tests that
+ * draw a whole pane: a daily file arrived late. It fills each part of the pane.
  * Times in sentences are written as {{T:<instant>}} for a time or
  * {{DT:<instant>}} for a date and time, in UTC, and the pane writes them in
  * the incident's time zone.
@@ -34,7 +34,6 @@ export const INCIDENT: Incident = {
   ],
   ticket: {steps: {}, actions: []},
   posted: {},
-  step: 'diagnose',
   actions: [
     {
       label: 'Tell the producer that the file was late?',
@@ -49,6 +48,7 @@ export const INCIDENT: Incident = {
   ],
   findings: {
     detect: {
+      status: 'done',
       facts: [
         {label: 'How it was found', value: 'A consumer reported it'},
         {
@@ -59,6 +59,7 @@ export const INCIDENT: Incident = {
       ],
     },
     triage: {
+      status: 'done',
       facts: [
         {
           label: 'Type of failure',
@@ -72,6 +73,7 @@ export const INCIDENT: Incident = {
       ],
     },
     diagnose: {
+      status: 'done',
       facts: [
         {
           label: 'Cause',
@@ -143,6 +145,8 @@ export const INCIDENT: Incident = {
       ],
     },
     resolve: {
+      status: 'waiting',
+      waitingOn: "the producer's answer on why the file was late",
       facts: [
         {
           label: 'Fixed by',
@@ -158,6 +162,7 @@ export const INCIDENT: Incident = {
       ],
     },
     prevent: {
+      status: 'done',
       facts: [
         {
           label: 'Proposed change',
@@ -185,10 +190,16 @@ export const INCIDENT: Incident = {
           ],
         },
       ],
-      meaning:
-        'The team would have known 4 hours before the consumer did, with no false alarms in 90 days.',
+      assessment: [
+        {
+          label: 'What this means',
+          value:
+            'The team would have known 4 hours before the consumer did, with no false alarms in 90 days.',
+        },
+      ],
     },
     report: {
+      status: 'done',
       facts: [
         {label: 'Period', value: '1 January 2000 to 31 March 2000'},
         {label: 'Deliveries due', value: '90'},
@@ -223,8 +234,13 @@ export const INCIDENT: Incident = {
           ],
         },
       ],
-      meaning:
-        'The producer was late once in the period. Three files could not be used as delivered: one could not be read, and two had changed columns.',
+      assessment: [
+        {
+          label: 'What this means',
+          value:
+            'The producer was late once in the period. Three files could not be used as delivered: one could not be read, and two had changed columns.',
+        },
+      ],
     },
   },
 };

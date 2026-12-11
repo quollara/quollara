@@ -4,7 +4,6 @@ import {
   QUERY_TOOL,
   TRIAGE,
   triageCiting,
-  typed,
   engine,
   recordsServer,
   query,
@@ -27,8 +26,9 @@ describe('record_finding', () => {
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
     expect(answer).toMatchObject({
-      result:
-        "Recorded in the incident pane under Triage. Keep the ticket's summary current with compose_update.",
+      result: expect.stringContaining(
+        "Recorded in the incident pane under Triage. Keep the ticket's summary current with compose_update. As you recorded it: Detect not started. Triage done.",
+      ),
     });
     expect(
       await ui.find({type: 'Text', text: '2 Jan 2000, 10:02 AM'}),
@@ -74,7 +74,7 @@ describe('record_finding', () => {
     await call($, 'record_finding', triageCiting([1, 2]));
     await call($, 'record_finding', {
       step: 'triage',
-      at: 'triage',
+      status: 'done',
       facts: [{label: 'Deliveries hit', value: '1', calls: [2]}],
     });
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
@@ -107,12 +107,15 @@ describe('record_finding', () => {
     expect(answer).toMatchObject({
       text: 'No call 7 in the incident log; it has calls 1 to 1.',
     });
-    expect(await $.command.run(typed(''))).toMatchObject({
-      text: 'The incident pane shows the incident at Detect.',
-    });
+    // The finding was not recorded.
+    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+    expect(
+      await ui.find({type: 'Text', text: TRIAGE.headline}),
+    ).toBeUndefined();
+    await ui.unmount();
   });
 
-  test('shows beside each fact the calls that it rests on, or that it has none', async ($, on) => {
+  test('shows beside each fact and table the calls that showed it', async ($, on) => {
     engine(on);
     recordsServer(on, 1);
     await opened($);
@@ -121,10 +124,7 @@ describe('record_finding', () => {
     await query($, 'SELECT 2');
     await call($, 'record_finding', {
       ...TRIAGE,
-      facts: [
-        {label: 'Deliveries hit', value: '1', calls: [2, 1]},
-        {label: 'Why it was late', value: 'Not known yet', calls: []},
-      ],
+      facts: [{label: 'Deliveries hit', value: '1', calls: [2, 1]}],
       tables: [
         {
           title: 'Runs of the delivery',
@@ -137,82 +137,88 @@ describe('record_finding', () => {
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
     expect(await ui.find({type: 'Text', text: 'calls 1 and 2'})).toBeDefined();
-    expect(await ui.find({type: 'Text', text: 'no call'})).toBeDefined();
     expect(await ui.find({type: 'Text', text: 'call 2'})).toBeDefined();
-    // The header names the incident and cites nothing.
-    expect(await ui.findAll({type: 'Text', text: 'no call'})).toHaveLength(1);
     await ui.unmount();
   });
 
-  test('refuses a finding that does not say where the incident is', async ($, on) => {
+  test('refuses a fact that no call showed, and says where it belongs', async ($, on) => {
     engine(on);
     await opened($);
 
-    const {at: _, ...unplaced} = TRIAGE;
-    const answer = await call($, 'record_finding', unplaced);
-
-    expect(answer).toMatchObject({
-      text: 'Give in at the step that the incident is at, one of detect, triage, diagnose, resolve, prevent, report.',
-    });
-  });
-
-  test('corrects an earlier step at the step that the agent gives', async ($, on) => {
-    engine(on);
-    await opened($);
-
-    await call($, 'record_finding', TRIAGE);
-    await call($, 'record_finding', {
-      step: 'diagnose',
-      at: 'diagnose',
-      facts: [{label: 'Cause', value: 'Late file'}],
-    });
     const answer = await call($, 'record_finding', {
-      step: 'triage',
-      at: 'diagnose',
-      facts: [{label: 'Deliveries hit', value: '2'}],
+      ...TRIAGE,
+      facts: [{label: 'Why it was late', value: 'Not known', calls: []}],
     });
 
     expect(answer).toMatchObject({
-      result:
-        "Recorded in the incident pane under Triage. The incident is at Diagnose. Keep the ticket's summary current with compose_update.",
+      text: 'Give the calls that showed "Why it was late". What no call showed is an unknown, or your own reading in assessment.',
     });
   });
 
-  test('stays at a step that waits while a later step starts', async ($, on) => {
+  test('shows what is not known and the assessment apart from the facts', async ($, on) => {
     engine(on);
     await opened($);
 
     await call($, 'record_finding', {
-      step: 'resolve',
-      at: 'resolve',
-      headline: 'no run of the delivery has passed',
-      facts: [],
-    });
-    const started = await call($, 'record_finding', {
-      step: 'prevent',
-      at: 'resolve',
-      headline: 'an earlier alert would have helped',
-      facts: [],
+      ...TRIAGE,
+      unknowns: [
+        {question: 'Why was the file late?', whoCanAnswer: 'the producer'},
+      ],
+      assessment: [{label: 'Assumption', value: 'The file was half written'}],
     });
     const ui = await $.ui.mount({...PANE, surface: 'terminal'});
 
-    expect(started).toMatchObject({
-      result: expect.stringContaining('The incident is at Resolve.'),
-    });
-    // The later step's finding shows, though the incident is not there yet.
     expect(
-      await ui.find({type: 'Text', text: /an earlier alert would have helped/}),
+      await ui.find({
+        type: 'Text',
+        text: 'Why was the file late? The producer can answer.',
+      }),
     ).toBeDefined();
+    expect(
+      await ui.find({type: 'Text', text: 'The file was half written'}),
+    ).toBeDefined();
+    expect(await ui.find({type: 'Text', text: /call/})).toBeUndefined();
     await ui.unmount();
+  });
+
+  test('refuses a step that waits without saying on what', async ($, on) => {
+    engine(on);
+    await opened($);
+
+    const answer = await call($, 'record_finding', {
+      ...TRIAGE,
+      status: 'waiting',
+    });
+
+    expect(answer).toMatchObject({
+      text: 'Give in waitingOn what the step waits on.',
+    });
+  });
+
+  test('keeps each step at the status given, and reads the steps back', async ($, on) => {
+    engine(on);
+    await opened($);
 
     await call($, 'record_finding', {
+      ...TRIAGE,
       step: 'resolve',
-      at: 'prevent',
-      headline: 'a later run passed',
-      facts: [],
+      status: 'waiting',
+      waitingOn: 'a passing run of the delivery',
     });
-    expect(await $.command.run(typed(''))).toMatchObject({
-      text: 'The incident pane shows the incident at Prevent.',
+    const answer = await call($, 'record_finding', {
+      ...TRIAGE,
+      step: 'prevent',
     });
+    const ui = await $.ui.mount({...PANE, surface: 'terminal'});
+
+    // The agent's own record, read back word for word.
+    expect(answer).toMatchObject({
+      result:
+        "Recorded in the incident pane under Prevent. Keep the ticket's summary current with compose_update. As you recorded it: Detect not started. Triage not started. Diagnose not started. Resolve waits on a passing run of the delivery. Prevent done. Report not started.",
+    });
+    expect(
+      await ui.find({type: 'Text', text: 'a passing run of the delivery'}),
+    ).toBeDefined();
+    await ui.unmount();
   });
 });

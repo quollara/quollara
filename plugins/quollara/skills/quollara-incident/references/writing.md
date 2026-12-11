@@ -14,13 +14,19 @@ The summary is two or three sentences for a reader who reads nothing else.
 Put the key fact first, then what it means for the data's consumers.
 
 The facts are short labeled lines, one fact each. The label says what the
-value is, such as "Data written" or "Rows delivered".
+value is, such as "Data written" or "Rows delivered". Each fact gives the
+calls that showed it.
+
+The unknowns are the questions that no call answered, such as why the
+producer was late. Each names who can answer it, such as "the producer".
+
 
 A table compares deliveries or runs, one row each. Colour a row's last cell
 only when it is a result: good, late or bad.
 
-"What this means" says what the finding means for the people who use the
-data. "Next" says which step comes next and what it does.
+The assessment is your own reading of the facts, as labeled lines: what
+the finding means for the people who use the data, what you assume, and
+what you propose. It cites no call.
 
 ## Rules
 
@@ -33,7 +39,8 @@ data. "Next" says which step comes next and what it does.
 4. Say what an identifier shows, such as "the same file as the day
    before", not the identifier. Run ids, digests and versions stay in the
    cited calls.
-5. Say what the records cannot show, and who can answer it.
+5. Write what the records cannot show as an unknown, with who can answer
+   it.
 6. Put a message for someone else to send in `drafts`, never only in the
    chat.
 7. Write each action item's note so that it stands on its own. Name what
@@ -48,9 +55,8 @@ data. "Next" says which step comes next and what it does.
    A run observes one moment. It shows nothing of the hours between runs,
    of what people saw, were told or will see, of what another system such
    as an alert or a dashboard shows, or of what a person or a change will
-   do. Write each of these as a question for the team, or say that it is
-   not known yet, and give the fact no call. A summary or a headline
-   says nothing that no fact shows.
+   do. Write each of these as an unknown. A summary or a headline says
+   nothing that no fact shows, and it marks your assessment as yours.
 10. Give a team decision the scope that the team gave it. If it could
     reach other deliveries or later ones, ask, and never widen it yourself.
 11. Give `story` each time that you compose an update. It is the whole

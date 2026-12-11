@@ -64,15 +64,32 @@ export interface ActionItem {
   note: string;
 }
 
+/** Where a step stands, as the agent stated it. */
+export type Status = 'done' | 'waiting';
+
+/** A question that no call answered, and who can answer it. */
+export interface Unknown {
+  question: string;
+  whoCanAnswer: string;
+}
+
+/** A step as a ticket shows it: its headline and its status. */
+export interface TicketStep {
+  headline: string;
+  status: Status;
+  /** What the step waits on, when it waits. */
+  waitingOn?: string;
+}
+
 /** The trackers the mod writes ticket text for. */
 export type Tracker = 'github';
 
 /**
  * What a ticket holds, as far as the mod knows: each step that its updates
- * cover, with its headline, and the action items that it shows.
+ * cover, with its headline and status, and the action items that it shows.
  */
 export interface OnTicket {
-  steps: Partial<Record<Step, string>>;
+  steps: Partial<Record<Step, TicketStep>>;
   actions: ActionItem[];
 }
 
@@ -82,12 +99,18 @@ export interface Finding {
   headline?: string;
   /** Two or three sentences for someone who reads nothing else. */
   summary?: string;
+  /** Whether the step is done, or waits. */
+  status: Status;
+  /** What the step waits on, when it waits. */
+  waitingOn?: string;
+  /** What calls showed, each fact with the calls that showed it. */
   facts: Fact[];
+  /** The questions that no call answered. */
+  unknowns?: Unknown[];
+  /** The agent's own reading or proposal, one labeled line each. */
+  assessment?: Fact[];
   tables?: Table[];
   strip?: Strip;
-  meaning?: string;
-  /** The next step, and what it will do. */
-  next?: string;
   /** Messages for the team to send, kept in the ticket with the step. */
   drafts?: Draft[];
 }
@@ -102,11 +125,6 @@ export interface Incident {
   header: Fact[];
   /** What the ticket holds: given when the incident is taken up, kept as updates are seen posted. */
   ticket: OnTicket;
-  /**
-   * The step the incident is at, as the agent last gave it. Every step before
-   * it is done.
-   */
-  step: Step;
   /** The action items, each with where it stands. */
   actions: ActionItem[];
   findings: Partial<Record<Step, Finding>>;
@@ -118,8 +136,8 @@ export interface Incident {
 
 /** A composed update, and what the ticket holds once it is posted. */
 export interface Pending {
-  /** Each step whose finding the update carries, with its headline and the finding as JSON. */
-  steps: Array<{step: Step; headline?: string; finding: string}>;
+  /** Each step whose finding the update carries, as the ticket will show it, and the finding as JSON. */
+  steps: Array<{step: Step; shown: TicketStep; finding: string}>;
   /** The action items as the update shows them. */
   actions: ActionItem[];
   /** The update's first line: a call whose input holds it posts the update. */

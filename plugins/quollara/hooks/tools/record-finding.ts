@@ -10,17 +10,23 @@ import type {
   Fact,
   Finding,
   Incident,
+  Status,
   Step,
   Strip,
   Table,
+  Unknown,
 } from '../../types';
 import {
+  asRecorded,
   CALLS,
   CITED_FACTS,
+  FACTS,
   NOT_OPEN,
+  STATUSES,
   STEP_NAME,
   STEPS,
   TONE,
+  UNKNOWNS,
   VALUE,
 } from '../incident';
 
@@ -30,10 +36,10 @@ export const RECORD_FINDING = {
   title: 'Record finding',
   description: [
     'Records what one step of the incident loop found, and shows it in the incident pane.',
-    'Call it when you finish one of the six steps of the loop. A new finding for a step replaces the old one.',
+    'Call it when a step is done, or when it waits. A new finding for a step replaces the old one.',
     'Each MCP call that you make, and each file that you read outside the plugin, gets a number in the incident log, and its result ends with that number.',
-    "Give in each fact's calls, and in each table's, the numbers of the calls that it rests on. Give an empty list for a fact that no call showed: the pane and the ticket show it as such.",
-    'Give in at the step that the incident is at. The pane and the ticket show the incident there.',
+    'A finding holds three kinds of statement. facts: what a call showed, each with the numbers of the calls that showed it. unknowns: the questions that no call answered. assessment: your own reading or proposal.',
+    "Give in status whether the step is done or waits, and in waitingOn what it waits on. The pane and the ticket show each step's status as you give it.",
     'It changes only the pane. To put the finding on the ticket, call compose_update.',
     'The quollara-incident skill says what each step finds and how to write it.',
   ].join(' '),
@@ -58,7 +64,13 @@ export const RECORD_FINDING = {
       facts: {
         ...CITED_FACTS,
         description:
-          'What the step found, one labeled fact each. Say what an identifier shows, such as "the same file as the day before", and leave run ids, digests and versions to the cited calls.',
+          'What calls showed, one labeled fact each, with the calls that showed it. Say what an identifier shows, such as "the same file as the day before", and leave run ids, digests and versions to the cited calls.',
+      },
+      unknowns: UNKNOWNS,
+      assessment: {
+        ...FACTS,
+        description:
+          'Your own reading or proposal, one labeled line each, such as what the finding means for the consumers, what a change assumes, or what it would not catch.',
       },
       tables: {
         type: 'array',
@@ -107,15 +119,6 @@ export const RECORD_FINDING = {
         required: ['title', 'year', 'month', 'days', 'notes'],
         additionalProperties: false,
       },
-      meaning: {
-        type: 'string',
-        description: 'What the finding means for the people who use the data.',
-      },
-      next: {
-        type: 'string',
-        description:
-          'The next step and what it will do, such as "Resolve: look for a later run that passed".',
-      },
       drafts: {
         type: 'array',
         description:
@@ -134,14 +137,19 @@ export const RECORD_FINDING = {
           additionalProperties: false,
         },
       },
-      at: {
+      status: {
         type: 'string',
-        enum: STEPS,
+        enum: STATUSES,
         description:
-          "The step that the incident is at once this finding is recorded. Every step before it is done. Usually it is the finding's own step. Give an earlier step while that step waits, such as Resolve while no run of the delivery has passed.",
+          "done when the step has answered its question. waiting while it waits, such as on the team's answer or on a passing run.",
+      },
+      waitingOn: {
+        type: 'string',
+        description:
+          'What the step waits on, in a few words that follow "waits on", such as "the producer\'s answer on why the file was late". Give it when status is waiting.',
       },
     },
-    required: ['step', 'at', 'headline', 'summary', 'facts'],
+    required: ['step', 'status', 'headline', 'summary', 'facts'],
     additionalProperties: false,
   },
 } as const;
@@ -151,13 +159,14 @@ export interface RecordFindingInput {
   step: Step;
   headline?: string;
   summary?: string;
+  status: Status;
+  waitingOn?: string;
   facts: Fact[];
+  unknowns?: Unknown[];
+  assessment?: Fact[];
   tables?: Table[];
   calendar?: Strip;
-  meaning?: string;
-  next?: string;
   drafts?: Draft[];
-  at: Step;
 }
 
 /**
@@ -179,7 +188,8 @@ export function citedCalls(input: RecordFindingInput): number[] {
 
 /**
  * Puts a step's finding in the incident, in place of the step's earlier
- * finding, and puts the incident at the step that the agent gives.
+ * finding, with the status that the agent gives. A fact, a table or a note
+ * must cite a call: what no call showed belongs in unknowns or assessment.
  *
  * @param incident - The incident open in this session, or null.
  * @param input - The tool's input.
@@ -197,53 +207,61 @@ export function recordFinding(
       error: `No step "${input.step}". The steps are ${STEPS.join(', ')}.`,
     };
   }
-  if (!STEPS.includes(input.at)) {
-    return {
-      error: `Give in at the step that the incident is at, one of ${STEPS.join(', ')}.`,
-    };
+  if (!STATUSES.includes(input.status)) {
+    return {error: 'Give in status done or waiting.'};
+  }
+  if (input.status === 'waiting' && !input.waitingOn?.trim()) {
+    return {error: 'Give in waitingOn what the step waits on.'};
   }
   if (!Array.isArray(input.facts)) {
     return {error: 'Give `facts`, the labeled facts the step found.'};
   }
-  // A finding's fact or table without calls cites none, and shows so.
-  const cited = <T extends {calls?: number[]}>(one: T) => ({
-    ...one,
-    calls: one.calls ?? [],
-  });
+  const uncited = [
+    ...input.facts,
+    ...(input.tables ?? []).map(one => ({...one, label: one.title})),
+    ...(input.calendar?.notes ?? []),
+  ].filter(one => !one.calls || one.calls.length === 0);
+  if (uncited.length > 0) {
+    return {
+      error: `Give the calls that showed ${uncited.map(one => `"${one.label}"`).join(', ')}. What no call showed is an unknown, or your own reading in assessment.`,
+    };
+  }
   const finding: Finding = {
     ...(input.headline ? {headline: input.headline} : {}),
     ...(input.summary ? {summary: input.summary} : {}),
-    facts: input.facts.map(cited),
-    ...(input.tables ? {tables: input.tables.map(cited)} : {}),
-    ...(input.calendar
-      ? {strip: {...input.calendar, notes: input.calendar.notes.map(cited)}}
+    status: input.status,
+    ...(input.status === 'waiting' && input.waitingOn
+      ? {waitingOn: input.waitingOn.trim()}
       : {}),
-    ...(input.meaning ? {meaning: input.meaning} : {}),
-    ...(input.next ? {next: input.next} : {}),
+    facts: input.facts,
+    ...(input.unknowns && input.unknowns.length > 0
+      ? {unknowns: input.unknowns}
+      : {}),
+    ...(input.assessment && input.assessment.length > 0
+      ? {assessment: input.assessment}
+      : {}),
+    ...(input.tables ? {tables: input.tables} : {}),
+    ...(input.calendar ? {strip: input.calendar} : {}),
     ...(input.drafts && input.drafts.length > 0 ? {drafts: input.drafts} : {}),
   };
 
   return {
     incident: {
       ...incident,
-      step: input.at,
       findings: {...incident.findings, [input.step]: finding},
     },
   };
 }
 
 /**
- * Writes what the agent reads after a finding is recorded.
+ * Writes what the agent reads after a finding is recorded: where it shows,
+ * then the steps as the agent recorded them.
  *
  * @param incident - The incident with the finding.
  * @param step - The step of the finding.
- * @returns Where the finding shows, and what to call to post it.
+ * @returns What was recorded, what to call to post it, and the steps as
+ *   recorded.
  */
 export function recorded(incident: Incident, step: Step): string {
-  const where =
-    step === incident.step
-      ? ''
-      : ` The incident is at ${STEP_NAME[incident.step]}.`;
-
-  return `Recorded in the incident pane under ${STEP_NAME[step]}.${where} Keep the ticket's summary current with compose_update.`;
+  return `Recorded in the incident pane under ${STEP_NAME[step]}. Keep the ticket's summary current with compose_update. ${asRecorded(incident)}`;
 }
