@@ -62,6 +62,34 @@ describe('the second reading', () => {
     );
   });
 
+  test('reads a long result whole, not the start that the pane shows', async ($, on) => {
+    engine(on);
+    recordsServer(on, 300);
+    const prompts = reader(on, []);
+    await opened($);
+    await query($, 'SELECT 1');
+
+    await call($, 'record_finding', triageCiting([1]));
+    await call($, 'compose_update', {story: STORY, update: true});
+
+    expect(prompts[0]).toContain('row 299');
+    expect(prompts[0]).not.toMatch(/\n… \d+ characters not shown/);
+  });
+
+  test('says how much of a very long result it leaves out', async ($, on) => {
+    engine(on);
+    recordsServer(on, 3000);
+    const prompts = reader(on, []);
+    await opened($);
+    await query($, 'SELECT 1');
+
+    await call($, 'record_finding', triageCiting([1]));
+    await call($, 'compose_update', {story: STORY, update: true});
+
+    expect(prompts[0]).not.toContain('row 2999');
+    expect(prompts[0]).toMatch(/\n… \d+ characters not shown/);
+  });
+
   test('says when the reading could not run, and still gives the texts', async ($, on) => {
     engine(on);
     reader(on);

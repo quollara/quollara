@@ -105,10 +105,20 @@ export function engine(on: On, written: string[] = []) {
       CLAUDE_CODE_SESSION_ID: 'session-1',
     },
   }));
+  const files = new Map<string, string>();
   on('fs.write', (_, e) => {
     written.push(e.path);
+    files.set(e.path, e.text);
 
     return {value: undefined};
+  });
+  on('fs.read', (_, e) => {
+    const text = files.get(e.path);
+    if (text === undefined) {
+      throw new Error(`ENOENT: ${e.path}`);
+    }
+
+    return {value: text};
   });
   on('session.start', (_, e) => ({cwd: e.cwd}));
   // A turn ends with no settings hook beneath the mod.
