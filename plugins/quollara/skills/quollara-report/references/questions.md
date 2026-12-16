@@ -10,9 +10,10 @@ to read them.
 
 **Is the data of a delivery usable now?** Find the latest run of each suite
 for the delivery key. If the latest run failed, name what broke, which is a
-delivery step with its reason, or a failed check. If no run of the consumers' suite
-passed, the data is not usable. The answer decides whether to warn the
-consumers.
+delivery step with its reason, or a failed check. If no run of the
+consumers' suite passed, write that no passing run is recorded, so the
+data is not known to be usable, not that it is unusable. The answer
+decides whether to warn the consumers.
 
 ## Data owners
 

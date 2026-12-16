@@ -94,8 +94,9 @@ before you look for the cause, because the consumers need it first.
 ### Cause
 
 Find what caused the failure. Compare the failed run with the runs before
-it. A changed source fingerprint means that the data changed. A new check
-version or delivery version means that the declaration changed. Record
+it. Read a changed source fingerprint by what it covers, as
+`references/records.md` says. A new check version or delivery version
+means that the declaration changed. Record
 Cause as done when a call shows the cause. When the records cannot show
 it, record the question as an unknown, name who can answer it, and record
 Cause as waiting on that answer.

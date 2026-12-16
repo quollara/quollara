@@ -56,8 +56,9 @@ skill.
 
 ## When Prevent ends
 
-Prevent ends when the team agrees or declines. An agreed check shows in the
-records as a new check version from the suite's next run. Prevent never
+Prevent ends when the team agrees or declines. Agreement does not show
+that the change is in place. Say that an agreed check runs only when a run
+in the records shows its new check version. Prevent never
 keeps the ticket open. If a proposal still waits on the team when the
 ticket closes, move it to a follow-up ticket, as `references/ticket.md` of
 quollara-incident says.

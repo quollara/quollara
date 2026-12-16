@@ -41,8 +41,12 @@ Each check has a `check_version`, and each delivery declaration a
 `delivery_version`. A version changes when the declaration changes, such as
 a new bound, a new column or a changed rule. The same version means the same
 requirement. A run's source has a fingerprint (`source_fingerprint`), and
-each file that the run read has a `sha256` digest in `source_files`. The
-same fingerprint or digest means the same data.
+each file that the run read has a `sha256` digest in `source_files`.
+`fingerprint_covers` says what the fingerprint covers, which is one file's
+bytes, a folder's files, a table, or only a table's metadata. Compare two
+fingerprints only when they cover the same thing. The same digest means
+the same bytes. A changed fingerprint of a table's metadata does not show
+that any row changed, because the metadata can change when no row does.
 
 ## Reading several runs
 
