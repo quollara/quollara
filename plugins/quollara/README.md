@@ -2,10 +2,9 @@
 
 This plugin brings Claude into your team's data incident loop. Quollara
 checks each data delivery and records what it found, which gives your team
-the evidence for every step of the loop. With this plugin, Claude runs the
-loop on its own and reliably, handling incidents and analyzing and
-reporting on data quality from that evidence, and keeps each incident's
-ticket current. Your team reviews its work as needed to close the loop.
+the evidence for every step of the loop. With this plugin, Claude handles
+incidents and reports on data quality from that evidence, and keeps each
+incident's ticket current. Your team reviews its work to close the loop.
 Claude asks a person only for what the team keeps for itself, such as
 telling the producer or changing a check.
 
@@ -13,9 +12,9 @@ Claude tracks each incident in three stages. Investigate covers the loop's
 detect, triage and diagnose, and finds what happened and then the cause. Resolve follows
 the team's fix until the data passes again and the team confirms it.
 Prevent is the change that catches or stops the next occurrence, which the
-team decides, often once a problem comes back. The incident pane beside the
-chat shows each stage's status, what each part found, and the calls that
-each fact rests on.
+team decides, often once a problem comes back. The ticket's summary shows
+each stage's status, and its updates show what each part found and the
+calls that each fact rests on.
 
 ## What it holds
 
@@ -33,13 +32,10 @@ period, from the records and the team's own expectations. The skill
 other skills reach, such as the records, the tracker, the team's checks and
 the data.
 
-The incident pane opens with `/incident`. Its four tools open the
-incident, record a part's finding and status, update the action items, and
-compose the ticket's text. A status that rests on the team, such as
-resolved, needs the team's answer, quoted from the call that read it. Before Claude posts, a second reading with none of the
-session's history checks the text against the calls that it cites. Claude
-posts the text with the tracker's own MCP server, so each write shows in the
-session and follows its permissions.
+The plugin holds skills only. Claude reads and writes each system with
+that system's own MCP server, so each write shows in the session and
+follows its permissions. A status that rests on the team, such as
+resolved, needs the team's answer, quoted word for word.
 
 ## Install
 
@@ -55,11 +51,6 @@ session and follows its permissions.
    and share it with the team through the project's `.claude/settings.json`,
    run `claude plugin install quollara@quollara --scope project` in the
    project's folder.
-
-   Claude Code can say that the option `hide` is not set. You can leave it
-   unset. It lists text that the incident pane hides, such as an account
-   or a server name. Set it with `/plugin configure quollara@quollara`
-   when you need it.
 
 2. Connect an MCP server that reads the run records, such as Google's
    BigQuery MCP server, and the MCP server of your tracker, such as

@@ -37,17 +37,13 @@ jobs:
         with:
           enable-cache: true
       - name: Run every pre-commit hook on every file
-        # The plugin's hooks run on Node, in the job plugin below.
+        # The plugin's validation needs Claude Code, in the job plugin below.
         env:
-          SKIP: plugin-format,plugin-lint,plugin-typecheck,plugin-test,plugin-validate
+          SKIP: plugin-validate
         run: uv run --locked pre-commit run --all-files --show-diff-on-failure
 
-  # Checks the Claude Code plugin in plugins/quollara. Its type check and
-  # ESLint's type-aware rules need Claude Code's declarations of the mod API,
-  # which only an interactive session writes, so they run as pre-commit hooks
-  # on the machine that commits (see plugins/AGENTS.md). Here run the rest:
-  # the layout, Claude Code's validation, and the plugin's tests, on the
-  # Claude Code version pinned below.
+  # Validates the Claude Code plugin in plugins/quollara and the marketplace,
+  # on the Claude Code version pinned below (see plugins/AGENTS.md).
   plugin:
     runs-on: ubuntu-latest
     env:
@@ -57,18 +53,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: plugins/package-lock.json
-      - name: Install the plugin's tools and Claude Code
-        run: |
-          npm ci --prefix plugins
-          npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
-      - name: Check the layout
-        run: npm --prefix plugins run format:check
+      - name: Install Claude Code
+        run: npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
       - name: Validate the plugin and the marketplace
-        run: npm --prefix plugins run validate
-      - name: Run the plugin's tests
-        run: npm --prefix plugins test
+        run: |
+          claude plugin validate plugins/quollara
+          claude plugin validate .
 
   tests:
     runs-on: ubuntu-latest

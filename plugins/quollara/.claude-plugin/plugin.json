@@ -1,15 +1,6 @@
 {
   "name": "quollara",
   "version": "0.1.0",
-  "description": "Bring Claude into your team's data incident loop. Claude runs the loop on its own and reliably, handling incidents and analyzing and reporting on data quality from the evidence your Quollara checks record. Your team reviews its work as needed to close the loop.",
-  "types": "./types/index.d.ts",
-  "userConfig": {
-    "hide": {
-      "type": "string",
-      "title": "Text to hide in the pane",
-      "description": "Comma-separated texts that the pane hides, such as an account or a server name. Write text=shown as to show other text in its place, such as acme-prod=example. The log files keep the full text.",
-      "default": ""
-    }
-  },
+  "description": "Bring Claude into your team's data incident loop. Claude handles incidents and reports on data quality from the evidence your Quollara checks record, and keeps each incident's ticket current. Your team reviews its work to close the loop.",
   "license": "Apache-2.0"
 }

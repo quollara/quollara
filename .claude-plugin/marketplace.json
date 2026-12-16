@@ -8,7 +8,7 @@
     {
       "name": "quollara",
       "source": "./plugins/quollara",
-      "description": "Bring Claude into your team's data incident loop. Claude runs the loop on its own and reliably, handling incidents and analyzing and reporting on data quality from the evidence your Quollara checks record. Your team reviews its work as needed to close the loop."
+      "description": "Bring Claude into your team's data incident loop. Claude handles incidents and reports on data quality from the evidence your Quollara checks record, and keeps each incident's ticket current. Your team reviews its work to close the loop."
     }
   ]
 }
