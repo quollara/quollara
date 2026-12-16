@@ -46,6 +46,7 @@ quollara-incident says.
 
 | Task | How |
 | --- | --- |
+| Write the texts | Write GitHub-flavoured Markdown. Give the summary's title as `## Incident summary`, end the summary with the hidden line `<!-- end of the incident summary -->`, and put its other headings at `###`. Give an update's heading at `##` and its parts at `###`. Write facts as a list with each label in bold, such as `- **Rows delivered:** 1,852 (calls 2, 3)`. Write an action item as a list item in bold, with its state and note in a quote under it. Put a table's title in bold above it. Fold the evidence in `<details><summary>Evidence</summary>`, with each query in a code block. Write the time-zone line as `<sub>Times are in <zone>.</sub>`. |
 | Read the ticket | Read the issue, then its comments. The summary is the top of the issue's body, from `## Incident summary` to the hidden line `<!-- end of the incident summary -->`. |
 | Find a ticket | Search the repository's issues, open and closed, with `search_issues`, by the delivery's date or name, such as `repo:<owner>/<name> is:issue <delivery date>`. Read each issue that matches before you say that it covers the delivery. |
 | Post an update | Add a comment to the issue. |

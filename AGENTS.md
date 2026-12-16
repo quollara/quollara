@@ -49,6 +49,6 @@ Keep the behavior under test real. Mock only boundaries that need isolation or c
 
 ## Pre-commit hooks
 
-Manage `pre-commit` and check tools as development dependencies in `pyproject.toml`, locked in `uv.lock`. Define `repo: local` hooks that invoke tools through `uv run --locked` in the project environment, without separate hook environments. The Claude Code plugin's TypeScript is the one exception: its hooks run its pinned Node tools, as [its own guideline](plugins/AGENTS.md) says.
+Manage `pre-commit` and check tools as development dependencies in `pyproject.toml`, locked in `uv.lock`. Define `repo: local` hooks that invoke tools through `uv run --locked` in the project environment, without separate hook environments. The Claude Code plugin's validation is the one exception: its hook runs the `claude` command, as [its own guideline](plugins/AGENTS.md#checks) says.
 
 Keep commit-time checks fast and scoped to relevant changed files using file/type filters and matching filename arguments. Install hooks with `uv run pre-commit install`. Validate changes with `uv run pre-commit run --files <paths>`; use `--all-files` in CI and when tooling or configuration changes require broader validation. Review automatic fixes and resolve failures rather than bypassing hooks. Keep slow or service-dependent tests separate.

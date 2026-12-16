@@ -25,10 +25,10 @@ agrees to or declines each change.
 1. Read `quollara.toml`, the guides that it names, and
    `references/records.md` of quollara-incident, as that skill's procedure
    says.
-2. Open the incident with `open_incident` on the ticket where the team
-   started Prevent, and give in `onTicket` the parts that the ticket
-   already covers. If the team names earlier tickets of the same failure,
-   read each one and name it in the header facts.
+2. Read the ticket where the team started Prevent, with its summary, its
+   updates and its comments, and take up the parts where it leaves them.
+   If the team names earlier tickets of the same failure, read each one
+   and name it in the facts.
 3. Count in a query how often the failure happened and how often the
    change would have fired. Count over every delivery in the records, not
    only the incidents, and name the deliveries that no run checked. For an
@@ -37,18 +37,18 @@ agrees to or declines each change.
    documentation gives.
 4. Say what the change would catch, what it would miss, and what it
    assumes. If the change depends on how someone else works, write it as a
-   proposal to them in the finding's `drafts`.
+   proposal to them in a draft of the update.
 5. If the change is a check and `[checks]` names the team's checks
    repository, open a pull request there as the checks guide says. Write
    the check the way the team writes its checks. In the pull request, say
    what went wrong, what the check does and how often it would have fired,
    and link each ticket.
-6. Record Prevent with `record_finding` as `proposed`, and add an action
-   item that asks the team to agree or decline. Then compose and post an
-   update, as "Keep the ticket current" in quollara-incident says.
-7. When the team answers, record Prevent as `agreed` or `declined`. Quote
-   the answer in `answer`, with the call that read it, and mark the action
-   item decided.
+6. Give Prevent the status proposed, and add an action item that asks the
+   team to agree or decline. Then post an update, as "Keep the ticket
+   current" in quollara-incident says.
+7. When the team answers, give Prevent the status agreed or declined.
+   Quote the answer word for word, name the comment that holds it, and
+   mark the action item decided.
 
 Write every text by the rules of "Get these facts right" in
 quollara-incident. For counts, see `references/example-counts.md` of that

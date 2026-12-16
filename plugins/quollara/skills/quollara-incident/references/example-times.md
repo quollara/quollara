@@ -33,5 +33,5 @@ and the hours between two runs in its head, and gets both wrong.
 ## The rule
 
 Name each time for what it is, and take it from the run that it names.
-Compute each time and duration in the query, or give the instants to the
-mod. See rules 2 and 6 of "Get these facts right" in `SKILL.md`.
+Compute each time and duration in the query. See rules 2 and 6 of "Get
+these facts right" in `SKILL.md`.

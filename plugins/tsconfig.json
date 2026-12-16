@@ -1,3 +1,0 @@
-{
-  "extends": "./quollara/.claude-plugin/types/tsconfig.json"
-}

@@ -22,20 +22,18 @@ went and no incident is open, use the skill quollara-report instead.
 ## What you do on your own
 
 Read the run records, the data, the checks repository and the tracker.
-Record findings in the incident pane, post the summary and updates on the
-ticket, and set the ticket's labels. To propose a fix, open a branch and a
-pull request. When you find a failure of another delivery, propose a
-ticket for it.
+Post the summary and updates on the ticket, and set the ticket's labels.
+To propose a fix, open a branch and a pull request. When you find a
+failure of another delivery, propose a ticket for it.
 
 ## What you leave to the team
 
 The team merges pull requests, closes and reopens the ticket, and sends
 each message that leaves the ticket. It changes the data, the checks, the
 requirements and the agreements, and it confirms that an incident is
-resolved. For each of these decisions, add an open action item with
-`update_action_items`, and say in its note who decides. When the team
-answers, mark the item decided and quote the answer word for word in its
-note.
+resolved. For each of these decisions, add an open action item to the
+summary, and say in its note who decides. When the team answers, mark the
+item decided and quote the answer word for word in its note.
 
 How much you ask first depends on `[agent] level` in `quollara.toml`. At
 level 3, the default, ask the user before you close or reopen the ticket
@@ -52,22 +50,21 @@ this section allows, do only what this section allows.
    guide that quollara-records-and-trackers names for it, and list the
    tools of the MCP server that the guide names.
 2. Read `references/records.md` before your first query, and
-   `references/writing.md` before your first finding.
-3. Read the ticket with its summary and updates, and open the incident
-   with `open_incident`. If the ticket already holds updates, give in
-   `onTicket` each part that it covers, with its headline, its status and
-   the team's quoted answer, and give the action items of its summary.
-   Work a part again only when newer records or a new answer can change
-   it.
+   `references/writing.md` and `references/ticket.md` before your first
+   finding.
+3. Read the ticket with its summary, its updates and its comments. Take up
+   each part where the ticket leaves it, with its status and the team's
+   quoted answers, and the action items of its summary. Work a part again
+   only when newer records or a new answer can change it.
 4. Search the tracker for earlier tickets about the same delivery, suite
    or kind of failure. Record each match as a fact of What happened, with
    the call that found it. Apply an earlier ticket's answers only to what
    they named.
-5. Work each part as the section "The parts" says, and record it with
-   `record_finding` each time its status changes.
+5. Work each part as the section "The parts" says, and post an update
+   each time a part's status changes.
 6. Keep the ticket current, as the section "Keep the ticket current" says.
-7. Before you end, give What happened, Cause and Resolve a status. Then
-   answer the user in the chat from the ticket's summary.
+7. Before you end, give What happened, Cause and Resolve a status in the
+   summary. Then answer the user in the chat from the ticket's summary.
 
 ## The parts
 
@@ -109,15 +106,14 @@ Follow the fix until the data passes again. The fix belongs to the team,
 such as a rerun, a new file from the producer, or a change to the
 pipeline's code. Propose it as an action item. If the code is in the
 repository that `[checks]` names, you can also open a pull request with
-the fix. Put a message for someone outside the ticket in the finding's
-`drafts`. Resolve moves through three statuses.
+the fix. Write a message for someone outside the ticket as a draft in the
+update. Resolve moves through three statuses.
 
-1. Record `waiting` while the team's fix is open, and name the fix in
-   `waitingOn`.
-2. Record `passing` when a later run of the same delivery key passes. Then
-   ask the team to confirm that the incident is resolved.
-3. Record `resolved` when the team confirms. Quote the team's answer in
-   `answer`, with the call that read it.
+1. Waiting, while the team's fix is open. Name the fix that it waits on.
+2. Passing, when a later run of the same delivery key passes. Then ask the
+   team to confirm that the incident is resolved.
+3. Resolved, when the team confirms. Quote the team's answer word for
+   word, and name the comment that holds it.
 
 A fix puts this delivery right. A change that catches or stops the next
 failure, such as a new check or an alert, belongs to Prevent. Name such a
@@ -135,11 +131,10 @@ ticket, drafts, pull requests and your answers in the chat.
    steps first. See `references/example-kind-of-failure.md`.
 2. **Times, dates, durations and counts.** Compute each one in the query,
    including time zones, the time between two instants, the days between
-   two dates, and totals. When no query can compute a time, give a fact
-   the instants as `{"at": …}` or `{"from": …, "to": …}`. Say what each
-   time is. A file's modified time is when the file was written, not when
-   it arrived. Give each count as how many out of how many, and say what
-   you counted, such as deliveries or runs. See
+   two dates, and totals. Say what each time is. A file's modified time
+   is when the file was written, not when it arrived. Give each count as
+   how many out of how many, and say what you counted, such as deliveries
+   or runs. See
    `references/example-times.md` and `references/example-counts.md`.
 3. **The data passes again.** Say that the data passes again only when a
    later run of the same delivery key passed. If no check covers what went
@@ -165,15 +160,14 @@ ticket, drafts, pull requests and your answers in the chat.
 
 ## Keep the ticket current
 
-1. Compose the summary with `compose_update` and `update` false. Post it
-   before you ask the team anything, and before you end.
-2. Compose an update with `update` true when an action item opens or
-   changes, when a part's status changes, or when you end with findings
-   that the ticket does not hold yet. One update covers all of them.
-3. Each compose result starts with a second reading of the texts. For
-   each sentence that it lists, record the finding again and compose
-   again, or keep the sentence if a call shows it. Post each text exactly
-   as the result gives it.
+1. Write the summary and the updates as `references/ticket.md` says.
+   Post the summary before you ask the team anything, and before you end.
+2. Post an update when an action item opens or changes, when a part's
+   status changes, or when you end with findings that the ticket does not
+   hold yet. One update covers all of them.
+3. Before you post a text, read it again sentence by sentence against the
+   calls that it cites. Remove or correct each sentence that no call
+   shows, unless it is an unknown or your assessment.
 4. Show each stage that has not ended, and whether an action item is open,
    as the tracker's guide says.
 5. Answer the reporter on the ticket. Write a draft only for someone who

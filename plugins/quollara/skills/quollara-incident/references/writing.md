@@ -1,8 +1,12 @@
 # Write a finding
 
 Write each finding for a person who knows nothing of the incident and does
-not read code or queries. The incident pane and the ticket show the
-finding as you write it.
+not read code or queries. The ticket shows the finding as you write it.
+
+A call is a query or a read that you made with a tool, such as a query on
+the records, a read of a record file, or a read of a ticket's comments.
+Number the calls that an update cites, and show them in its evidence, as
+`references/ticket.md` says, so that a reader can check each fact.
 
 ## What a finding holds
 
@@ -18,8 +22,8 @@ finding as you write it.
 4. Write each question that no call answered as an unknown, such as why
    the producer was late, and name who can answer it, such as "the
    producer".
-5. Use a table to compare deliveries or runs, with one row each. Colour a
-   row's last cell only when it shows a result, such as good, late or bad.
+5. Use a table to compare deliveries or runs, with one row each. Name the
+   call that the table comes from.
 6. Write the assessment as labeled lines of your own reading, such as what
    the finding means for the data's consumers, what you assume, and what
    you propose. The assessment cites no call.
@@ -32,15 +36,15 @@ finding as you write it.
 3. Say what an identifier shows, such as "the same file as the day
    before", not the identifier itself. Run ids, digests and versions stay
    in the cited calls.
-4. Put each message for someone outside the ticket in `drafts`, never only
-   in the chat. A draft states only what the finding's facts state, and
-   asks about the unknowns.
+4. Write each message for someone outside the ticket as a draft in the
+   update, never only in the chat. A draft states only what the finding's
+   facts state, and asks about the unknowns.
 5. Write each action item's note so that it stands on its own. Name what
    waits, such as "the question to the producer", not where it is, such as
    a part or a comment. A comment can fail to post, and the summary
    outlives every comment.
-6. Give `story` each time that you compose. Tell the whole incident so far
-   in two to four sentences, with what happened, what it meant for the
-   data's consumers, the cause, and what is being done to resolve and
-   prevent it. The story opens the ticket's summary and, like the
-   headlines, says no more than the facts.
+6. Tell the whole incident so far in the summary's story, each time that
+   you update the summary. Write two to four sentences, with what
+   happened, what it meant for the data's consumers, the cause, and what
+   is being done to resolve and prevent it. Like the headlines, the story
+   says no more than the facts.

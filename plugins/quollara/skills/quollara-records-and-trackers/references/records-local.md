@@ -33,7 +33,6 @@ To check the setup, count the record files, and find the newest
 
 To read the records, find the files of a delivery by `run.suite` and
 `run.delivery_key`, and order them by `run.started_at`. Read each record
-that a finding rests on with the Read tool, one file each. The incident log
-numbers each read, so that a fact can cite it and the ticket names the
-file. A folder with many records is faster to read as tables. Tell the
+that a finding rests on with the Read tool, one file each, so that a fact
+can cite the read and the ticket's evidence names the file. A folder with many records is faster to read as tables. Tell the
 user that `qa.records.to_tables` turns the records into the record tables.
