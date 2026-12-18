@@ -3,7 +3,8 @@
 Thank you for helping. This page sets up a development environment and runs
 the checks. [Pull requests](contributing-docs/pull-requests.md) says how to
 scope, title and describe a change, and how to disclose generative AI
-tooling. [AGENTS.md](AGENTS.md) holds the code conventions: dependencies,
+tooling. [Releasing](contributing-docs/releasing.md) says how a release is
+prepared, cut and published. [AGENTS.md](AGENTS.md) holds the code conventions: dependencies,
 docstrings, tests, mocks, pre-commit hooks and versioning.
 
 ## Set up
@@ -44,7 +45,8 @@ them, such as `Folder` for a store, are all unchanged. Changes to shared code
 (`core`, `rules`, the Polars runtime and others), to dependencies or to the
 test setup run every test. A push to `main` runs every test, and so does the
 label `full tests needed` on a pull request. CI runs no live tests, so run
-them by hand before a release.
+them by hand before a release, as [Releasing](contributing-docs/releasing.md)
+says.
 
 Coverage before a merge counts the live tests too, since the SQL engines'
 dialects run only there:

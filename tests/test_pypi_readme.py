@@ -1,15 +1,13 @@
 """Tests of .github/scripts/pypi_readme.py, which the release workflow runs."""
 
-import functools
-import importlib.util
 import re
 import textwrap
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from support.scripts import ROOT, script
 
-_ROOT = Path(__file__).resolve().parents[1]
 _REPOSITORY = "https://github.com/quollara/quollara"
 _PAGE = "https://github.com/quollara/quollara/blob/v0.1.0/"
 _FILE = "https://raw.githubusercontent.com/quollara/quollara/v0.1.0/"
@@ -17,16 +15,8 @@ _FILE = "https://raw.githubusercontent.com/quollara/quollara/v0.1.0/"
 _ADDRESSES = re.compile(r'\]\(([^)\s]+)\)|(?:href|src|srcset)="([^"]*)"')
 
 
-@functools.cache
 def _script() -> ModuleType:
-    """Returns the script, loaded from its path outside the package."""
-    path = _ROOT / ".github" / "scripts" / "pypi_readme.py"
-    spec = importlib.util.spec_from_file_location("pypi_readme", path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return script("pypi_readme")
 
 
 def _rewrite(markdown: str) -> str:
@@ -114,7 +104,7 @@ class TestRewrite:
             _script().rewrite("[a](a.md)", "https://gitlab.com/q/q", "v0.1.0")
 
     def test_readme_keeps_no_relative_address(self) -> None:
-        readme = (_ROOT / "README.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
         rewritten = _rewrite(readme)
         addresses = [
             address.strip().split(" ")[0]
