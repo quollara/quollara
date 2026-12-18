@@ -73,8 +73,8 @@ class Folder:
 
     Example:
         ```python
-        holdings = qa.sources.Folder(
-            "s3://lake/raw/holdings/",
+        trips = qa.sources.Folder(
+            "s3://lake/raw/trips/",
             format=qa.formats.Parquet(),
             layout=qa.layouts.Hive(file_date=pa.date32()),
         )
@@ -99,7 +99,7 @@ class Folder:
 
         Args:
             location: A local folder, or the URI of one in a store, such
-                as ``s3://lake/raw/holdings/`` or ``sftp://host/outbound/``.
+                as ``s3://lake/raw/trips/`` or ``sftp://host/outbound/``.
             format: How each file is read: ``"csv"``, ``"parquet"``, or a
                 format reader such as ``qa.formats.Csv(delimiter=";")``.
             layout: How file and folder names hold column values, such as

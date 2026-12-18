@@ -861,7 +861,7 @@ class TestMarkers:
 class TestMarked:
     def test_gives_each_column_reference_its_columns_markers(self) -> None:
         price = ir.Markers(nan=True, values=(-999,))
-        condition = ir.col("price").gt(0) & ir.col("isin").is_not_null()
+        condition = ir.col("price").gt(0) & ir.col("zone").is_not_null()
 
         marked = ir.marked(
             condition, lambda name: price if name == "price" else ir.Markers()
@@ -869,9 +869,9 @@ class TestMarked:
 
         assert (
             marked
-            == ir.Col("price", missing=price).gt(0) & ir.col("isin").is_not_null()
+            == ir.Col("price", missing=price).gt(0) & ir.col("zone").is_not_null()
         )
-        assert condition == ir.col("price").gt(0) & ir.col("isin").is_not_null()
+        assert condition == ir.col("price").gt(0) & ir.col("zone").is_not_null()
 
     def test_adds_a_columns_markers_to_a_rules_own(self) -> None:
         numbers = ir.maximum(ir.Col("price", missing=ir.Markers(nan=True)))

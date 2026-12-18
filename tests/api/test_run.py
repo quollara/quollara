@@ -2889,8 +2889,8 @@ class TestRun:
         assert result.checks[0].stopped_by == "availability"
 
     def test_a_file_written_before_the_time_is_not_read(self, tmp_path: Path) -> None:
-        path = tmp_path / "securities.csv"
-        path.write_text("isin\nXS1\n")
+        path = tmp_path / "zones.csv"
+        path.write_text("zone\nJFK\n")
         written = datetime(2026, 11, 12, 5, 0, tzinfo=UTC)
         os.utime(path, (written.timestamp(), written.timestamp()))
         since = datetime(2026, 11, 12, 6, 0, tzinfo=UTC)
@@ -2898,12 +2898,12 @@ class TestRun:
         def outcome(since: datetime) -> RunResult:
             return qa.run(
                 qa.Suite(
-                    "securities",
+                    "zones",
                     dataset=qa.sources.File(path),
                     delivery=qa.Delivery(
                         availability=qa.delivery.FileChangedSince(since)
                     ),
-                    checks=[NotNull("isin")],
+                    checks=[NotNull("zone")],
                 ),
                 runtime=PolarsRuntime(),
             )

@@ -1454,7 +1454,7 @@ class TestDeliveryDefinition:
             "extra": "fail",
             "expected_columns": [
                 {
-                    "column_name": "account_id",
+                    "column_name": "pickup_zone",
                     "ordinal_position": 1,
                     "data_type": "string",
                 },
@@ -1756,7 +1756,7 @@ class TestRunResultDelivery:
             "status": "passed",
             "reason": None,
             "stopped_by": None,
-            "statement": "holdings has files where file_date is 2026-11-12",
+            "statement": "trips has files where file_date is 2026-11-12",
             "message": None,
             "details": {},
         }
@@ -1810,7 +1810,7 @@ class TestRunResultDelivery:
 
         data = result.to_dict()
 
-        assert data["run"]["source_name"] == "/landing/holdings/file_date=2026-11-12/"
+        assert data["run"]["source_name"] == "/landing/trips/file_date=2026-11-12/"
         assert data["run"]["source_taken_at"] is None
         assert data["source_files"] == [{"run_id": "run-1", **found.to_dict()}]
         assert data["source_columns"] == []

@@ -111,7 +111,7 @@ class TestMarkers:
 
         assert markers(missing, "price") == ir.Markers(nan=True, values=(-999,))
         assert markers(missing, "status") == ir.Markers(values=("N/A",))
-        assert markers(missing, "isin") == ir.Markers(nan=True, empty=True)
+        assert markers(missing, "zone") == ir.Markers(nan=True, empty=True)
 
 
 class TestMarkedPlan:

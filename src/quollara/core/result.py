@@ -716,7 +716,7 @@ class DeliveryStep:
         status: ``PASSED`` or ``FAILED`` once decided; ``NOT_RUN`` if it was
             not decided.
         statement: What the step expects, in words, such as
-            ``"holdings can be read"``.
+            ``"trips can be read"``.
         message: What was found, in words, or why it was not decided; None
             when there is nothing to add.
         reason: Why it failed, as a code from ``quollara.core.reasons``,

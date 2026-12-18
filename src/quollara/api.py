@@ -113,13 +113,13 @@ class Suite:
 
     ```python
     qa.Suite(
-        "holdings_daily",
-        dataset=holdings,
+        "trips_daily",
+        dataset=trips,
         delivery=qa.Delivery(
             availability=qa.delivery.FilePartition(file_date=run_date),
-            expected_schema=HOLDINGS,
+            expected_schema=TRIPS,
         ),
-        checks=[qa.rules.NotNull("account_id")],
+        checks=[qa.rules.NotNull("passenger_count")],
     )
     ```
 

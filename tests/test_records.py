@@ -417,7 +417,7 @@ class TestToTables:
             "delivery_parameter_types": '{"file_date":"date"}',
         }
         assert (run["source_name"], run["source_fingerprint"]) == (
-            "/landing/holdings/file_date=2026-11-12/",
+            "/landing/trips/file_date=2026-11-12/",
             "c" * 64,
         )
 
@@ -432,7 +432,7 @@ class TestToTables:
             "status": "passed",
             "reason": None,
             "stopped_by": None,
-            "statement": "holdings has at least 1 row",
+            "statement": "trips has at least 1 row",
         }
         (found,) = tables["source_files"].drop_columns(HEAD).to_pylist()
         assert found == {
@@ -442,7 +442,11 @@ class TestToTables:
             "sha256": "b" * 64,
         }
         assert tables["source_columns"].drop_columns(HEAD).to_pylist() == [
-            {"column_name": "account_id", "ordinal_position": 1, "data_type": "string"},
+            {
+                "column_name": "pickup_zone",
+                "ordinal_position": 1,
+                "data_type": "string",
+            },
             {"column_name": "quantity", "ordinal_position": 2, "data_type": "int64"},
         ]
 
@@ -470,7 +474,7 @@ class TestToTables:
                 "data_type": kind,
             }
             for name, position, kind in [
-                ("account_id", 1, "string"),
+                ("pickup_zone", 1, "string"),
                 ("quantity", 2, "int64"),
             ]
         ]

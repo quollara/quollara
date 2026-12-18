@@ -18,12 +18,12 @@ from datetime import date
 root = Path("daily")
 root.mkdir()
 for day in ("20261111", "20261112"):
-    (root / f"prices_{day}.csv").write_text(
-        "account_id\nA1\n",
+    (root / f"trips_{day}.csv").write_text(
+        "passenger_count\n1\n",
         encoding="utf-8",
     )
 
-flat = qa.sources.Folder(root, format="csv", files="prices_*.csv")
+flat = qa.sources.Folder(root, format="csv", files="trips_*.csv")
 print(f"Rows:  {flat.snapshot().table.num_rows}")
 ```
 
@@ -43,23 +43,26 @@ import pyarrow.parquet as pq
 
 import quollara as qa
 
-for day, accounts in (
-    ("2026-11-11", ["A1", "A2", "A3"]),
-    ("2026-11-12", ["A1", "A2"]),
+for day, passengers in (
+    ("2026-11-11", [1, 2, 1]),
+    ("2026-11-12", [3, 1]),
 ):
-    folder = Path(f"holdings/file_date={day}")
+    folder = Path(f"trips/file_date={day}")
     folder.mkdir(parents=True)
     pq.write_table(
-        pa.table({"account_id": accounts, "quantity": [100] * len(accounts)}),
+        pa.table({
+            "passenger_count": passengers,
+            "fare_amount": [12.5] * len(passengers),
+        }),
         folder / "part-0.parquet",
     )
 
-holdings = qa.sources.Folder(
-    "holdings",
+trips = qa.sources.Folder(
+    "trips",
     format=qa.formats.Parquet(),
     layout=qa.layouts.Hive(file_date=pa.date32()),
 )
-snapshot = holdings.snapshot()
+snapshot = trips.snapshot()
 print(f"Columns:             {', '.join(snapshot.table.column_names)}")
 print(f"Rows:                {snapshot.table.num_rows}")
 print(f"Files:               {len(snapshot.info.files)}")
@@ -67,7 +70,7 @@ print(f"Fingerprint covers:  {snapshot.info.fingerprint_covers}")
 ```
 
 ```text
-Columns:             account_id, quantity, file_date
+Columns:             passenger_count, fare_amount, file_date
 Rows:                5
 Files:               2
 Fingerprint covers:  files
@@ -81,12 +84,12 @@ Select one dated file as a delivery.
 daily = qa.sources.Folder(
     root,
     format="csv",
-    layout=qa.layouts.Names("prices_{file_date:%Y%m%d}.csv"),
+    layout=qa.layouts.Names("trips_{file_date:%Y%m%d}.csv"),
 )
 suite = qa.Suite(
-    "prices",
+    "daily_trips",
     dataset=daily,
-    checks=[qa.rules.NotNull("account_id")],
+    checks=[qa.rules.NotNull("passenger_count")],
     delivery=qa.Delivery(
         availability=qa.delivery.FilePartition(file_date=date(2026, 11, 12))
     ),
@@ -98,7 +101,7 @@ print(f"File read:  {Path(result.source.files[0].location).name}")
 
 ```text
 Rows:       1
-File read:  prices_20261112.csv
+File read:  trips_20261112.csv
 ```
 
 A `Names` layout can include directories, text fields and fixed-width dates.

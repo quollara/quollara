@@ -151,13 +151,13 @@ class TestRecord:
     def test_what_is_missing_changes_only_the_versions_of_the_columns_it_names(
         self,
     ) -> None:
-        price, isin = NotNull("price"), NotNull("isin")
+        price, zone = NotNull("price"), NotNull("zone")
         marked = Missing([NAN], price=[NAN, -999])
 
         assert record(price, Missing()).check_version == version(price)
         assert record(price, marked).check_version != version(price)
-        assert record(isin, marked).check_version == version(isin)
-        assert record(isin, Missing([])).check_version != version(isin)
+        assert record(zone, marked).check_version == version(zone)
+        assert record(zone, Missing([])).check_version != version(zone)
         assert json.loads(record(price, marked).body)["missing"] == {
             "price": [{"kind": "not_a_number"}, -999]
         }

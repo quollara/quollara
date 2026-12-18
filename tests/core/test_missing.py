@@ -35,9 +35,9 @@ class TestMissing:
 
         assert missing.of_column("price") == (NAN, -999)
         assert missing.of_column("status") == ("N/A",)
-        assert missing.of_column("isin") == (NAN, EMPTY)
+        assert missing.of_column("zone") == (NAN, EMPTY)
         assert missing.values("price") == (-999,)
-        assert (missing.differs("price"), missing.differs("isin")) == (True, True)
+        assert (missing.differs("price"), missing.differs("zone")) == (True, True)
 
     def test_a_column_named_by_text_that_is_not_a_python_name(self) -> None:
         assert Missing(**{"unit price": [-1]}).of_column("unit price") == (-1,)

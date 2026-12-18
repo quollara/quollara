@@ -43,13 +43,13 @@ gets a short-lived token from a token service or a secret store.
     import quollara as qa
     from quollara.runtimes.polars import PolarsRuntime
 
-    holdings = qa.sources.File(
-        "gs://quollara-docs-landing/monthly/holdings_2026-11.parquet"
+    trips = qa.sources.File(
+        "gs://quollara-docs-landing/monthly/green_tripdata_2026-11.parquet"
     )
     suite = qa.Suite(
-        "monthly_holdings",
-        dataset=holdings,
-        checks=[qa.rules.NotNull("account_id")],
+        "monthly_trips",
+        dataset=trips,
+        checks=[qa.rules.NotNull("passenger_count")],
     )
     result = qa.run(suite, runtime=PolarsRuntime())
     check = result.checks[0]
@@ -61,9 +61,9 @@ gets a short-lived token from a token service or a secret store.
 
     ```text
     Run status:  failed
-    Check:       not_null:account_id, failed
-    Message:     1 of 4 rows is missing account_id
-    Location:    gs://quollara-docs-landing/monthly/holdings_2026-11.parquet
+    Check:       not_null:passenger_count, failed
+    Message:     1 of 4 rows is missing passenger_count
+    Location:    gs://quollara-docs-landing/monthly/green_tripdata_2026-11.parquet
     ```
 
 To use a service account's key file instead, set
@@ -99,14 +99,14 @@ def landing_store() -> pafs.GcsFileSystem:
     )
 
 
-holdings = qa.sources.File(
-    "gs://quollara-docs-landing/monthly/holdings_2026-11.parquet",
+trips = qa.sources.File(
+    "gs://quollara-docs-landing/monthly/green_tripdata_2026-11.parquet",
     filesystem=landing_store(),
 )
 suite = qa.Suite(
-    "monthly_holdings",
-    dataset=holdings,
-    checks=[qa.rules.NotNull("account_id")],
+    "monthly_trips",
+    dataset=trips,
+    checks=[qa.rules.NotNull("passenger_count")],
 )
 result = qa.run(suite, runtime=PolarsRuntime())
 record = qa.report.to_json(result)
@@ -117,7 +117,7 @@ print(f"Token in record:  {read_secret('GCS_ACCESS_TOKEN') in record}")
 
 ```text
 Run status:       failed
-Location:         gs://quollara-docs-landing/monthly/holdings_2026-11.parquet
+Location:         gs://quollara-docs-landing/monthly/green_tripdata_2026-11.parquet
 Token in record:  False
 ```
 
@@ -136,14 +136,14 @@ refused = pafs.GcsFileSystem(
         read_secret("GCS_TOKEN_EXPIRY")
     ),
 )
-holdings = qa.sources.File(
-    "gs://quollara-docs-landing/monthly/holdings_2026-11.parquet",
+trips = qa.sources.File(
+    "gs://quollara-docs-landing/monthly/green_tripdata_2026-11.parquet",
     filesystem=refused,
 )
 suite = qa.Suite(
-    "monthly_holdings",
-    dataset=holdings,
-    checks=[qa.rules.NotNull("account_id")],
+    "monthly_trips",
+    dataset=trips,
+    checks=[qa.rules.NotNull("passenger_count")],
 )
 result = qa.run(suite, runtime=PolarsRuntime())
 print(f"Run status:    {result.status.value}")
@@ -155,7 +155,7 @@ print(f"Check status:  {result.checks[0].status.value}")
 ```text
 Run status:    error
 Error:         permission_denied
-Message:       Could not read dataset 'holdings_2026-11.parquet': gs://quollara-docs-landing/monthly/holdings_2026-11.parquet: could not read (PermissionError). Grant access and run again. The full error is in the 'quollara' log. No check ran.
+Message:       Could not read dataset 'green_tripdata_2026-11.parquet': gs://quollara-docs-landing/monthly/green_tripdata_2026-11.parquet: could not read (PermissionError). Grant access and run again. The full error is in the 'quollara' log. No check ran.
 Check status:  not_run
 ```
 
@@ -174,19 +174,19 @@ from datetime import date
 import pyarrow as pa
 
 daily = qa.sources.Folder(
-    "gs://quollara-docs-landing/daily/holdings/",
+    "gs://quollara-docs-landing/daily/trips/",
     format="parquet",
     layout=qa.layouts.Hive(file_date=pa.date32()),
 )
 runs = {}
 for day in (date(2026, 11, 12), date(2026, 11, 13)):
     suite = qa.Suite(
-        "daily_holdings",
+        "daily_trips",
         dataset=daily,
         delivery=qa.Delivery(
             availability=qa.delivery.FilePartition(file_date=day)
         ),
-        checks=[qa.rules.NotNull("account_id")],
+        checks=[qa.rules.NotNull("passenger_count")],
     )
     result = qa.run(suite, runtime=PolarsRuntime())
     runs[day] = result
@@ -226,10 +226,10 @@ for file in runs[date(2026, 11, 12)].source.files:
 ```
 
 ```text
-File:           gs://quollara-docs-landing/daily/holdings/file_date=2026-11-12/part-0.parquet
-  Size:         783 bytes
+File:           gs://quollara-docs-landing/daily/trips/file_date=2026-11-12/part-0.parquet
+  Size:         865 bytes
   Written at:   2026-12-07T02:32:08.290000+00:00
-  SHA-256:      ee27d5b2b74bf60ebd6c8626f5bb0406175e0e5e45bdee2cf431f67eb609a39e
+  SHA-256:      b7c104e833d4b9d7b0c78214c5b7e4ca0b2b0eced64159de23a7b1c63c2aaf3a
 ```
 
 A `File` fingerprint covers the bytes it read. A `Folder` fingerprint covers

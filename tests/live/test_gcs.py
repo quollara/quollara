@@ -80,11 +80,11 @@ class TestGcs:
         filesystem, bucket = emulated
         put(
             filesystem,
-            f"{bucket}/holdings/file_date=2026-11-12/part-0.parquet",
-            parquet(pa.table({"account_id": ["A1", "A2"]})),
+            f"{bucket}/trips/file_date=2026-11-12/part-0.parquet",
+            parquet(pa.table({"pickup_zone": ["Astoria", "Harlem"]})),
         )
-        holdings = Folder(
-            f"gs://{bucket}/holdings/",
+        trips = Folder(
+            f"gs://{bucket}/trips/",
             format="parquet",
             layout=Hive(file_date=pa.date32()),
         )
@@ -92,12 +92,12 @@ class TestGcs:
         def delivered(day: date) -> qa.RunResult:
             return qa.run(
                 qa.Suite(
-                    "holdings",
-                    dataset=holdings,
+                    "trips",
+                    dataset=trips,
                     delivery=qa.Delivery(
                         availability=qa.delivery.FilePartition(file_date=day)
                     ),
-                    checks=[qa.rules.NotNull("account_id")],
+                    checks=[qa.rules.NotNull("pickup_zone")],
                 ),
                 runtime=PolarsRuntime(),
             )
@@ -108,34 +108,34 @@ class TestGcs:
         assert there.row_count == 2
         assert missing.delivery is not None
         assert missing.delivery.availability.message == (
-            f"no folder gs://{bucket}/holdings/file_date=2026-11-13/"
+            f"no folder gs://{bucket}/trips/file_date=2026-11-13/"
         )
 
     def test_a_file_in_a_real_bucket(self, real: tuple[pafs.FileSystem, str]) -> None:
         filesystem, prefix = real
-        put(filesystem, f"{prefix}/prices.csv", b"isin,price\nXS1,1.5\n")
+        put(filesystem, f"{prefix}/fares.csv", b"zone,fare\nJFK,1.5\n")
         since = datetime.now(UTC) - timedelta(hours=1)
 
         def delivered(uri: str) -> qa.RunResult:
             return qa.run(
                 qa.Suite(
-                    "prices",
+                    "fares",
                     dataset=File(uri),
                     delivery=qa.Delivery(
                         availability=qa.delivery.FileChangedSince(since)
                     ),
-                    checks=[qa.rules.NotNull("isin")],
+                    checks=[qa.rules.NotNull("zone")],
                 ),
                 runtime=PolarsRuntime(),
             )
 
-        there = delivered(f"gs://{prefix}/prices.csv")
+        there = delivered(f"gs://{prefix}/fares.csv")
         missing = delivered(f"gcs://{prefix}/missing.csv")
 
         assert there.status is qa.Status.PASSED
         assert there.delivery is not None
         assert there.source is not None
-        assert there.source.files[0].size == 19
+        assert there.source.files[0].size == 18
         assert there.source.files[0].sha256 == there.source.fingerprint
         assert missing.delivery is not None
         assert missing.delivery.availability.message == (

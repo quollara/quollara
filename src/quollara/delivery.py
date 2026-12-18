@@ -16,13 +16,13 @@ anything is read:
 Example:
     ```python
     qa.Suite(
-        "holdings_daily",
-        dataset=holdings,
+        "trips_daily",
+        dataset=trips,
         delivery=qa.Delivery(
             availability=qa.delivery.FilePartition(file_date=run_date),
-            expected_schema=HOLDINGS,
+            expected_schema=TRIPS,
         ),
-        checks=[qa.rules.NotNull("account_id")],
+        checks=[qa.rules.NotNull("passenger_count")],
     )
     ```
 
@@ -267,8 +267,8 @@ class FilePartition(_Partition):
 
     Example:
         ```python
-        holdings = qa.sources.Folder(
-            "s3://lake/raw/holdings/",
+        trips = qa.sources.Folder(
+            "s3://lake/raw/trips/",
             format=qa.formats.Parquet(),
             layout=qa.layouts.Hive(file_date=pa.date32()),
         )

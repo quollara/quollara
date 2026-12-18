@@ -453,11 +453,11 @@ class TestDeliveryView:
         assert section(text, "Summary")["Delivery"] == "FAILED"
         assert lines(text, "Delivery") == [
             ("Key", "file_date=2026-11-12"),
-            ("Expected", "holdings has files where file_date is 2026-11-12"),
+            ("Expected", "trips has files where file_date is 2026-11-12"),
             ("Looked at", "2026-11-12T06:00:04+00:00"),
             ("Availability", "FAILED"),
             ("Reason", "folder_missing"),
-            ("Found", "no folder /landing/holdings/file_date=2026-11-12/"),
+            ("Found", "no folder /landing/trips/file_date=2026-11-12/"),
             ("Readable", "NOT RUN"),
             ("Expected schema", "NOT RUN"),
             ("Rows", "NOT RUN"),
@@ -474,7 +474,7 @@ class TestDeliveryView:
 
         assert shown[:3] == [
             ("Key", "file_date=2026-11-12"),
-            ("Expected", "holdings has files where file_date is 2026-11-12"),
+            ("Expected", "trips has files where file_date is 2026-11-12"),
             ("Looked at", "2026-11-12T06:00:04+00:00"),
         ]
         assert shown[3:] == [
@@ -546,4 +546,4 @@ class TestDeliveryView:
             run_result(not_run(stopped_by="availability"), delivery=not_there())
         )
 
-        assert "no folder /landing/holdings/file_date=2026-11-12/" in page
+        assert "no folder /landing/trips/file_date=2026-11-12/" in page

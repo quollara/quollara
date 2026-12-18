@@ -43,8 +43,8 @@ def parquet(path: Path, table: pa.Table) -> Path:
     return path
 
 
-def holdings(root: Path, day: str = "2026-11-12", rows: int = 2) -> Path:
-    table = pa.table({"account_id": [f"A{i}" for i in range(rows)], "q": [1] * rows})
+def trips(root: Path, day: str = "2026-11-12", rows: int = 2) -> Path:
+    table = pa.table({"pickup_zone": [f"Z{i}" for i in range(rows)], "q": [1] * rows})
     return parquet(root / f"file_date={day}" / "part-0.parquet", table)
 
 
@@ -52,12 +52,12 @@ class TestFolder:
     def test_reads_every_file_with_the_layouts_values_as_columns(
         self, tmp_path: Path
     ) -> None:
-        holdings(tmp_path, "2026-11-11", rows=3)
-        holdings(tmp_path, "2026-11-12", rows=2)
+        trips(tmp_path, "2026-11-11", rows=3)
+        trips(tmp_path, "2026-11-12", rows=2)
 
         snapshot = Folder(tmp_path, format="parquet", layout=HIVE).snapshot()
 
-        assert snapshot.table.column_names == ["account_id", "q", "file_date"]
+        assert snapshot.table.column_names == ["pickup_zone", "q", "file_date"]
         assert snapshot.table.column("file_date").to_pylist() == (
             [date(2026, 11, 11)] * 3 + [DAY] * 2
         )
@@ -69,7 +69,7 @@ class TestFolder:
     def test_the_data_time_is_the_moment_the_read_completed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        holdings(tmp_path)
+        trips(tmp_path)
         monkeypatch.setattr(folder_module, "datetime", TickingClock)
 
         info = Folder(tmp_path, format="parquet", layout=HIVE).snapshot().info
@@ -83,8 +83,8 @@ class TestFolder:
         digests = sorted(
             hashlib.sha256(path.read_bytes()).hexdigest()
             for path in (
-                holdings(tmp_path, "2026-11-12", rows=2),
-                holdings(tmp_path, "2026-11-13", rows=3),
+                trips(tmp_path, "2026-11-12", rows=2),
+                trips(tmp_path, "2026-11-13", rows=3),
             )
         )
         expected = "".join(f"{digest}\n" for digest in digests)
@@ -144,13 +144,13 @@ class TestFolder:
     def test_other_content_has_another_fingerprint(
         self, tmp_path: Path, change: str
     ) -> None:
-        holdings(tmp_path / "before", rows=2)
+        trips(tmp_path / "before", rows=2)
         after = tmp_path / "after"
-        first = holdings(after, rows=2)
+        first = trips(after, rows=2)
         if change == "a file changed":
-            holdings(after, rows=3)
+            trips(after, rows=3)
         elif change == "a file added":
-            holdings(after, "2026-11-13", rows=3)
+            trips(after, "2026-11-13", rows=3)
         else:
             (first.parent / "part-1.parquet").write_bytes(first.read_bytes())
 
@@ -162,8 +162,8 @@ class TestFolder:
         assert len(fingerprints) == 2
 
     def test_lists_each_file_read_with_its_own_digest(self, tmp_path: Path) -> None:
-        first = holdings(tmp_path)
-        second = holdings(tmp_path, "2026-11-13")
+        first = trips(tmp_path)
+        second = trips(tmp_path, "2026-11-13")
 
         info = Folder(tmp_path, format="parquet", layout=HIVE).snapshot().info
 
@@ -178,7 +178,7 @@ class TestFolder:
         assert all(f.modified_at is not None for f in info.files)
 
     def test_never_reads_hidden_or_unmatched_files(self, tmp_path: Path) -> None:
-        holdings(tmp_path)
+        trips(tmp_path)
         day = tmp_path / "file_date=2026-11-12"
         (day / "_SUCCESS").write_text("")
         (day / ".part-0.parquet.crc").write_text("")
@@ -205,10 +205,10 @@ class TestFolder:
     def test_files_that_differ_in_their_columns_cannot_be_read_together(
         self, tmp_path: Path
     ) -> None:
-        holdings(tmp_path)
+        trips(tmp_path)
         parquet(
             tmp_path / "file_date=2026-11-12" / "part-1.parquet",
-            pa.table({"account_id": ["X"], "q": ["1"]}),
+            pa.table({"pickup_zone": ["X"], "q": ["1"]}),
         )
 
         with pytest.raises(SourceError) as failure:
@@ -245,7 +245,7 @@ class TestFolder:
     def test_a_folder_that_changes_while_read_fails_the_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        holdings(tmp_path)
+        trips(tmp_path)
         folder = Folder(tmp_path, format="parquet", layout=HIVE)
         original = Folder._list
         calls = []
@@ -253,7 +253,7 @@ class TestFolder:
         def listing(self: Folder, values: object) -> object:
             calls.append(values)
             if len(calls) == 2:
-                holdings(tmp_path, "2026-11-13")
+                trips(tmp_path, "2026-11-13")
             return original(self, values)  # type: ignore[arg-type]
 
         monkeypatch.setattr(Folder, "_list", listing)
@@ -265,28 +265,28 @@ class TestFolder:
         assert "changed while it was read" in str(failure.value)
 
     def test_reads_csv_files_with_one_reader(self, tmp_path: Path) -> None:
-        (tmp_path / "prices_20261112.csv").write_text("isin;price\nXS1;1.5\n")
+        (tmp_path / "fares_20261112.csv").write_text("zone;fare\nJFK;1.5\n")
         folder = Folder(
             tmp_path,
-            format=Csv(delimiter=";", schema={"price": pa.float64()}),
-            layout=Names("prices_{file_date:%Y%m%d}.csv"),
+            format=Csv(delimiter=";", schema={"fare": pa.float64()}),
+            layout=Names("fares_{file_date:%Y%m%d}.csv"),
         )
 
         snapshot = folder.partition({"file_date": DAY}).snapshot()  # type: ignore[attr-defined]
 
-        assert snapshot.table.column_names == ["isin", "price", "file_date"]
-        assert snapshot.declared["price"].type == pa.float64()
+        assert snapshot.table.column_names == ["zone", "fare", "file_date"]
+        assert snapshot.declared["fare"].type == pa.float64()
 
     def test_a_part_named_by_its_files_lists_only_its_file_with_its_digest(
         self, tmp_path: Path
     ) -> None:
-        wanted = tmp_path / "prices_20261112.csv"
-        wanted.write_text("isin;price\nXS1;1.5\n")
-        (tmp_path / "prices_20261113.csv").write_text("isin;price\nXS2;2.5\n")
+        wanted = tmp_path / "fares_20261112.csv"
+        wanted.write_text("zone;fare\nJFK;1.5\n")
+        (tmp_path / "fares_20261113.csv").write_text("zone;fare\nLGA;2.5\n")
         folder = Folder(
             tmp_path,
             format=Csv(delimiter=";"),
-            layout=Names("prices_{file_date:%Y%m%d}.csv"),
+            layout=Names("fares_{file_date:%Y%m%d}.csv"),
         )
 
         part = folder.partition({"file_date": DAY})
@@ -297,8 +297,8 @@ class TestFolder:
         ]
 
     def test_a_part_is_only_the_files_for_its_values(self, tmp_path: Path) -> None:
-        holdings(tmp_path, "2026-11-11", rows=3)
-        written = holdings(tmp_path, "2026-11-12", rows=2)
+        trips(tmp_path, "2026-11-11", rows=3)
+        written = trips(tmp_path, "2026-11-12", rows=2)
         folder = Folder(tmp_path, format="parquet", layout=HIVE)
 
         part = folder.partition({"file_date": DAY})
@@ -334,12 +334,12 @@ class TestFolder:
     def test_is_named_for_its_folder_and_says_what_it_holds(
         self, tmp_path: Path
     ) -> None:
-        folder = Folder(tmp_path / "holdings", format="parquet", layout=HIVE)
+        folder = Folder(tmp_path / "trips", format="parquet", layout=HIVE)
 
-        assert folder.name == "holdings"
+        assert folder.name == "trips"
         assert folder.delivery_kind == "folder"
         assert repr(folder) == (
-            f"Folder('{tmp_path}/holdings/', format=Parquet(), "
+            f"Folder('{tmp_path}/trips/', format=Parquet(), "
             "layout=Hive(file_date=date32[day]))"
         )
 
@@ -349,32 +349,32 @@ class TestStoredFolder:
     def test_reads_a_partition_in_s3(self, s3: LocalS3) -> None:
         bucket = s3.new_bucket()
         sink = pa.BufferOutputStream()
-        pq.write_table(pa.table({"account_id": ["A1"]}), sink)
+        pq.write_table(pa.table({"pickup_zone": ["Astoria"]}), sink)
         with s3.filesystem.open_output_stream(
-            f"{bucket}/raw/holdings/file_date=2026-11-12/part-0.parquet"
+            f"{bucket}/raw/trips/file_date=2026-11-12/part-0.parquet"
         ) as stream:
             stream.write(sink.getvalue().to_pybytes())
-        folder = Folder(f"s3://{bucket}/raw/holdings/", format="parquet", layout=HIVE)
+        folder = Folder(f"s3://{bucket}/raw/trips/", format="parquet", layout=HIVE)
 
         there = qa.run(
             qa.Suite(
-                "holdings",
+                "trips",
                 dataset=folder,
                 delivery=qa.Delivery(
                     availability=qa.delivery.FilePartition(file_date=DAY)
                 ),
-                checks=[qa.rules.NotNull("account_id")],
+                checks=[qa.rules.NotNull("pickup_zone")],
             ),
             runtime=PolarsRuntime(),
         )
         missing = qa.run(
             qa.Suite(
-                "holdings",
+                "trips",
                 dataset=folder,
                 delivery=qa.Delivery(
                     availability=qa.delivery.FilePartition(file_date=date(2026, 11, 13))
                 ),
-                checks=[qa.rules.NotNull("account_id")],
+                checks=[qa.rules.NotNull("pickup_zone")],
             ),
             runtime=PolarsRuntime(),
         )
@@ -384,11 +384,11 @@ class TestStoredFolder:
         assert there.source is not None
         assert there.source.files[0].sha256 is not None
         assert there.source.files[0].location == (
-            f"s3://{bucket}/raw/holdings/file_date=2026-11-12/part-0.parquet"
+            f"s3://{bucket}/raw/trips/file_date=2026-11-12/part-0.parquet"
         )
         assert missing.delivery is not None
         assert missing.delivery.availability.message == (
-            f"no folder s3://{bucket}/raw/holdings/file_date=2026-11-13/"
+            f"no folder s3://{bucket}/raw/trips/file_date=2026-11-13/"
         )
 
     def test_a_password_in_the_location_is_never_shown_or_recorded(
@@ -412,16 +412,16 @@ class TestFolderDelivery:
     def test_layout_columns_need_not_be_in_the_expected_schema(
         self, tmp_path: Path
     ) -> None:
-        holdings(tmp_path)
-        expected = qa.Schema([("account_id", pa.string()), ("q", pa.int64())])
+        trips(tmp_path)
+        expected = qa.Schema([("pickup_zone", pa.string()), ("q", pa.int64())])
         suite = qa.Suite(
-            "holdings",
+            "trips",
             dataset=Folder(tmp_path, format="parquet", layout=HIVE),
             delivery=qa.Delivery(
                 availability=qa.delivery.FilePartition(file_date=DAY),
                 expected_schema=expected,
             ),
-            checks=[qa.rules.NotNull("account_id")],
+            checks=[qa.rules.NotNull("pickup_zone")],
         )
 
         result = qa.run(suite, runtime=PolarsRuntime())
@@ -432,13 +432,13 @@ class TestFolderDelivery:
     def test_a_file_that_differs_makes_the_delivery_unreadable(
         self, tmp_path: Path
     ) -> None:
-        holdings(tmp_path)
+        trips(tmp_path)
         parquet(
             tmp_path / "file_date=2026-11-12" / "part-1.parquet",
-            pa.table({"account_id": ["X"]}),
+            pa.table({"pickup_zone": ["X"]}),
         )
         suite = qa.Suite(
-            "holdings",
+            "trips",
             dataset=Folder(tmp_path, format="parquet", layout=HIVE),
             delivery=qa.Delivery(availability=qa.delivery.FilePartition(file_date=DAY)),
             checks=[],

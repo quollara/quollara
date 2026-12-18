@@ -143,7 +143,7 @@ class Names(FileLayout):
     Example:
         ```python
         qa.layouts.Names("prices_{file_date:%Y%m%d}.csv")
-        qa.layouts.Names("{file_date:%Y-%m-%d}/positions_*.csv")
+        qa.layouts.Names("{file_date:%Y-%m-%d}/trips_*.csv")
         ```
 
     A field ``{name:format}`` is a date, or a date and time, in a fixed-width

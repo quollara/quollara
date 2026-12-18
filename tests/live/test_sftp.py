@@ -65,8 +65,8 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
     user, _, place = given.partition("@")
     host, _, port = place.partition(":")
     local = tmp_path_factory.mktemp("upload")
-    (local / "prices.csv").write_text("isin,price\nXS1,1.5\n")
-    pq.write_table(pa.table({"account_id": ["A1"]}), local / "part-0.parquet")
+    (local / "fares.csv").write_text("zone,fare\nJFK,1.5\n")
+    pq.write_table(pa.table({"pickup_zone": ["Astoria"]}), local / "part-0.parquet")
     probe = Server(
         user,
         host,
@@ -79,24 +79,24 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
     folder = f"{sftp.normalize('.')}/quollara-{uuid.uuid4().hex[:12]}"
     for made in (
         folder,
-        f"{folder}/holdings",
-        f"{folder}/holdings/file_date=2026-11-12",
+        f"{folder}/trips",
+        f"{folder}/trips/file_date=2026-11-12",
     ):
         sftp.mkdir(made)
-    sftp.put(str(local / "prices.csv"), f"{folder}/prices.csv")
+    sftp.put(str(local / "fares.csv"), f"{folder}/fares.csv")
     sftp.put(
         str(local / "part-0.parquet"),
-        f"{folder}/holdings/file_date=2026-11-12/part-0.parquet",
+        f"{folder}/trips/file_date=2026-11-12/part-0.parquet",
     )
     try:
         yield Server(
             probe.user, probe.host, probe.port, probe.key, probe.known_hosts, folder
         )
     finally:
-        sftp.remove(f"{folder}/holdings/file_date=2026-11-12/part-0.parquet")
-        sftp.rmdir(f"{folder}/holdings/file_date=2026-11-12")
-        sftp.rmdir(f"{folder}/holdings")
-        sftp.remove(f"{folder}/prices.csv")
+        sftp.remove(f"{folder}/trips/file_date=2026-11-12/part-0.parquet")
+        sftp.rmdir(f"{folder}/trips/file_date=2026-11-12")
+        sftp.rmdir(f"{folder}/trips")
+        sftp.remove(f"{folder}/fares.csv")
         sftp.rmdir(folder)
         sftp.get_channel().get_transport().close()
 
@@ -118,8 +118,8 @@ class TestSftp:
         self, server: Server, home: Path
     ) -> None:
         shutil.copy(server.known_hosts, home / "known_hosts")
-        holdings = Folder(
-            server.uri("holdings/"),
+        trips = Folder(
+            server.uri("trips/"),
             format="parquet",
             layout=Hive(file_date=pa.date32()),
         )
@@ -127,25 +127,25 @@ class TestSftp:
         def delivered(day: date) -> qa.RunResult:
             return qa.run(
                 qa.Suite(
-                    "holdings",
-                    dataset=holdings,
+                    "trips",
+                    dataset=trips,
                     delivery=qa.Delivery(
                         availability=qa.delivery.FilePartition(file_date=day)
                     ),
-                    checks=[qa.rules.NotNull("account_id")],
+                    checks=[qa.rules.NotNull("pickup_zone")],
                 ),
                 runtime=PolarsRuntime(),
             )
 
-        prices = File(server.uri("prices.csv")).snapshot()
+        fares = File(server.uri("fares.csv")).snapshot()
         there, missing = delivered(date(2026, 11, 12)), delivered(date(2026, 11, 13))
 
-        assert prices.table.to_pylist() == [{"isin": "XS1", "price": "1.5"}]
-        assert prices.info.modified_at is not None
+        assert fares.table.to_pylist() == [{"zone": "JFK", "fare": "1.5"}]
+        assert fares.info.modified_at is not None
         assert there.status is qa.Status.PASSED
         assert missing.delivery is not None
         assert missing.delivery.availability.message == (
-            f"no folder {server.uri('holdings/file_date=2026-11-13/')}"
+            f"no folder {server.uri('trips/file_date=2026-11-13/')}"
         )
 
     def test_a_server_whose_key_is_not_known_is_refused(
@@ -154,14 +154,14 @@ class TestSftp:
         (home / "known_hosts").write_text("")
 
         with pytest.raises(SourceError) as refused:
-            File(server.uri("prices.csv")).look()
+            File(server.uri("fares.csv")).look()
 
         assert refused.value.error_type is ErrorType.PERMISSION_DENIED
         assert "host key is not in known_hosts" in str(refused.value)
 
     def test_reads_through_a_connection_the_caller_makes(self, server: Server) -> None:
         dataset = File(
-            server.uri("prices.csv"), filesystem=sftp_filesystem(server.connect)
+            server.uri("fares.csv"), filesystem=sftp_filesystem(server.connect)
         )
 
         assert dataset.snapshot().table.num_rows == 1

@@ -20,25 +20,25 @@ from quollara.core.result import (
 )
 
 LOOKED_AT = datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC)
-FOLDER = "/landing/holdings/file_date=2026-11-12/"
+FOLDER = "/landing/trips/file_date=2026-11-12/"
 FILE = SourceFile(
     f"{FOLDER}part-0.parquet",
     1_204,
     datetime(2026, 11, 12, 5, 41, 9, tzinfo=UTC),
     "b" * 64,
 )
-COLUMNS = (Column("account_id", 1, "string"), Column("quantity", 2, "int64"))
+COLUMNS = (Column("pickup_zone", 1, "string"), Column("quantity", 2, "int64"))
 DEFINITION = DeliveryDefinition(
     "file_partition", "1", 1, COLUMNS, order="exact", extra="fail"
 )
 STATED = {
-    "availability": "holdings has files where file_date is 2026-11-12",
-    "readable": "holdings can be read",
+    "availability": "trips has files where file_date is 2026-11-12",
+    "readable": "trips can be read",
     "expected_schema": (
-        "holdings has the columns account_id (string), quantity (int64), "
+        "trips has the columns pickup_zone (string), quantity (int64), "
         "in this order, and no others"
     ),
-    "rows": "holdings has at least 1 row",
+    "rows": "trips has at least 1 row",
 }
 
 

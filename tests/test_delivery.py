@@ -30,7 +30,7 @@ def looked(*modified: datetime | None) -> Looked:
 
 
 class FakeFolder:
-    name = "holdings"
+    name = "trips"
     delivery_kind = "folder"
 
     def __init__(self) -> None:
@@ -175,7 +175,7 @@ class TestFolder:
             Folder().check(FakeTable())
 
     def test_says_what_it_expects(self) -> None:
-        assert Folder().statement("holdings") == "holdings has files"
+        assert Folder().statement("trips") == "trips has files"
 
     def test_its_values_name_the_delivery(self) -> None:
         assert_named_by_values(Folder)
@@ -196,7 +196,7 @@ class TestFilePartition:
             FilePartition(day=DAY).check(FakeFolder())
 
         assert str(refused.value) == (
-            "delivery: FilePartition names day, which the layout of 'holdings' "
+            "delivery: FilePartition names day, which the layout of 'trips' "
             "does not have; its columns: file_date"
         )
 
@@ -211,8 +211,8 @@ class TestFilePartition:
             FilePartition(file_date=DAY).check(FakeTable())
 
     def test_says_what_it_expects(self) -> None:
-        assert FilePartition(file_date=DAY).statement("holdings") == (
-            "holdings has files where file_date is 2026-11-12"
+        assert FilePartition(file_date=DAY).statement("trips") == (
+            "trips has files where file_date is 2026-11-12"
         )
 
 

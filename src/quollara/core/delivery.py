@@ -208,7 +208,7 @@ class Availability(ABC):
         """What the delivery is expected to be, in words.
 
         Args:
-            dataset: The dataset's name, such as ``"holdings"``.
+            dataset: The dataset's name, such as ``"trips"``.
         """
 
     def selection(self) -> ir.Expr | None:
@@ -281,7 +281,7 @@ class Schema:
 
     Example:
         ```python
-        qa.Schema([("account_id", pa.string()), ("quantity", pa.int64())])
+        qa.Schema([("pickup_zone", pa.string()), ("passenger_count", pa.int64())])
         qa.Schema([...], order="any", extra="allow")
         ```
 
@@ -557,7 +557,7 @@ class Delivery:
         ```python
         qa.Delivery(
             availability=qa.delivery.FilePartition(file_date=run_date),
-            expected_schema=qa.Schema([("account_id", pa.string())]),
+            expected_schema=qa.Schema([("pickup_zone", pa.string())]),
             min_rows=1,
         )
         ```

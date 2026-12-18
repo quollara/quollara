@@ -33,7 +33,7 @@ from quollara.core.result import (
 from quollara.delivery import File, Table, TablePartition
 
 LOOKED_AT = datetime(2026, 11, 12, 6, 0, 4, tzinfo=UTC)
-EXPECTED = Schema([("account_id", pa.string()), ("quantity", pa.int64())])
+EXPECTED = Schema([("pickup_zone", pa.string()), ("quantity", pa.int64())])
 TAGS = arrow.unsupported("tags", "int4[]", "postgres column 'tags' is int4[]")
 """A column Quollara cannot read, held as text in its place."""
 
@@ -63,7 +63,7 @@ class FakeFile:
 class TestSchema:
     def test_keeps_columns_in_order_with_strict_defaults(self) -> None:
         assert EXPECTED.columns == (
-            ("account_id", pa.string()),
+            ("pickup_zone", pa.string()),
             ("quantity", pa.int64()),
         )
         assert (EXPECTED.order, EXPECTED.extra) == ("exact", "fail")
@@ -99,7 +99,7 @@ class TestSchema:
     def test_finds_no_mismatch_in_the_expected_columns(self) -> None:
         assert (
             EXPECTED.mismatches(
-                observed(("account_id", pa.large_string()), ("quantity", pa.int64()))
+                observed(("pickup_zone", pa.large_string()), ("quantity", pa.int64()))
             )
             == ()
         )
@@ -158,7 +158,7 @@ class TestSchema:
         assert mismatch.message == "columns in the order b, a, not a, b"
 
     def test_counts_values_that_do_not_read_as_their_type(self) -> None:
-        seen = observed(("account_id", pa.string()), ("quantity", pa.int64()))
+        seen = observed(("pickup_zone", pa.string()), ("quantity", pa.int64()))
 
         assert EXPECTED.mismatches(
             seen, invalid={"quantity": (3, 2000, "a valid int64")}
@@ -180,12 +180,12 @@ class TestSchema:
 
     def test_names_must_match_exactly(self) -> None:
         mismatches = EXPECTED.mismatches(
-            observed(("Account_ID", pa.string()), ("quantity", pa.int64()))
+            observed(("Pickup_Zone", pa.string()), ("quantity", pa.int64()))
         )
 
         assert [(m.kind, m.column_name) for m in mismatches] == [
-            ("column_missing", "account_id"),
-            ("column_extra", "Account_ID"),
+            ("column_missing", "pickup_zone"),
+            ("column_extra", "Pickup_Zone"),
         ]
 
     def test_json_is_its_own_type(self) -> None:
@@ -224,7 +224,7 @@ class TestSchema:
         self,
     ) -> None:
         fields: list[pa.Field[Any]] = [
-            pa.field("account_id", pa.string()),
+            pa.field("pickup_zone", pa.string()),
             pa.field("quantity", pa.int64()),
             TAGS,
         ]
@@ -234,7 +234,7 @@ class TestSchema:
 
     def test_says_what_it_expects(self) -> None:
         assert EXPECTED.statement() == (
-            "has the columns account_id (string), quantity (int64), in this order, "
+            "has the columns pickup_zone (string), quantity (int64), in this order, "
             "and no others"
         )
         relaxed = Schema([("a", pa.int64())], order="any", extra="allow")
@@ -252,7 +252,7 @@ class TestSchema:
 
     def test_records_its_columns_numbered_from_1(self) -> None:
         assert EXPECTED.recorded == (
-            Column("account_id", 1, "string"),
+            Column("pickup_zone", 1, "string"),
             Column("quantity", 2, "int64"),
         )
 
@@ -371,7 +371,7 @@ class TestDelivery:
             "availability": "trades has rows where day is 2026-11-12",
             "readable": "trades can be read",
             "expected_schema": (
-                "trades has the columns account_id (string), quantity (int64), "
+                "trades has the columns pickup_zone (string), quantity (int64), "
                 "in this order, and no others"
             ),
             "rows": "trades has at least 2 rows",
@@ -548,7 +548,7 @@ class TestDeciding:
         assert statements == [
             "a.csv is there",
             "a.csv can be read",
-            "a.csv has the columns account_id (string), quantity (int64), in this "
+            "a.csv has the columns pickup_zone (string), quantity (int64), in this "
             "order, and no others",
             "a.csv has at least 1 row",
         ]
@@ -572,7 +572,7 @@ class TestDeciding:
         deciding = Deciding(
             Delivery(availability=File(), expected_schema=EXPECTED), "a.csv", LOOKED_AT
         )
-        deciding.read(observed(("account_id", pa.string())), 5, {})
+        deciding.read(observed(("pickup_zone", pa.string())), 5, {})
 
         result = deciding.result(None)
 

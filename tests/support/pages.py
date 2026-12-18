@@ -34,23 +34,23 @@ from support.ssh import LocalSshServer
 from support.web import LocalWebServer
 
 # The objects of the S3 and Google Cloud Storage pages, under their bucket.
-_HOLDINGS = (
-    "monthly/holdings_2026-11.parquet",
-    "daily/holdings/file_date=2026-11-12/part-0.parquet",
+_TRIPS = (
+    "monthly/green_tripdata_2026-11.parquet",
+    "daily/trips/file_date=2026-11-12/part-0.parquet",
 )
 
 
-def _write_holdings(filesystem: pafs.FileSystem, bucket: str) -> None:
-    """Writes the holdings of the storage pages to a bucket."""
-    holdings = pa.table(
+def _write_trips(filesystem: pafs.FileSystem, bucket: str) -> None:
+    """Writes the taxi trips of the storage pages to a bucket."""
+    trips = pa.table(
         {
-            "account_id": ["A-1", "A-2", None, "A-4"],
-            "balance": [120.5, 80.0, 15.25, 300.0],
+            "passenger_count": [1, 2, None, 1],
+            "fare_amount": [12.5, 8.0, 15.25, 30.0],
         }
     )
-    for path in _HOLDINGS:
+    for path in _TRIPS:
         with filesystem.open_output_stream(f"{bucket}/{path}") as out:
-            pq.write_table(holdings, out)
+            pq.write_table(trips, out)
 
 
 @contextlib.contextmanager
@@ -65,7 +65,7 @@ def _s3() -> Iterator[dict[str, str]]:
     server = KeyCheckingS3()
     try:
         server.filesystem.create_dir("landing")
-        _write_holdings(server.filesystem, "landing")
+        _write_trips(server.filesystem, "landing")
         yield {
             "AWS_ENDPOINT_URL": server.endpoint,
             "AWS_ACCESS_KEY_ID": server.access_key,
@@ -754,7 +754,7 @@ GCS_BUCKET = "quollara-docs-landing"
 
 @contextlib.contextmanager
 def _gcs() -> Iterator[dict[str, str]]:
-    """Writes the Google Cloud Storage page's holdings to its bucket.
+    """Writes the Google Cloud Storage page's taxi trips to its bucket.
 
     The page reads ``gs://quollara-docs-landing`` with the test user's
     Application Default Credentials, and skips without them. The objects are
@@ -779,14 +779,14 @@ def _gcs() -> Iterator[dict[str, str]]:
     assert token is not None, "refreshed credentials have a token"
     assert expiry is not None, "refreshed credentials have an expiry"
     filesystem, _ = pafs.FileSystem.from_uri(f"gs://{GCS_BUCKET}")
-    _write_holdings(filesystem, GCS_BUCKET)
+    _write_trips(filesystem, GCS_BUCKET)
     try:
         yield {
             "GCS_ACCESS_TOKEN": token,
             "GCS_TOKEN_EXPIRY": expiry.replace(tzinfo=UTC).isoformat(),
         }
     finally:
-        for path in _HOLDINGS:
+        for path in _TRIPS:
             filesystem.delete_file(f"{GCS_BUCKET}/{path}")
 
 
