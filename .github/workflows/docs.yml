@@ -3,6 +3,10 @@
 name: docs
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: ["docs/**", "README.md", "mkdocs.yml", "website/**"]
   workflow_dispatch:
 
 permissions:
