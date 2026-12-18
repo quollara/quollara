@@ -241,7 +241,7 @@ end of the quarter.
 ## Contributing
 
 Issues from real use help Quollara most. [Contributing](CONTRIBUTING.md) says
-how to report a problem or share a use case, and
+how to report an issue or share a use case, and
 [SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
 
 ## License

@@ -14,7 +14,7 @@ stable, we will open them to everyone and say so on this page.
 [Open an issue](https://github.com/quollara/quollara/issues/new/choose) and
 choose one of the two forms.
 
-Choose **Report a problem** when Quollara gives an error, a wrong result or a
+Choose **Report an issue** when Quollara gives an error, a wrong result or a
 confusing message, or when the documentation does not match what you see.
 
 Choose **Share a use case** when you want to check data that Quollara cannot
