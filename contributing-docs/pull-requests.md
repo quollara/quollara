@@ -28,9 +28,12 @@ summary: `type(scope): summary`.
 For example, `fix(delivery): quote text values in delivery keys` or
 `docs: restructure the user guide into five tabs`.
 
-Pull requests merge by fast-forward, so each commit's subject stays on
-`main` as it is. Give commit subjects the same form as the title, and put
-the explanation in the commit body.
+Pull requests merge by squash. The title becomes the subject of the one
+commit that lands on `main`, and the branch's commit messages become its
+body. Give commit subjects the same form as the title, and put the
+explanation in the commit body. A pull request merges only when its checks
+pass on a branch that is up to date with `main`. When `main` moves, rebase
+the branch or use the pull request's Update branch button.
 
 ## Description
 
