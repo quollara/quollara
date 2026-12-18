@@ -1,68 +1,48 @@
 # Contributing to Quollara
 
-Thank you for helping. This page sets up a development environment and runs
-the checks. [Pull requests](contributing-docs/pull-requests.md) says how to
-scope, title and describe a change, and how to disclose generative AI
-tooling. [Releasing](contributing-docs/releasing.md) says how a release is
-prepared, cut and published. [AGENTS.md](AGENTS.md) holds the code conventions: dependencies,
-docstrings, tests, mocks, pre-commit hooks and versioning.
+Thank you for your interest in Quollara. Quollara is in its early releases,
+and its design is still settling. For now, the most useful help is an issue
+from real use that tells us the data you checked, what you expected and what
+happened. Such issues show which situations Quollara must handle, and they
+shape its design more than any other kind of help.
 
-## Set up
+Pull requests are open only to the maintainers for now. When the design is
+stable, we will open them to everyone and say so on this page.
 
-Quollara uses [uv](https://docs.astral.sh/uv/) for its environment, tests and
-builds.
+## Open an issue
 
-```sh
-uv sync                              # create the environment
-uv run pre-commit install            # install the git hooks
-```
+[Open an issue](https://github.com/quollara/quollara/issues/new/choose) and
+choose one of the two forms.
 
-## Run the checks
+Choose **Report a problem** when Quollara gives an error, a wrong result or a
+confusing message, or when the documentation does not match what you see.
 
-```sh
-uv run pytest                        # the fast test suite
-uv run pytest -m bigquery            # one integration's tests, by its name
-uv run pytest --affected-since=main  # only the tests your changes can affect
-uv run pytest --live -m live         # tests that need the network or a running service
-uv run pre-commit run --all-files    # every check
-```
+Choose **Share a use case** when you want to check data that Quollara cannot
+check yet, or can check only in an awkward way.
 
-Live tests run only with `--live`, so `-m bigquery` alone never starts a
-billed job. The shared conformance suite runs on Polars and on a local Spark
-session by default. Trino, SQL Server, PostgreSQL and MySQL join the live
-tests when `QUOLLARA_TRINO_HOST`, `QUOLLARA_SQLSERVER_CONNECTION_STRING`,
-`QUOLLARA_POSTGRES_CONNINFO` and `QUOLLARA_MYSQL_URL` are set. PostgreSQL
-and MySQL also run the engine contract: each test table is loaded once and
-all its cases are computed in one query, compared with the Polars runtime.
-BigQuery and Snowflake bill each query, so they run the contract alone, when
-`QUOLLARA_BIGQUERY_PROJECT` or the `QUOLLARA_SNOWFLAKE_*` settings are set.
+## Write a useful issue
 
-Continuous integration runs every pre-commit hook, and the fast test suite on
-Python 3.12, 3.13 and 3.14, for each push to `main` and each pull request.
-A pull request leaves out the tests of integrations its changes cannot
-affect: those whose code, the code they import, and the code that reaches
-them, such as `Folder` for a store, are all unchanged. Changes to shared code
-(`core`, `rules`, the Polars runtime and others), to dependencies or to the
-test setup run every test. A push to `main` runs every test, and so does the
-label `full tests needed` on a pull request. CI runs no live tests, so run
-them by hand before a release, as [Releasing](contributing-docs/releasing.md)
-says.
+Describe the real situation, not an imagined one. Say what the data is, where
+it lives and what depends on the check. A short suite and its output make a
+problem easy to reproduce. If your data is private, make a small table with
+the same columns that shows the same problem.
 
-Coverage before a merge counts the live tests too, since the SQL engines'
-dialects run only there:
+Issues are public, so remove credentials, tokens and private data before you
+submit one.
 
-```sh
-uv run coverage run -m pytest && uv run coverage run -a -m pytest --live -m live
-uv run coverage report
-```
+Search the existing issues first. If someone has already reported the same
+thing, add your case to that issue.
 
-## Preview the documentation
+## Report a security problem
 
-The documentation site is built from `docs/` with MkDocs and Material for
-MkDocs, configured in `mkdocs.yml`; the README is its home page. To preview
-it while you edit, and to build it as CI does:
+Do not open a public issue for a security problem. [SECURITY.md](SECURITY.md)
+says how to report it privately.
 
-```sh
-uv run --only-group docs mkdocs serve           # http://127.0.0.1:8000, rebuilt on save
-uv run --only-group docs mkdocs build --strict  # fails on a broken link or anchor
-```
+## For maintainers
+
+[Development](contributing-docs/development.md) sets up an environment, runs
+the checks and previews the documentation.
+[Pull requests](contributing-docs/pull-requests.md) says how to scope, title
+and describe a change. [Releasing](contributing-docs/releasing.md) says how a
+release is prepared, cut and published. [AGENTS.md](AGENTS.md) holds the code
+conventions.

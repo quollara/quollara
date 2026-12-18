@@ -238,10 +238,11 @@ on one team's data: a quarter of green taxi trips, seven incidents handled
 from the first alert to the fix, and the report that each role needs at the
 end of the quarter.
 
-## Development
+## Contributing
 
-[Contributing](CONTRIBUTING.md) sets up a development environment, runs the
-checks and links to the guidelines for pull requests.
+Issues from real use help Quollara most. [Contributing](CONTRIBUTING.md) says
+how to report a problem or share a use case, and
+[SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
 
 ## License
 
