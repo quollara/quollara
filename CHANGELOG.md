@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-18
 
 The first release. It requires Python 3.12 or later. The user guide
 describes each part in full, and the README lists the extras that install
