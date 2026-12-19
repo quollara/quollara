@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 — unreleased
+
+The first release on PyPI. It has the same contents as 0.1.0, which reached
+only TestPyPI: the release workflow stopped after that upload, at a check
+that counted the upload's attestation files as packages. The notes for 0.1.0
+below describe this release.
+
 ## 0.1.0 — 2026-12-18
 
 The first release. It requires Python 3.12 or later. The user guide
