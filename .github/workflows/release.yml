@@ -143,7 +143,9 @@ jobs:
           done
           test -s served.json
           served=$(jq '.urls | length' served.json)
-          built=$(find dist -type f | wc -l)
+          # Only the packages: the upload writes an attestation file beside
+          # each of them in dist.
+          built=$(find dist -type f \( -name '*.whl' -o -name '*.tar.gz' \) | wc -l)
           if [ "$served" -ne "$built" ]; then
             echo "TestPyPI serves $served files of the $built that were built." >&2
             exit 1
