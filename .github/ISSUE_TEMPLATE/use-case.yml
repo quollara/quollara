@@ -1,0 +1,46 @@
+name: Share a use case
+description: You want to check data that Quollara cannot check yet, or can check only in an awkward way.
+labels: ["feature", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Thank you for sharing a use case. A real situation helps most, even
+        when it is messy. Issues are public, so remove credentials, tokens
+        and private data before you submit.
+  - type: textarea
+    id: checking
+    attributes:
+      label: What are you checking, and what depends on it?
+      description: The data, and the decision or the process that uses the result.
+      placeholder: Each morning we check the trips a vendor delivers before the billing job reads them.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Where does the data live, and how does it arrive?
+      description: The source, the runtime and the schedule.
+      placeholder: Parquet files in S3, one folder per day, checked with Polars from an Airflow DAG.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you check it today?
+      description: Or what you tried in Quollara.
+  - type: textarea
+    id: missing
+    attributes:
+      label: What is missing or awkward?
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What result would help?
+      description: Such as a check, a report or a field in the run record.
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else

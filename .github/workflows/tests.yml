@@ -8,7 +8,7 @@
 #
 # Live tests are not run here. They need the network, running services or
 # credentials, and BigQuery and Snowflake bill for each query. Run them by hand
-# before a release (see "Development" in the README).
+# before a release (see contributing-docs/development.md).
 name: tests
 
 on:

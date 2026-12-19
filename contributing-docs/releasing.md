@@ -56,7 +56,7 @@ uv run --locked pytest --hypothesis-profile=thorough
 ```
 
 The live tests need the services and settings that
-[CONTRIBUTING.md](../CONTRIBUTING.md) lists. BigQuery and Snowflake bill
+[Development](development.md) lists. BigQuery and Snowflake bill
 each query, so note what they cost.
 
 Then open the release pull request from a branch named `release/<version>`,

@@ -1,0 +1,94 @@
+name: Report an issue
+description: Quollara gives an error, a wrong result or a confusing message, or the documentation does not match what you see.
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Thank you for reporting an issue. Issues are public, so remove
+        credentials, tokens and private data before you submit.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What went wrong?
+      description: One or two sentences.
+      placeholder: A delivery on S3 reports folder_missing for a day that exists.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Quollara version
+      description: 'Run `python -c "import quollara; print(quollara.__version__)"`.'
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "3.12.8"
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      description: The runtime that runs the checks.
+      options:
+        - Polars
+        - BigQuery
+        - Snowflake
+        - Spark
+        - Trino
+        - SQL Server
+        - PostgreSQL
+        - MySQL
+        - Other
+        - Not relevant, such as a problem with the Claude Code plugin
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source
+      description: Where the data is read from.
+      options:
+        - Local file
+        - Local folder
+        - File or folder in S3
+        - File or folder in Google Cloud Storage
+        - File or folder on SFTP
+        - File over HTTPS
+        - CKAN portal
+        - Table in BigQuery, Snowflake, Spark, Trino, SQL Server, PostgreSQL or MySQL
+        - Data in memory, such as a DataFrame or an Arrow table
+        - Other
+        - Not relevant, such as a problem with the Claude Code plugin
+    validations:
+      required: true
+  - type: textarea
+    id: suite
+    attributes:
+      label: The suite
+      description: The smallest suite that shows the problem.
+      render: python
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The output, the report or the traceback.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else
+      description: Such as the operating system, or the version of the engine or service.
