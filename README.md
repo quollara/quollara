@@ -2,19 +2,23 @@
   <img src="docs/assets/wordmark.png" alt="Quollara" width="560">
 </p>
 
-**Quollara is a Python library that gives your team and AI agents the
-evidence for every step of the data incident loop.** It checks each data delivery against its contract
-with the producer and the data against your business requirements, and
-records what it found, so engineers and data owners can detect, triage,
-diagnose, resolve, prevent and report data incidents from the same facts.
+**Quollara is a Python library that helps data teams and AI agents manage
+data quality over time.**
 
-Data teams depend on data deliveries they do not control, and on business
-requirements that keep evolving. When something goes wrong, the first sign is
-often a consumer's question. Answering it means rebuilding what happened from
-records scattered across pipelines, checks and conversations with the
-producer. The same rebuilding starts again when someone asks why the problem
-came back, whether the producer keeps its contract, or how reliable the data
-has been this quarter.
+The records that help you investigate a data incident today can also help you
+determine, months later, whether the steps you took to prevent it from
+recurring have worked.
+
+Quollara checks each delivery against the producer's contract and the data
+against your business requirements. Each [run record](docs/records.md) links
+the results to the delivery and identifies which version of each check ran.
+You can load these records into your warehouse as
+[tables](docs/record-tables.md) and join them with your incident history.
+
+With access to that history, an AI agent can compare deliveries before and
+after a fix and show how often the problem recurred. If the agent finds that
+fewer deliveries failed, your team can use the same records to verify whether
+the data improved or the check changed.
 
 ## The data incident loop
 

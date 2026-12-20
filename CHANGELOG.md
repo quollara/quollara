@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — unreleased
+
+### Changed
+
+- The package description says what Quollara is for: a Python library that
+  helps data teams and AI agents manage data quality over time.
+  The README opens with how its run records serve both.
+
 ## 0.1.0 — 2026-12-18
 
 The first release. It requires Python 3.12 or later. The user guide

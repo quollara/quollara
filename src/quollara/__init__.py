@@ -1,4 +1,4 @@
-"""Quollara: the evidence for every step of the data incident loop.
+"""Quollara helps data teams and AI agents manage data quality over time.
 
 Example:
     ```python
