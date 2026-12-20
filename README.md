@@ -20,6 +20,10 @@ after a fix and show how often the problem recurred. If the agent finds that
 fewer deliveries failed, your team can use the same records to verify whether
 the data improved or the check changed.
 
+Engineers, data owners and agents work from the same records as they detect,
+triage, diagnose, resolve, prevent and report data incidents. Together, these
+six steps form the data incident loop.
+
 ## The data incident loop
 
 <picture>
