@@ -1,7 +1,7 @@
 [project]
 name = "quollara"
 version = "0.1.0"
-description = "A Python library that gives your team and AI agents the evidence for every step of the data incident loop."
+description = "A Python library that helps data teams and AI agents manage data quality over time."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
