@@ -15,11 +15,6 @@ the results to the delivery and identifies which version of each check ran.
 You can load these records into your warehouse as
 [tables](docs/record-tables.md) and join them with your incident history.
 
-With access to that history, an AI agent can compare deliveries before and
-after a fix and show how often the problem recurred. If the agent finds that
-fewer deliveries failed, your team can use the same records to verify whether
-the data improved or the check changed.
-
 Engineers, data owners and agents work from the same records as they detect,
 triage, diagnose, resolve, prevent and report data incidents. Together, these
 six steps form the data incident loop.
