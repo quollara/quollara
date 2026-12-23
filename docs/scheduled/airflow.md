@@ -243,12 +243,32 @@ Not decided:  month=2024-12-01 is not there yet
 
 ## Write the DAG
 
-The DAG has one task that checks the file and one that decides whether the
-pipeline goes on.
+The DAG checks the file first, and the steps that use the trips come last.
+Between them, a task stops the pipeline if the trips are not usable.
+
+| Task | What it does | Where it runs |
+| --- | --- | --- |
+| `check_trips` | Runs the suite and returns whether the trips are usable | Quollara's environment |
+| `stop_if_not_usable` | Fails if the answer is no | Airflow's environment |
+| `publish_trips` | Stands for the steps of your pipeline that use the trips | Airflow's environment |
+
+The check and the stop are two tasks because a late file and a bad file need
+different reactions. A late file can still arrive, so `check_trips` fails and
+Airflow tries it again. A bad file stays bad, so `check_trips` succeeds with
+the answer `False`, and `stop_if_not_usable` fails without another try.
+
+| The file | `check_trips` | `stop_if_not_usable` | `publish_trips` |
+| --- | --- | --- | --- |
+| Usable | Succeeds with `True` | Succeeds | Runs |
+| Breaks its contract or a check | Succeeds with `False` | Fails at once | Does not run |
+| Not there yet | Fails, and tries again later | Waits for an answer | Waits |
+
+A run that could not finish, such as when the folder cannot be read, also has
+no answer, so it is tried again like a late file.
 
 <!-- skip: the file green_taxi_trips_monthly.py -->
 ```python
-"""Checks the green taxi trip file of each month when it is due."""
+"""Checks the green taxi trip file of each month before the trips are used."""
 
 import os
 from datetime import datetime, timedelta
@@ -261,14 +281,16 @@ QUOLLARA_PYTHON = os.environ.get("QUOLLARA_PYTHON", "/opt/quollara/bin/python")
 
 
 @dag(
+    # The file of a month is due on the 5th of the next month, at 06:00 UTC.
     schedule="0 6 5 * *",
+    # The example checks three past months.
     start_date=datetime(2024, 11, 5),
     end_date=datetime(2025, 1, 6),
     catchup=True,
     tags=["quality"],
 )
 def green_taxi_trips_monthly():
-    """Checks last month's file at 06:00 UTC on the 5th of each month."""
+    """Publishes last month's trips once their file is usable."""
 
     @task.external_python(
         python=QUOLLARA_PYTHON,
@@ -277,7 +299,7 @@ def green_taxi_trips_monthly():
         retry_delay=timedelta(hours=6),
     )
     def check_trips(due: str, labels: dict[str, str]) -> bool:
-        """Checks the file, and tries again later while it is not there."""
+        """Returns whether the trips are usable, or fails if it is unknown."""
         from datetime import date
 
         import green_taxi_trips
@@ -288,10 +310,14 @@ def green_taxi_trips_monthly():
         return quality.is_usable(result)
 
     @task
-    def require_usable(usable: bool) -> None:
-        """Stops the pipeline when the data broke its contract or a check."""
+    def stop_if_not_usable(usable: bool) -> None:
+        """Fails at once if the trips are not usable."""
         if not usable:
             raise AirflowFailException("The report of check_trips says why.")
+
+    @task
+    def publish_trips() -> None:
+        """Stands for the steps of your pipeline that use the trips."""
 
     usable = check_trips(
         due="{{ ds }}",
@@ -300,46 +326,40 @@ def green_taxi_trips_monthly():
             "attempt": "{{ ti.try_number }}",
         },
     )
-    require_usable(usable)
+    stop_if_not_usable(usable) >> publish_trips()
 
 
 green_taxi_trips_monthly()
 ```
 
-`check_trips` runs in Quollara's environment. Its imports are inside the
-function because Airflow's own environment does not have Quollara. The labels
-link each record to the DAG run and the attempt that made it.
+The last lines connect the tasks. Airflow fills in the values in double braces
+when a task runs. `due` is the date when the file was due, and the labels link
+each record to the DAG run and the attempt that made it.
 
-`require_usable` runs in Airflow's environment. The steps that use the data
-come after it, so they run only when the data is usable.
+`check_trips` imports what it needs inside the function, because Airflow's own
+environment reads this file and does not have Quollara.
 
-| What the run found | `check_trips` | `require_usable` |
-| --- | --- | --- |
-| The file is not there, or the run could not finish. | Fails, and tries again after `retry_delay` | Waits, and does not run if every attempt fails |
-| The file breaks its contract or a check. | Succeeds, because it has an answer | Fails at once |
-| The file is usable. | Succeeds | Succeeds |
-
-The retries set the deadline for a late file. Here Airflow tries 4 more times,
-6 hours apart, so `check_trips` fails when the file is not there 24 hours after
-it was due. Airflow's documentation explains
+The retries set how long the pipeline waits for a late file. With 4 retries,
+6 hours apart, it gives up 24 hours after the file was due. Airflow's
+documentation explains
 [retries](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/tasks.html#retry-policies)
 and
 [schedules and catchup](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html#catchup).
-The start and end dates make this example check three past months. For your own
-deliveries, set `start_date`, and leave out `end_date` and `catchup`.
+For your own deliveries, set `start_date`, and leave out `end_date` and
+`catchup`.
 
 ## Read the result in Airflow
 
 Each DAG run is named by the date when it was due, and checks the month
 before. The run of 5 December 2024 checked November's file. `check_trips`
-found the broken check, and `require_usable` stopped the pipeline. The run of
-5 January 2025 passed on its second attempt, after December's file arrived
-late. The retry delay was 45 seconds for these screenshots.
+found the broken check, `stop_if_not_usable` failed, and `publish_trips` did
+not run. The run of 5 January 2025 passed on its second attempt, after
+December's file arrived late. The retry delay was 45 seconds for these screenshots.
 
-![The runs of green_taxi_trips_monthly, where require_usable failed in the run of 5 December](../assets/screenshots/airflow/monthly-runs.png)
+![The runs of green_taxi_trips_monthly, where stop_if_not_usable failed in the run of 5 December and publish_trips did not run](../assets/screenshots/airflow/monthly-runs.png)
 
 The log of `check_trips` holds the report, which says what broke and how many
-rows. Its last line is the answer that `require_usable` acts on.
+rows. Its last line is the answer that `stop_if_not_usable` acts on.
 
 ![The log of check_trips for November's file, with the failed check and the returned value False](../assets/screenshots/airflow/check-log.png)
 

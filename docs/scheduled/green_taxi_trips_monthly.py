@@ -1,4 +1,4 @@
-"""Checks the green taxi trip file of each month when it is due."""
+"""Checks the green taxi trip file of each month before the trips are used."""
 
 import os
 from datetime import datetime, timedelta
@@ -11,14 +11,16 @@ QUOLLARA_PYTHON = os.environ.get("QUOLLARA_PYTHON", "/opt/quollara/bin/python")
 
 
 @dag(
+    # The file of a month is due on the 5th of the next month, at 06:00 UTC.
     schedule="0 6 5 * *",
+    # The example checks three past months.
     start_date=datetime(2024, 11, 5),
     end_date=datetime(2025, 1, 6),
     catchup=True,
     tags=["quality"],
 )
 def green_taxi_trips_monthly():
-    """Checks last month's file at 06:00 UTC on the 5th of each month."""
+    """Publishes last month's trips once their file is usable."""
 
     @task.external_python(
         python=QUOLLARA_PYTHON,
@@ -27,7 +29,7 @@ def green_taxi_trips_monthly():
         retry_delay=timedelta(hours=6),
     )
     def check_trips(due: str, labels: dict[str, str]) -> bool:
-        """Checks the file, and tries again later while it is not there."""
+        """Returns whether the trips are usable, or fails if it is unknown."""
         from datetime import date
 
         import green_taxi_trips
@@ -38,10 +40,14 @@ def green_taxi_trips_monthly():
         return quality.is_usable(result)
 
     @task
-    def require_usable(usable: bool) -> None:
-        """Stops the pipeline when the data broke its contract or a check."""
+    def stop_if_not_usable(usable: bool) -> None:
+        """Fails at once if the trips are not usable."""
         if not usable:
             raise AirflowFailException("The report of check_trips says why.")
+
+    @task
+    def publish_trips() -> None:
+        """Stands for the steps of your pipeline that use the trips."""
 
     usable = check_trips(
         due="{{ ds }}",
@@ -50,7 +56,7 @@ def green_taxi_trips_monthly():
             "attempt": "{{ ti.try_number }}",
         },
     )
-    require_usable(usable)
+    stop_if_not_usable(usable) >> publish_trips()
 
 
 green_taxi_trips_monthly()
