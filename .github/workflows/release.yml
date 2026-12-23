@@ -73,7 +73,7 @@ jobs:
           if-no-files-found: error
 
   # Installs what was built into a clean environment, on every Python version
-  # the package declares, and runs the README's quick start.
+  # the package declares, and runs a small suite.
   smoke:
     needs: build
     runs-on: ubuntu-latest

@@ -2,6 +2,8 @@
   <img src="docs/assets/wordmark.png" alt="Quollara" width="560">
 </p>
 
+<!-- live -->
+
 **Quollara is a Python library that helps data teams and AI agents manage
 data quality over time.**
 
@@ -125,80 +127,102 @@ lives](#checking-data-where-it-lives).
 
 ## Quick start
 
-A suite holds a dataset and the checks it must pass. Each check applies a
-built-in rule to a column. `qa.run` runs the suite with a runtime, here Polars
-in your Python process, and `qa.report.show` prints the result.
+New York City publishes the trips of its green taxis as one file for each
+month. Imagine that your team reports how many passengers ride in them. A trip
+without a passenger count is missing from that report, so you agree with the
+data owner that at least 90% of the trips in each file must have one.
+
+You want to know two things. Can you use this month's file, and is the data
+getting better or worse? This example answers both for ten months of the real
+files. It downloads about 13 MB and needs only the base install.
+
+### Declare what you expect
+
+A suite holds what you agreed about a dataset. It names the data, the delivery
+that you expect and the checks that the data must pass.
 
 ```python
+from datetime import date
+
 import quollara as qa
+
+TLC = "https://d37ci6vzurychx.cloudfront.net/trip-data"
+
+
+def trips_suite(month: date) -> qa.Suite:
+    """Returns what the team expects of one month's trip file."""
+    return qa.Suite(
+        "green_taxi_trips",
+        # Where the data lives.
+        dataset=qa.sources.File(f"{TLC}/green_tripdata_{month:%Y-%m}.parquet"),
+        # What the producer delivers, which is one file for the month.
+        delivery=qa.Delivery(availability=qa.delivery.File(month=month)),
+        # What the data owner requires of the trips.
+        checks=[qa.rules.NotNull("passenger_count", mostly=0.9)],
+    )
+```
+
+### Check each month's file
+
+`qa.run` checks one delivery, here with Polars in your Python process, and
+`to_dict` turns the result into a record that you can keep. In production, a
+scheduler does this when each file arrives.
+
+```python
 from quollara.runtimes.polars import PolarsRuntime
 
-orders = qa.sources.InMemory(
-    {
-        "order_id": [1, 2, 3, None],
-        "quantity": [5, 2, 250, 1],
-        "status": ["new", "paid", "lost", "paid"],
-    },
-    name="orders",
-)
-suite = qa.Suite(
-    "orders",
-    dataset=orders,
-    checks=[
-        qa.rules.NotNull("order_id"),
-        qa.rules.Between("quantity", 1, 100),
-        qa.rules.InSet("status", ["new", "paid", "shipped"]),
-    ],
-)
+MONTHS = [
+    *(date(2024, month, 1) for month in range(10, 13)),
+    *(date(2025, month, 1) for month in range(1, 8)),
+]
 
-result = qa.run(suite, runtime=PolarsRuntime())
-qa.report.show(result)
+records = []
+for month in MONTHS:
+    result = qa.run(trips_suite(month), runtime=PolarsRuntime())
+    records.append(result.to_dict())
+```
+
+### Read the history
+
+Each record keeps what the check measured, whether it passed or failed.
+
+```python
+for record in records:
+    check = record["checks"][0]
+    missing = check["failing"] / check["applies_to"]
+    print(
+        record["run"]["delivery_key"],
+        check["status"],
+        f"{missing:5.1%} without a passenger count",
+        sep="   ",
+    )
 ```
 
 ```text
-orders: FAILED
-
-Summary
-  Checks            0 passed, 0 warned, 3 failed, 0 errors (3 checks)
-  Rows read         4
-  Suite version     7fa4eeb992a8
-
-Data
-  Dataset           orders
-  Source            in-memory dict
-  Source kind       in memory
-  Data as of        2026-11-03T04:12:44+00:00
-  Fingerprint       unavailable
-  Consistency       shared memory
-  Missing           no value, or not a number
-
-Checks
-Status   Check                                                         Observed   Required   Failing
-────────────────────────────────────────────────────────────────────────────────────────────────────
-FAILED   not_null:order_id                                                  75%       100%         1
-         order_id has no missing values
-         1 of 4 rows is missing order_id
-FAILED   between:quantity                                                   75%       100%         1
-         quantity is between 1 and 100. Rows missing quantity are
-         skipped.
-         1 of 4 values is outside [1, 100]; values range from 1 to
-         250
-FAILED   in_set:status                                                      75%       100%         1
-         status is one of 'new', 'paid', 'shipped'. Rows missing
-         status are skipped.
-         1 of 4 values is not in the set
-
-Run
-  Run ID            51d65795-8b68-4b67-bb25-f71dbb36318f
-  Started at        2026-11-03T04:12:44+00:00
-  Duration          0.01 s
-  Runtime           polars
-  Quollara version  0.1.0
+month=2024-10-01   passed    2.9% without a passenger count
+month=2024-11-01   passed    3.0% without a passenger count
+month=2024-12-01   passed    3.7% without a passenger count
+month=2025-01-01   passed    3.8% without a passenger count
+month=2025-02-01   passed    5.4% without a passenger count
+month=2025-03-01   passed    6.9% without a passenger count
+month=2025-04-01   passed    6.1% without a passenger count
+month=2025-05-01   passed    5.9% without a passenger count
+month=2025-06-01   passed    7.7% without a passenger count
+month=2025-07-01   failed   10.8% without a passenger count
 ```
 
-The report reads from top to bottom. The summary says how the run went, the
-data section says what was read and when, and each check shows its status, what
-it asks in plain words, how many rows failed it, and why.
+The status answers the first question. You can use the file of every month up
+to June. The file of July breaks the agreement.
+
+The measurements answer the second. The share of trips without a passenger
+count more than doubled between October and June, while every check passed. A
+team that keeps these records can ask the producer about it in the spring,
+before any file breaks the agreement, and can show afterwards whether the fix
+worked.
+
+To see the full account of one run, print its [report](docs/reports.md) with
+`qa.report.show(result)`. To check each file when it is due and save its
+record, [run the suite from Airflow](docs/scheduled/airflow.md).
 
 ## Checking data where it lives
 

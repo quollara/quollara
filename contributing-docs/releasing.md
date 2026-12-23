@@ -93,7 +93,7 @@ stops at the first that fails.
 2. `smoke` installs the wheel, and then the source distribution, into clean
    environments on Python 3.12, 3.13 and 3.14. In each it runs
    `.github/scripts/smoke_test.py`, which checks the installed version and
-   package data, runs the README's quick start and validates its run
+   package data, runs a small suite and validates its run
    record.
 3. `testpypi` uploads the files to TestPyPI, then checks that TestPyPI
    serves exactly the files that were built and tested, by their SHA-256.
