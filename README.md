@@ -248,6 +248,16 @@ already supplies Spark, install `quollara` alone, and the Spark source uses the
 platform's PySpark. If you declare a source whose extra is missing, Quollara
 raises `qa.MissingDependencyError` with the command that installs it.
 
+## Working with Claude Code
+
+The [Quollara plugin for Claude Code](plugins/quollara/README.md) brings
+Claude into your team's data incident loop. Claude works from your run records
+to investigate an incident, follow the fix until the data passes again, and
+propose a change that prevents the next one. It keeps the incident's ticket
+current along the way, and reports on how your deliveries went over a period.
+Your team reviews its work to close the loop, and keeps decisions such as
+telling the producer or changing a check.
+
 ## Where to go next
 
 [Concepts](docs/concepts.md) explains the parts of Quollara and how they fit
