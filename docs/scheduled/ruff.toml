@@ -1,0 +1,12 @@
+# The page's modules are shown on it, so they take the docs code's width.
+# Their imports of each other are local, after quollara's.
+extend = "../../pyproject.toml"
+line-length = 79
+
+[lint.isort]
+known-first-party = ["quollara"]
+known-local-folder = ["green_taxi_trips", "quality"]
+
+[format]
+# As the docs code is formatted, which keeps ``([`` together.
+preview = true

@@ -373,8 +373,8 @@ The logical date of a run is the time that it was due, 06:00 UTC, so the run
 of 2 January handles the trips of 1 January. The labels name the DAG, the
 task, the DAG run and the attempt. Every record keeps them, so a record leads
 back to the task that ran it, and the [Report](report.md) can count failures
-by task. [Run a suite from a DAG](../scheduled/run-from-a-dag.md) explains
-the parts of such a DAG.
+by task. [Run a suite from Airflow](../scheduled/airflow.md) shows how
+to give Quollara an environment of its own when it cannot share Airflow's.
 
 ## Replay the quarter
 
