@@ -189,9 +189,7 @@ nav:
           - Reports: reports.md
           - Run records: records.md
           - Record tables: record-tables.md
-      - Scheduled runs with Airflow:
-          - Run a suite from a DAG: scheduled/run-from-a-dag.md
-          - Check a delivery on schedule: scheduled/on-schedule.md
+      - Run a suite from Airflow: scheduled/airflow.md
       - Custom rules: custom-rules.md
   - Data incident loop:
       - incident-loop/README.md
